@@ -1,0 +1,347 @@
+import logging
+
+from core import app, db, redis
+from core.apis.user import role
+from core.libs.exceptions import HDCoError
+from core.libs.helpers import generate_otp
+from core.libs.jwt import check_jwt, create_jwt
+from core.libs.response import APIResponse
+# from core.libs.sms import vendor_otp_message
+from core.libs.user_helper import check_password, hash_password, role_required
+from core.models.user import User
+from flask import Blueprint, request
+from sqlalchemy import update
+
+log_format = "[%(asctime)s] [%(levelname)s] %(message)s"
+logging.basicConfig(
+    level=logging.INFO,
+    format=log_format,
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler("app.log", mode="a"),
+    ],
+)
+logger = logging.getLogger(__name__)
+
+from .schemas import user_schema, users_schema
+
+user_resources = Blueprint("user_resources", __name__)
+
+
+@user_resources.route("/login", methods=["POST"], strict_slashes=False)
+def login():
+    """Authenticate a user and return a JWT token."""
+    app.logger.info("Trying to login")
+    data = request.get_json()
+    user = User.get_by_email(data["email"])
+    is_valid = False
+    if user:
+        password_hash = user.password
+        is_valid = check_password(data["password"], password_hash)
+    else:
+        return APIResponse.respond({"message": "Incorrect email of password"}, 401)
+
+    try:
+        if is_valid:
+            jwt = create_jwt(user_id=user.id, role=user.role)
+            app.logger.info(f"user: {user.id} has logged in.")
+            return APIResponse.respond({"token": f"{jwt}"}, 200)
+        return APIResponse.respond({"message": "Incorrect email of password"}, 401)
+
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@user_resources.route("/create", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def create(user_id, user_role):
+    """Create a new user or vendor."""
+    data = request.get_json()
+
+    user_email = data.get("email")
+    password = data.get("password", "")
+    role = data.get("role")
+
+    # Check for existing user if email is provided
+    if user_email and User.get_by_email(user_email):
+        return APIResponse.respond({"message": "Email already exists"}, 403)
+
+    try:
+        user = User(
+            email=user_email or None,
+            password=hash_password(password) if password else "",
+            role=role,
+        )
+
+        if role == 6:
+            user.name = data.get("name")
+            user.phone_number = data.get("phone_number")
+
+        db.session.add(user)
+        db.session.commit()
+
+        return APIResponse.respond(user_schema.dump(user), 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@user_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def delete(user_id, user_role):
+    """Delete a user by ID."""
+    user_id = request.get_json()["id"]
+    user = User.get_by_id(user_id)
+    if not user:
+        return APIResponse.respond({"message": "The user does not exist"}, 403)
+    try:
+        db.session.delete(user)
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"The user({user.email})'s account was deleted"}, 200
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@user_resources.route("/list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def list_all(user_id, user_role):
+    """List all users."""
+    users = User.get_all_users()
+    if not users:
+        return APIResponse.respond("No user in database", 403)
+    try:
+        return APIResponse.respond(users_schema.dump(users), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@user_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def edit(user_id, user_role):
+    """Edit an existing User."""
+    payload = request.get_json()
+    user_id = payload["id"]
+    password = ""
+    if not User.get_by_id(user_id):
+        return APIResponse.respond({"message": "User does not exist"}, 403)
+    payload.pop("id")
+    if password:
+        payload["password"] = hash_password(payload.get("password"))
+    try:
+        user = update(User).where(User.id == user_id).values(payload)
+        db.session.execute(user)
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": "User updated successfully"},
+            code=200,
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@user_resources.route("/checkjwt", methods=["POST"], strict_slashes=False)
+@check_jwt
+def check_jwt_route(user_id, user_role):
+    """Check if the JWT token is valid."""
+    try:
+
+        if user_role == 6:
+            return APIResponse.respond(
+                {"email": User.get_by_id(user_id).name, "user_role": user_role}, 200
+            )
+        return APIResponse.respond(
+            {"email": User.get_by_id(user_id).email, "user_role": user_role}, 200
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+# Vendor APIs
+
+
+@user_resources.route("/vendor/send-otp", methods=["POST"], strict_slashes=False)
+def send_otp():
+    """Vendor login using phone_number with DEV mode support"""
+    data = request.get_json()
+    phone = data.get("phone")
+
+    if not phone:
+        logger.warning("send_otp: Phone number missing")
+        return APIResponse.respond({"message": "Phone number is required"}, 400)
+
+    vendor = User.get_by_phone_number(phone)
+    if not vendor:
+        logger.warning("send_otp: Invalid phone number")
+        return APIResponse.respond({"message": "Invalid phone number"}, 401)
+
+    otp = generate_otp()
+    logger.info(f"OTP generated for vendor:{vendor.name} -> otp:{otp}")
+    # vendor_otp_message(otp=otp, vendor_code=vendor.name, phone_number=int(phone))
+    # the otp will expire in 15mins i.e. 900secs
+    redis.setex(phone, 900, otp)
+    return APIResponse.respond({"message": f"OTP sent to: {phone}"}, 200)
+
+
+@user_resources.route("/vendor/verify-otp", methods=["POST"], strict_slashes=False)
+def verify_otp():
+    """Verify OTP for Vendor with DEV mode support"""
+    data = request.get_json()
+    phone = data.get("phone")
+    otp = data.get("otp")
+
+    if not phone or not otp:
+        logger.warning("verify_otp: Missing phone or OTP")
+        return APIResponse.respond({"error": "Phone number and OTP are required"}, 400)
+
+    vendor = User.get_by_phone_number(phone)
+    if not vendor:
+        logger.warning("verify_otp: Invalid phone number")
+        return APIResponse.respond({"error": "Invalid phone number"}, 401)
+
+    vendor_code = vendor.id
+    vendor_role = vendor.role
+    entry = redis.get(phone).decode()
+    valid_otp = entry if entry else None
+
+    if not valid_otp:
+        logger.warning(f"OTP expired or not found for {phone}")
+        return APIResponse.respond({"error": "OTP expired or not found"}, 401)
+
+    if otp != valid_otp:
+        logger.warning(f"Invalid OTP for {phone}")
+        return APIResponse.respond({"error": "Invalid OTP"}, 401)
+    redis.delete(phone)
+
+    logger.info(f"OTP verified for vendor: {vendor_code}")
+
+    jwt = create_jwt(user_id=vendor_code, role=vendor_role)
+    logger.info(f"Vendor {vendor_code} logged in, JWT: {jwt}")
+
+    return APIResponse.respond({"token": jwt}, 200)
+
+
+@user_resources.route("/vendor/list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 6])
+def list_all_vendors(user_id, user_role):
+    """List all Vendors."""
+    try:
+        vendor = User.get_all_vendors()
+        if not vendor:
+            return APIResponse.respond({"message": "No Vendor in Database"}, 204)
+        return APIResponse.respond(users_schema.dump(vendor), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@user_resources.route("/vendor/<int:id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def get_vendor_by_id(user_id, user_role, id):
+    """Get a vendor using its id."""
+    try:
+        vendor = User.get_by_id(id)
+        if not vendor:
+            return APIResponse.respond(
+                {"message": f"No Vendor with ID {id} in Database"}, 204
+            )
+        return APIResponse.respond(user_schema.dump(vendor), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@user_resources.route("/vendor/create", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def create_vendor(user_id, user_role):
+    """Create a new vendor."""
+    data = request.get_json()
+    vendor_code = data["name"]
+    phone_number = data["phone_number"]
+
+    if User.get_by_name(vendor_code):
+        return APIResponse.respond(
+            {"message": f"Vendor Code {vendor_code} already exists."}, 403
+        )
+    elif User.get_by_phone_number(phone_number):
+        return APIResponse.respond(
+            {"message": f"Phone Number {phone_number} already exists."}, 403
+        )
+
+    try:
+        vendor = User(name=vendor_code, phone_number=phone_number, role=6)
+        db.session.add(vendor)
+        db.session.commit()
+        return APIResponse.respond(user_schema.dump(vendor), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@user_resources.route("/vendor/edit", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def edit_vendor(user_id, user_role):
+    """Edit an existing vendor."""
+    data = request.get_json()
+    vendor_id = int(data["id"])
+    vendor_code = data["name"]
+    phone_number = data["phone_number"]
+
+    # Checking if the user is trying to edit to another vendor's data
+    db_vendor_code_entry = User.get_by_name(vendor_code)
+    db_vendor_phone_number_entry = User.get_by_phone_number(phone_number)
+
+    if not User.get_by_id(vendor_id):
+        return APIResponse.respond(
+            {"message": f"Vendor {vendor_code} does not exist."}, 403
+        )
+    if db_vendor_code_entry:
+        if db_vendor_code_entry.id != vendor_id:
+            return APIResponse.respond(
+                {"message": f"Vendor Code {vendor_code} already exists."}, 403
+            )
+    if db_vendor_phone_number_entry:
+        if db_vendor_phone_number_entry.id != vendor_id:
+            return APIResponse.respond(
+                {"message": f"Vendor Phone Number {phone_number} already exists."}, 403
+            )
+
+    data.pop("id")
+    try:
+        vendor_update = update(User).where(User.id == vendor_id).values(data)
+        db.session.execute(vendor_update)
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"Vendor {vendor_code} updated successfully.    "}, 200
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@user_resources.route("/vendor/delete", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def delete_vendor(user_id, user_role):
+    """Delete a vendor."""
+    data = request.get_json()
+    vendor_code = data["name"]
+
+    vendor = User.get_by_name(vendor_code)
+
+    if not vendor:
+        return APIResponse.respond(
+            {"message": f"Vendor {vendor_code} does not exists."}, 403
+        )
+
+    try:
+        db.session.delete(vendor)
+        db.session.commit()
+        return APIResponse.respond({"message": f"Vendor {vendor_code} is deleted"}, 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)

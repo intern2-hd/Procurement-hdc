@@ -1,0 +1,253 @@
+import random
+import string
+from datetime import datetime, timezone
+
+import pytz
+
+
+def get_ist_now():
+    """Returns the current IST time as a datetime object."""
+    india_timezone = pytz.timezone("Asia/Kolkata")
+    ist_now = datetime.now(pytz.utc).astimezone(india_timezone)
+    return ist_now.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def get_today_date():
+    """Returns the current IST date as a datetime object."""
+    india_timezone = pytz.timezone("Asia/Kolkata")
+    ist_now = datetime.now(pytz.utc).astimezone(india_timezone)
+    return ist_now.strftime("%Y-%m-%d")
+
+
+def get_utc_now():
+    """Returns the current UTC time as a datetime object."""
+    return datetime.now(timezone.utc)
+
+
+def get_view_date(datestring):
+    """Returns the date in dd-mm-yyyy format."""
+    dateobj = datetime.strptime(datestring, "%Y-%m-%d")
+    formatted_date = dateobj.strftime("%d-%m-%Y")
+    return formatted_date
+
+
+def format_number(number):
+    """Format number to remove trailing decimals."""
+    if number.is_integer():
+        return f"{int(number)}"
+    else:
+        return f"{number:.10f}".rstrip("0").rstrip(".")
+
+
+def generate_otp(length=6):
+    return "".join(random.choices(string.digits, k=length))
+
+
+# def _read_file_to_dataframe(file):
+#     """Read uploaded file and return pandas DataFrame."""
+#     filename = file.filename.lower()
+
+#     if filename.endswith(".xlsx"):
+#         return pd.read_excel(file)
+#     elif filename.endswith(".csv"):
+#         return pd.read_csv(file)
+#     else:
+#         raise ValueError("Unsupported file format. Please use XLSX or CSV files.")
+
+
+# def _validate_and_prepare_dataframe(df):
+#     """Validate DataFrame structure and prepare for processing."""
+#     # Clean column names
+#     df.columns = [col.strip() for col in df.columns]
+
+#     # Check for required SKU column
+#     if "sku" not in [col.lower() for col in df.columns]:
+#         raise ValueError("Missing required column: 'sku'")
+
+#     # Get product model columns for mapping
+#     product_columns = [col.key for col in db.inspect(Product).c]
+#     column_mapping = _create_column_mapping(df.columns, product_columns)
+
+#     if "sku" not in column_mapping:
+#         raise ValueError("Missing 'sku' field matching product model")
+
+#     # Filter relevant columns and remove rows with empty SKUs
+#     tags_column = "tags" if "tags" in df.columns else None
+#     relevant_columns = list(column_mapping.values())
+#     if tags_column:
+#         relevant_columns.append(tags_column)
+
+#     df = df[relevant_columns].dropna(subset=[column_mapping["sku"]])
+
+#     return df, column_mapping, tags_column
+
+
+# def _create_column_mapping(df_columns, product_columns):
+#     """Create mapping between DataFrame columns and product model columns."""
+#     column_mapping = {}
+
+#     for df_col in df_columns:
+#         for model_col in product_columns:
+#             if df_col.lower() == model_col.lower():
+#                 column_mapping[model_col] = df_col
+#                 break
+
+#     return column_mapping
+
+
+# def _process_products_in_batches(df_data, user_id):
+#     """Process products in batches to handle large datasets efficiently."""
+#     df, column_mapping, tags_column = df_data
+
+#     BATCH_SIZE = 100
+#     total_rows = len(df)
+#     processed_count = 0
+
+#     print(f"Processing {total_rows} valid products")
+
+#     for i in range(0, total_rows, BATCH_SIZE):
+#         batch_df = df.iloc[i : i + BATCH_SIZE]
+#         batch_count = _process_batch(batch_df, column_mapping, tags_column, user_id)
+#         processed_count += batch_count
+
+#         print(f"Processed {processed_count}/{total_rows} products")
+
+#     return processed_count
+
+
+# def _process_batch(batch_df, column_mapping, tags_column, user_id):
+#     """Process a single batch of products."""
+#     batch_records = batch_df.to_dict("records")
+#     upsert_records = []
+#     sku_to_tags = {}
+
+#     # Prepare records for upsert
+#     for record in batch_records:
+#         product_data = _prepare_product_data(record, column_mapping, user_id)
+#         upsert_records.append(product_data)
+
+#         # Extract tags for later processing
+#         if tags_column and tags_column in record:
+#             sku = record.get(column_mapping["sku"])
+#             tag_names = _extract_tag_names(record.get(tags_column, ""))
+#             if tag_names:
+#                 sku_to_tags[sku] = tag_names
+
+#     # Perform upsert
+#     if upsert_records:
+#         _upsert_products(upsert_records)
+#         _process_product_tags(sku_to_tags, user_id)
+
+#     return len(upsert_records)
+
+
+# def _prepare_product_data(record, column_mapping, user_id):
+#     """Prepare individual product data for upsert, skipping empty values."""
+#     product_data = {
+#         "updated_by": user_id,
+#         "created_by": user_id,
+#         "created_at": get_ist_now(),
+#     }
+
+#     for model_field, df_column in column_mapping.items():
+#         value = record.get(df_column)
+
+#         # Skip empty/null values to preserve existing database values
+#         if _is_empty_value(value):
+#             continue
+
+#         # Special handling for specific fields
+#         if model_field == "mrp":
+#             try:
+#                 product_data[model_field] = float(value)
+#             except (ValueError, TypeError):
+#                 # Skip invalid MRP values
+#                 continue
+#         elif model_field in ["barcode", "myntra_style_id"]:
+#             product_data[model_field] = clean_barcode(value)
+#         else:
+#             product_data[model_field] = value
+
+#     return product_data
+
+
+# def _is_empty_value(value):
+#     """Check if a value is considered empty and should be skipped."""
+#     if pd.isna(value):
+#         return True
+
+#     if value is None:
+#         return True
+
+#     str_value = str(value).strip().lower()
+#     empty_indicators = ["", "-", "nan", "null", "none", "n/a", "na"]
+
+#     return str_value in empty_indicators
+
+
+# def _extract_tag_names(tag_string):
+#     """Extract and clean tag names from a comma-separated string."""
+#     if not tag_string or _is_empty_value(tag_string):
+#         return []
+
+#     tag_names = [tag.strip() for tag in str(tag_string).split(",") if tag.strip()]
+#     return [tag for tag in tag_names if not _is_empty_value(tag)]
+
+
+# def _upsert_products(upsert_records):
+#     """Perform bulk upsert of product records."""
+#     insert_stmt = insert(Product).values(upsert_records)
+
+#     # Create update dictionary excluding SKU and empty fields
+#     update_dict = {}
+#     for col in insert_stmt.excluded.keys():
+#         if col != "sku":  # Don't update the SKU field
+#             update_dict[col] = getattr(insert_stmt.excluded, col)
+
+#     update_stmt = insert_stmt.on_conflict_do_update(
+#         index_elements=["sku"], set_=update_dict
+#     )
+
+#     db.session.execute(update_stmt)
+#     db.session.commit()
+
+
+# def _process_product_tags(sku_to_tags, user_id):
+#     """Process and link tags to products."""
+#     for sku, tag_names in sku_to_tags.items():
+#         product_obj = Product.get_by_sku(sku)
+#         if not product_obj:
+#             continue
+
+#         _create_and_link_tags(product_obj, tag_names, user_id)
+
+
+# def _create_and_link_tags(product_obj, tag_names, user_id):
+#     """Create tags if they don't exist and link them to the product."""
+#     # Get existing tags
+#     existing_tags = db.session.query(Tag).filter(Tag.name.in_(tag_names)).all()
+#     existing_tag_map = {tag.name: tag for tag in existing_tags}
+
+#     # Create missing tags and link all tags to product
+#     for tag_name in tag_names:
+#         tag_obj = existing_tag_map.get(tag_name)
+
+#         if not tag_obj:
+#             # Create new tag
+#             tag_obj = Tag(
+#                 name=tag_name,
+#                 created_by=user_id,
+#                 updated_by=user_id,
+#                 created_at=get_ist_now(),
+#             )
+#             db.session.add(tag_obj)
+#             db.session.flush()  # Get tag.id
+
+#         # Check if link already exists to prevent duplicates
+#         existing_link = any(link.tag_id == tag_obj.id for link in product_obj.tag_links)
+
+#         if not existing_link:
+#             link = ProductTag(product_id=product_obj.id, tag_id=tag_obj.id)
+#             db.session.add(link)
+
+#     db.session.commit()

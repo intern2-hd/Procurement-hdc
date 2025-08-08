@@ -1,0 +1,20 @@
+# Ignore node_modules and venv folders
+node_modules/
+venv/
+*.env
+
+# Ignore build output (Next.js and Flask)
+.next/
+out/
+
+# Python-related files to avoid unnecessary bloat
+*.pyc
+*.pyo
+__pycache__/
+
+# Ignore Dockerfile related configuration files (e.g., override config)
+docker-compose.override.yml
+
+# Ignore OS metadata
+.DS_Store
+Thumbs.db

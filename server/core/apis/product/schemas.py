@@ -1,0 +1,174 @@
+from core import ma
+from core.models.product.brand import Brand
+from core.models.product.classification import Classification
+from core.models.product.fabric import Fabric
+from core.models.product.hsn import hsnCode
+from core.models.product.product import Product, ProductTag
+from core.models.product.size import Size
+from core.models.product.tag import Tag
+
+
+class ProductSchema(ma.SQLAlchemySchema):
+    class Meta:
+        model = Product
+        load_instance = True
+        classification = ma.auto_field()
+
+    id = ma.auto_field()
+    sku = ma.auto_field()
+    fnsku = ma.auto_field()
+    name = ma.auto_field()
+    brand = ma.auto_field()
+    category = ma.auto_field()
+    sub_category = ma.auto_field()
+    barcode = ma.auto_field()
+    asin = ma.auto_field()
+    myntra_style_id = ma.auto_field()
+    nykaa_style_id = ma.auto_field()
+    nykaa_fashion_style_id = ma.auto_field()
+    image_url = ma.auto_field()
+
+    fabrics = ma.auto_field()
+    tags = ma.auto_field()
+    color = ma.auto_field()
+    size = ma.auto_field()
+    hsn = ma.auto_field()
+    classification = ma.auto_field()
+    calculated_mrp = ma.auto_field()
+    mrp = ma.auto_field()
+    cop = ma.auto_field()
+    landing_price = ma.auto_field()
+    cogs = ma.auto_field()
+
+    unit_of_measure = ma.auto_field()
+    material = ma.auto_field()
+    weight = ma.auto_field()
+    height_dimension = ma.auto_field()
+    width_dimension = ma.auto_field()
+    length_dimension = ma.auto_field()
+
+    vendor_lead_time = ma.auto_field()
+    moq = ma.auto_field()
+    status = ma.auto_field()
+    type = ma.auto_field()
+    priority = ma.auto_field()
+
+    created_by = ma.auto_field()
+    updated_by = ma.auto_field()
+
+
+# import these for creating db dumps
+product_schema = ProductSchema()
+products_schema = ProductSchema(many=True)
+
+
+class SkuProductSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = Product
+        load_instance = True
+    
+    id = ma.auto_field()
+    sku = ma.auto_field()
+    unit_of_measure = ma.auto_field()
+
+
+# import these for creating dump dbs
+sku_product_schema = SkuProductSchema()
+sku_products_schema = SkuProductSchema(many=True)
+
+
+class ProductSizeSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = Size
+        load_instance = True
+
+    id = ma.auto_field()
+    name = ma.auto_field()
+
+
+product_size_schema = ProductSizeSchema()
+product_sizes_schema = ProductSizeSchema(many=True)
+
+
+class ProductBrandSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = Brand
+        load_instance = True
+
+    id = ma.auto_field()
+    name = ma.auto_field()
+
+
+product_brand_schema = ProductBrandSchema()
+product_brands_schema = ProductBrandSchema(many=True)
+
+
+class hsnCodeSchema(ma.SQLAlchemySchema):
+    class Meta:
+        model = hsnCode
+        load_instance = True
+
+    id = ma.auto_field()
+    code = ma.auto_field()
+    tax = ma.auto_field()
+
+
+hsn_code_schema = hsnCodeSchema()
+hsn_codes_schema = hsnCodeSchema(many=True)
+
+
+class ProductFabricSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = Fabric
+        load_instance = True
+
+    id = ma.auto_field()
+    name = ma.auto_field()
+    code = ma.auto_field()
+    description = ma.auto_field()
+
+
+product_fabric_schema = ProductFabricSchema()
+product_fabrics_schema = ProductFabricSchema(many=True)
+
+
+class ProductClassificationSchema(ma.SQLAlchemySchema):
+    class Meta:
+        model = Classification
+        load_instance = True
+
+    id = ma.auto_field()
+    name = ma.auto_field()
+
+
+product_classification_schema = ProductClassificationSchema()
+product_classifications_schema = ProductClassificationSchema(many=True)
+
+
+class ProductTagsSchema(ma.SQLAlchemySchema):
+    class Meta:
+        model = ProductTag
+        load_instance = True
+
+    id = ma.auto_field()
+    product_id = ma.auto_field()
+    tag_id = ma.auto_field()
+
+
+# import these for creating db dumps
+
+product_tag_schema = ProductTagsSchema()
+product_tags_schema = ProductTagsSchema(many=True)
+
+
+class TagSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = Tag
+        load_instance = True
+
+    id = ma.auto_field()
+    name = ma.auto_field()
+
+
+tag_schema = TagSchema()
+tags_schema = TagSchema(many=True)

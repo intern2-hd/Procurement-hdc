@@ -1,0 +1,81 @@
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+export class ProductTagsService {
+  public static getProductTags(): CancelablePromise<
+    Array<{ id: number; name: string }>
+  > {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/tag/list",
+      errors: {
+        500: `Internal server error.`,
+        403: `no category found.`,
+      },
+    });
+  }
+  public static postProductTagCreate(body: {
+    name: string;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/tag/create",
+      body: body,
+      errors: {
+        403: `Fabric code already exists.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  public static deleteProductTagDelete(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: "/product/tag/delete",
+      body: { id: id },
+      errors: {
+        403: `Product Fabric does not exist or has subcategories.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  public static postProductTagAssign(body: {
+    id: number;
+    product_id: number;
+    tag_ids: [];
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/tag/assign-tags",
+      body: body,
+      errors: {
+        403: `Product tag or tags does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  public static patchProductTagRemove(body: {
+    id: number;
+    product_id: number;
+    tag_ids: [];
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/tag/remove-tags",
+      body: body,
+      errors: {
+        403: `Product tag or tags does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  public static getProductTagList(product_id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/product/tag/${product_id}`,
+      errors: {
+        403: `Product tag or tags does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+}

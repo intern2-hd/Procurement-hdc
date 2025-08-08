@@ -1,0 +1,179 @@
+import enum
+from core import db
+from core.libs import helpers
+from core.models.product.hsn import hsnCode
+from core.models.user.user import User
+from sqlalchemy.ext.associationproxy import association_proxy
+
+from .brand import Brand
+from .category.category import productCategory
+from .category.sub_category import productSubCategory
+from .classification import Classification
+from .size import Size
+
+
+class ProductStatusEnum(enum.Enum):
+    active = "Active"
+    inactive = "Inactive"
+    discontinued = "Discontinued"
+
+
+class PriorityEnum(enum.Enum): # In frontend it's name is Class
+    B = "B"
+    MP = "MP"
+    MPG = "MPG"
+    PKG = "PKG"
+    RM = "RM"
+
+
+class TypeEnum(enum.Enum):
+    finished_goods = "Finished Goods"
+    raw_material = "Raw Material"
+    packaging = "Packaging"
+    in_house = "In-house"
+
+
+class ProductFabric(db.Model):
+    __tablename__ = "product_fabrics"
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id"))
+    fabric_id = db.Column(db.Integer, db.ForeignKey("fabrics.id"))
+    added_on = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+
+    product = db.relationship("Product", back_populates="fabric_links")
+    fabric = db.relationship("Fabric", back_populates="product_links")
+
+    @classmethod
+    def get_by_product(cls, product_id):
+        """Retrieves the fabrics by its id."""
+        return cls.query.filter(cls.product_id == product_id).all()
+
+    @classmethod
+    def get_by_fabric(cls, fabric_id):
+        """Retrives m2m relations with fabricid"""
+        return cls.query.filter(cls.fabric_id == fabric_id).all()
+
+
+class ProductTag(db.Model):
+    __tablename__ = "product_tags"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"))
+    tag_id = db.Column(db.Integer, db.ForeignKey("tags.id", ondelete="CASCADE"))
+    added_on = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+
+    product = db.relationship("Product", back_populates="tag_links")
+    tag = db.relationship("Tag", back_populates="product_links")
+
+    @classmethod
+    def get_by_tags(cls, tag_id):
+        """Retrives m2m relations with fabricid"""
+        return cls.query.filter(cls.tag_id == tag_id).all()
+
+
+class Product(db.Model):
+    __tablename__ = "products"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
+    sku = db.Column(db.String(50), unique=True, nullable=False)
+    name = db.Column(db.String(300), nullable=True)
+    image_url = db.Column(db.String(5000), nullable=True)  # not null
+
+    description = db.Column(db.String(1000), nullable=True)
+    remark = db.Column(db.String(1000), nullable=True)
+
+    brand = db.Column(db.Integer, db.ForeignKey(Brand.id), nullable=True)
+    classification = db.Column(
+        db.Integer, db.ForeignKey(Classification.id), nullable=True
+    )
+
+    category = db.Column(db.Integer, db.ForeignKey(productCategory.id), nullable=True)
+    sub_category = db.Column(
+        db.Integer, db.ForeignKey(productSubCategory.id), nullable=True
+    )
+
+    barcode = db.Column(db.String(20), unique=True, nullable=True)
+    fnsku = db.Column(db.String(50), unique=True, nullable=True)
+    asin = db.Column(db.String(50), unique=True, nullable=True)
+    myntra_style_id = db.Column(db.String(50), unique=True, nullable=True)
+    nykaa_style_id = db.Column(db.String(50), unique=True, nullable=True)
+    nykaa_fashion_style_id = db.Column(db.String(50), unique=True, nullable=True)
+
+    # Many2many relationships remain unchanged
+    fabric_links = db.relationship(
+        "ProductFabric", back_populates="product", cascade="all, delete-orphan"
+    )
+    fabrics = association_proxy("fabric_links", "fabric")
+
+    tag_links = db.relationship(
+        "ProductTag", back_populates="product", cascade="all, delete-orphan"
+    )
+    tags = association_proxy("tag_links", "tag")
+
+    color = db.Column(db.String(100), nullable=True)
+    size = db.Column(db.Integer, db.ForeignKey(Size.id), nullable=True)
+    hsn = db.Column(db.Integer, db.ForeignKey(hsnCode.id), nullable=True)
+
+    mrp = db.Column(db.Float, nullable=True)
+    cop = db.Column(db.Float, nullable=True)
+    calculated_mrp = db.Column(db.Float, nullable=True)
+    landing_price = db.Column(db.Float, nullable=True)
+    cogs = db.Column(db.Float, nullable=True)
+
+    unit_of_measure = db.Column(db.String(100), nullable=True)
+    material = db.Column(db.String(255), nullable=True)
+    weight = db.Column(db.Float, nullable=True)
+    height_dimension = db.Column(db.Float, nullable=True)
+    width_dimension = db.Column(db.Float, nullable=True)
+    length_dimension = db.Column(db.Float, nullable=True)
+
+    vendor_lead_time = db.Column(db.Integer, nullable=True)
+    moq = db.Column(db.Integer, nullable=True)
+    status = db.Column(db.Enum(ProductStatusEnum), nullable=True)
+    type = db.Column(db.Enum(TypeEnum), nullable=True)
+    priority = db.Column(db.Enum(PriorityEnum), nullable=True) # In frontend it's name is Class
+
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=helpers.get_ist_now,
+        nullable=True,
+    )
+    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+
+    @classmethod
+    def get_by_id(cls, _id):
+        """Retrieves the product by its id."""
+        return cls.query.filter(cls.id == _id).first()
+
+    @classmethod
+    def get_by_sku(cls, sku):
+        """Retrives the products based on sku."""
+        return cls.query.filter(cls.sku == sku).first()
+
+    @classmethod
+    def get_by_barcode(cls, barcode):
+        """Retrives the products based on barcode."""
+        return cls.query.filter(cls.barcode == barcode).first()
+
+    @classmethod
+    def get_all(cls):
+        """Retrives all the products."""
+        return cls.query.all()
+
+    @classmethod
+    def filter(cls, *criterion):
+        """Retrieves the product by the given query criterion."""
+        db_query = db.session.query(cls)
+        return db_query.filter(*criterion)
+    
+    @classmethod
+    def get_all_sku_uom(cls):
+        "Retrieves id, sku and unit_of_measure of all products."
+        return db.session.query(cls.id, cls.sku, cls.unit_of_measure, cls.image_url).all()
+
+    @classmethod
+    def get_existing_skus(cls, skus: list[str]) -> set[str]:
+        """Returns a set of existing SKUs from the provided list."""
+        results = db.session.query(cls.sku).filter(cls.sku.in_(skus)).all()
+        return set(sku for (sku,) in results)

@@ -1,0 +1,208 @@
+import { MR } from "../../models/procurement/MR";
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+import { json } from "stream/consumers";
+
+export class MRService {
+  // List All MRs
+  public static getAllMRs(): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/mr/all",
+      errors: {
+        500: "Internal Server Error.",
+        204: "No MR Found.",
+      },
+    });
+  }
+
+  // List New MRs
+  public static getNewMRs(): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/mr/new",
+      errors: {
+        500: "Internal Server Error.",
+        204: "No MR Found.",
+      },
+    });
+  }
+
+  // Get a MR with ID
+  public static getMR(id: number): CancelablePromise<MR> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        204: `MR with ${id} is not present in Database`,
+      },
+    });
+  }
+
+  // Add New MR
+  public static postCreateMR(body: {
+    details: string;
+    vendor_code: string;
+    po_due_date: string;
+    purchase_state: string;
+    sku_bifurcation: {
+      sku: string;
+      uom: string;
+      rate: number;
+      qty: number;
+      amount_before_tax: number;
+      tax: number;
+      amount_after_tax: number;
+    }[];
+    extra_charges_bifurcation: {
+      extra_charges: number;
+      extra_charges_remarks?: string;
+      tax: number;
+      extra_charges_amount: number;
+    }[];
+    amount_bifurcation: {
+      amount: number;
+      amount_month: string;
+    }[];
+    total_amount: number;
+    type: string;
+    department: string;
+    reason: string;
+    location: string;
+  }): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      url: "/procurement/mr/create",
+      errors: {
+        500: "Internal Server Error",
+        403: "Vendor Code, Type, Reason, Department or Location does not exist",
+      },
+    });
+  }
+
+  // Review an existing MR
+  public static patchReviewMR(id: number): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/mr/mr-review/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        204: "MR ID does not exist",
+      },
+    });
+  }
+
+  // Create PO of an existing MR
+  public static patchPOCreate(
+    id: number,
+    po_number: string
+  ): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/mr/po-create/${id}`,
+      body: { po_number: po_number },
+      errors: {
+        500: "Internal Server Error",
+        204: "MR ID does not exist",
+        403: "MR is not yet reviewed",
+      },
+    });
+  }
+
+  // Review PO of an existing MR
+  public static patchPOReview(id: number): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/mr/po-review/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        204: "MR ID does not exist",
+        403: "PO of MR is not yet created",
+      },
+    });
+  }
+
+  // Approve PO of an existing MR
+  public static patchPOApprove(
+    id: number,
+    remarks: string
+  ): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/mr/po-approve/${id}`,
+      body: { remarks: remarks },
+      errors: {
+        500: "Internal Server Error",
+        204: "MR ID does not exist",
+        403: "PO of MR is not yet reviewed",
+      },
+    });
+  }
+
+  public static getPurchaseOrders(): CancelablePromise<Array<MR>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/mr/purchase-orders",
+      errors: {
+        500: "Internal Server Error.",
+        204: "No MR Found.",
+      },
+    });
+  }
+  public static postPurchaseOrderDownload(
+    file_id: string
+  ): CancelablePromise<Blob> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/purchase-order/download/${file_id}`,
+      errors: {
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  // PO Upload of an existing MR
+  public static patchPOUpload(id: number, file: File): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/mr/po-upload/${id}`,
+      formData: {
+        file: file,
+      },
+      errors: {
+        500: "Internal Server Error",
+        400: "Unsupported File Format",
+        204: "MR ID not Found",
+      },
+    });
+  }
+
+  // PO Download of an existing MR
+  public static getPODownload(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/po-download/${id}`,
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Delete an existing MR
+  public static deleteMR(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/procurement/mr/delete/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        204: "MR ID not Found",
+      },
+    });
+  }
+}

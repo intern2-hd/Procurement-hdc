@@ -1,0 +1,373 @@
+import type { Product } from "../../models/product-master/Product";
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+export class ProductsService {
+  /**
+   * Retrieve products by a list of IDs.
+   * <br/>
+   * @param ids Array of product IDs.
+   * @returns any list of matching products.
+   * @throws ApiError
+   */
+  public static getProductsByIds(
+    ids: Array<number>
+  ): CancelablePromise<Array<Product>> {
+    const query = ids.join(",");
+
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/ids",
+      query: {
+        ids: query,
+      },
+      errors: {
+        400: `Bad request.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  /**
+   * List all products.
+   * <br/>
+   * @returns any A paginated list of products.
+   * @throws ApiError
+   */
+  public static getProducts(
+    page: number = 1,
+    perPage: number = 10,
+    searchTerm?: string
+  ): CancelablePromise<{
+    products?: Array<Product>;
+    pagination?: {
+      total_items: number;
+      total_pages: number;
+      current_page: number;
+      per_page: number;
+      has_next: boolean;
+      has_prev: boolean;
+      next_page?: string;
+      prev_page?: string;
+    };
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/",
+      query: {
+        page,
+        per_page: perPage,
+        ...(searchTerm ? { search: searchTerm } : {}), // Include search param if present
+      },
+      errors: {
+        500: `Internal server error.`,
+      },
+    });
+  }
+  // List all Products
+  public static getAllProducts(): CancelablePromise<Array<Product>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/all",
+      errors: {
+        500: "Internal Server Error",
+        204: "No Products in Database",
+      },
+    });
+  }
+  /**
+   * Create a new product.
+   * <br/>
+   * @param body
+   * @returns any Product created successfully.
+   * @throws ApiError
+   */
+  public static postProductCreate(body: {
+    /**
+     * The barcode of the product.
+     */
+    barcode?: string;
+    asin?: string;
+    myntra_style_id?: string;
+    nykaa_style_id?: string;
+    nykaa_fashion_style_id?: string;
+    /**
+     * The brand of the product.
+     */
+    brand?: string;
+    /**
+     * The category of the product.
+     */
+    category?: string;
+    /**
+     * The color of the product.
+     */
+    color?: string;
+    /**
+     * The height dimension of the product.
+     */
+    height_dimension?: number;
+    /**
+     * The HSN code of the product.
+     */
+    hsn?: string;
+    /**
+     * The URL of the product's image.
+     */
+    image_url?: string;
+    /**
+     * The length dimension of the product.
+     */
+    length_dimension?: number;
+    /**
+     * The material of the product.
+     */
+    material?: string;
+    /**
+     * The name of the product.
+     */
+    name?: string;
+    /**
+     * The size of the product.
+     */
+    size?: string;
+    /**
+     * The product's SKU.
+     */
+    sku?: string;
+    fnsku?: string;
+    /**
+     * The sub-category of the product.
+     */
+    sub_category?: string;
+    /**
+     * The unit of measure for the product.
+     */
+    unit_of_measure?: string;
+    /**
+     * The weight of the product.
+     */
+    weight?: number;
+    /**
+     * The width dimension of the product.
+     */
+    width_dimension?: number;
+
+    calculated_mrp?: number;
+    mrp?: number;
+    cop?: number;
+    landing_price?: number;
+    cogs?: number;
+    description?: string;
+    remark?: string;
+  }): CancelablePromise<{
+    id?: number;
+    name?: string;
+    sku?: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/create",
+      body: body,
+      errors: {
+        403: `Barcode or SKU already exists.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  /**
+   * Delete a product.
+   * <br/>
+   * @param body
+   * @returns any Product deleted successfully.
+   * @throws ApiError
+   */
+  public static deleteProductDelete(body: {
+    /**
+     * The ID of the product to delete.
+     */
+    id?: number;
+  }): CancelablePromise<{
+    message?: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: "/product/delete",
+      body: body,
+      errors: {
+        403: `Product does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  /**
+   * Edit an existing product.
+   * <br/>
+   * @param body
+   * @returns any Product updated successfully.
+   * @throws ApiError
+   */
+  public static patchProductEdit(body: {
+    /**
+     * The barcode of the product.
+     */
+    barcode?: string;
+    myntra_style_id?: string;
+    asin?: string;
+    nykaa_style_id?: string;
+    nykaa_fashion_style_id?: string;
+    /**
+     * The brand of the product.
+     */
+    brand?: string;
+    /**
+     * The category of the product.
+     */
+    category?: string;
+    /**
+     * The color of the product.
+     */
+    color?: string;
+    /**
+     * The height dimension of the product.
+     */
+    height_dimension?: number;
+    /**
+     * The HSN code of the product.
+     */
+    hsn?: string;
+    /**
+     * The ID of the product to edit.
+     */
+    id?: number;
+    /**
+     * The URL of the product's image.
+     */
+    image_url?: string;
+    /**
+     * The length dimension of the product.
+     */
+    length_dimension?: number;
+    /**
+     * The material of the product.
+     */
+    material?: string;
+    /**
+     * The name of the product.
+     */
+    name?: string;
+    /**
+     * The size of the product.
+     */
+    size?: string;
+    /**
+     * The product's SKU.
+     */
+    sku?: string;
+    /**
+     * The sub-category of the product.
+     */
+    sub_category?: string;
+    /**
+     * The unit of measure for the product.
+     */
+    unit_of_measure?: string;
+    /**
+     * The weight of the product.
+     */
+    weight?: number;
+    /**
+     * The width dimension of the product.
+     */
+    width_dimension?: number;
+    calculated_mrp?: number;
+    mrp?: number;
+    cop?: number;
+    fnsku?: string;
+    landing_price?: number;
+    cogs?: number;
+    description?: string;
+    remark?: string;
+  }): CancelablePromise<{
+    message?: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/product/edit",
+      body: body,
+      errors: {
+        403: `Product does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  /**
+   * Get a single product's details by ID.
+   * <br/>
+   * @param body
+   * @returns Product Product details retrieved successfully.
+   * @throws ApiError
+   */
+  public static getProductGet(
+    /**
+     * The ID of the product to retrieve.
+     */
+    id?: number
+  ): CancelablePromise<Product> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/product/get?id=${id}`,
+      errors: {
+        403: `Product does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  public static postProductBulkImport(file: File): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/product/import`,
+      formData: {
+        file: file, // This is the key - formData with 'file' property
+      },
+      errors: {
+        403: `Product does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  public static getProductBulkExport(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/export-jwt",
+      mediaType: "blob",
+      errors: {
+        500: "Internal Server Error",
+        204: "No Products in the Database",
+      },
+    });
+  }
+  public static convertBlob(response: any): any {
+    // Create blob from response data
+    const blob = new Blob([response], {
+      type: "text/csv",
+    });
+
+    // Create download link
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "Product-Master-Data.csv";
+
+    // Trigger download
+    document.body.appendChild(link);
+    link.click();
+
+    // Cleanup
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  }
+  catch(error: any) {
+    console.error("Download failed:", error);
+    // Handle error appropriately
+  }
+}

@@ -1,0 +1,146 @@
+{
+  "definitions": {},
+  "info": {
+    "description": "powered by Flasgger",
+    "termsOfService": "/tos",
+    "title": "A swagger API",
+    "version": "0.0.1"
+  },
+  "paths": {
+    "/product/image/uploads/{filename}": {
+      "get": {
+        "description": "<br/>",
+        "parameters": [
+          {
+            "description": "The name of the file to serve.",
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The image file served with the appropriate MIME type."
+          },
+          "404": {
+            "description": "Error if the file is not found."
+          }
+        },
+        "summary": "Serve an uploaded image file by filename."
+      }
+    },
+    "/product/image/{product_id}/images": {
+      "get": {
+        "description": "<br/>",
+        "parameters": [
+          {
+            "description": "The ID of the product whose images are being requested.",
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "image_urls": {
+                      "description": "List of URLs for the product images.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A list of image URLs for the specified product."
+          }
+        },
+        "summary": "Retrieve URLs of all images associated with a specific product."
+      },
+      "post": {
+        "description": "<br/>Accepts up to 5 image files in the 'images' form-data field and saves them<br/>to the configured upload folder. Each file is renamed to a unique name<br/>based on the product ID and a UUID.<br/><br/>",
+        "parameters": [
+          {
+            "description": "The ID of the product to associate images with.",
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The images to be uploaded for the product.",
+            "in": "formData",
+            "items": {
+              "type": "file"
+            },
+            "maxItems": 5,
+            "name": "images",
+            "required": true,
+            "type": "array"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "image_urls": {
+                      "description": "List of URLs for the uploaded images.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Images successfully uploaded."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "Error message describing the issue.",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Error if more than 5 images are uploaded."
+          }
+        },
+        "summary": "Upload images for a specific product."
+      }
+    }
+  },
+  "swagger": "2.0"
+}

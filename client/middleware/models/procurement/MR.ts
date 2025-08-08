@@ -1,0 +1,38 @@
+export type MR = {
+  id: number;
+  owner: number;
+  date: string;
+
+  details: string;
+  vendor_code: number;
+  purchase_state: string;
+  total_amount: number;
+  po_due_date: string;
+
+  type: number;
+  department: number;
+  reason: number;
+  location: number;
+
+  payment_terms: string;
+
+  mr_review_date: string;
+  mr_review_by: number;
+
+  po_number: string;
+  po_created_date: string;
+  po_created_by: number;
+
+  po_review_date: string;
+  po_review_by: number;
+
+  po_approved_date: string;
+  po_approved_by: number;
+  remarks: string;
+
+  po_drive_id: string;
+
+  purchase_booking_ref_number: string;
+  purchase_booking_ref_date: string;
+  snooze_date: string;
+};

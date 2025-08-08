@@ -1,0 +1,223 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { MRTable } from "@/components/mr-table";
+import useSearchStore from "@/stores/searchStore";
+import { MRService } from "@/middleware/services/procurement/MRService";
+import useStore from "@/stores/authStore";
+import { useRouter } from "next/navigation";
+import { MRType } from "@/middleware/models/procurement/MRType";
+import { MRTypeService } from "@/middleware/services/procurement/MRTypeService";
+import { UsersService } from "@/middleware";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { convertDateFormat } from "@/middleware/functions/dataUpdate";
+import { Button } from "@/components/ui/button";
+import { UploadFileDialog } from "@/components/ui/bulk-upload";
+import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import { toast } from "sonner";
+import { User } from "@/middleware/models/User";
+import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
+import { useProcurementDropdownStore } from "@/stores/dropdownStore";
+
+export default function MRsPage() {
+  const searchTerm = useSearchStore((state) => state.searchTerm);
+  const validationToken = useStore((state) => state.validationToken);
+  const router = useRouter();
+
+  const [showAll, setShowAll] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [allMRs, setAllMRs] = useState<Array<any>>([]);
+  const [allVendors, setAllVendors] = useState<Array<User>>([]);
+  const [allTypes, setAllTypes] = useState<Array<MRType>>([]);
+  const [allOwners, setAllOwners] = useState<Array<any>>([]);
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+
+  const { globalVendors, globalMRType, globalOwners, setDropdowns } =
+    useProcurementDropdownStore();
+
+  const loadAllData = async () => {
+    const valid = await validationToken();
+    if (!valid) {
+      router.push("/auth/login");
+    }
+
+    let vendors = globalVendors;
+    let mrtypes = globalMRType;
+    let owners = globalOwners;
+
+    try {
+      // Get all required data
+      const mrRes = await (showAll ? MRService.getAllMRs() : MRService.getNewMRs());
+
+      const [vendorsRes, mrtypesRes, ownersRes] = await Promise.all([
+        fetchIfEmpty(vendors, UsersService.getAllVendors),
+        fetchIfEmpty(mrtypes, MRTypeService.getAllMRTypes),
+        fetchIfEmpty(owners, UsersService.getAllUser),
+      ]);
+      vendors = vendorsRes;
+      mrtypes = mrtypesRes;
+      owners = ownersRes;
+
+      // Update Zustand store
+      setDropdowns({
+        globalVendors: vendors,
+        globalMRType: mrtypes,
+        globalOwners: owners,
+      });
+
+      // Create lookup maps
+      const vendorMap = Object.fromEntries(vendors.map((v) => [v.id, v.name]));
+      const typeMap = Object.fromEntries(mrtypes.map((t) => [t.id, t.name]));
+      const ownerMap = Object.fromEntries(
+        owners.map((u: { id: any; email: string }) => [
+          u.id,
+          u.email.split("@")[0].split(".")[0].toLowerCase(),
+        ])
+      );
+
+      // Replace foreign keys in MRs and change date format
+      const updatedMRs = mrRes.map((mr) => ({
+        ...mr,
+        vendor_code: vendorMap[mr.vendor_code] || "",
+        owner: ownerMap[mr.owner] || "",
+        type: typeMap[mr.type] || "",
+        date: convertDateFormat(mr.date),
+        snooze_date: convertDateFormat(mr.snooze_date),
+      }));
+
+      // Update States
+      setAllMRs(updatedMRs);
+      setAllVendors(vendors);
+      setAllTypes(mrtypes);
+      setAllOwners(owners);
+      setIsLoading(false);
+    } catch (error) {
+      setIsLoading(false);
+      setAllMRs([]);
+      console.log(`MR Data Fetching Error: ${error}`);
+    }
+  };
+
+  useEffect(() => {
+    loadAllData();
+  }, [showAll]);
+
+  // Filter MRs based on search term
+  const filteredMRs = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return allMRs;
+
+    return allMRs.filter((c) => {
+      const ownermatch = c.owner.toLowerCase().includes(term);
+      const typematch = c.type.toLowerCase().includes(term);
+      const vendormatch = c.vendor_code.toLowerCase().includes(term);
+      const detailsmatch = c.details.toLowerCase().includes(term);
+      const idmatch = String(c.id).includes(term);
+
+      return ownermatch || typematch || vendormatch || detailsmatch || idmatch;
+    });
+  }, [allMRs, searchTerm]);
+
+  // Function to implement on file upload Inventory
+  const handleFileUpload = async (file: File) => {
+    try {
+      const res = await InventoryService.postBulkInventory(file);
+      toast.success("File uploaded successfully!");
+    } catch (err: any) {
+      console.error("Inventory Uploading Error: ", err);
+      if (err.status == 422) {
+        toast.error("Wrong File Structure");
+      } else if (err.status == 400) {
+        toast.error("Unsupported File Format");
+      } else {
+        toast.error(err.message);
+      }
+    }
+  };
+
+  const rows = Array.from({ length: 9 });
+  const cols = Array.from({ length: 8 });
+
+  if (isLoading) {
+    return (
+      <div className="overflow-x-auto">
+        {/* Skeleton on loading */}
+        <div className="mt-20"></div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {cols.map((_, colIndex) => (
+                <TableHead key={colIndex}>
+                  <Skeleton className="h-4 w-24 mx-auto" />
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((_, rowIndex) => (
+              <TableRow key={rowIndex}>
+                {cols.map((_, colIndex) => (
+                  <TableCell key={colIndex}>
+                    <Skeleton className="h-4 w-20 mx-auto" />
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Tabs
+        defaultValue={showAll ? "all" : "new"}
+        onValueChange={(value) => {
+          const isAll = value === "all";
+          setIsLoading(true);
+          setShowAll(isAll);
+        }}
+        className="w-full"
+      >
+        <div className="flex items-center gap-4 my-5 justify-between">
+          <div className="flex items-center gap-4">
+            <h2 className="text-3xl font-semibold">MRs</h2>
+            <TabsList className="p-1">
+              <TabsTrigger value="new">New MRs</TabsTrigger>
+              <TabsTrigger value="all">All MRs</TabsTrigger>
+            </TabsList>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <Button onClick={() => setUploadDialogOpen(true)}>
+              Upload Inventory
+            </Button>
+            <UploadFileDialog
+              onUpload={handleFileUpload}
+              open={uploadDialogOpen}
+              setOpen={setUploadDialogOpen}
+            />
+            <Button onClick={() => router.push("/procurement/add-mr")}>
+              Add New MR
+            </Button>
+          </div>
+        </div>
+
+        <TabsContent value={showAll ? "all" : "new"} className="mt-0">
+          {/* MR Table */}
+          <MRTable data={filteredMRs} />
+        </TabsContent>
+      </Tabs>
+    </>
+  );
+}

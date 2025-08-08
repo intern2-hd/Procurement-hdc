@@ -1,0 +1,322 @@
+"use client";
+
+import useStore from "@/stores/authStore";
+import { useRouter, usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MRType } from "@/middleware/models/procurement/MRType";
+import { MRTypeService } from "@/middleware/services/procurement/MRTypeService";
+import { MRDepartment } from "@/middleware/models/procurement/MRDepartment";
+import { MRDepartmentService } from "@/middleware/services/procurement/MRDepartmentService";
+import { MRReason } from "@/middleware/models/procurement/MRReason";
+import { MRReasonService } from "@/middleware/services/procurement/MRReasonService";
+import { MRLocation } from "@/middleware/models/procurement/MRLocation";
+import { MRLocationService } from "@/middleware/services/procurement/MRLocationService";
+import { MRService } from "@/middleware/services/procurement/MRService";
+import EditMRForm from "@/components/edit-mr-form";
+import { Button } from "@/components/ui/button";
+import { Pencil, Trash2, X, Check } from "lucide-react";
+import { convertDateFormat } from "@/middleware/functions/dataUpdate";
+import { Product, ProductsService, UsersService } from "@/middleware";
+import { SkuBifurcationService } from "@/middleware/services/procurement/SkuBifurcationService";
+import { AmountBifurcationService } from "@/middleware/services/procurement/AmountBifurcationService";
+import { AmountBifurcation } from "@/middleware/models/procurement/AmountBifurcation";
+import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
+import { ExtraChargesBifurcationService } from "@/middleware/services/procurement/ExtraChargesBifurcationService";
+import { Inventory } from "@/middleware/models/procurement/Inventory";
+import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import { User } from "@/middleware/models/User";
+import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
+import { useProcurementDropdownStore } from "@/stores/dropdownStore";
+
+export default function MRViewPage() {
+  const validationToken = useStore((state) => state.validationToken);
+  const role = useStore((state) => state.user?.role);
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const [mrData, setMrData] = useState<any>();
+  const [allVendors, setAllVendors] = useState<Array<User>>([]);
+  const [allSkus, setAllSkus] = useState<Array<Product>>([]);
+  const [allTypes, setAllTypes] = useState<Array<MRType>>([]);
+  const [allDepartments, setAllDepartments] = useState<Array<MRDepartment>>([]);
+  const [allReasons, setAllReasons] = useState<Array<MRReason>>([]);
+  const [allLocations, setAllLocations] = useState<Array<MRLocation>>([]);
+  const [skuBifurcation, setSkuBifurcation] = useState<Array<any>>([]);
+  const [amountBifurcaiton, setAmountBifurcation] = useState<
+    Array<AmountBifurcation>
+  >([]);
+  const [extraChargesBifucation, setExtraChargesBifurcation] = useState<
+    Array<ExtraChargesBifurcation>
+  >([]);
+  const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isEditable, setIsEditable] = useState(false);
+
+  const {
+    globalVendors,
+    globalSkus,
+    globalMRType,
+    globalMRDepartment,
+    globalMRReason,
+    globalMRLocation,
+    globalOwners,
+    setDropdowns,
+  } = useProcurementDropdownStore();
+
+  const mrid = Number(pathname.split("/").pop());
+
+  const checkValidation = async () => {
+    const valid = await validationToken();
+    if (!valid) {
+      router.push("/auth/login");
+    }
+  };
+
+  const loadAllData = async () => {
+    let vendors = globalVendors;
+    let skus: Product[] = globalSkus;
+    let mrtypes = globalMRType;
+    let mrdepartments = globalMRDepartment;
+    let mrreasons = globalMRReason;
+    let mrlocations = globalMRLocation;
+    let owners = globalOwners;
+
+    try {
+      const [
+        vendorsRes,
+        skusRes,
+        mrtypesRes,
+        mrdepartmentsRes,
+        mrreasonsRes,
+        mrlocationsRes,
+        ownersRes,
+        mrRes,
+        skuBifurcationRes,
+        amountBifurcationRes,
+        extraChargesBifurcationRes,
+      ] = await Promise.all([
+        fetchIfEmpty(vendors, UsersService.getAllVendors),
+        fetchIfEmpty(skus, ProductsService.getAllProducts),
+        fetchIfEmpty(mrtypes, MRTypeService.getAllMRTypes),
+        fetchIfEmpty(mrdepartments, MRDepartmentService.getAllMRDepartments),
+        fetchIfEmpty(mrreasons, MRReasonService.getAllMRReasons),
+        fetchIfEmpty(mrlocations, MRLocationService.getAllMRLocations),
+        fetchIfEmpty(owners, UsersService.getAllUser),
+        MRService.getMR(mrid),
+        SkuBifurcationService.getByMR(mrid),
+        AmountBifurcationService.getByMR(mrid),
+        ExtraChargesBifurcationService.getByMR(mrid),
+      ]);
+
+      // Assign updated values
+      vendors = vendorsRes;
+      skus = skusRes;
+      mrtypes = mrtypesRes;
+      mrdepartments = mrdepartmentsRes;
+      mrreasons = mrreasonsRes;
+      mrlocations = mrlocationsRes;
+      owners = ownersRes;
+
+      // Update Zustand store
+      setDropdowns({
+        globalVendors: vendors,
+        globalSkus: skus,
+        globalMRType: mrtypes,
+        globalMRDepartment: mrdepartments,
+        globalMRReason: mrreasons,
+        globalMRLocation: mrlocations,
+        globalOwners: owners,
+      });
+
+      // Create lookup maps
+      const vendorMap = Object.fromEntries(vendors.map((v) => [v.id, v.name]));
+      const typeMap = Object.fromEntries(mrtypes.map((t) => [t.id, t.name]));
+      const ownerMap = Object.fromEntries(
+        owners.map((u: { id: any; email: string }) => [
+          u.id,
+          u.email.split("@")[0].split(".")[0].toLowerCase(),
+        ])
+      );
+      const departmentMap = Object.fromEntries(
+        mrdepartments.map((d) => [d.id, d.name])
+      );
+      const reasonMap = Object.fromEntries(mrreasons.map((r) => [r.id, r.name]));
+      const locationMap = Object.fromEntries(
+        mrlocations.map((l) => [l.id, l.name])
+      );
+      const skuMap = Object.fromEntries(
+        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }])
+      );
+
+      // Replace foreign keys in MRs and change date format
+      const updatedMRs = {
+        ...mrRes,
+        vendor_code: vendorMap[mrRes.vendor_code] || "",
+        owner: ownerMap[mrRes.owner] || "",
+        owner_id: mrRes.owner,
+        type: typeMap[mrRes.type] || "",
+        department: departmentMap[mrRes.department] || "",
+        reason: reasonMap[mrRes.reason] || "",
+        location: locationMap[mrRes.location] || "",
+        date: convertDateFormat(mrRes.date),
+        mr_review_date: convertDateFormat(mrRes.mr_review_date),
+        po_created_date: convertDateFormat(mrRes.po_created_date),
+        po_review_date: convertDateFormat(mrRes.po_review_date),
+        po_approved_date: convertDateFormat(mrRes.po_approved_date),
+        snooze_date: convertDateFormat(mrRes.snooze_date),
+      };
+
+      // Replace foreign keys in Sku Bifurcation
+      const skuList: string[] = [];
+      const updatedSkuBifurcation = skuBifurcationRes.map((skuItem) => {
+        const calculatedAmountBeforeTax = Number(
+          (skuItem.rate * skuItem.qty).toFixed(2)
+        );
+        const calculatedAmountAfterTax = Number(
+          ((1 + skuItem.tax / 100) * calculatedAmountBeforeTax).toFixed(2)
+        );
+        const skuCode = skuMap[skuItem.skuid].code;
+        skuList.push(skuCode);
+        return {
+          sku: skuCode,
+          uom: skuMap[skuItem.skuid].uom,
+          rate: skuItem.rate,
+          qty: skuItem.qty,
+          amount_before_tax: calculatedAmountBeforeTax,
+          tax: skuItem.tax,
+          amount_after_tax: calculatedAmountAfterTax,
+          comparative_statement: skuItem.comparative_statement,
+        };
+      });
+
+      let inventory: Inventory[] = [];
+      try {
+        if (skuList.length > 0) {
+          inventory = await InventoryService.getInventoryBySkus(skuList);
+        }
+      } catch (invError) {
+        console.warn("Inventory fetch failed or returned empty:", invError);
+        inventory = []; // fallback to empty
+      }
+
+      setMrData(updatedMRs);
+      setAllVendors(vendors);
+      setAllSkus(skus);
+      setAllTypes(mrtypes);
+      setAllDepartments(mrdepartments);
+      setAllReasons(mrreasons);
+      setAllLocations(mrlocations);
+      setSkuBifurcation(updatedSkuBifurcation);
+      setAmountBifurcation(amountBifurcationRes);
+      setExtraChargesBifurcation(extraChargesBifurcationRes);
+      setAllInventory(inventory);
+    } catch (error) {
+      console.error("Error loading MR Data:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const initializePage = async () => {
+      await checkValidation();
+      await loadAllData();
+    };
+
+    initializePage();
+  }, []);
+
+  if (isLoading) {
+    return (
+      // Add a single parent div to wrap all the generated rows
+      <div className="space-y-6">
+        {" "}
+        {[...Array(5)].map((_, index1) => (
+          // Each of these divs represents one row
+          <div
+            key={`row-${index1}`}
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 m-4"
+          >
+            {/* Loop to create 4 individual field skeletons within this single row */}
+            {[...Array(4)].map((_, index) => (
+              <div key={`field-${index1}-${index}`} className="w-full">
+                {" "}
+                <Skeleton className="h-10 w-full mb-2" />
+                <Skeleton className="h-10 w-12" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* Basic Action Buttons */}
+
+      {/* {isEditable && (role == 1 || role == mrData.owner_id) ? (
+        <div className="flex justify-end gap-4 m-6 mb-8">
+          <Button
+            type="button"
+            className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
+            variant="outline"
+            onClick={() => setIsEditable(false)}
+          >
+            <X className="w-4 h-4" />
+            Cancel
+          </Button>
+
+          <Button
+            type="button"
+            className="w-40 text-base gap-2 bg-green-600 hover:bg-green-700 text-white dark:bg-green-500 dark:hover:bg-green-600"
+            onClick={() => setIsEditable(false)}
+          >
+            <Check className="w-4 h-4" />
+            Save
+          </Button>
+        </div>
+      ) : (
+        <div className="flex justify-end gap-4 m-6 mb-8">
+          <Button
+            type="button"
+            className="w-40 text-base gap-2"
+            variant="outline"
+            onClick={() => setIsEditable(true)}
+          >
+            <Pencil className="w-4 h-4" />
+            Edit
+          </Button>
+
+          <Button
+            type="button"
+            className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
+            variant="outline"
+          >
+            <Trash2 className="w-4 h-4" />
+            Delete
+          </Button>
+        </div>
+      )} */}
+
+      {mrData && (
+        <EditMRForm
+          allVendors={allVendors}
+          allSkus={allSkus}
+          allTypes={allTypes}
+          allDepartments={allDepartments}
+          allReasons={allReasons}
+          allLocations={allLocations}
+          isEditable={isEditable}
+          mrData={mrData}
+          skuBifurcation={skuBifurcation}
+          amountBifurcation={amountBifurcaiton}
+          extraChargesBifurcation={extraChargesBifucation}
+          userRole={role}
+          allInventory={allInventory}
+        />
+      )}
+    </>
+  );
+}

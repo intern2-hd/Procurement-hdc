@@ -1,0 +1,338 @@
+from core import db
+from core.libs.exceptions import HDCoError
+from core.libs.jwt import check_jwt
+from core.libs.response import APIResponse
+from core.libs.user_helper import role_required
+from core.libs.api import require_api_key
+from core.models.product.product import Product, ProductFabric, ProductTag
+from core.models.product.tag import Tag
+from flask import Blueprint, request, url_for
+
+from core.libs.bulk_import import bulk_import_products
+from core.libs.bulk_export import bulk_export_products
+
+from .schemas import product_schema, products_schema, sku_products_schema
+
+product_resources = Blueprint("product_resources", __name__)
+
+
+@product_resources.route("/create", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def create(user_id, user_role):
+    """Create a new product using the request."""
+    payload = request.get_json()
+    print(payload)
+
+    # Required fields
+    sku = payload.get("sku")
+    barcode = payload.get("barcode")
+    name = payload.get("name")
+    image_url = payload.get("image_url", "")
+    mrp = payload.get("mrp")
+    print(
+        f"sku: {sku}, barcode: {barcode}, name:{name}, image_url:{image_url}, mrp:{mrp}"
+    )
+    if not sku or not name or not mrp:
+        return APIResponse.respond(
+            {"message": "sku, name, mrp, and image_url are required"}, 400
+        )
+
+    if Product.get_by_barcode(barcode) and barcode != None:
+        return APIResponse.respond(
+            {"message": f"Barcode: {barcode} already exists"}, 403
+        )
+    elif Product.get_by_sku(sku):
+        return APIResponse.respond({"message": f"sku: {sku} already exists"}, 403)
+    try:
+        # List of valid columns to dynamically set
+        model_fields = {
+            column.name
+            for column in Product.__table__.columns
+            if column.name not in ("id", "created_by", "updated_by", "created_at")
+        }
+
+        # Initialize product with required fields
+        product = Product(
+            sku=sku,
+            name=name,
+            mrp=mrp,
+            image_url=image_url,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+
+        # Dynamically set all other allowed fields from payload
+        for key, value in payload.items():
+            if key in model_fields and hasattr(product, key):
+                setattr(product, key, value)
+
+        db.session.add(product)
+        db.session.flush()  # Ensure `product.id` is available before M2M inserts
+
+        # Handle Many-to-Many: Fabrics
+        fabric_ids = payload.get("fabricIds", [])
+        for fid in fabric_ids:
+            db.session.add(ProductFabric(product_id=product.id, fabric_id=fid))
+
+        # Handle Many-to-Many: Tags
+        tag_ids = payload.get("tagIds", [])
+        for tid in tag_ids:
+            db.session.add(ProductTag(product_id=product.id, tag_id=tid))
+
+        db.session.commit()
+        return APIResponse.respond(product_schema.dump(product), 200)
+
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def edit(user_id, user_role):
+    """Edit an existing product, using id."""
+    payload = request.get_json()
+    product_id = payload.get("id")
+    if not product_id:
+        return APIResponse.respond({"message": "Product ID is required"}, 400)
+
+    product = Product.get_by_id(product_id)
+    if not product:
+        return APIResponse.respond({"message": "Product does not exist"}, 404)
+
+    payload.pop("id", None)
+    payload["updated_by"] = user_id
+
+    # --- Step 1: Filter out only column fields ---
+    column_keys = {col.name for col in Product.__table__.columns}
+    column_data = {k: v for k, v in payload.items() if k in column_keys}
+
+    # --- Step 1.5: Convert "null"/"" to None for DB compatibility ---
+    for key in column_data:
+        if isinstance(column_data[key], str) and column_data[key].lower() == "null":
+            column_data[key] = None
+        elif column_data[key] == "":
+            column_data[key] = None
+
+    try:
+        # --- Step 2: Update basic fields using ORM ---
+        for key, value in column_data.items():
+            setattr(product, key, value)
+
+        # --- Step 3: Handle relationships separately ---
+
+        # Fabrics (many-to-many via association table)
+        if "fabricIds" in payload:
+            from core.models.product.fabric import Fabric
+
+            fabrics = Fabric.query.filter(Fabric.id.in_(payload["fabricIds"])).all()
+            product.fabric_links = [ProductFabric(fabric=f) for f in fabrics]
+
+        if "tagIds" in payload:
+            from core.models.product.tag import Tag
+
+            tags = Tag.query.filter(Tag.id.in_(payload["tagIds"])).all()
+            product.tag_links = [ProductTag(tag=t) for t in tags]
+
+        db.session.commit()
+        return APIResponse.respond(product_schema.dump(product), 200)
+
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def delete(user_id, user_role):
+    """Delete a product, using id."""
+    product_id = request.get_json()["id"]
+    product = Product.get_by_id(product_id)
+    try:
+        if not product:
+            return APIResponse.respond({"message": "Product does not exist"}, 403)
+        db.session.delete(product)
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"product: {product.name} is deleted"}, 200
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_resources.route("/get", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get(user_id, user_role):
+    """Get a single product's details by ID."""
+    product_id = request.args.get("id")
+    try:
+        product = Product.get_by_id(product_id)
+        print(product_schema.dump(product))
+        if not product:
+            return APIResponse.respond({"message": "Product does not exist"}, 403)
+        return APIResponse.respond(product_schema.dump(product), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@product_resources.route("/all", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 6])
+def list_all_products(user_id, user_role):
+    """List all products."""
+    try:
+        product = Product.get_all_sku_uom()
+        if not product:
+            return APIResponse.respond({"message": "No Products in Database"}, 204)
+        return APIResponse.respond(sku_products_schema.dump(product), 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@product_resources.route("/", methods=["GET"], strict_slashes=False)
+@check_jwt
+def list_products(user_id, user_role):
+    """List all products with optional search and pagination."""
+    try:
+        page = request.args.get("page", 1, type=int)
+        per_page = request.args.get("per_page", 10, type=int)
+        search_term = request.args.get("search", "", type=str).strip()
+
+        # Validation for page and per_page
+        if page < 1:
+            return APIResponse.respond(
+                {"message": "Page must be a positive integer."}, 400
+            )
+        if per_page < 1 or per_page > 100:
+            return APIResponse.respond(
+                {"message": "Per page must be between 1 and 100."}, 400
+            )
+
+        # Base query
+        products_query = Product.query.order_by(db.asc(Product.sku))
+        # Apply search filter if search term exists
+        if search_term:
+            products_query = (
+                products_query.join(Product.tag_links, isouter=True)
+                .join(ProductTag.tag, isouter=True)
+                .filter(
+                    db.or_(
+                        Product.name.ilike(f"%{search_term}%"),
+                        Product.sku.ilike(f"%{search_term}%"),
+                        Tag.name.ilike(f"%{search_term}%"),
+                        # Add more fields as needed
+                    )
+                )
+                .distinct()
+            )
+
+        # Paginate
+        paginated_products = products_query.paginate(
+            page=page, per_page=per_page, error_out=False
+        )
+
+        if not paginated_products.items:
+            return APIResponse.respond(
+                {
+                    "message": (
+                        "Page number exceeds available pages"
+                        if page > 1
+                        else "No products match the search term."
+                    )
+                },
+                404 if page > 1 else 204,
+            )
+
+        # Prepare response
+        # Deduplicate by product ID
+        unique_products = {
+            product.id: product for product in paginated_products.items
+        }.values()
+
+        # Prepare response
+        response = {
+            "products": products_schema.dump(unique_products),
+            "pagination": {
+                "total_items": paginated_products.total,
+                "total_pages": paginated_products.pages,
+                "current_page": page,
+                "per_page": per_page,
+                "has_next": paginated_products.has_next,
+                "has_prev": paginated_products.has_prev,
+            },
+        }
+
+        # Add pagination links
+        if paginated_products.has_next:
+            response["pagination"]["next_page"] = url_for(
+                "product_resources.list_products",
+                page=page + 1,
+                per_page=per_page,
+                search=search_term,
+                _external=True,
+            )
+        if paginated_products.has_prev:
+            response["pagination"]["prev_page"] = url_for(
+                "product_resources.list_products",
+                page=page - 1,
+                per_page=per_page,
+                search=search_term,
+                _external=True,
+            )
+
+        return APIResponse.respond(response, 200)
+
+    except Exception as e:
+        # Log specific error
+        HDCoError.server_error(rollback_db=False, error=e)
+        return APIResponse.respond({"message": "Internal Server Error"}, 500)
+
+
+@product_resources.route("/import", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def import_bulk_import(user_id, user_role):
+    return bulk_import_products(user_id, user_role)
+
+
+@product_resources.route("/export", methods=["GET"], strict_slashes=False)
+@require_api_key
+def bulk_export_excel():
+    return bulk_export_products()
+
+
+@product_resources.route("/export-jwt", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def bulk_export(user_id, user_roles):
+    return bulk_export_products()
+
+
+@product_resources.route("/ids", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_products_by_ids(user_id, user_role):
+    """Get products by a list of IDs provided by query params."""
+    try:
+        ids_all = request.args.get("ids")
+        if not ids_all:
+            return APIResponse.respond({"message": "Missing IDs query parameter"}, 400)
+
+        try:
+            ids = [int(id_str) for id_str in ids_all.split(",")]
+        except:
+            return APIResponse.respond({"message": "Invalid IDs format"}, 400)
+
+        # Fetch all matching products
+        products = Product.query.filter(Product.id.in_(ids)).all()
+
+        # Sort products based on the order in `ids`
+        products_by_id = {product.id: product for product in products}
+        sorted_products = [products_by_id[id_] for id_ in ids if id_ in products_by_id]
+
+        if not sorted_products:
+            return APIResponse.respond({"message": "No products in database"}, 204)
+
+        return APIResponse.respond(products_schema.dump(sorted_products), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)

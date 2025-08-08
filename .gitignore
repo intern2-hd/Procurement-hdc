@@ -1,0 +1,45 @@
+# Python
+*.pyc
+*.pyo
+*.pyd
+__pycache__/
+env/
+venv/
+*.env
+*.venv
+
+# Images
+uploads
+
+# Flask
+instance/
+*.log
+*.pot
+*.pyc
+service_account*.json
+credentials.json
+
+# Node.js
+node_modules/
+npm-debug.log
+yarn-debug.log
+yarn-error.log
+
+# Next.js
+.next/
+out/
+*.next
+
+# TypeScript
+*.tsbuildinfo
+
+# ShadCN (Assuming shadcn related files are inside the Next.js app)
+shadcn/
+
+# Docker
+docker-compose.override.yml
+Dockerfile.*
+
+# OS files
+.DS_Store
+Thumbs.db

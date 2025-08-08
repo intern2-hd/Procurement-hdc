@@ -1,0 +1,25 @@
+# Ignore Node.js-related files
+
+node_modules/
+.next/
+out/
+\*.md
+.git/
+.vscode/
+
+# Ignore Python-related files
+
+venv/
+_.env
+_.pyc
+\*.pyo
+\*\*/pycache/
+
+# Ignore Docker-related files
+
+docker-compose.override.yml
+
+# Ignore OS metadata
+
+.DS_Store
+Thumbs.db
