@@ -6,7 +6,7 @@ from core.libs.exceptions import HDCoError
 from core.libs.helpers import generate_otp
 from core.libs.jwt import check_jwt, create_jwt
 from core.libs.response import APIResponse
-# from core.libs.sms import vendor_otp_message
+from core.libs.sms import vendor_otp_message
 from core.libs.user_helper import check_password, hash_password, role_required
 from core.models.user import User
 from flask import Blueprint, request
@@ -182,7 +182,7 @@ def send_otp():
 
     otp = generate_otp()
     logger.info(f"OTP generated for vendor:{vendor.name} -> otp:{otp}")
-    # vendor_otp_message(otp=otp, vendor_code=vendor.name, phone_number=int(phone))
+    vendor_otp_message(otp=otp, vendor_code=vendor.name, phone_number=int(phone))
     # the otp will expire in 15mins i.e. 900secs
     redis.setex(phone, 900, otp)
     return APIResponse.respond({"message": f"OTP sent to: {phone}"}, 200)
