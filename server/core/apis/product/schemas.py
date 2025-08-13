@@ -7,6 +7,8 @@ from core.models.product.product import Product, ProductTag
 from core.models.product.size import Size
 from core.models.product.tag import Tag
 
+from core.models.product.bombing import ProductBombing
+
 
 class ProductSchema(ma.SQLAlchemySchema):
     class Meta:
@@ -172,3 +174,22 @@ class TagSchema(ma.SQLAlchemyAutoSchema):
 
 tag_schema = TagSchema()
 tags_schema = TagSchema(many=True)
+
+
+class ProductBombingSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = ProductBombing
+        load_instance = True
+
+    id = ma.auto_field()
+    product_id = ma.auto_field()
+    sku = ma.auto_field()    
+    unit_of_measure = ma.auto_field()
+    quantity = ma.auto_field()
+    created_at = ma.auto_field()
+
+    # Schema for a single object
+product_bombing_schema = ProductBombingSchema(many=False)
+
+# Schema for a list of objects
+product_bombings_schema = ProductBombingSchema(many=True)

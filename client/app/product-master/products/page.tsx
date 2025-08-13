@@ -43,6 +43,7 @@ import InfiniteScroll from "react-infinite-scroll-component";
 import { useProductDropdownStore } from "@/stores/dropdownStore";
 import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
+import { ProductBombingSku, ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
 
 // Schema
 const ProductSchema = z.object({
@@ -134,6 +135,16 @@ export default function ProductsPage() {
   const [classification, setClassification] = useState<ProductClassification[]>([]);
   const [fabrics, setFabrics] = useState<ProductFabric[]>([]);
   const [tags, setTags] = useState<ProductTag[]>([]);
+
+  const [bombingSkus, setBombingSkus] = useState<ProductBombingSku[]>([]);
+  const [bombingMessage, setBombingMessage] = useState<MessageState | null>(null);
+  const [isLoadingSkus, setIsLoadingSkus] = useState(false);
+  const [bombingFormState, setBombingFormState] = useState({
+        selectedSkus: [],
+        quantity: "",
+        unitOfMeasure: "",
+        bombingData: [],
+    });
 
   // Define form fields in a dictionary-like structure
   const formFieldConfigs = [
@@ -327,6 +338,31 @@ export default function ProductsPage() {
     }
   };
 
+ useEffect(() => {
+        const loadSkus = async () => {
+            setIsLoadingSkus(true);
+            try {
+                // Call the new service to fetch the data
+                const fetchedSkus = await ProductBomingService.getBomingskus();
+                setBombingSkus(fetchedSkus);
+                setBombingMessage({ type: 'success', text: 'SKU list loaded successfully.' });
+            } catch (error) {
+                console.error("Failed to fetch SKUs:", error);
+                setBombingMessage({ type: 'error', text: 'Failed to load SKU list.' });
+            } finally {
+                setIsLoadingSkus(false);
+            }
+        };
+        
+        loadSkus();
+    }, []);
+
+    const handleBombingFormChange = (key: string, value: any) => {
+        setBombingFormState(prev => ({ ...prev, [key]: value }));
+    };
+  
+        
+
   const loadMoreData = async () => {
     if (!hasMore || isLoading) return;
 
@@ -370,47 +406,71 @@ export default function ProductsPage() {
   };
 
   const handleSaveProduct = async () => {
-    const result = ProductSchema.safeParse(formState);
-    if (!result.success) {
-      toast.error(result.error.errors[0].message);
-      return;
+  const result = ProductSchema.safeParse(formState);
+  if (!result.success) {
+    toast.error(result.error.errors[0].message);
+    return;
+  }
+  setIsSubmitting(true);
+
+  try {
+    // 1. Create the product first to get a product ID
+    const newProduct = await ProductsService.postProductCreate(formState);
+    productIdRef.current = newProduct.id;
+
+    let successMessage = "Product created successfully";
+
+    // 2. Iterate and save the 'boming data' for each selected SKU.
+    if (productIdRef.current && bombingFormState.bombingData?.length > 0) {
+      // Use Promise.all to save all bombing data entries concurrently
+      // This maps each item in bombingData to an async API call
+      await Promise.all(bombingFormState.bombingData.map(bomItem =>
+        ProductBomingService.postProductionBoming({
+          product_id: productIdRef.current, // Pass the correct product ID
+          skus: bomItem.sku, // Pass the SKU directly as a string
+          unit_of_measure: bomItem.unit_of_measure,
+          quantity: Number(bomItem.quantity),
+        })
+      ));
+      successMessage = "Product and BOM data created successfully";
+      console.log("BOM data saved successfully", bombingFormState.bombingData);
     }
-    setIsSubmitting(true);
 
-    try {
-      const newProduct = await ProductsService.postProductCreate(formState);
-      productIdRef.current = newProduct.id;
+    // 3. Handle image uploads if they exist.
+    if (productIdRef.current && selectedImages.current.length > 0) {
+      const imageUploadResponse =
+        await ProductsImageService.postProductImageImages(
+          productIdRef.current,
+          selectedImages.current
+        );
 
-      if (productIdRef.current && selectedImages.current.length > 0) {
-        const imageUploadResponse =
-          await ProductsImageService.postProductImageImages(
-            productIdRef.current,
-            selectedImages.current
-          );
+      const uploadedImageUrls = imageUploadResponse.image_urls.join(",");
 
-        const uploadedImageUrls = imageUploadResponse.image_urls.join(",");
+      await ProductsService.patchProductEdit({
+        id: productIdRef.current,
+        image_url: uploadedImageUrls,
+      });
 
-        await ProductsService.patchProductEdit({
-          id: productIdRef.current,
-          image_url: uploadedImageUrls,
-        });
-
-        setIsSubmitting(false);
-        toast.success("Product and images created successfully");
-      } else {
-        toast.success("Product created successfully");
-      }
-
-      setDialogOpen(false);
-      setFormState(initialFormState); // Reset to initial state
-      selectedImages.current = []; // Clear selected images using .current
-      setImagePreviews([]);
-      await loadInitialData();
-    } catch (error: any) {
-      toast.error("Failed to save product");
-      console.error("Error saving product or images:", error);
+      // Update the message to reflect all saved data
+      successMessage = "Product, BOM data, and images created successfully";
     }
-  };
+
+    setIsSubmitting(false);
+    toast.success(successMessage);
+
+    setDialogOpen(false);
+    setFormState(initialFormState);
+    selectedImages.current = [];
+    setImagePreviews([]);
+    await loadInitialData();
+  } catch (error) {
+    toast.error("Failed to save product, BOM data, or images");
+    console.error("Error saving product or images:", error);
+    setIsSubmitting(false);
+  }
+};
+
+
 
   const filteredProducts = products;
 
@@ -597,6 +657,11 @@ export default function ProductsPage() {
               classification={classification}
               fields={formFieldConfigs} // Pass the formFieldConfigs directly
               isSubmitting={isSubmitting}
+              handleBombingFormChange={handleBombingFormChange}
+              bombingFormState={bombingFormState}
+              bomingSkus={bombingSkus}
+              isLoadingSkus={isLoadingSkus}
+              bombingMessage={bombingMessage}
             />
             {/* Dialog of Print Labels */}
             <Dialog
