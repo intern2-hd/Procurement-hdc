@@ -177,3 +177,11 @@ class Product(db.Model):
         """Returns a set of existing SKUs from the provided list."""
         results = db.session.query(cls.sku).filter(cls.sku.in_(skus)).all()
         return set(sku for (sku,) in results)
+    
+    @classmethod
+    def get_bombing_skus(cls):
+        """
+        Retrieves id, sku, and unit_of_measure of all products.
+        This method is specifically for the product bombing feature.
+        """
+        return db.session.query(cls.id, cls.sku, cls.unit_of_measure).all()
