@@ -21,6 +21,8 @@ import {
   CarouselNext,
   CarouselPrevious,
 } from "@/components/ui/carousel";
+import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table';
+
 
 import { ProductFabric } from "@/middleware/models/product-master/ProductFabric";
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
@@ -29,9 +31,10 @@ import { ProductSize } from "@/middleware/models/product-master/ProductSize";
 import { ProductBrand } from "@/middleware/models/product-master/ProductBrand";
 import { HsnCode } from "@/middleware/models/product-master/HsnCode";
 import { ProductClassification } from "@/middleware/models/product-master/ProductClassification";
-import { ProductTag } from "@/middleware/models/product-master/ProductTag"; // Import ProductTag
-import { ImagePlus } from "lucide-react";
+import { ProductTag } from "@/middleware/models/product-master/ProductTag";
+import { ImagePlus, Check, X } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
+import { ProductBombingSku } from "@/middleware/services/product-master/ProductBomingService";
 
 // Define the type for the form field configuration
 interface FormFieldConfig {
@@ -53,6 +56,42 @@ interface ProductFormState {
   classification?: number;
 }
 
+interface BombingDataItem {
+  sku: string;
+  unit_of_measure: string;
+  quantity: number;
+}
+
+interface bombingFormState {
+  selectedSkus: string[];
+  quantity: string;
+  unitOfMeasure: string;
+  bombingData: BombingDataItem[];
+}
+
+
+type BombingData = {
+  sku: string;
+  unit_of_measure: string;
+  quantity: number;
+}
+
+type BombingFormState = {
+  bombingData: BombingData[];
+  selectedSkus: string[];
+}
+
+// Define the type for the MessageAlert component's prop
+type MessageState = {
+  type: 'success' | 'error';
+  text: string;
+}
+
+const initialBombingFormState: BombingFormState = {
+  bombingData: [],
+  selectedSkus: [],
+};
+
 interface ProductFormDialogProps {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -62,7 +101,7 @@ interface ProductFormDialogProps {
   handleSave: () => void;
   imagePreviews: string[];
 
-  tags: ProductTag[]; // Changed to ProductTag[]
+  tags: ProductTag[];
   setTags: (tags: ProductTag[]) => void;
   fabrics: ProductFabric[];
   setFabrics: (fabrics: ProductFabric[]) => void;
@@ -71,13 +110,49 @@ interface ProductFormDialogProps {
   brands: ProductBrand[];
   sizes: ProductSize[];
   hsnCodes: HsnCode[];
+  bombingFormState: {
+    selectedSkus: string[];
+    quantity: string;
+    unitOfMeasure: string;
+    bombingData: {
+      sku: string;
+      unit_of_measure: string;
+      quantity: number;
+    }[];
+    
+  };
+  bomingSkus: ProductBombingSku[];
+  bombingMessage: MessageState | null;
   classification: ProductClassification[];
-
-  fields: FormFieldConfig[]; // Now accepts the array of field configs
+  isLoadingSkus: boolean;
+  handleBombingFormChange: (key: string, value: any) => void;
+  
+  fields: FormFieldConfig[];
   isSubmitting: boolean;
 }
 
-// Define required fields for rendering 'required' label
+const MessageAlert = ({ message }) => {
+  if (!message) return null;
+  return (
+    <div
+      className={`p-4 rounded-lg flex items-center space-x-3 transition-all duration-300 ease-in-out transform ${
+        message.type === 'success'
+          ? 'bg-green-100 text-green-700 border border-green-200 shadow-sm'
+          : 'bg-red-100 text-red-700 border border-red-200 shadow-sm'
+      }`}
+    >
+      <div className="flex-shrink-0">
+        {message.type === 'success' ? (
+          <Check className="h-5 w-5 text-green-500" />
+        ) : (
+          <X className="h-5 w-5 text-red-500" />
+        )}
+      </div>
+      <p className="text-sm font-medium">{message.text}</p>
+    </div>
+  );
+};
+
 const REQUIRED_FIELDS_NAMES = ["sku", "name", "mrp", "cop"];
 
 export const ProductFormDialog: FC<ProductFormDialogProps> = ({
@@ -96,12 +171,17 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   sizes,
   hsnCodes,
   classification,
-  fields, // The array of field configurations
+  fields,
   isSubmitting,
+  bombingFormState,
+  handleBombingFormChange,
+  bomingSkus,
+  
+  bombingMessage,
+  isLoadingSkus, // Add the isLoadingSkus prop here
 }) => {
   const role = useStore((state) => state.user?.role);
 
-  // Status
   const statusOptions = [
     { id: "active", name: "Active" },
     { id: "inactive", name: "Inactive" },
@@ -125,26 +205,74 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     ["description", "remark"].includes(field.name)
   );
 
+  const handleSkuBombingChange = (selectedValues: any) => {
+    const options = selectedValues.map(item => item.value);
+    handleBombingFormChange('selectedSkus', options);
+
+    if (options.length > 0) {
+      const firstSelectedSku = bomingSkus.find(sku => sku.sku === options[0]);
+      if (firstSelectedSku) {
+        handleBombingFormChange('unitOfMeasure', firstSelectedSku.unit_of_measure);
+      }
+    } else {
+      handleBombingFormChange('unitOfMeasure', '');
+    }
+  };
+
+const handleSkuBombingChangeWithTable = (selectedItems:any) => {
+    // The previous implementation used a flat array of SKUs.
+    // The new approach will use an array of objects for better data handling.
+    
+    // Get the current selected SKUs from the multi-select
+    const currentSelectedSkus = selectedItems.map(item => item.value);
+
+    // Filter out SKUs that are no longer selected
+    // The fix: Use the logical OR operator (||) to provide a default empty array
+    // if bombingFormState.bombingData is undefined.
+    const newBombingData = (bombingFormState.bombingData || []).filter(item => currentSelectedSkus.includes(item.sku));
+    
+    // Add any new SKUs that were just selected
+    currentSelectedSkus.forEach(sku => {
+      if (!newBombingData.find(item => item.sku === sku)) {
+        const selectedSkuData = bomingSkus.find(item => item.sku === sku);
+        if (selectedSkuData) {
+          newBombingData.push({
+            sku: sku,
+            unit_of_measure: selectedSkuData.unit_of_measure,
+            quantity: 0, // Initialize quantity to 0 for new items
+          });
+        }
+      }
+    });
+
+    // Call the original handler to update the form state with the new array
+    handleBombingFormChange('bombingData', newBombingData);
+    handleSkuBombingChange(selectedItems); // Update the selected SKUs in the parent state
+  };
+
+  // New handler to update the quantity for a specific SKU in the table
+  const handleQuantityChange = (skuToUpdate:any, newQuantity:any) => {
+    const updatedBombingData = bombingFormState.bombingData.map(item =>
+      item.sku === skuToUpdate ? { ...item, quantity: Number(newQuantity) } : item
+    );
+    handleBombingFormChange('bombingData', updatedBombingData);
+  };
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         {role === 1 && <Button>Create Product</Button>}
       </DialogTrigger>
-
       <DialogContent className="max-w-full sm:max-w-[90vw] md:max-w-5xl p-0 h-[90vh] md:h-auto">
         <div className="border-b px-4 md:px-6 py-3 md:py-4 flex items-center justify-between">
           <DialogTitle className="text-base md:text-lg font-semibold">
             Create New Product
           </DialogTitle>
         </div>
-
         <div className="overflow-y-auto max-h-[calc(90vh-8rem)] md:max-h-[70vh]">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Left Panel: Text, Number, and Textarea Fields */}
             <div className="col-span-1 md:col-span-2 px-4 md:px-6 py-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Render text and number fields */}
-                {/* Required fields first */}
                 {fields
                   .filter((field) => REQUIRED_FIELDS_NAMES.includes(field.name))
                   .map((fieldConfig) => (
@@ -162,29 +290,13 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                       />
                     </div>
                   ))}
-
-                {/* Optional fields next */}
                 {fields
                   .filter(
                     (field) =>
                       ![
-                        "sku",
-                        "name",
-                        "mrp",
-                        "cop",
-                        "brand",
-                        "category",
-                        "sub_category",
-                        "size",
-                        "hsn",
-                        "classification",
-                        "type",
-                        "priority",
-                        "status",
-                        "fabricIds",
-                        "tagIds",
-                        "description",
-                        "remark",
+                        "sku", "name", "mrp", "cop", "brand", "category", "sub_category",
+                        "size", "hsn", "classification", "type", "priority", "status",
+                        "fabricIds", "tagIds", "description", "remark",
                       ].includes(field.name)
                   )
                   .map((fieldConfig) => (
@@ -201,8 +313,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     </div>
                   ))}
               </div>
-
-              {/* Render textarea fields */}
               {textareaFields.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {textareaFields.map((fieldConfig) => (
@@ -220,10 +330,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                 </div>
               )}
             </div>
-
-            {/* Right Panel */}
             <div className="col-span-1 px-4 md:px-6 py-4 md:border-l space-y-4">
-              {/* Image Preview Carousel */}
               <div className="space-y-4">
                 {imagePreviews.length > 0 ? (
                   <div className="relative w-full">
@@ -272,8 +379,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   </label>
                 </div>
               </div>
-
-              {/* Tags */}
               <div className="space-y-2">
                 <Label>Tags</Label>
                 <MultiSelectTag
@@ -288,8 +393,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   }))}
                 />
               </div>
-
-              {/* Fabrics */}
               <div className="space-y-2">
                 <Label>Fabrics</Label>
                 <MultiSelect
@@ -315,8 +418,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   placeholder="Select fabrics..."
                 />
               </div>
-
-              {/* Combobox Dropdowns */}
               {[
                 { label: "Category", name: "category", options: categories },
                 {
@@ -369,7 +470,58 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
             </div>
           </div>
         </div>
+         <div className="space-y-4 pt-4 border-t mt-4 px-4 md:px-6">
+      <h3 className="text-lg font-semibold">Product Bombing selection</h3>
+      <MessageAlert message={bombingMessage} />
+      <div className="space-y-2">
+        <Label htmlFor="bombingSkus">SKUs</Label>
+        {isLoadingSkus ? (
+          <div className="w-full flex items-center justify-center p-4 bg-gray-100 rounded-md">
+            <FaSpinner className="animate-spin text-gray-500 mr-2" />
+            <span className="text-gray-500">Loading SKUs...</span>
+          </div>
+        ) : (
+          <MultiSelect
+            options={(bomingSkus ?? []).map((item) => ({ value: item.sku, label: item.sku }))}
+            selected={((bombingFormState?.bombingData ?? []).map(item => ({ value: item.sku, label: item.sku })))}
+            onChange={handleSkuBombingChangeWithTable}
+            placeholder="Select SKUs..."
+          />
+        )}
+      </div>
 
+      {/* Conditionally render the table if SKUs are selected */}
+      {bombingFormState?.bombingData?.length > 0 && (
+        <div className="space-y-2">
+          <h4 className="font-medium">Selected SKUs</h4>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>SKU</TableHead>
+                <TableHead>Unit of Measure</TableHead>
+                <TableHead>Quantity</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {bombingFormState.bombingData.map((item) => (
+                <TableRow key={item.sku}>
+                  <TableCell>{item.sku}</TableCell>
+                  <TableCell>{item.unit_of_measure}</TableCell>
+                  <TableCell>
+                    <Input
+                      type="number"
+                      value={item.quantity}
+                      onChange={(e) => handleQuantityChange(item.sku, e.target.value)}
+                      className="w-24"
+                    />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </div>
         <DialogFooter className="px-4 md:px-6 py-3 md:py-4 border-t">
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel
@@ -377,7 +529,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
           <Button onClick={handleSave}>
             {isSubmitting ? (
               <>
-                <FaSpinner className="animate-spin mr-2" /> {/* spinner icon */}
+                <FaSpinner className="animate-spin mr-2" />
                 Creating ...
               </>
             ) : (

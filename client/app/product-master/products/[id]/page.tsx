@@ -19,7 +19,9 @@ import {
   HsnCodesService,
   ProductClassificationsService,
   ProductsImageService,
+   // Added to fetch BOM data
 } from "@/middleware";
+import { ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
 import { ChevronLeft } from "lucide-react";
 import {
   Carousel,
@@ -38,6 +40,14 @@ import { ProductFabric } from "@/middleware/models/product-master/ProductFabric"
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { useProductDropdownStore } from "@/stores/dropdownStore";
 import { ProductSize } from "@/middleware/models/product-master/ProductSize";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"; // Added table components
 
 // Zod schema for product form
 const productSchema = z.object({
@@ -154,6 +164,10 @@ export default function ProductViewPage() {
   const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+  // New state to hold product bombing data
+  const [productBombingData, setProductBombingData] = useState<any[]>([]);
+
   const formFieldConfigs = [
     { name: "sku", label: "SKU", type: "text" },
     { name: "fnsku", label: "FNSKU(amazon)", type: "text" },
@@ -274,7 +288,9 @@ export default function ProductViewPage() {
 
   const loadProductFabrics = async (productId: number) => {
     try {
-      const response = await ProductFabricsService.getProductFabricList(productId);
+      const response = await ProductFabricsService.getProductFabricList(
+        productId
+      );
 
       if (response && Array.isArray(response.fabrics)) {
         setProductFabrics(response.fabrics);
@@ -315,6 +331,23 @@ export default function ProductViewPage() {
       setSelectedTags([]);
     }
   };
+
+  // New function to load the BOM data
+  const loadProductBombingData = async (productId: number) => {
+    try {
+      const data = await ProductBomingService.getBomingByProductId(
+        productId
+      );
+      setProductBombingData(data);
+      console.log(data);
+    } catch (error) {
+      console.error("Failed to load product BOM data", error);
+      const message = error instanceof Error ? error.message : "Unknown error";
+      toast.error(`Failed to load product BOM data: ${message}`);
+      setProductBombingData([]);
+    }
+  };
+
   useEffect(() => {
     if (!id) return;
     ProductsService.getProductGet(Number(id))
@@ -331,9 +364,10 @@ export default function ProductViewPage() {
           setSubCategories(subs || []);
         }
 
-        // Load fabrics after setting product data
+        // Load fabrics, tags, and BOM data after setting product data
         await loadProductFabrics(id);
         await loadProductTags(id);
+        await loadProductBombingData(id); // Call the new function
       })
       .finally(() => setLoading(false));
   }, [id]);
@@ -802,6 +836,39 @@ export default function ProductViewPage() {
             )}
           </div>
         </div>
+      </Card>
+
+      {/* New BOM Data Table Section */}
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>Bill of Materials</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {productBombingData.length > 0 ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>SKU</TableHead>
+                  <TableHead>Quantity</TableHead>
+                  <TableHead>Unit of Measure</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {productBombingData.map((bomItem, index) => (
+                  <TableRow key={index}>
+                    <TableCell>{bomItem.sku}</TableCell>
+                    <TableCell>{bomItem.quantity}</TableCell>
+                    <TableCell>{bomItem.unit_of_measure}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <p className="text-muted-foreground text-center py-4">
+              No Bill of Materials records found for this product.
+            </p>
+          )}
+        </CardContent>
       </Card>
     </div>
   );
