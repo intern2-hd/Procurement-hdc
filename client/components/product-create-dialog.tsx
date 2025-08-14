@@ -1,4 +1,4 @@
-import { ChangeEvent, FC } from "react";
+import { ChangeEvent, FC, useState } from "react";
 import {
   Dialog,
   DialogTrigger,
@@ -35,6 +35,7 @@ import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { ImagePlus, Check, X } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
 import { ProductBombingSku } from "@/middleware/services/product-master/ProductBomingService";
+import ImageBombingCarouselDialog from "./ui/ImageBombingCarouselDialog";
 
 // Define the type for the form field configuration
 interface FormFieldConfig {
@@ -118,6 +119,7 @@ interface ProductFormDialogProps {
       sku: string;
       unit_of_measure: string;
       quantity: number;
+      image_url: string
     }[];
     
   };
@@ -205,6 +207,21 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     ["description", "remark"].includes(field.name)
   );
 
+const [isCarouselOpen, setIsCarouselOpen] = useState(false);
+const [carouselImages, setCarouselImages] = useState<string[]>([]);
+const [initialImageIndex, setInitialImageIndex] = useState(0);
+
+
+const handleOpenCarousel = (imageUrlsString: string) => {
+    // 1. Split the string by the comma to get an array of URL strings.
+    // 2. Use .map() to trim any whitespace from each URL.
+    const urls = imageUrlsString.split(',').map(url => url.trim());
+    
+    // Pass the entire array to the state.
+    setCarouselImages(urls);
+    setIsCarouselOpen(true);
+};
+
   const handleSkuBombingChange = (selectedValues: any) => {
     const options = selectedValues.map(item => item.value);
     handleBombingFormChange('selectedSkus', options);
@@ -239,7 +256,8 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
           newBombingData.push({
             sku: sku,
             unit_of_measure: selectedSkuData.unit_of_measure,
-            quantity: 0, // Initialize quantity to 0 for new items
+            quantity: 0,
+            image_url: selectedSkuData.image_url
           });
         }
       }
@@ -471,7 +489,7 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
           </div>
         </div>
          <div className="space-y-4 pt-4 border-t mt-4 px-4 md:px-6">
-      <h3 className="text-lg font-semibold">Product Bombing selection</h3>
+      <h3 className="text-lg font-semibold">Bill Of Material</h3>
       <MessageAlert message={bombingMessage} />
       <div className="space-y-2">
         <Label htmlFor="bombingSkus">SKUs</Label>
@@ -500,6 +518,7 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
                 <TableHead>SKU</TableHead>
                 <TableHead>Unit of Measure</TableHead>
                 <TableHead>Quantity</TableHead>
+                <TableHead>Images</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -515,6 +534,21 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
                       className="w-24"
                     />
                   </TableCell>
+                  <TableCell> 
+        {item.image_url ? (
+          <img
+            src={item.image_url}
+            alt={item.sku}
+            className="w-12 h-12 object-cover cursor-pointer rounded-md"
+            onClick={() => handleOpenCarousel(item.image_url)}
+            onError={(e) => {
+              e.currentTarget.src = "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+            }}
+          />
+        ) : (
+          <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">N/A</div>
+        )}
+      </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -522,6 +556,12 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
         </div>
       )}
     </div>
+    
+<ImageBombingCarouselDialog
+    open={isCarouselOpen}
+    onOpenChange={setIsCarouselOpen}
+    images={carouselImages}
+/>
         <DialogFooter className="px-4 md:px-6 py-3 md:py-4 border-t">
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel

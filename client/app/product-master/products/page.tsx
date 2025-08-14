@@ -44,7 +44,7 @@ import { useProductDropdownStore } from "@/stores/dropdownStore";
 import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
 import { ProductBombingSku, ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
-
+import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog"; 
 // Schema
 const ProductSchema = z.object({
   sku: z.string().min(1, "SKU is required"),
@@ -143,6 +143,7 @@ export default function ProductsPage() {
         selectedSkus: [],
         quantity: "",
         unitOfMeasure: "",
+        imageUrl: "",
         bombingData: [],
     });
 
@@ -430,6 +431,7 @@ export default function ProductsPage() {
           skus: bomItem.sku, // Pass the SKU directly as a string
           unit_of_measure: bomItem.unit_of_measure,
           quantity: Number(bomItem.quantity),
+          image_url: bomItem.image_url, // Pass the image URL if available
         })
       ));
       successMessage = "Product and BOM data created successfully";
