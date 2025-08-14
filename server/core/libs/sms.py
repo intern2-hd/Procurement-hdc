@@ -53,3 +53,23 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         print("Error occurred: ", e)
 
     logging.info(f"{response.text}")
+
+def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
+    payload = {
+        "user": user,
+        "pass": password,
+        "sender": sender,
+        "phone": phone_number,
+        "text": "new_rfq_notification",
+        "priority": priority,
+        "stype": stype,
+        "params": f"{vendor_name},{rfq_id}"
+    }
+
+    try:
+        response = requests.get(api_url, params=payload)
+        print(f"RFQ {rfq_id} - WhatsApp message sent to {vendor_name}!!!")
+    except Exception as e:
+        print(f"Error sending WhatsApp message for RFQ {rfq_id}: {e}")
+
+    logging.info(f"WhatsApp API Response: {response.text}")

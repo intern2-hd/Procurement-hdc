@@ -11,6 +11,7 @@ from core.models.product.product import Product
 from core.models.user.user import User
 from flask import Blueprint, request
 from sqlalchemy import update
+from core.libs.sms import send_whatsapp_message
 
 from .schemas import (rfq_schema, rfqs_schema,
                       sku_vendor_rfq_bifurcations_schema)
@@ -88,6 +89,19 @@ def create(user_id, user_role):
 
         rfqdb = rfq_schema.dump(rfq)
         rfqid = rfqdb["id"]
+
+        # new_rfq_notification for the vendors
+        vendor_code_arr = vendor_code.split(",")
+
+        for vendor_id in vendor_code_arr:
+            vendor = User.get_by_id(int(vendor_id))
+            if vendor and vendor.phone_number:
+                # Call the new function to send the message
+                send_whatsapp_message(
+                    phone_number=vendor.phone_number, 
+                    vendor_name=vendor.name,
+                    rfq_id=rfqid
+                )
 
         # Adding entry to SKU RFQ Bifurcation Table
         sku_bifurcation_data = data["sku_bifurcation"]
