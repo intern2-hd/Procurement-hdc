@@ -22,7 +22,11 @@ import {
    // Added to fetch BOM data
 } from "@/middleware";
 import { ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
+
 import { AlertCircle, ChevronLeft, Edit, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
+=======
+import { ChevronLeft } from "lucide-react";
+
 import {
   Carousel,
   CarouselContent,
@@ -49,7 +53,10 @@ import {
   TableRow,
 } from "@/components/ui/table"; // Added table components
 
+
 import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog";
+
+
 
 // Zod schema for product form
 const productSchema = z.object({
@@ -181,6 +188,7 @@ export default function ProductViewPage() {
   const [imagePreviewUrls, setImagePreviewUrls] = useState<string[]>([]);
   const [showImageManager, setShowImageManager] = useState(false);
   const [productImages, setProductImages] = useState<string[]>([]);
+
 
 
   const formFieldConfigs = [
@@ -1228,15 +1236,18 @@ export default function ProductViewPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>SKU</TableHead>
+
                   <TableHead className="w-24">Unit of Measure</TableHead> {/* ADDED: Image header */}
                   <TableHead>Quantity</TableHead>
                   <TableHead>Images</TableHead>
+
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {productBombingData.map((bomItem, index) => (
                   <TableRow key={index}>
                     <TableCell>{bomItem.sku}</TableCell>
+
                     
                     <TableCell>{bomItem.unit_of_measure}</TableCell>
                     <TableCell>{bomItem.quantity}</TableCell>
@@ -1258,6 +1269,7 @@ export default function ProductViewPage() {
                         </div>
                       )}
                     </TableCell>
+
                   </TableRow>
                 ))}
               </TableBody>
@@ -1275,6 +1287,7 @@ export default function ProductViewPage() {
         onOpenChange={setIsCarouselOpen}
         images={carouselImages}
       />
+
     </div>
   );
 }
