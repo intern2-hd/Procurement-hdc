@@ -71,12 +71,13 @@ export default function VendorRFQsPage() {
       const vendorRes = await fetchIfEmpty(vendors, UsersService.getAllVendors);
       vendors = vendorRes;
       const vendorMap = Object.fromEntries(vendors.map((v: any) => [v.name, v.id]));
-      const vendorId = String(vendorMap[user?.email || ""]);
+      const vendorName = String(vendorMap[user?.email || ""]);
+      console.log(user);
 
       const [rfqRes] = await Promise.all([
         showAll
-          ? RFQService.getAllVendorRFQs(vendorId)
-          : RFQService.getNewVendorRFQs(vendorId),
+          ? RFQService.getAllVendorRFQs(vendorName)
+          : RFQService.getNewVendorRFQs(vendorName),
       ]);
 
       // update Zustand store

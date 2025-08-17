@@ -1,0 +1,107 @@
+import { PR } from "../../models/procurement/PR";
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+export class PRService {
+  // List all PRs
+  public static getAllPRs(): CancelablePromise<Array<PR>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/pr/all",
+      errors: {
+        500: "Internal Server Error",
+        204: "No PR Found",
+      },
+    });
+  }
+
+  // List new PRs
+  public static getNewPRs(): CancelablePromise<Array<PR>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/pr/new",
+      errors: {
+        500: "Internal Server Error",
+        204: "No PR Found",
+      },
+    });
+  }
+
+  // Get a PR with ID
+  public static getPR(id: number): CancelablePromise<PR> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/pr/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        204: `PR with ${id} is not present in Database`,
+      },
+    });
+  }
+
+  // Add New PR
+  public static postCreatePR(body: {
+    sku_bifurcation: {
+      sku: string;
+      uom: string;
+      qty: number;
+      delivery_date: string;
+      remarks: string;
+    }[];
+  }): CancelablePromise<PR> {
+    return __request(OpenAPI, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      url: "/procurement/pr/create",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Edit PR
+  public static patchEditPR(body: any): CancelablePromise<PR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      url: "/procurement/pr/edit",
+      errors: {
+        500: "Internal Server Error",
+        204: "PR does not exist",
+        501: "RFQ ID does not exist",
+      },
+    });
+  }
+
+  // Approve PR
+  public static patchPRApprove(id: number, remarks: string): CancelablePromise<PR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/pr/approve/${id}`,
+      body: { remarks: remarks },
+      errors: {
+        500: "Internal Server Error",
+        204: "PR ID does not exist",
+      },
+    });
+  }
+
+  // Delete PR
+  public static deletePR(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/procurement/pr/delete/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        204: "PR ID not Found",
+      },
+    });
+  }
+}

@@ -22,7 +22,12 @@ import {
    // Added to fetch BOM data
 } from "@/middleware";
 import { ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
-import { ChevronLeft } from "lucide-react";
+
+
+import { AlertCircle, ChevronLeft, Edit, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
+
+
+
 import {
   Carousel,
   CarouselContent,
@@ -33,7 +38,7 @@ import {
 import { DeleteConfirmationDialog } from "@/components/ui/confirm-delete";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { z } from "zod";
+import { z, ZodError } from "zod";
 import { Combobox } from "@/components/ui/combobox";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { ProductFabric } from "@/middleware/models/product-master/ProductFabric";
@@ -48,6 +53,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"; // Added table components
+
+
+
+import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog";
+
+
+
 
 // Zod schema for product form
 const productSchema = z.object({
@@ -167,6 +179,21 @@ export default function ProductViewPage() {
 
   // New state to hold product bombing data
   const [productBombingData, setProductBombingData] = useState<any[]>([]);
+
+  const [isCarouselOpen, setIsCarouselOpen] = useState(false);
+  const [carouselImages, setCarouselImages] = useState<string[]>([]);
+
+  // Image Upload 
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [isDeletingImages, setIsDeletingImages] = useState(false);
+  const [isLoadingImages, setIsLoadingImages] = useState(false);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [imagePreviewUrls, setImagePreviewUrls] = useState<string[]>([]);
+  const [showImageManager, setShowImageManager] = useState(false);
+  const [productImages, setProductImages] = useState<string[]>([]);
+
+
+
 
   const formFieldConfigs = [
     { name: "sku", label: "SKU", type: "text" },
@@ -310,6 +337,161 @@ export default function ProductViewPage() {
     }
   };
 
+  const handleOpenCarousel = (imageUrlsString: string) => {
+    // 1. Split the string by the comma to get an array of URL strings.
+    // 2. Use .map() to trim any whitespace from each URL.
+    const urls = imageUrlsString.split(',').map(url => url.trim());
+    
+    // Pass the entire array to the state.
+    setCarouselImages(urls);
+    setIsCarouselOpen(true);
+};
+
+
+
+// Image management functions using your existing ProductsImageService
+  const loadProductImages = async () => {
+    if (!id) return;
+    
+    setIsLoadingImages(true);
+    try {
+      const response = await ProductsImageService.getProductImageImages(id);
+      if (response && response.image_urls) {
+        setProductImages(response.image_urls);
+      } else {
+        setProductImages([]);
+      }
+    } catch (error: any) {
+      console.warn("Failed to load product images:", error);
+      // Fallback to product.image_url if the API call fails
+      const fallbackUrls = product?.image_url && product.image_url.trim() !== ""
+        ? product.image_url
+            .split(",")
+            .filter((path: string) => path && path.trim() !== "")
+        : [];
+      setProductImages(fallbackUrls);
+    } finally {
+      setIsLoadingImages(false);
+    }
+  };
+
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    // Get current image count
+    const currentImageCount = productImages.length;
+
+    // Validate file count (max 5 images total)
+    const totalImages = currentImageCount + files.length;
+    if (totalImages > 5) {
+      toast.error("You can upload up to 5 images per product");
+      return;
+    }
+
+    // Validate file types
+    const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const invalidFiles = files.filter(file => !validTypes.includes(file.type));
+    if (invalidFiles.length > 0) {
+      toast.error("Please select only JPG, JPEG, PNG, or WEBP files");
+      return;
+    }
+
+    // Validate file sizes (5MB per file)
+    const maxSize = 5 * 1024 * 1024;
+    const oversizedFiles = files.filter(file => file.size > maxSize);
+    if (oversizedFiles.length > 0) {
+      toast.error("Each file must be smaller than 5MB");
+      return;
+    }
+
+    setSelectedFiles(files);
+    
+    // Create preview URLs
+    const previewUrls = files.map(file => URL.createObjectURL(file));
+    setImagePreviewUrls(previewUrls);
+  };
+
+  const uploadImages = async () => {
+    if (selectedFiles.length === 0) return;
+
+    setIsUploadingImages(true);
+    try {
+      // Convert File[] to Blob[] as required by your service
+      const blobs: Blob[] = selectedFiles.map(file => file as Blob);
+
+      // Use your existing ProductsImageService
+      const response = await ProductsImageService.postProductImageImages(id, blobs);
+      
+      if (response && response.image_urls) {
+        toast.success(`${response.image_urls.length} images uploaded successfully`);
+        
+        // Reload product images
+        await loadProductImages();
+        
+        // Reload product data to get updated image URLs in the main product object
+        const updatedProduct = await ProductsService.getProductGet(id);
+        setProduct(updatedProduct);
+        setFormState(updatedProduct);
+        
+        // Clear selected files and previews
+        setSelectedFiles([]);
+        setImagePreviewUrls([]);
+        
+        // Clear the file input
+        const fileInput = document.getElementById('image-upload') as HTMLInputElement;
+        if (fileInput) fileInput.value = '';
+      }
+    } catch (error: any) {
+      console.error("Error uploading images:", error);
+      toast.error(error.message || "Failed to upload images. Please try again.");
+    } finally {
+      setIsUploadingImages(false);
+    }
+  };
+
+  const cancelImageSelection = () => {
+    setSelectedFiles([]);
+    setImagePreviewUrls([]);
+    
+    // Clear the file input
+    const fileInput = document.getElementById('image-upload') as HTMLInputElement;
+    if (fileInput) fileInput.value = '';
+  };
+
+  const removeImagePreview = (index: number) => {
+    const newFiles = selectedFiles.filter((_, i) => i !== index);
+    const newPreviews = imagePreviewUrls.filter((_, i) => i !== index);
+    
+    setSelectedFiles(newFiles);
+    setImagePreviewUrls(newPreviews);
+  };
+
+  const deleteAllImages = async () => {
+    setIsDeletingImages(true);
+    try {
+      await ProductsImageService.deleteProductImages(id);
+      
+      // Update both the product images state and the main product object
+      setProductImages([]);
+      const updatedProduct = { ...product, image_url: null };
+      setProduct(updatedProduct);
+      setFormState(updatedProduct);
+      
+      toast.success("All images deleted successfully");
+    } catch (error: any) {
+      console.error("Error deleting images:", error);
+      toast.error(error.message || "Failed to delete images");
+    } finally {
+      setIsDeletingImages(false);
+    }
+  };
+
+  const refreshImages = async () => {
+    await loadProductImages();
+    toast.success("Images refreshed");
+  };
+
   const loadProductTags = async (productId: number) => {
     try {
       const response = await ProductTagsService.getProductTagList(productId);
@@ -392,47 +574,62 @@ export default function ProductViewPage() {
   };
 
   const handleSave = async () => {
-    try {
-      // Validate current form state before saving
-      const parsedForm = productSchema.parse({
-        ...formState,
-        fabricIds: selectedFabrics,
-        tagIds: selectedTags,
-      });
-      // Change the strucutre for compatibility
-      const adjustedForm = {
-        ...parsedForm,
-        brand: String(parsedForm.brand),
-        category: String(parsedForm.category),
-        sub_category: String(parsedForm.sub_category),
-        hsn: String(parsedForm.hsn),
-        classification: String(parsedForm.classification),
-        size: String(parsedForm.size),
-        status: String(parsedForm.status),
-        type: String(parsedForm.type),
-        priority: String(parsedForm.priority),
-      };
+  try {
+    // 1. Sanitize the formState to handle null or undefined values
+    const sanitizedFormState = {
+      ...formState,
+      // Ensure name is a string, even if it's an empty one
+      name: formState.name || '', 
+      // Ensure mrp is a number, defaulting to 0
+      mrp: formState.mrp ?? 0, 
+      // Ensure cop is a number, defaulting to 0
+      cop: formState.cop ?? 0,
+      fabricIds: selectedFabrics,
+      tagIds: selectedTags,
+    };
 
-      // Send to backend
-      const updated = await ProductsService.patchProductEdit(adjustedForm);
-      // Update product display and form state with fully populated structure
-      setProduct(updated);
+    // 2. Validate the sanitized data
+    const parsedForm = productSchema.parse(sanitizedFormState);
+    
+    // 3. Change the structure for compatibility with your backend, as before
+    const adjustedForm = {
+      ...parsedForm,
+      brand: String(parsedForm.brand),
+      category: String(parsedForm.category),
+      sub_category: String(parsedForm.sub_category),
+      hsn: String(parsedForm.hsn),
+      classification: String(parsedForm.classification),
+      size: String(parsedForm.size),
+      status: String(parsedForm.status),
+      type: String(parsedForm.type),
+      priority: String(parsedForm.priority),
+      imageUrls: productImages,
+    };
 
-      // Merge updated with defaultFormState to avoid any undefined/null issues
-      setFormState(updated);
+    // 4. Send to backend
+    const updated = await ProductsService.patchProductEdit(adjustedForm);
+    
+    // Update product display and form state with fully populated structure
+    setProduct(updated);
+    setFormState(updated);
 
-      // Reload related data
-      await loadProductFabrics(id);
-      await loadProductTags(id);
+    // Reload related data
+    await loadProductFabrics(id);
+    await loadProductTags(id);
 
-      // Exit edit mode
-      setIsEditing(false);
-      toast.success("Product updated successfully");
-    } catch (err: any) {
-      console.error("Failed to save product:", err);
+    // Exit edit mode
+    setIsEditing(false);
+    toast.success("Product updated successfully");
+  } catch (err: any) {
+    console.error("Failed to save product:", err);
+    if (err instanceof ZodError) {
+      // You can also log specific Zod errors for more detail
+      toast.error("Validation failed. Please check the form for errors.");
+    } else {
       toast.error(err.message || "Failed to save product");
     }
-  };
+  }
+};
   const handleDelete = async () => {
     try {
       await ProductsImageService.deleteProductImages(id);
@@ -805,35 +1002,229 @@ export default function ProductViewPage() {
             </CardContent>
           </div>
 
-          {/* Right Side: Carousel */}
-          <div className="w-full lg:w-[400px] space-y-2">
-            {imageUrls.length > 0 ? (
-              <div className="relative w-full">
-                <Carousel>
-                  <CarouselContent>
-                    {imageUrls.map((url: string, index: number) => (
-                      <CarouselItem key={`${url}-${index}`} className="relative">
-                        <img
-                          src={url}
-                          alt={`Product image ${index + 1}`}
-                          className="w-full h-auto object-contain"
-                        />
-                      </CarouselItem>
-                    ))}
-                  </CarouselContent>
-                  {imageUrls.length > 1 && (
-                    <>
-                      <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2" />
-                      <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2" />
-                    </>
-                  )}
-                </Carousel>
+          <div className="w-full lg:w-[400px] space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="font-semibold">Product Images:</Label>
+                {isEditing && (
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowImageManager(!showImageManager)}
+                    >
+                      <Edit className="w-4 h-4 mr-1" />
+                      Manage Images
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={refreshImages}
+                      disabled={isLoadingImages}
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isLoadingImages ? 'animate-spin' : ''}`} />
+                    </Button>
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="flex items-center justify-center h-48 bg-muted rounded-md">
-                <p className="text-muted-foreground">No images available</p>
-              </div>
-            )}
+
+              {/* Image Management Panel - Only shown when editing */}
+              {isEditing && showImageManager && (
+                <Card className="p-4 border-dashed border-2">
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-semibold">Image Management</h4>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShowImageManager(false)}
+                      >
+                        <X className="w-4 h-4" />
+                      </Button>
+                    </div>
+
+                    {/* Current Image Count Info */}
+                    <div className="text-sm text-muted-foreground">
+                      Current images: {imageUrls.length}/5 
+                      {imageUrls.length < 5 && ` (${5 - imageUrls.length} remaining)`}
+                    </div>
+
+                    {/* File Upload */}
+                    <div className="space-y-2">
+                      <Label className="text-sm font-medium">Add New Images:</Label>
+                      <input
+                        id="image-upload"
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        onChange={handleFileSelect}
+                        className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
+                        disabled={imageUrls.length >= 5}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Supported formats: JPG, JPEG, PNG, WEBP (max 5MB each)
+                      </p>
+                    </div>
+
+                    {/* Image Previews for Selected Files */}
+                    {selectedFiles.length > 0 && (
+                      <div className="space-y-2">
+                        <Label className="text-sm font-medium">Selected Images:</Label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {imagePreviewUrls.map((url, index) => (
+                            <div key={index} className="relative">
+                              <img
+                                src={url}
+                                alt={`Preview ${index + 1}`}
+                                className="w-full h-24 object-cover rounded-md border"
+                              />
+                              <Button
+                                variant="destructive"
+                                size="icon"
+                                className="absolute -top-2 -right-2 h-6 w-6"
+                                onClick={() => removeImagePreview(index)}
+                              >
+                                <X className="w-3 h-3" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            onClick={uploadImages}
+                            disabled={isUploadingImages}
+                          >
+                            {isUploadingImages ? (
+                              <>
+                                <RefreshCw className="w-4 h-4 mr-1 animate-spin" />
+                                Uploading...
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-4 h-4 mr-1" />
+                                Upload {selectedFiles.length} Image{selectedFiles.length > 1 ? 's' : ''}
+                              </>
+                            )}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={cancelImageSelection}
+                            disabled={isUploadingImages}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Delete All Images */}
+                    {imageUrls.length > 0 && (
+                      <div className="pt-4 border-t">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <h5 className="font-medium text-destructive">Danger Zone</h5>
+                            <p className="text-xs text-muted-foreground">
+                              This will delete all current product images from OneDrive
+                            </p>
+                          </div>
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={deleteAllImages}
+                            disabled={isDeletingImages}
+                          >
+                            {isDeletingImages ? (
+                              <>
+                                <RefreshCw className="w-4 h-4 mr-1 animate-spin" />
+                                Deleting...
+                              </>
+                            ) : (
+                              <>
+                                <Trash2 className="w-4 h-4 mr-1" />
+                                Delete All
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              )}
+
+              {/* Loading State */}
+              {isLoadingImages && (
+                <div className="flex items-center justify-center h-48 bg-muted rounded-md">
+                  <div className="text-center space-y-2">
+                    <RefreshCw className="w-8 h-8 text-muted-foreground mx-auto animate-spin" />
+                    <p className="text-muted-foreground">Loading images...</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Current Product Images Display */}
+              {!isLoadingImages && imageUrls.length > 0 ? (
+                <div className="relative w-full">
+                  <Carousel>
+                    <CarouselContent>
+                      {imageUrls.map((url: string, index: number) => (
+                        <CarouselItem key={`${url}-${index}`} className="relative">
+                          <div className="aspect-square">
+                            <img
+                              src={url}
+                              alt={`Product image ${index + 1}`}
+                              className="w-full h-full object-contain rounded-md"
+                              onError={(e) => {
+                                console.error(`Failed to load image: ${url}`);
+                                // Show a broken image placeholder
+                                e.currentTarget.src = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHJlY3QgeD0iMyIgeT0iMyIgd2lkdGg9IjE4IiBoZWlnaHQ9IjE4IiByeD0iMiIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZS13aWR0aD0iMiIvPgo8Y2lyY2xlIGN4PSI4LjUiIGN5PSI4LjUiIHI9IjEuNSIgZmlsbD0iY3VycmVudENvbG9yIi8+CjxwYXRoIGQ9Im0yMSAxNS0zLjA4Ni0zLjA4NmEyIDIgMCAwIDAtMi44MjggMEwxNCAxMyIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=';
+                              }}
+                            />
+                          </div>
+                        </CarouselItem>
+                      ))}
+                    </CarouselContent>
+                    {imageUrls.length > 1 && (
+                      <>
+                        <CarouselPrevious className="absolute top-1/2 left-2 transform -translate-y-1/2" />
+                        <CarouselNext className="absolute top-1/2 right-2 transform -translate-y-1/2" />
+                      </>
+                    )}
+                  </Carousel>
+                  <div className="flex justify-center mt-2">
+                    <span className="text-sm text-muted-foreground">
+                      {imageUrls.length} image{imageUrls.length > 1 ? 's' : ''} stored in OneDrive
+                    </span>
+                  </div>
+                </div>
+              ) : !isLoadingImages ? (
+                <div className="flex items-center justify-center h-48 bg-muted rounded-md border-2 border-dashed">
+                  <div className="text-center space-y-2">
+                    <div className="flex justify-center">
+                      <AlertCircle className="w-12 h-12 text-muted-foreground" />
+                    </div>
+                    <p className="text-muted-foreground font-medium">No images available</p>
+                    <p className="text-sm text-muted-foreground">
+                      {product?.image_url === null || product?.image_url === '' 
+                        ? 'No images have been uploaded for this product' 
+                        : 'Images may have been deleted or are no longer accessible'}
+                    </p>
+                    {isEditing && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowImageManager(true)}
+                      >
+                        <Plus className="w-4 h-4 mr-1" />
+                        Add Images
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </Card>
@@ -849,16 +1240,44 @@ export default function ProductViewPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>SKU</TableHead>
+
+
+                  <TableHead className="w-24">Unit of Measure</TableHead> {/* ADDED: Image header */}
                   <TableHead>Quantity</TableHead>
-                  <TableHead>Unit of Measure</TableHead>
+                  <TableHead>Images</TableHead>
+
+
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {productBombingData.map((bomItem, index) => (
                   <TableRow key={index}>
                     <TableCell>{bomItem.sku}</TableCell>
-                    <TableCell>{bomItem.quantity}</TableCell>
+
+
+                    
                     <TableCell>{bomItem.unit_of_measure}</TableCell>
+                    <TableCell>{bomItem.quantity}</TableCell>
+                    
+                    <TableCell> {/* ADDED: Image cell */}
+                      {bomItem.image_url ? (
+                        <img
+                          src={bomItem.image_url.split(',')[0].trim()}
+                          alt={bomItem.sku}
+                          className="w-12 h-12 object-cover cursor-pointer rounded-md"
+                          onClick={() => handleOpenCarousel(bomItem.image_url!)}
+                          onError={(e) => {
+                            e.currentTarget.src = "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+                          }}
+                        />
+                      ) : (
+                        <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
+                          N/A
+                        </div>
+                      )}
+                    </TableCell>
+
+
                   </TableRow>
                 ))}
               </TableBody>
@@ -870,6 +1289,15 @@ export default function ProductViewPage() {
           )}
         </CardContent>
       </Card>
+
+
+      <ImageBombingCarouselDialog
+        open={isCarouselOpen}
+        onOpenChange={setIsCarouselOpen}
+        images={carouselImages}
+      />
+
+
     </div>
   );
 }
