@@ -1,6 +1,5 @@
 # Hair Drama Internal System
 
-## All the code should be first merged to dev branch and then to main branch. No code should be directly merged to the main branch.
 
 ## Overview
 

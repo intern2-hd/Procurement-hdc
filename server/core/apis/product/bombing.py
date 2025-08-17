@@ -24,15 +24,27 @@ def create(user_id, user_role):
     unit_of_measure = payload.get("unit_of_measure")
     quantity = payload.get("quantity")
 
-    if not all([product_id, skus, quantity]):
+
+    image_url = payload.get("image_url")  # Optional field, default to None
+
+    if not all([product_id, skus, quantity,image_url]):
+        print("payload", payload)
         return APIResponse.respond({"message": "missing required fields"}, 400)
+        
+
+
     
     try:
         product_boming = ProductBombing.create(
             product_id=product_id,
             sku=skus,
             unit_of_measure=unit_of_measure,
-            quantity=quantity
+
+
+            quantity=quantity,
+            image_url=image_url
+
+
         )
         return APIResponse.respond(product_bombing_schema.dump(product_boming), 201)
     
@@ -147,7 +159,11 @@ def get_bombing_skus(user_id, user_role):
 
         # The result from the query is a list of tuples, so we convert it to a list of dictionaries
         sku_list = [
-            {"id": r.id, "sku": r.sku, "unit_of_measure": r.unit_of_measure}
+
+
+            {"id": r.id, "sku": r.sku, "unit_of_measure": r.unit_of_measure, "image_url": r.image_url}
+
+
             for r in records
         ]
 
