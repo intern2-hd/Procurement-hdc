@@ -119,7 +119,7 @@ export class UsersService {
    */
   public static postUserLogin(
     email: string,
-    password: string
+    password: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",

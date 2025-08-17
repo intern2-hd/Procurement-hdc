@@ -49,7 +49,7 @@ def list_new_rfq(user_id, user_role):
 
 @rfq_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2])
 def get_rfq(user_id, user_role, id):
     """Get a RFQ with its id."""
     try:
@@ -105,7 +105,7 @@ def create(user_id, user_role):
 
         # Adding entry to SKU RFQ Bifurcation Table
         sku_bifurcation_data = data["sku_bifurcation"]
-        sku_data = Product.get_all()
+        sku_data = Product.get_all_sku_uom()
         sku_lookup_map = {item.sku: item.id for item in sku_data}
 
         for i in range(0, len(sku_bifurcation_data)):
@@ -153,6 +153,7 @@ def create(user_id, user_role):
 def edit(user_id, user_role):
     """Edit an existing RFQ."""
     data = request.get_json()
+    print(data)
     rfqid = data["id"]
 
     rfq_db_data = RFQ.get_by_id(rfqid)
@@ -194,6 +195,7 @@ def edit(user_id, user_role):
                 "sku_vendor_bifurcation"
             )
             sku_bifurcation = sku_bifurcation_all[i]
+            print(sku_bifurcation)
             skuid = sku_lookup_map[sku_bifurcation["sku_suggested"]]
             sku_bifurcation.pop("sku_suggested")
             sku_bifurcation.pop("uom_suggested")

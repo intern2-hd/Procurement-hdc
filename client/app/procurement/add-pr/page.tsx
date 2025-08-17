@@ -1,0 +1,95 @@
+"use client";
+
+import { ProductsService } from "@/middleware";
+import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
+import { Inventory } from "@/middleware/models/procurement/Inventory";
+import { Product } from "@/middleware/models/product-master/Product";
+import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import useStore from "@/stores/authStore";
+import { useProcurementDropdownStore } from "@/stores/dropdownStore";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
+import AddPRForm from "@/components/add-pr-form";
+
+export default function AddPRPage() {
+  const validationToken = useStore((state) => state.validationToken);
+  const router = useRouter();
+
+  const [allSkus, setAllSkus] = useState<Array<Product>>([]);
+  const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const { globalSkus, setDropdowns } = useProcurementDropdownStore();
+
+  const checkValidation = async () => {
+    const valid = await validationToken();
+    if (!valid) {
+      router.push("/auth/login");
+    }
+  };
+
+  const loadAllData = async () => {
+    let skus: Product[] = globalSkus;
+
+    try {
+      const [skusRes, inventoryRes] = await Promise.all([
+        fetchIfEmpty(skus, ProductsService.getAllProducts),
+        InventoryService.getAllInventory(),
+      ]);
+
+      // Assign updated values
+      skus = skusRes;
+
+      // Update zustand store
+      setDropdowns({ globalSkus: skus });
+
+      setAllSkus(skus);
+      setAllInventory(inventoryRes);
+    } catch (error) {
+      console.error("Error loading data ", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const initializePage = async () => {
+      await checkValidation();
+      await loadAllData();
+    };
+
+    initializePage();
+  }, []);
+
+  if (isLoading) {
+    return (
+      // Add a single parent div to wrap all the generated rows
+      <div className="space-y-6">
+        {" "}
+        {[...Array(5)].map((_, index1) => (
+          // Each of these divs represents one row
+          <div
+            key={`row-${index1}`}
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 m-4"
+          >
+            {/* Loop to create 4 individual field skeletons within this single row */}
+            {[...Array(4)].map((_, index) => (
+              <div key={`field-${index1}-${index}`} className="w-full">
+                {" "}
+                <Skeleton className="h-10 w-full mb-2" />
+                <Skeleton className="h-10 w-12" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <AddPRForm allSkus={allSkus} allInventory={allInventory} />
+    </>
+  );
+}

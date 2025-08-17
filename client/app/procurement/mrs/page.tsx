@@ -99,11 +99,11 @@ export default function MRsPage() {
       setAllVendors(vendors);
       setAllTypes(mrtypes);
       setAllOwners(owners);
-      setIsLoading(false);
     } catch (error) {
-      setIsLoading(false);
       setAllMRs([]);
-      console.log(`MR Data Fetching Error: ${error}`);
+      console.error(`MR Data Fetching Error: ${error}`);
+    } finally {
+      setIsLoading(false);
     }
   };
 

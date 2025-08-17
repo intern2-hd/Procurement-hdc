@@ -1,0 +1,223 @@
+from core import db
+from flask import Blueprint, request
+from core.libs.response import APIResponse
+from core.libs.exceptions import HDCoError
+from core.libs.jwt import check_jwt
+from core.libs.user_helper import role_required
+from core.models.procurement.pr import PR
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+from core.models.user.user import User
+from core.libs.helpers import get_today_date
+from sqlalchemy import update
+from core.models.product.product import Product
+from core.models.procurement.rfq import RFQ
+from .schemas import pr_schema, prs_schema
+
+pr_resources = Blueprint("pr_resources", __name__)
+
+@pr_resources.route("/all", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def list_all(user_id, user_role):
+    """List all PRs."""
+    try:
+        pr = PR.get_all()
+        if not pr:
+            return APIResponse.respond({"message": "No PR in the database"}, 204)
+        return APIResponse.respond(prs_schema.dump(pr), 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+@pr_resources.route("/new", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def list_new(user_id, user_role):
+    """List new PRs."""
+    try:
+        pr = PR.get_new()
+        if not pr:
+            return APIResponse.respond({"message": "No PR in the database"}, 204)
+        return APIResponse.respond(prs_schema.dump(pr), 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+@pr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def get_pr(user_id, user_role, id):
+    """Get a PR with its id."""
+    try:
+        pr = PR.get_by_id(id)
+        if not pr:
+            return APIResponse.respond({"message": f"PR with ID {id} is not found in the Database"}, 204)
+        return APIResponse.respond(pr_schema.dump(pr), 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+@pr_resources.route("/create", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def create(user_id, user_role):
+    """Create a new PR."""
+    data = request.get_json()
+
+    try:
+        # Getting owner name
+        premail = User.get_by_id(user_id).email
+        prowner = premail.split("@")[0].split(".")[0]
+
+        # Adding entry to PR Table
+        pr = PR(
+            owner=user_id,
+            date=get_today_date(),
+            is_new=True,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.session.add(pr)
+        db.session.commit()
+
+        prdb = pr_schema.dump(pr)
+        prid = prdb["id"]
+        
+        # Adding entry to Sku PR Bifurcation Table
+        sku_bifurcation_data = data["sku_bifurcation"]
+        sku_data = Product.get_all_sku_uom()
+        sku_lookup_map = {item.sku: item.id for item in sku_data}
+        for i in range(0, len(sku_bifurcation_data)):
+            sku = sku_bifurcation_data[i]["sku"]
+            skuid = sku_lookup_map.get(sku)
+            qty = sku_bifurcation_data[i]["qty"]
+            delivery_date = sku_bifurcation_data[i]["delivery_date"]
+            remarks = sku_bifurcation_data[i]["remarks"]
+
+            sku_bifurcation = SkuPRBifurcation(
+                prid=prid,
+                skuid=skuid,
+                qty=qty,
+                delivery_date=delivery_date,
+                remarks=remarks
+            )
+            db.session.add(sku_bifurcation)
+
+        db.session.commit()
+        return APIResponse.respond(prdb, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+@pr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def edit(user_id, user_role):
+    """Edit an existing PR."""
+    data = request.get_json()
+    prid = int(data["id"])
+
+    if not PR.get_by_id(prid):
+        return APIResponse.respond(
+            {"message": f"PR with ID {prid} does not exist"}, 204
+        )
+    
+    sku_bifurcation_data = data["sku_bifurcation"]
+    sku_data = Product.get_all_sku_uom()
+    sku_lookup_map = {item.sku: item.id for item in sku_data}
+    is_new = False
+    for i in range(0, len(sku_bifurcation_data)):
+        sku = sku_bifurcation_data[i]["sku"]
+        skuid = sku_lookup_map.get(sku)
+        rfqid = sku_bifurcation_data[i]["rfqid"]
+
+        if not rfqid:
+            is_new = True
+        else:
+            if not RFQ.get_by_id(rfqid):
+                return APIResponse.respond(
+                    {"message": f"RFQ with ID {rfqid} does not exist"}, 501
+                )
+        
+        pr_bifurcation_edit_query = (
+            update(SkuPRBifurcation)
+            .where(SkuPRBifurcation.prid == prid)
+            .where(SkuPRBifurcation.skuid == skuid)
+            .values(
+                {
+                    "qty": sku_bifurcation_data[i]["qty"],
+                    "delivery_date": sku_bifurcation_data[i]["delivery_date"],
+                    "remarks": sku_bifurcation_data[i]["remarks"],
+                    "rfqid": rfqid,
+                }
+            )
+        )
+        db.session.execute(pr_bifurcation_edit_query)
+    
+    pr_edit_query = (
+        update(PR)
+        .where(PR.id == prid)
+        .values({"is_new": is_new})
+    )
+    db.session.execute(pr_edit_query)
+    db.session.commit()
+    return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
+    
+    
+@pr_resources.route("/approve/<int:prid>", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def approve(user_id, user_role, prid):
+    """Approve an existing PR."""
+    data = request.get_json()
+    remarks = data["remarks"]
+    pr_db = PR.get_by_id(prid)
+
+    if not pr_db:
+        return APIResponse.respond(
+            {"message": f"PR with ID {prid} does not exist"}, 204
+        )
+    
+    try:
+        pr_approve_query = (
+            update(PR)
+            .where(PR.id == prid)
+            .values(
+                {
+                    "pr_approved_date": get_today_date(),
+                    "pr_approved_by": user_id,
+                    "remarks": remarks,
+                    "updated_by": user_id
+                }
+            )
+        )
+        db.session.execute(pr_approve_query)
+        db.session.commit()
+        return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@pr_resources.route("/delete/<int:prid>", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1])
+def delete(user_id, user_role, prid):
+    """Delete an existing PR."""
+    pr = PR.get_by_id(prid)
+
+    if not pr:
+        return APIResponse.respond(
+            {"message": f"PR with ID {prid} does not exist."}, 403
+        )
+    
+    try:
+        # Delete SKU Bifurcation
+        sku_bifurcation = SkuPRBifurcation.get_by_prid(prid)
+        for item in sku_bifurcation:
+            db.session.delete(item)
+        db.session.commit()
+
+        db.session.delete(pr)
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"PR with {prid} is deleted successfully."}, 200
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
