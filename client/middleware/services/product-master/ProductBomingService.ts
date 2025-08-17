@@ -8,7 +8,9 @@ export type ProductBombingSku = {
   sku: string;
   unit_of_measure: string;
 
+
   image_url: string;
+
 
 };
 
@@ -34,8 +36,10 @@ export class ProductBomingService{
         unit_of_measure: string,
         quantity: number,
 
+
         image_url: string
         
+
 
     }): CancelablePromise<any>{
         return __request(OpenAPI,{

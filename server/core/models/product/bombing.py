@@ -11,7 +11,9 @@ class ProductBombing(db.Model):
     unit_of_measure = db.Column(db.String(100), nullable=True)
     quantity = db.Column(db.Integer, nullable=False)
 
+
     image_url = db.Column(db.Text, nullable=True)
+
 
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -20,6 +22,7 @@ class ProductBombing(db.Model):
     )
     
     @classmethod
+
 
     def create(cls, product_id, sku, unit_of_measure, quantity, image_url):
 
@@ -30,7 +33,9 @@ class ProductBombing(db.Model):
             unit_of_measure=unit_of_measure,
             quantity=quantity,
 
+
             image_url=image_url  
+
 
         )
         db.session.add(product_bombing)

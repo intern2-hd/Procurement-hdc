@@ -36,7 +36,9 @@ import { ImagePlus, Check, X } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
 import { ProductBombingSku } from "@/middleware/services/product-master/ProductBomingService";
 
+
 import ImageBombingCarouselDialog from "./ui/ImageBombingCarouselDialog";
+
 
 
 // Define the type for the form field configuration
@@ -122,7 +124,9 @@ interface ProductFormDialogProps {
       unit_of_measure: string;
       quantity: number;
 
+
       image_url: string
+
 
     }[];
     
@@ -212,6 +216,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   );
 
 
+
 const [isCarouselOpen, setIsCarouselOpen] = useState(false);
 const [carouselImages, setCarouselImages] = useState<string[]>([]);
 const [initialImageIndex, setInitialImageIndex] = useState(0);
@@ -226,6 +231,7 @@ const handleOpenCarousel = (imageUrlsString: string) => {
     setCarouselImages(urls);
     setIsCarouselOpen(true);
 };
+
 
 
   const handleSkuBombingChange = (selectedValues: any) => {
@@ -263,8 +269,10 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
             sku: sku,
             unit_of_measure: selectedSkuData.unit_of_measure,
 
+
             quantity: 0,
             image_url: selectedSkuData.image_url
+
 
           });
         }
@@ -498,7 +506,9 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
         </div>
          <div className="space-y-4 pt-4 border-t mt-4 px-4 md:px-6">
 
+
       <h3 className="text-lg font-semibold">Bill Of Material</h3>
+
 
       <MessageAlert message={bombingMessage} />
       <div className="space-y-2">
@@ -517,6 +527,7 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
           />
         )}
       </div>
+
 
       {/* Conditionally render the table if SKUs are selected */}
       {bombingFormState?.bombingData?.length > 0 && (
@@ -578,6 +589,39 @@ const handleSkuBombingChangeWithTable = (selectedItems:any) => {
     images={carouselImages}
 />
 
+
+      {/* Conditionally render the table if SKUs are selected */}
+      {bombingFormState?.bombingData?.length > 0 && (
+        <div className="space-y-2">
+          <h4 className="font-medium">Selected SKUs</h4>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>SKU</TableHead>
+                <TableHead>Unit of Measure</TableHead>
+                <TableHead>Quantity</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {bombingFormState.bombingData.map((item) => (
+                <TableRow key={item.sku}>
+                  <TableCell>{item.sku}</TableCell>
+                  <TableCell>{item.unit_of_measure}</TableCell>
+                  <TableCell>
+                    <Input
+                      type="number"
+                      value={item.quantity}
+                      onChange={(e) => handleQuantityChange(item.sku, e.target.value)}
+                      className="w-24"
+                    />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </div>
         <DialogFooter className="px-4 md:px-6 py-3 md:py-4 border-t">
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel

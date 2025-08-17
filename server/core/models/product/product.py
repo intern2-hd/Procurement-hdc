@@ -185,5 +185,7 @@ class Product(db.Model):
         This method is specifically for the product bombing feature.
         """
 
+
         return db.session.query(cls.id, cls.sku, cls.unit_of_measure,cls.image_url).all()
+
 

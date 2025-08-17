@@ -45,7 +45,9 @@ import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
 import { ProductBombingSku, ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
 
+
 import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog"; 
+
 
 // Schema
 const ProductSchema = z.object({
@@ -146,7 +148,9 @@ export default function ProductsPage() {
         quantity: "",
         unitOfMeasure: "",
 
+
         imageUrl: "",
+
 
 
         bombingData: [],
@@ -437,13 +441,16 @@ export default function ProductsPage() {
           unit_of_measure: bomItem.unit_of_measure,
           quantity: Number(bomItem.quantity),
 
+
           image_url: bomItem.image_url, // Pass the image URL if available
+
 
         })
       ));
       successMessage = "Product and BOM data created successfully";
       console.log("BOM data saved successfully", bombingFormState.bombingData);
     }
+
 
     // 3. Handle image uploads if they exist.
     if (productIdRef.current && selectedImages.current.length > 0) {
@@ -480,6 +487,7 @@ export default function ProductsPage() {
     setIsSubmitting(false);
   }
 };
+
 
 
 

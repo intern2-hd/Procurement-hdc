@@ -23,9 +23,10 @@ import {
 } from "@/middleware";
 import { ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
 
+
 import { AlertCircle, ChevronLeft, Edit, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
-=======
-import { ChevronLeft } from "lucide-react";
+
+
 
 import {
   Carousel,
@@ -54,7 +55,9 @@ import {
 } from "@/components/ui/table"; // Added table components
 
 
+
 import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog";
+
 
 
 
@@ -188,6 +191,7 @@ export default function ProductViewPage() {
   const [imagePreviewUrls, setImagePreviewUrls] = useState<string[]>([]);
   const [showImageManager, setShowImageManager] = useState(false);
   const [productImages, setProductImages] = useState<string[]>([]);
+
 
 
 
@@ -1237,9 +1241,11 @@ export default function ProductViewPage() {
                 <TableRow>
                   <TableHead>SKU</TableHead>
 
+
                   <TableHead className="w-24">Unit of Measure</TableHead> {/* ADDED: Image header */}
                   <TableHead>Quantity</TableHead>
                   <TableHead>Images</TableHead>
+
 
                 </TableRow>
               </TableHeader>
@@ -1247,6 +1253,7 @@ export default function ProductViewPage() {
                 {productBombingData.map((bomItem, index) => (
                   <TableRow key={index}>
                     <TableCell>{bomItem.sku}</TableCell>
+
 
                     
                     <TableCell>{bomItem.unit_of_measure}</TableCell>
@@ -1270,6 +1277,7 @@ export default function ProductViewPage() {
                       )}
                     </TableCell>
 
+
                   </TableRow>
                 ))}
               </TableBody>
@@ -1282,11 +1290,13 @@ export default function ProductViewPage() {
         </CardContent>
       </Card>
 
+
       <ImageBombingCarouselDialog
         open={isCarouselOpen}
         onOpenChange={setIsCarouselOpen}
         images={carouselImages}
       />
+
 
     </div>
   );

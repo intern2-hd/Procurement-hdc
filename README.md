@@ -1,9 +1,6 @@
 # Hair Drama Internal System
 
 
-
-## All the code should be first merged to dev branch and then to main branch. No code should be directly merged to the main branch.
-
 ## Overview
 
 This repository contains the Hair Drama management system for internal use. The application is built with Flask and supports both Microsoft SQL Server and PostgreSQL databases.

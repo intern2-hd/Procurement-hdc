@@ -14,7 +14,7 @@ export class InventoryService {
         204: "No Inventory Data Found",
       },
     });
-  }
+  } 
   // List Inventory Data of only given SKUs
   public static getInventoryBySkus(
     skus: string[]
