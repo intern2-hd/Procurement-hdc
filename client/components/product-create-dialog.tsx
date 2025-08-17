@@ -511,8 +511,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
           </div>
         </div>
         <div className="space-y-4 pt-4 border-t mt-4 px-4 md:px-6">
-          <h3 className="text-lg font-semibold">Bill Of Material</h3>
-
+          <h3 className="text-lg font-semibold">Product Bombing selection</h3>
           <MessageAlert message={bombingMessage} />
           <div className="space-y-2">
             <Label htmlFor="bombingSkus">SKUs</Label>
