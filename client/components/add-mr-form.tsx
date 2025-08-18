@@ -263,12 +263,14 @@ export default function AddMRForm({
       })),
     };
     console.log(dataToSend);
-    MRService.postCreateMR(dataToSend).then((response) => {
-      console.log(response);
-      router.push("/procurement/mrs");
-      toast.success("MR Form submitted successfully!");
-      setSubmitting(false);
-    });
+    MRService.postCreateMR(dataToSend)
+      .then((response) => {
+        console.log(response);
+        router.push("/procurement/mrs");
+        toast.success("MR Form submitted successfully!");
+      })
+      .catch((error) => console.error("MR Submitting Error: ", error))
+      .finally(() => setSubmitting(false));
   }
 
   // Handle form errors and show toasts

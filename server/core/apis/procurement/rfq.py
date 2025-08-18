@@ -11,6 +11,7 @@ from core.models.product.product import Product
 from core.models.user.user import User
 from flask import Blueprint, request
 from sqlalchemy import update
+from core.libs.sms import send_whatsapp_message
 
 from .schemas import (rfq_schema, rfqs_schema,
                       sku_vendor_rfq_bifurcations_schema)
@@ -48,7 +49,7 @@ def list_new_rfq(user_id, user_role):
 
 @rfq_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2])
 def get_rfq(user_id, user_role, id):
     """Get a RFQ with its id."""
     try:
@@ -89,9 +90,22 @@ def create(user_id, user_role):
         rfqdb = rfq_schema.dump(rfq)
         rfqid = rfqdb["id"]
 
+        # new_rfq_notification for the vendors
+        vendor_code_arr = vendor_code.split(",")
+
+        for vendor_id in vendor_code_arr:
+            vendor = User.get_by_id(int(vendor_id))
+            if vendor and vendor.phone_number:
+                # Call the new function to send the message
+                send_whatsapp_message(
+                    phone_number=vendor.phone_number, 
+                    vendor_name=vendor.name,
+                    rfq_id=rfqid
+                )
+
         # Adding entry to SKU RFQ Bifurcation Table
         sku_bifurcation_data = data["sku_bifurcation"]
-        sku_data = Product.get_all()
+        sku_data = Product.get_all_sku_uom()
         sku_lookup_map = {item.sku: item.id for item in sku_data}
 
         for i in range(0, len(sku_bifurcation_data)):
@@ -139,6 +153,7 @@ def create(user_id, user_role):
 def edit(user_id, user_role):
     """Edit an existing RFQ."""
     data = request.get_json()
+    print(data)
     rfqid = data["id"]
 
     rfq_db_data = RFQ.get_by_id(rfqid)
@@ -180,6 +195,7 @@ def edit(user_id, user_role):
                 "sku_vendor_bifurcation"
             )
             sku_bifurcation = sku_bifurcation_all[i]
+            print(sku_bifurcation)
             skuid = sku_lookup_map[sku_bifurcation["sku_suggested"]]
             sku_bifurcation.pop("sku_suggested")
             sku_bifurcation.pop("uom_suggested")

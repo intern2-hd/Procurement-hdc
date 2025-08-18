@@ -167,7 +167,7 @@ def create(user_id, user_role):
 
         # Adding entry to SKU Bifurcation Table
         sku_bifurcation_data = data["sku_bifurcation"]
-        sku_data = Product.get_all()
+        sku_data = Product.get_all_sku_uom()
         sku_lookup_map = {item.sku: item.id for item in sku_data}
 
         skuData = []
@@ -251,6 +251,7 @@ def create(user_id, user_role):
                     mrid=mrid, amount=amount, tax=tax, remarks=remarks
                 )
                 db.session.add(extra_charges_bifurcation)
+
 
         # Sending email
         print(f"{mrid} - Email Pending!!!")

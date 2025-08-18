@@ -184,4 +184,8 @@ class Product(db.Model):
         Retrieves id, sku, and unit_of_measure of all products.
         This method is specifically for the product bombing feature.
         """
+
+
         return db.session.query(cls.id, cls.sku, cls.unit_of_measure,cls.image_url).all()
+
+

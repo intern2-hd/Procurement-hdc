@@ -18,10 +18,7 @@ import { InventoryService } from "@/middleware/services/procurement/InventorySer
 import { User } from "@/middleware/models/User";
 import { Product, ProductsService, UsersService } from "@/middleware";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
-import {
-  ProcurementDropdowns,
-  useProcurementDropdownStore,
-} from "@/stores/dropdownStore";
+import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 
 export default function AddMRPage() {
   const validationToken = useStore((state) => state.validationToken);

@@ -20,6 +20,8 @@ from core.models.procurement.inventory import Inventory
 from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
+from core.models.procurement.pr import PR
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 
 # Purchase Order Schema
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
@@ -289,6 +291,7 @@ sku_vendor_rfq_bifurcation_schema = SkuVendorRFQBifurcationSchema()
 sku_vendor_rfq_bifurcations_schema = SkuVendorRFQBifurcationSchema(many=True)
 
 
+
 class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = OpenPurchaseOrder
@@ -310,3 +313,35 @@ class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
 
 open_purchase_order_schema = OpenPurchaseOrderSchema()
 open_purchase_orders_schema = OpenPurchaseOrderSchema(many=True)
+
+class PRSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = PR
+        load_instance = True
+    
+    id = ma.auto_field()
+    owner = ma.auto_field()
+    is_new = ma.auto_field()
+    remarks = ma.auto_field()
+
+# import these for creating dump dbs
+pr_schema = PRSchema()
+prs_schema = PRSchema(many=True)
+
+class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = SkuPRBifurcation
+        load_instance = True
+    
+    id = ma.auto_field()
+    prid = ma.auto_field()
+    skuid = ma.auto_field()
+    rfqid = ma.auto_field()
+    qty = ma.auto_field()
+    delivery_date = ma.auto_field()
+    remarks = ma.auto_field()
+
+# import these for creating dump dbs
+sku_pr_bifurcation_schema = SkuPRBifurcation()
+sku_pr_bifurcations_schema = SkuPRBifurcation(many=True)
+

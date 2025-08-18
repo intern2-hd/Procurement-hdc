@@ -1,5 +1,6 @@
 # Hair Drama Internal System
 
+
 ## Overview
 
 This repository contains the Hair Drama management system for internal use. The application is built with Flask and supports both Microsoft SQL Server and PostgreSQL databases.
