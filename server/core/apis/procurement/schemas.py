@@ -21,6 +21,9 @@ from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 
+# Purchase Order Schema
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+
 class MRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = MR
@@ -284,3 +287,26 @@ class SkuVendorRFQBifurcationSchema(ma.SQLAlchemyAutoSchema):
 # import these for creating dump dbs
 sku_vendor_rfq_bifurcation_schema = SkuVendorRFQBifurcationSchema()
 sku_vendor_rfq_bifurcations_schema = SkuVendorRFQBifurcationSchema(many=True)
+
+
+class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = OpenPurchaseOrder
+        load_instance = True
+        include_fk = True
+       
+
+    order_number = ma.auto_field()
+    item_name = ma.auto_field()
+    date = ma.auto_field()
+    party_name = ma.auto_field()
+    ordered_quantity = ma.auto_field()
+    balance_quantity = ma.auto_field()
+    rate = ma.auto_field()
+    
+    value = ma.auto_field()
+    due_on = ma.auto_field()
+    overdue = ma.auto_field()
+
+open_purchase_order_schema = OpenPurchaseOrderSchema()
+open_purchase_orders_schema = OpenPurchaseOrderSchema(many=True)
