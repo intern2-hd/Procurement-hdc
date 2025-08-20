@@ -50,5 +50,10 @@ class SkuVendorRFQBifurcation(db.Model):
         return cls.query.filter(cls.skuid == skuid).all()
     
     @classmethod
+    def get_by_rfqid_vendorid(cls, rfqid, vendor_id):
+        """Return all Sku Vendor RFQ Bifurcation from its Sku and Vendor id."""
+        return cls.query.filter(cls.rfqid == rfqid).filter(cls.vendor_id == vendor_id).all()
+    
+    @classmethod
     def get_all(cls):
         return cls.query.all()

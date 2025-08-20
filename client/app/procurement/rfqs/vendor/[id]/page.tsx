@@ -15,22 +15,51 @@ import { useRouter, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import EditVendorRFQForm from "@/components/edit-vendor-rfq-form";
+import { User } from "@/middleware/models/User";
+import { UsersService } from "@/middleware/services/UsersService";
+
+// Custom hook to handle hydration
+const useHasHydrated = () => {
+  const [hasHydrated, setHasHydrated] = useState(false);
+
+  useEffect(() => {
+    // Check if we're on the client side and store is ready
+    const checkHydration = () => {
+      // Simple check - if we can access the store and it has been initialized
+      try {
+        const state = useStore.getState();
+        setHasHydrated(true);
+      } catch {
+        // Store not ready yet
+        setTimeout(checkHydration, 10);
+      }
+    };
+
+    // Use requestAnimationFrame to ensure DOM is ready
+    requestAnimationFrame(checkHydration);
+  }, []);
+
+  return hasHydrated;
+};
 
 export default function VendorRFQViewPage() {
   const validationToken = useStore((state) => state.validationToken);
+  const hasHydrated = useHasHydrated();
+  const user = useStore((state) => state.user);
   const role = useStore((state) => state.user?.role);
   const router = useRouter();
   const pathname = usePathname();
 
   const [rfqData, setRfqData] = useState<any>();
   const [allSkus, setAllSkus] = useState<Array<Product>>([]);
+  const [allVendors, setAllVendors] = useState<Array<User>>([]);
   const [skuRfqBifurcation, setSkuRfqBifurcation] = useState<Array<any>>([]);
   const [skuVendorRfqBifurcation, setSkuVendorRfqBifurcation] = useState<
     Array<any>
   >([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const { globalSkus, setDropdowns } = useProcurementDropdownStore();
+  const { globalSkus, globalVendors, setDropdowns } = useProcurementDropdownStore();
 
   const rfqid = Number(pathname.split("/").pop());
 
@@ -43,8 +72,14 @@ export default function VendorRFQViewPage() {
 
   const loadAllData = async () => {
     let skus: Product[] = globalSkus;
+    let vendors: User[] = globalVendors;
 
     try {
+      const vendorRes = await fetchIfEmpty(vendors, UsersService.getAllVendors);
+      vendors = vendorRes;
+      const vendorMap = Object.fromEntries(vendors.map((v: any) => [v.name, v.id]));
+      const vendorId = vendorMap[user?.email || ""];
+
       const [skusRes, rfqRes, skuRfqBifurcationRes] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         RFQService.getByRFQ(rfqid),
@@ -55,7 +90,7 @@ export default function VendorRFQViewPage() {
 
       try {
         const skuVendorRfqBifurcationRes =
-          await SkuVendorRFQBifurcationService.getByRFQ(rfqid);
+          await SkuVendorRFQBifurcationService.getByRFQVendor(rfqid, vendorId);
         if (skuVendorRfqBifurcationRes) {
           setSkuVendorRfqBifurcation(skuVendorRfqBifurcationRes);
         }
@@ -67,6 +102,7 @@ export default function VendorRFQViewPage() {
       // Update zustand store
       setDropdowns({
         globalSkus: skus,
+        globalVendors: vendors,
       });
 
       // Create lookup maps
@@ -93,6 +129,7 @@ export default function VendorRFQViewPage() {
 
       setRfqData(updatedRFQs);
       setAllSkus(skus);
+      setAllVendors(vendors);
       setSkuRfqBifurcation(updatedSkuRfqBifurcation);
     } catch (error) {
       console.log(`Error loading data: ${error}`);
@@ -102,13 +139,15 @@ export default function VendorRFQViewPage() {
   };
 
   useEffect(() => {
+    if (!hasHydrated) return; // wait for hydration
+
     const initializePage = async () => {
       await checkValidation();
       await loadAllData();
     };
 
     initializePage();
-  }, []);
+  }, [hasHydrated]);
 
   if (isLoading) {
     return (
@@ -137,15 +176,13 @@ export default function VendorRFQViewPage() {
 
   return (
     <>
-      {rfqData && (
-        <EditVendorRFQForm
-          rfqData={rfqData}
-          allSkus={allSkus}
-          userRole={role}
-          skuRfqBifurcation={skuRfqBifurcation}
-          skuVendorRfqBifurcation={skuVendorRfqBifurcation}
-        />
-      )}
+      <EditVendorRFQForm
+        rfqData={rfqData}
+        allSkus={allSkus}
+        allVendors={allVendors}
+        skuRfqBifurcation={skuRfqBifurcation}
+        skuVendorRfqBifurcation={skuVendorRfqBifurcation}
+      />
     </>
   );
 }
