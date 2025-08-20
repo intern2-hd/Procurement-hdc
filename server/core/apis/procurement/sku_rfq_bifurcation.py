@@ -12,7 +12,7 @@ sku_rfq_bifurcation_resources = Blueprint("sku_rfq_bifurcation_resources", __nam
 
 @sku_rfq_bifurcation_resources.route("/list/<int:rfqid>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 6])
 def list_by_rfqid(user_id, user_role, rfqid):
     """List all SKU RFQ Bifurcations using RFQ Id."""
     try:
