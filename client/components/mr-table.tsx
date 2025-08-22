@@ -77,11 +77,11 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
   },
   {
     accessorKey: "id",
-    header: sortHeader("MR ID"),
+    header: sortHeader("PO ID"),
   },
   {
     accessorKey: "owner",
-    header: sortHeader("MR Owner"),
+    header: sortHeader("PO Owner"),
   },
   {
     accessorKey: "date",
@@ -89,11 +89,11 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
   },
   {
     accessorKey: "type",
-    header: sortHeader("MR Type"),
+    header: sortHeader("PO Type"),
   },
   {
     accessorKey: "details",
-    header: "MR Details",
+    header: "PO Details",
   },
   {
     accessorKey: "vendor_code",
@@ -108,7 +108,7 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
   },
   {
     accessorKey: "mr_review",
-    header: "MR Review",
+    header: "PO Review",
     cell: ({ row }) => {
       const date = row.original.mr_review_date;
       return dateToTick(date);

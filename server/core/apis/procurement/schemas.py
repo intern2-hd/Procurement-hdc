@@ -23,6 +23,10 @@ from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifur
 from core.models.procurement.pr import PR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 
+# Purchase Order Schema
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+from core.models.procurement.open_purchase_order import PurchaseOrderRemarks
+
 class MRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = MR
@@ -287,6 +291,67 @@ class SkuVendorRFQBifurcationSchema(ma.SQLAlchemyAutoSchema):
 sku_vendor_rfq_bifurcation_schema = SkuVendorRFQBifurcationSchema()
 sku_vendor_rfq_bifurcations_schema = SkuVendorRFQBifurcationSchema(many=True)
 
+
+
+class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = OpenPurchaseOrder
+        load_instance = True
+        include_fk = True
+       
+
+    order_number = ma.auto_field()
+    item_name = ma.auto_field()
+    date = ma.auto_field()
+    party_name = ma.auto_field()
+    ordered_quantity = ma.auto_field()
+    balance_quantity = ma.auto_field()
+    rate = ma.auto_field()
+    
+    value = ma.auto_field()
+    due_on = ma.auto_field()
+    overdue = ma.auto_field()
+    is_open = ma.auto_field()
+
+open_purchase_order_schema = OpenPurchaseOrderSchema()
+open_purchase_orders_schema = OpenPurchaseOrderSchema(many=True)
+
+
+
+class PurchaseOrderRemarksSchema(ma.SQLAlchemyAutoSchema):
+    """Schema for reading remarks"""
+    class Meta:
+        model = PurchaseOrderRemarks
+        load_instance = True
+
+    id = ma.auto_field()
+    order_number = ma.auto_field()
+    
+    remark = ma.auto_field()
+    created_at = ma.auto_field()
+
+
+
+purchase_order_remark_schema = PurchaseOrderRemarksSchema()
+purchase_order_remarks_schema = PurchaseOrderRemarksSchema(many=True)  
+
+class PurchaseOrderRemarksCreateSchema(ma.Schema):
+    """Schema for creating new remarks (POST)"""
+
+
+    class Meta:
+        model = PurchaseOrderRemarks
+        load_instance = True
+
+    order_number = ma.Str(required=True)
+    item_name = ma.Str(required=True)
+    remark = ma.Str(required=True)
+
+create_remark_schema = PurchaseOrderRemarksCreateSchema()
+
+
+
+
 class PRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = PR
@@ -317,3 +382,4 @@ class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
 # import these for creating dump dbs
 sku_pr_bifurcation_schema = SkuPRBifurcation()
 sku_pr_bifurcations_schema = SkuPRBifurcation(many=True)
+
