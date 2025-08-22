@@ -31,6 +31,7 @@ import { OptimizedCombobox } from "./ui/optimized-combobox";
 import { DatePicker } from "./ui/date-picker";
 import { FaSpinner } from "react-icons/fa";
 import { PRService } from "@/middleware/services/procurement/PRService";
+import { Textarea } from "./ui/textarea";
 
 const prFormSchema = z.object({
   sku_bifurcation: z
@@ -293,15 +294,19 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
               </div>
 
               {/* Remarks */}
-              <div className="w-full">
+              <div className="w-full ">
                 <FormField
                   control={form.control}
                   name={`sku_bifurcation.${index}.remarks`}
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem >
                       <FormLabel className="required">Remarks</FormLabel>
                       <FormControl>
-                        <Input placeholder="Enter Remarks" {...field} />
+                        <Textarea
+            placeholder="Enter Remarks"
+            className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto"
+            {...field}
+          />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

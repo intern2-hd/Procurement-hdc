@@ -40,6 +40,7 @@ from core.apis.procurement.sku_vendor_rfq_bifurcation import sku_vendor_rfq_bifu
 from core.apis.product.bombing import product_bombing_resource
 from core.apis.procurement.pr import pr_resources
 from core.apis.procurement.sku_pr_bifurcation import sku_pr_bifurcation_resources
+from core.apis.procurement.open_purchase_order import open_purchase_order_resources
 
 ALL_API_ROUTES = [
     (user_resources, "/user"),
@@ -71,4 +72,5 @@ ALL_API_ROUTES = [
     (product_bombing_resource, "/product/bombing"),
     (pr_resources, "/procurement/pr"),
     (sku_pr_bifurcation_resources, "/procurement/sku-pr-bifurcation"),
+    (open_purchase_order_resources,"/procurement/opr"),
 ]
