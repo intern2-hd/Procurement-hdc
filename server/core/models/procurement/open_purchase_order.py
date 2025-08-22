@@ -21,6 +21,7 @@ class OpenPurchaseOrder(db.Model):
     value = db.Column(db.Float, nullable=True)
     due_on = db.Column(db.Date, nullable=True)
     overdue = db.Column(db.String(50), nullable=True)
+    is_open = db.Column(db.Boolean, default=True, nullable=False)
 
     remarks =  db.relationship("PurchaseOrderRemarks", backref="open_purchase_order", lazy=True,
                                
@@ -31,8 +32,20 @@ class OpenPurchaseOrder(db.Model):
 
     def __repr__(self):
         return f"<OpenPurchaseOrder(order={self.order_number}, item={self.item_name})>"
+    
+    @classmethod
+    def get_all(cls):
+        """retrives the OpenPurchaseOrder all """
+        return cls.query.all()
+    
 
-
+    @classmethod
+    def get_by_order_number_and_item_name(cls, order_number, item_name):
+        """Retrieves the OpenPurchaseOrder by order number and item name."""
+        return cls.query.filter(
+            cls.order_number == order_number,
+            cls.item_name == item_name
+        ).first()
 
 
 class PurchaseOrderRemarks(db.Model):
@@ -57,5 +70,21 @@ class PurchaseOrderRemarks(db.Model):
         ),
     )
 
+
+
+
     def __repr__(self):
         return f"<PurchaseOrderRemarks(order={self.order_number}, item={self.item_name}, remark={self.remark})>"
+    
+
+    @classmethod
+    def create(cls, order_number, item_name, remark):
+        """Create a new PurchaseOrderRemarks record."""
+        purchase_order_remarks = cls(
+            order_number=order_number,
+            item_name=item_name,
+            remark=remark
+        )
+        db.session.add(purchase_order_remarks)
+        db.session.commit()
+        return purchase_order_remarks

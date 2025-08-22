@@ -35,6 +35,7 @@ import { InventoryInfo } from "./ui/inventory-info";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
 import { differenceInDays } from "date-fns";
 import { FaSpinner } from "react-icons/fa";
+import { Textarea } from "./ui/textarea";
 
 const prFormSchema = z.object({
   remarks: z.string().optional(),
@@ -421,7 +422,7 @@ export default function EditPRForm({
                       <FormItem>
                         <FormLabel className="required">Remarks</FormLabel>
                         <FormControl>
-                          <Input
+                          <Textarea
                             placeholder="Enter Remarks"
                             {...field}
                             disabled={!isEditable || !!prData.pr_approved_date}

@@ -59,14 +59,14 @@ export function Navigation() {
   };
 
   const procurementNavbarData = {
-    name: ["PRs", "RFQs", "MRs", "Budget"],
+    name: ["PRs", "RFQs", "PO-REQs", "PO"],
     url: [
       "/procurement/prs",
       "/procurement/rfqs",
       "/procurement/mrs",
-      "/procurement/budget",
+      "/procurement/add-new-purchse-order",
     ],
-    access: [2, 2, 2, 1],
+    access: [2, 2, 2, 2],
   };
 
   const homeNavbarData = {
