@@ -4,6 +4,7 @@ import { MRLocation } from "@/middleware/models/procurement/MRLocation";
 import { MRReason } from "@/middleware/models/procurement/MRReason";
 import { MRType } from "@/middleware/models/procurement/MRType";
 import { User } from "@/middleware/models/User";
+import {Opr,PurchaseOrderRemark} from "@/middleware/models/procurement/Opr"
 
 interface ProductDropdownStoreState {
   globalbrands: any[];
@@ -42,6 +43,8 @@ interface ProcurementDropdownStoreState {
   globalMRDepartment: MRDepartment[];
   globalMRReason: MRReason[];
   globalMRLocation: MRLocation[];
+  globalPoLocation: Opr[];
+  globalPoRemarks: PurchaseOrderRemark[];
 
   setDropdowns: (data: Partial<ProcurementDropdowns>) => void;
 
@@ -58,6 +61,8 @@ export const useProcurementDropdownStore = create<ProcurementDropdownStoreState>
     globalMRDepartment: [],
     globalMRReason: [],
     globalMRLocation: [],
+    globalPoLocation: [],
+    globalPoRemarks: [],
     hasLoaded: false,
 
     setDropdowns: (data: Partial<ProcurementDropdowns>) =>

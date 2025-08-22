@@ -333,3 +333,5 @@ def process_chunk(chunk, batch_size):
                 gc.collect()
     
     return imported_count
+
+

@@ -191,10 +191,10 @@ export default function MRsPage() {
       >
         <div className="flex items-center gap-4 my-5 justify-between">
           <div className="flex items-center gap-4">
-            <h2 className="text-3xl font-semibold">MRs</h2>
+            <h2 className="text-3xl font-semibold">Po-Reqs</h2>
             <TabsList className="p-1">
-              <TabsTrigger value="new">New MRs</TabsTrigger>
-              <TabsTrigger value="all">All MRs</TabsTrigger>
+              <TabsTrigger value="new">New PO-REQs</TabsTrigger>
+              <TabsTrigger value="all">All PO-REQS</TabsTrigger>
             </TabsList>
           </div>
 
@@ -208,7 +208,7 @@ export default function MRsPage() {
               setOpen={setUploadDialogOpen}
             />
             <Button onClick={() => router.push("/procurement/add-mr")}>
-              Add New MR
+              Add New PO-REQs
             </Button>
           </div>
         </div>
