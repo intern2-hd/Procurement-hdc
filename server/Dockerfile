@@ -35,6 +35,7 @@ RUN apt-get update && apt-get install -y postgresql-client && apt-get clean && r
 # Copy the requirements file and install Python packages
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
 # Set working directory
 WORKDIR /app
 
