@@ -5,7 +5,7 @@ FROM python:3.13-slim-bookworm
 ENV FLASK_APP=core/server.py
 ENV FLASK_ENV=production
 
-# Install Microsoft SQL Server ODBC driver 18 dependencies
+# Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     curl \
@@ -18,8 +18,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev \
     wget \
     ca-certificates && \
-    # Add Microsoft's GPG key securely
-    curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor -o /usr/share/keyrings/microsoft-archive-keyring.gpg && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Install Microsoft SQL Server ODBC driver 18 dependencies
+RUN curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor -o /usr/share/keyrings/microsoft-archive-keyring.gpg && \
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-archive-keyring.gpg] https://packages.microsoft.com/debian/12/prod bookworm main" > /etc/apt/sources.list.d/mssql-release.list && \
     apt-get update && \
     ACCEPT_EULA=Y apt-get install -y --no-install-recommends \
@@ -28,6 +31,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     echo 'export PATH="$PATH:/opt/mssql-tools18/bin"' >> ~/.bashrc && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
+
+# Install the PostgreSQL client separately
+RUN apt-get update && apt-get install -y postgresql-client && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Copy the requirements file and install Python packages
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Set working directory
 WORKDIR /app
