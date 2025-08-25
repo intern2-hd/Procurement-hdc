@@ -28,6 +28,17 @@ ONEDRIVE_CLIENT_SECRET = os.getenv("ONEDRIVE_CLIENT_SECRET")
 ONEDRIVE_USER_ID = os.getenv("ONEDRIVE_USER_ID")
 
 
+def get_pg_dump_path():
+    """
+    Returns the appropriate pg_dump path based on the operating system.
+    """
+    # Check if the operating system is Windows
+    if os.name == 'nt':
+        return r"C:\Program Files\PostgreSQL\17\bin\pg_dump.exe"
+    # For Linux and other Unix-like systems, pg_dump is usually in the PATH
+    else:
+        return "pg_dump"
+
 def run_backup():
     """
     Runs the PostgreSQL pg_dump command to create a backup file.
@@ -40,9 +51,12 @@ def run_backup():
     # Create the directory if it does not exist
     os.makedirs(os.path.dirname(backup_path), exist_ok=True)
 
+    # Get the correct path for pg_dump
+    pg_dump_path = get_pg_dump_path()
+
     # Construct the pg_dump command
     command = [
-        r"C:\Program Files\PostgreSQL\17\bin\pg_dump.exe",
+        pg_dump_path,
         f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}",
         "--format=plain",
         "--no-owner",
@@ -92,12 +106,6 @@ def upload_to_onedrive(file_path, file_name):
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/octet-stream",
     }
-    
-    # --- ADDED DEBUGGING STATEMENTS ---
-    logging.info(f"Attempting to upload local file from path: {file_path}")
-    logging.info(f"Using OneDrive folder ID: {folder_id}")
-    logging.info(f"Upload URL: {upload_url}")
-    # --- END OF DEBUGGING STATEMENTS ---
 
     try:
         with open(file_path, "rb") as file_data:
