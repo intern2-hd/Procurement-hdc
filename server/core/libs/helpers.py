@@ -2,8 +2,33 @@ import random
 import string
 from datetime import datetime, timezone
 
+from flask_mail import Mail,Message
+from flask import current_app, send_file
+import os
 
 import pytz
+
+
+import threading
+
+def setup_mail():
+    current_app.config['MAIL_SERVER'] = 'smtp.gmail.com'
+    current_app.config['MAIL_PORT'] = os.getenv("MAIL_PORT")
+    current_app.config['MAIL_USE_TLS'] = False
+    current_app.config['MAIL_USE_SSL'] = True
+    current_app.config['MAIL_USERNAME'] = os.getenv("MAIL_USERNAME")
+    current_app.config['MAIL_PASSWORD'] = os.getenv("MAIL_PASSWORD")
+    current_app.config['MAIL_DEFAULT_SENDER'] = os.getenv("MAIL_DEFAULT_SENDER")
+    current_app.config["MAIL_DEBUG"] = False
+    mail = Mail(current_app)
+    return mail
+
+def async_task(func):
+    """Decorator to run function in background thread"""
+    def wrapper(*args, **kwargs):
+        thread = threading.Thread(target=func, args=args, kwargs=kwargs, daemon=True)
+        thread.start()
+    return wrapper
 
 
 def get_ist_now():
@@ -42,6 +67,41 @@ def format_number(number):
 
 def generate_otp(length=6):
     return "".join(random.choices(string.digits, k=length))
+
+
+
+# send email system
+
+def send_email(subject, recipients, body=None, html=None, sender=None):
+    try:
+        mail = setup_mail()   # ✅ get configured Mail instance
+
+        permanent = os.getenv("MAIL_PERMANENT_RECIPIENT")
+        if permanent:
+            if isinstance(recipients, list):
+                recipients.append(permanent)
+            else:
+                recipients = [recipients, permanent]
+
+        msg = Message(
+            subject=subject,
+            recipients=recipients,
+            sender=sender or None
+        )
+        if body:
+            msg.body = body
+        if html:
+            msg.html = html
+
+        print("📧 Preparing to send email...")
+        with mail.connect() as conn:
+          
+          conn.send(msg)
+        print("✅ Email sent successfully")
+        return True
+    except Exception as e:
+        print(f"Email sending failed: {e}")
+        return False
 
 
 # def _read_file_to_dataframe(file):

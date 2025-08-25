@@ -13,6 +13,9 @@ from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
 from .schemas import pr_schema, prs_schema
 
+# sending mail system 
+from core.libs.helpers import send_email
+
 pr_resources = Blueprint("pr_resources", __name__)
 
 @pr_resources.route("/all", methods=["GET"], strict_slashes=False)
@@ -101,6 +104,26 @@ def create(user_id, user_role):
             db.session.add(sku_bifurcation)
 
         db.session.commit()
+
+        subject = f"A new Pr has been created by {prowner}-{prid}"
+        body = f"""
+Hello {prowner},
+
+A new Purchase Requestion (pr) is created.
+
+PrId:{pr.id}
+PrOwner: {prowner}
+Date: {pr.date}
+
+Please Take a look at it.
+
+HDC Team
+
+"""  
+        recipients = [premail,"utsavmodi281@gmail.com","vivek.pawar@hairdramacompany.com"]
+        send_email(subject, recipients, body=body)
+
+
         return APIResponse.respond(prdb, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
