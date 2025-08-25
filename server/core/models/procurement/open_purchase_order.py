@@ -22,6 +22,7 @@ class OpenPurchaseOrder(db.Model):
     due_on = db.Column(db.Date, nullable=True)
     overdue = db.Column(db.String(50), nullable=True)
     is_open = db.Column(db.Boolean, default=True, nullable=False)
+
     remarks =  db.relationship("PurchaseOrderRemarks", backref="open_purchase_order", lazy=True,
                                
                                primaryjoin="and_(OpenPurchaseOrder.order_number==PurchaseOrderRemarks.order_number, "
