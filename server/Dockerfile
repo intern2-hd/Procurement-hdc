@@ -5,7 +5,6 @@ FROM python:3.13-slim-bookworm
 ENV FLASK_APP=core/server.py
 ENV FLASK_ENV=production
 
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     curl \
