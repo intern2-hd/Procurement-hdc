@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unixodbc \
     unixodbc-dev \
     libpq-dev \
+    postgresql-client && \
     libssl-dev \
     wget \
     ca-certificates && \
@@ -22,8 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-archive-keyring.gpg] https://packages.microsoft.com/debian/12/prod bookworm main" > /etc/apt/sources.list.d/mssql-release.list && \
     apt-get update && \
     ACCEPT_EULA=Y apt-get install -y --no-install-recommends \
-        msodbcsql18 \
-        mssql-tools18 && \
+    msodbcsql18 \
+    mssql-tools18 && \
     echo 'export PATH="$PATH:/opt/mssql-tools18/bin"' >> ~/.bashrc && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
@@ -35,7 +36,9 @@ WORKDIR /app
 COPY . /app/
 
 # Install Python packages
+COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
 
 # Run database migration
 # RUN python -m flask --app core/server.py db upgrade -d core/migration
