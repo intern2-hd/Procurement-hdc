@@ -262,9 +262,20 @@ export default function AddRFQForm({
                     }
                     onChange={(selectedOptions) => {
                       // Convert the array of selected Option objects into a comma-separated string of their values
-                      const commaSeparatedValues = selectedOptions
-                        .map((option) => option.value)
-                        .join(",");
+                      const uniqueValues = new Set();
+                      const duplicateFound = selectedOptions.some((option) => {
+                        const value = option.value.toString();
+                        if (uniqueValues.has(value)) {
+                          return true; 
+                        }
+                        uniqueValues.add(value);
+                        return false;
+                      });
+
+                      if (duplicateFound) {
+                        toast.error("Vendor already selected.");
+                      }
+                      const commaSeparatedValues = Array.from(uniqueValues).join(",");
                       field.onChange(commaSeparatedValues);
                     }}
                     placeholder="Select Vendors..."
