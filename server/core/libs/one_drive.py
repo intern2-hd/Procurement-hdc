@@ -124,17 +124,15 @@ def ensure_nested_folder(access_token, base_folder_name, nested_folder_name=None
     """
     Ensure that a base folder (and optionally a nested folder) exists.
     Returns the final folder ID.
+    This corrected version ensures a dictionary is always returned.
     """
     headers = {"Authorization": f"Bearer {access_token}"}
-
+    
     # 1. Check/create base folder in root
-    # Properly encode the OData filter parameter
-    search_base_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/root/children"
-    search_base_url += f"?$filter=name%20eq%20'{urllib.parse.quote(base_folder_name)}'"
+    search_base_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/root/children?$filter=name%20eq%20'{urllib.parse.quote(base_folder_name)}'"
     base_resp = make_http_request(search_base_url, headers=headers)
     
-    if "error" in base_resp:
-        raise Exception(f"Failed to search for base folder: {base_resp}")
+    if "error" in base_resp: raise Exception(f"Failed to search for base folder: {base_resp}")
     
     base_items = base_resp.get("value", [])
 
@@ -142,30 +140,19 @@ def ensure_nested_folder(access_token, base_folder_name, nested_folder_name=None
         base_folder_id = base_items[0]["id"]
     else:
         create_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/root/children"
-        create_data = {
-            "name": base_folder_name, 
-            "folder": {}, 
-            "@microsoft.graph.conflictBehavior": "fail"
-        }
+        create_data = {"name": base_folder_name, "folder": {}, "@microsoft.graph.conflictBehavior": "fail"}
         create_resp = make_http_request(create_url, method='POST', headers=headers, json_data=create_data)
-        
-        if "error" in create_resp:
-            raise Exception(f"Failed to create base folder: {create_resp}")
-        
+        if "error" in create_resp: raise Exception(f"Failed to create base folder: {create_resp}")
         base_folder_id = create_resp["id"]
 
-    # 2. If nested_folder_name is None, stop here
     if not nested_folder_name:
-        return base_folder_id
+        return {"id": base_folder_id}
 
-    # 3. Check/create nested folder inside base
-    # Properly encode the OData filter parameter
-    search_nested_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{base_folder_id}/children"
-    search_nested_url += f"?$filter=name%20eq%20'{urllib.parse.quote(nested_folder_name)}'"
+    # 2. Check/create nested folder inside base
+    search_nested_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{base_folder_id}/children?$filter=name%20eq%20'{urllib.parse.quote(nested_folder_name)}'"
     nested_resp = make_http_request(search_nested_url, headers=headers)
     
-    if "error" in nested_resp:
-        raise Exception(f"Failed to search for nested folder: {nested_resp}")
+    if "error" in nested_resp: raise Exception(f"Failed to search for nested folder: {nested_resp}")
     
     nested_items = nested_resp.get("value", [])
 
@@ -173,19 +160,12 @@ def ensure_nested_folder(access_token, base_folder_name, nested_folder_name=None
         nested_folder_id = nested_items[0]["id"]
     else:
         create_nested_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{base_folder_id}/children"
-        create_nested_data = {
-            "name": nested_folder_name, 
-            "folder": {}, 
-            "@microsoft.graph.conflictBehavior": "fail"
-        }
+        create_nested_data = {"name": nested_folder_name, "folder": {}, "@microsoft.graph.conflictBehavior": "fail"}
         create_nested_resp = make_http_request(create_nested_url, method='POST', headers=headers, json_data=create_nested_data)
-        
-        if "error" in create_nested_resp:
-            raise Exception(f"Failed to create nested folder: {create_nested_resp}")
-        
+        if "error" in create_nested_resp: raise Exception(f"Failed to create nested folder: {create_nested_resp}")
         nested_folder_id = create_nested_resp["id"]
 
-    return nested_folder_id
+    return {"id": nested_folder_id}
 
 
 def upload_file(access_token, sku_folder_id, folder_name, file_path, file_name):
