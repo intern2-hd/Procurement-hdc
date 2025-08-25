@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unixodbc-dev \
     libpq-dev \
     libssl-dev \
-    postgresql-client \
+    postgresql-client-17 \
     wget \
     ca-certificates && \
     apt-get clean && \
