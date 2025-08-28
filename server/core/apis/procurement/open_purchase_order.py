@@ -367,20 +367,49 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
     imported_count = 0
     df_iter = pd.read_excel(temp_file_path, header=None, skiprows=10)
 
-    # break into chunks
+    # 🔹 Normalize headers
+    columns = [
+        "date","order number","party name","item name",
+        "ordered quantity","balance quantity","rate",
+        "value","due_on","overdue"
+    ]
+    df_iter = df_iter.iloc[:, :len(columns)]
+    df_iter.columns = columns
+
+    # 🔹 Collect all keys from Excel (whole file)
+    file_keys = set(
+        (str(row["order number"]).strip().upper(),
+         str(row["item name"]).strip().upper())
+        for _, row in df_iter.iterrows()
+        if pd.notna(row["order number"]) and pd.notna(row["item name"])
+    )
+
+    # 🔹 Fetch all open records in DB (not per chunk)
+    db_records = db.session.query(OpenPurchaseOrder).filter(OpenPurchaseOrder.is_open == True).all()
+    db_keys = {
+        (rec.order_number.strip().upper(), rec.item_name.strip().upper()): rec
+        for rec in db_records
+    }
+
+    # 🔹 Process file in chunks (insert + update)
     for start in range(0, len(df_iter), chunk_size):
         chunk = df_iter.iloc[start:start+chunk_size]
         if chunk.empty:
             continue
 
         imported_count += process_chunk(chunk, batch_size)
-        log_memory_usage(f"Processed Excel chunk starting at row {start}")
 
-        del chunk
-        gc.collect()
+    # 🔹 After processing all chunks → close missing records
+    missing_keys = set(db_keys.keys()) - file_keys
+    for key in missing_keys:
+        print(f"❌ Closing missing record (not in file): {key}")
+        record = db_keys[key]
+        record.is_open = False
+        db.session.add(record)
+
+    db.session.commit()
 
     return APIResponse.respond({"message": f"Successfully imported {imported_count} Open Purchase Orders."}, 200)
-
 
 
 
