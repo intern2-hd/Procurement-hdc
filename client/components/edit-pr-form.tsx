@@ -7,7 +7,7 @@ import { User } from "@/middleware/models/User";
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -37,6 +37,10 @@ import { differenceInDays } from "date-fns";
 import { FaSpinner } from "react-icons/fa";
 import { Textarea } from "./ui/textarea";
 
+import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
+import { MR } from "@/middleware/models/procurement/MR";
+
+
 const prFormSchema = z.object({
   remarks: z.string().optional(),
   sku_bifurcation: z
@@ -54,7 +58,15 @@ const prFormSchema = z.object({
       })
     )
     .min(1, "At least one row is required"),
+    mr_data: z.array(z.object({
+      mr_id: z.coerce.number().optional(),
+      vendor_code: z.string().min(1, "Vendor Code is required").max(500),
+      
+
+    }))
 });
+
+
 
 interface EditPRProps {
   allSkus: Array<Product>;
@@ -63,6 +75,7 @@ interface EditPRProps {
   skuBifurcation: Array<any>;
   userRole: Number | undefined;
   allInventory: Array<Inventory>;
+  MR: MR
 }
 
 type prForm = z.infer<typeof prFormSchema>;
@@ -84,6 +97,9 @@ export default function EditPRForm({
   const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
     useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
+  const [data, setData] = useState<SkuPRBifurcation[]>([]);
+  
+
   // Helpers for default form state
   const defaultSkuItem = {
     sku: "",
@@ -104,6 +120,7 @@ export default function EditPRForm({
         rfqid: item.rfqid ? item.rfqid : 0,
         delivery_date: new Date(item.delivery_date),
       })),
+      
     }),
     [updatePrData, updateSkuBifurcation]
   );
@@ -222,6 +239,51 @@ export default function EditPRForm({
     [allInventory]
   );
 
+
+  // getprmr
+
+const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
+const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
+
+const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
+
+useEffect(() => {
+  async function fetchAllMR() {
+    const newMrDataMap: Record<number, MR[]> = {};
+    const newLoadingMap: Record<number, boolean> = {};
+
+    for (const skuItem of updateSkuBifurcation) {
+      const skuId = Number(skuItem.skuid);
+      if (!skuId) continue;
+
+      try {
+        newLoadingMap[skuId] = true;
+
+        // Make sure your service returns MR[]
+        const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
+        newMrDataMap[skuId] = mrArray;
+
+      } catch (error) {
+        console.error(`Error fetching MR for SKU ${skuId}: `, error);
+        newMrDataMap[skuId] = [];
+      } finally {
+        newLoadingMap[skuId] = false;
+      }
+    }
+
+    setMrDataMap(newMrDataMap);
+    setLoadingMrMap(newLoadingMap);
+  }
+
+  if (updateSkuBifurcation.length > 0) {
+    fetchAllMR();
+  }
+}, [updateSkuBifurcation]);
+
+
+
+
+
   return (
     <Form {...form}>
       <form
@@ -301,7 +363,8 @@ export default function EditPRForm({
         </div>
 
         {/* SKU Bifurcation Section */}
-        <div className="space-y-4">
+        
+        <div  className="space-y-4">
           <h3 className="text-lg font-medium">SKU Bifurcation</h3>
           {fieldsSku.map((field, index) => (
             <div key={field.id} className="border border-gray-400 rounded-lg ">
@@ -465,17 +528,18 @@ export default function EditPRForm({
                 {form.watch(`sku_bifurcation.${index}.sku`) &&
                   (() => {
                     const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
+                    const currentSkuId = skuLookup[currentSku]?.id;
                     const inventoryData = inventoryLookup[currentSku];
                     const imageData = skuLookup[currentSku]?.image_url ?? "";
                     const imageUrls = imageData.split(",").filter(Boolean);
 
                     return (
-                      <>
+                      <div className="flex flex-row-3 gap-10">
                         {/* Inventory Section */}
                         {inventoryData ? (
                           <>
                             <div
-                              className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium 
+                              className="flex flex-col-4 gap-3 rounded-md px-3 py-2 font-medium 
                               bg-yellow-200 text-yellow-900 
                               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                             >
@@ -564,7 +628,80 @@ export default function EditPRForm({
                             </div>
                           )}
                         </div>
-                      </>
+            {/* Material Requests Section */}
+<div className="w-350 h-full mt-3 ">
+  <div
+    className="flex items-between justify-between rounded-md px-3 py-2 font-medium 
+    bg-yellow-200 text-yellow-900 
+    dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
+  >
+    <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">Previous Purchase</span>
+    <Button
+      variant="ghost"
+      size="icon"
+      type="button"
+      onClick={() =>
+        setOpenMRIndex(openMRIndex === index ? null : index)
+      }
+    >
+      <Eye className="w-4 h-4" />
+    </Button>
+  </div>
+
+  {openMRIndex === index && (() => {
+    // 👇 get current SKU code from form
+    const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
+    // 👇 find numeric skuid from lookup
+    const currentSkuId = skuLookup[currentSku]?.id;
+
+    if (!currentSkuId) {
+      return (
+        <p className="mt-3 text-sm text-gray-400">
+          No SKU ID found for this row.
+        </p>
+      );
+    }
+
+   return (
+      <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
+        <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
+          {loadingMrMap[currentSkuId] ? (
+            <p className="p-9 text-sm text-gray-400">Loading MR data...</p>
+          ) : mrDataMap[currentSkuId]?.length > 0 ? (
+            mrDataMap[currentSkuId].map((mr, idx) => (
+              <div
+                key={idx}
+                className="flex justify-between items-center px-3 py-2 text-sm"
+              >
+                <div className="grid grid-cols-6 gap-20 w-full">
+                  <span><b>POID:</b> {mr.id}</span>
+                  <span><b>Vendor:</b> {String(mr.vendor_code)}</span>
+                  <span><b>Rate:</b> {mr.rate}</span>
+                  <span><b>Quantity:</b> {mr.qty}</span>
+                  <span><b>Date:</b> {mr.date}</span>
+                  <span><Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  
+                  onClick={() => router.push(`/procurement/mrs/${mr.id}`)}
+                >
+                  <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                </Button></span>
+                </div>
+                
+              </div>
+            ))
+          ) : (
+            <p className="p-3 text-sm text-gray-400">No MR data available</p>
+          )}
+        </div>
+      </div>
+    );
+  })()}
+</div>
+
+                      </div>
                     );
                   })()}
               </div>
@@ -622,6 +759,10 @@ export default function EditPRForm({
             )}
         </div>
       </form>
+
+      
     </Form>
+
+    
   );
 }

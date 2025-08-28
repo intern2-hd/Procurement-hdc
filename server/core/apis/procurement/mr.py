@@ -151,6 +151,8 @@ def create(user_id, user_role):
         db.session.add(mr)
         db.session.commit()
 
+        print(mr)
+
         mrdb = mr_schema.dump(mr)
         mrid = mrdb["id"]
 
@@ -251,6 +253,8 @@ def create(user_id, user_role):
                     mrid=mrid, amount=amount, tax=tax, remarks=remarks
                 )
                 db.session.add(extra_charges_bifurcation)
+
+                
 
 
         # Sending email
