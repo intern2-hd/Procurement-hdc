@@ -35,4 +35,8 @@ export type MR = {
   purchase_booking_ref_number: string;
   purchase_booking_ref_date: string;
   snooze_date: string;
+
+  rate: number;
+  qty: number;
+  
 };
