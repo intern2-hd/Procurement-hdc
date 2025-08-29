@@ -121,6 +121,7 @@ HDC Team
 
 """  
         recipients = [premail,"vivek.pawar@hairdramacompany.com"]
+
         send_email(subject, recipients, body=body)
 
 
