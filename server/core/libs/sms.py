@@ -55,15 +55,16 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
     logging.info(f"{response.text}")
 
 def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
+    rfq_link = f"https://procure.hairdrama.in/procurement/rfqs/vendor/{rfq_id}"
     payload = {
         "user": user,
         "pass": password,
         "sender": sender,
         "phone": phone_number,
-        "text": "new_rfq_notification",
+        "text": "new_rfq_notification_with_link",
         "priority": priority,
         "stype": stype,
-        "params": f"{vendor_name},{rfq_id}"
+        "params": f"{vendor_name},{rfq_id},{rfq_link}"
     }
 
     try:
