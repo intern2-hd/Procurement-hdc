@@ -4,6 +4,7 @@ from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
 from core.models.procurement.mr import MR
 
+
 class SkuPRBifurcation(db.Model):
     __tablename__ = "sku_pr_bifurcation"
 
@@ -18,38 +19,32 @@ class SkuPRBifurcation(db.Model):
 
     mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=True)
 
-
     mr = db.relationship("MR", backref="sku_pr_bifurcations")
-
-
-
-
 
     @classmethod
     def get_by_id(cls, id):
         """Retrieves the Sku PR Bifurcation from its id."""
         return cls.query.filter(cls.id == id).first()
-    
+
     @classmethod
     def get_by_prid(cls, prid):
         """Retrieves all Sku PR Bifurcation from its PR id."""
         return cls.query.filter(cls.prid == prid).all()
-    
+
     @classmethod
     def get_by_skuid(cls, skuid):
         """Retrieves all Sku PR Bifurcation from its Sku id."""
         return cls.query.filter(cls.skuid == skuid).all()
-    
+
     @classmethod
     def get_all(cls):
         return cls.query.all()
-    
 
     @classmethod
     def get_by_mrid(cls, mrid):
         """Get all SKU PR Bifurcations linked to a given MR id"""
         return cls.query.filter(cls.mrid == mrid).all()
-    
+
     @classmethod
     def get_by_mrid_skuid(cls, mrid, skuid):
         """Get all SKU PR Bifurcations linked to a given MR id and SKU id"""

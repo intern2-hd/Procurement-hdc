@@ -10,14 +10,18 @@ from core.libs.google_drive import get_drive_service
 from core.libs.helpers import format_number, get_today_date, get_view_date
 from core.libs.jwt import check_jwt
 from core.libs.mr_email import mrsendMail, po_approval_mail, po_release_mail
-from core.libs.one_drive import (delete_folder, ensure_nested_folder,
-                                 get_public_link, get_token, upload_file_by_id)
+from core.libs.one_drive import (
+    delete_folder,
+    ensure_nested_folder,
+    get_public_link,
+    get_token,
+    upload_file_by_id,
+)
 from core.libs.response import APIResponse
 from core.libs.sms import po_release_sms
 from core.libs.user_helper import role_required
 from core.models.procurement.amount_bifurcation import AmountBifurcation
-from core.models.procurement.extra_charges_bifurcation import \
-    ExtraChargesBifurcation
+from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
 from core.models.procurement.mr import MR
 from core.models.procurement.mr_department import MRDepartment
 from core.models.procurement.mr_location import MRLocation
@@ -253,9 +257,6 @@ def create(user_id, user_role):
                     mrid=mrid, amount=amount, tax=tax, remarks=remarks
                 )
                 db.session.add(extra_charges_bifurcation)
-
-                
-
 
         # Sending email
         print(f"{mrid} - Email Pending!!!")

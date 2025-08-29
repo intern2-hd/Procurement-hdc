@@ -13,10 +13,11 @@ from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
 from .schemas import pr_schema, prs_schema
 
-# sending mail system 
+# sending mail system
 from core.libs.helpers import send_email
 
 pr_resources = Blueprint("pr_resources", __name__)
+
 
 @pr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
@@ -31,6 +32,7 @@ def list_all(user_id, user_role):
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
+
 @pr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2])
@@ -44,6 +46,7 @@ def list_new(user_id, user_role):
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
+
 @pr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2])
@@ -52,10 +55,13 @@ def get_pr(user_id, user_role, id):
     try:
         pr = PR.get_by_id(id)
         if not pr:
-            return APIResponse.respond({"message": f"PR with ID {id} is not found in the Database"}, 204)
+            return APIResponse.respond(
+                {"message": f"PR with ID {id} is not found in the Database"}, 204
+            )
         return APIResponse.respond(pr_schema.dump(pr), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
 
 @pr_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
@@ -82,7 +88,7 @@ def create(user_id, user_role):
 
         prdb = pr_schema.dump(pr)
         prid = prdb["id"]
-        
+
         # Adding entry to Sku PR Bifurcation Table
         sku_bifurcation_data = data["sku_bifurcation"]
         sku_data = Product.get_all_sku_uom()
@@ -99,7 +105,7 @@ def create(user_id, user_role):
                 skuid=skuid,
                 qty=qty,
                 delivery_date=delivery_date,
-                remarks=remarks
+                remarks=remarks,
             )
             db.session.add(sku_bifurcation)
 
@@ -119,20 +125,16 @@ Please Take a look at it.
 
 HDC Team
 
-"""  
+"""
 
-
-        recipients = [premail,"vivek.pawar@hairdramacompany.com"]
-
-
+        recipients = [premail, "vivek.pawar@hairdramacompany.com"]
 
         send_email(subject, recipients, body=body)
-
 
         return APIResponse.respond(prdb, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-    
+
 
 @pr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
@@ -146,7 +148,7 @@ def edit(user_id, user_role):
         return APIResponse.respond(
             {"message": f"PR with ID {prid} does not exist"}, 204
         )
-    
+
     sku_bifurcation_data = data["sku_bifurcation"]
     sku_data = Product.get_all_sku_uom()
     sku_lookup_map = {item.sku: item.id for item in sku_data}
@@ -163,7 +165,7 @@ def edit(user_id, user_role):
                 return APIResponse.respond(
                     {"message": f"RFQ with ID {rfqid} does not exist"}, 501
                 )
-        
+
         pr_bifurcation_edit_query = (
             update(SkuPRBifurcation)
             .where(SkuPRBifurcation.prid == prid)
@@ -178,17 +180,13 @@ def edit(user_id, user_role):
             )
         )
         db.session.execute(pr_bifurcation_edit_query)
-    
-    pr_edit_query = (
-        update(PR)
-        .where(PR.id == prid)
-        .values({"is_new": is_new})
-    )
+
+    pr_edit_query = update(PR).where(PR.id == prid).values({"is_new": is_new})
     db.session.execute(pr_edit_query)
     db.session.commit()
     return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
-    
-    
+
+
 @pr_resources.route("/approve/<int:prid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
 @role_required([1])
@@ -202,7 +200,7 @@ def approve(user_id, user_role, prid):
         return APIResponse.respond(
             {"message": f"PR with ID {prid} does not exist"}, 204
         )
-    
+
     try:
         pr_approve_query = (
             update(PR)
@@ -212,7 +210,7 @@ def approve(user_id, user_role, prid):
                     "pr_approved_date": get_today_date(),
                     "pr_approved_by": user_id,
                     "remarks": remarks,
-                    "updated_by": user_id
+                    "updated_by": user_id,
                 }
             )
         )
@@ -252,7 +250,7 @@ def delete(user_id, user_role, prid):
         return APIResponse.respond(
             {"message": f"PR with ID {prid} does not exist."}, 403
         )
-    
+
     try:
         # Delete SKU Bifurcation
         sku_bifurcation = SkuPRBifurcation.get_by_prid(prid)

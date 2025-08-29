@@ -18,7 +18,7 @@ class ProductStatusEnum(enum.Enum):
     discontinued = "Discontinued"
 
 
-class PriorityEnum(enum.Enum): # In frontend it's name is Class
+class PriorityEnum(enum.Enum):  # In frontend it's name is Class
     B = "B"
     MP = "MP"
     MPG = "MPG"
@@ -131,7 +131,9 @@ class Product(db.Model):
     moq = db.Column(db.Integer, nullable=True)
     status = db.Column(db.Enum(ProductStatusEnum), nullable=True)
     type = db.Column(db.Enum(TypeEnum), nullable=True)
-    priority = db.Column(db.Enum(PriorityEnum), nullable=True) # In frontend it's name is Class
+    priority = db.Column(
+        db.Enum(PriorityEnum), nullable=True
+    )  # In frontend it's name is Class
 
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -166,18 +168,20 @@ class Product(db.Model):
         """Retrieves the product by the given query criterion."""
         db_query = db.session.query(cls)
         return db_query.filter(*criterion)
-    
+
     @classmethod
     def get_all_sku_uom(cls):
         "Retrieves id, sku and unit_of_measure of all products."
-        return db.session.query(cls.id, cls.sku, cls.unit_of_measure, cls.image_url).all()
+        return db.session.query(
+            cls.id, cls.sku, cls.unit_of_measure, cls.image_url
+        ).all()
 
     @classmethod
     def get_existing_skus(cls, skus: list[str]) -> set[str]:
         """Returns a set of existing SKUs from the provided list."""
         results = db.session.query(cls.sku).filter(cls.sku.in_(skus)).all()
         return set(sku for (sku,) in results)
-    
+
     @classmethod
     def get_bombing_skus(cls):
         """
@@ -185,7 +189,6 @@ class Product(db.Model):
         This method is specifically for the product bombing feature.
         """
 
-
-        return db.session.query(cls.id, cls.sku, cls.unit_of_measure,cls.image_url).all()
-
-
+        return db.session.query(
+            cls.id, cls.sku, cls.unit_of_measure, cls.image_url
+        ).all()

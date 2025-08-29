@@ -6,7 +6,6 @@ Create Date: 2025-04-30 12:50:16.516977
 
 """
 
-
 import sqlalchemy as sa
 from alembic import op
 from core.libs.user_helper import hash_password
@@ -318,8 +317,8 @@ def upgrade():
     op.execute(
         f"""
         INSERT INTO "product_category" (code, description, created_by, updated_by)
-        VALUES 
-        
+        VALUES
+
 ('Caps','',1,1),
 ('Scrunchies','',1,1),
 ('Disney Hat Kids','',1,1),
@@ -362,7 +361,7 @@ def upgrade():
     op.execute(
         f"""
         INSERT INTO "product_sub_category" (category_id, code, description, created_at, created_by, updated_by)
-        VALUES 
+        VALUES
         (1, 'SUB1', 'SubCat 1 of Cat1', '{now}', 1, 1),
         (1, 'SUB2', 'SubCat 2 of Cat1', '{now}', 1, 1),
         (2, 'SUB3', 'SubCat 1 of Cat2', '{now}', 1, 1),

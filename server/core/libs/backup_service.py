@@ -1,0 +1,510 @@
+# File: server/core/libs/backup_service.py
+
+import os
+import subprocess
+import datetime
+import logging
+import requests
+import json
+import psycopg2
+from dotenv import load_dotenv
+
+# Import the onedrive library to handle folder creation and uploads
+from core.libs import one_drive
+
+# Load environment variables for local development
+load_dotenv()
+
+# DB Credentials from environment variables
+PG_HOST = os.getenv("PG_HOST")
+PG_PORT = os.getenv("PG_PORT")
+PG_DATABASE = os.getenv("PG_DATABASE")
+PG_USER = os.getenv("PG_USER")
+PG_PASSWORD = os.getenv("PG_PASSWORD")
+
+
+# OneDrive App Credentials from environment variables
+ONEDRIVE_TENANT_ID = os.getenv("ONEDRIVE_TENANT_ID")
+ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID")
+ONEDRIVE_CLIENT_SECRET = os.getenv("ONEDRIVE_CLIENT_SECRET")
+ONEDRIVE_USER_ID = os.getenv("ONEDRIVE_USER_ID")
+
+
+def get_tool_path(tool_name):
+    """
+    Returns the appropriate path for a given PostgreSQL tool (pg_dump, pg_dumpall, psql)
+    based on the operating system.
+    """
+    if os.name == "nt":
+        return rf"C:\Program Files\PostgreSQL\17\bin\{tool_name}.exe"
+    else:
+        return tool_name
+
+
+def backup_extensions_list(backup_dir):
+    """
+    Connects to the database, queries for a list of enabled extensions,
+    and saves them to a file.
+    """
+    logging.info("Backing up the list of enabled extensions...")
+    file_path = os.path.join(backup_dir, "extensions.txt")
+    conn = None
+    try:
+        # Use the existing environment variables to connect
+        conn = psycopg2.connect(
+            host=PG_HOST,
+            port=PG_PORT,
+            dbname=PG_DATABASE,
+            user=PG_USER,
+            password=PG_PASSWORD,
+        )
+        cur = conn.cursor()
+
+        # This SQL query gets all user-installed extensions
+        cur.execute("SELECT extname FROM pg_extension WHERE extname != 'plpgsql';")
+
+        extensions = cur.fetchall()
+
+        with open(file_path, "w") as f:
+            for ext in extensions:
+                f.write(f"{ext[0]}\n")
+
+        logging.info(f"Successfully saved extensions list to: {file_path}")
+        cur.close()
+        return {"path": file_path, "name": "extensions.txt"}
+    except Exception as e:
+        logging.error(f"Failed to backup extensions list: {e}")
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def run_backup():
+    """
+    Runs PostgreSQL commands to create backup files for extensions, roles, schema, and data.
+    """
+    logging.info("Starting PostgreSQL database backup process...")
+
+    backup_files = {
+        "extensions": "extensions.txt",
+        "roles": "roles.sql",
+        "schema": "schema.sql",
+        "data": "data.sql",
+    }
+
+    backup_dir = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "..", "backups"
+    )
+    os.makedirs(backup_dir, exist_ok=True)
+
+    created_files = []
+
+    extensions_file_info = backup_extensions_list(backup_dir)
+    if extensions_file_info:
+        created_files.append(extensions_file_info)
+    else:
+        logging.error("Could not generate extensions list. Aborting backup.")
+        return None
+
+    pg_dumpall_path = get_tool_path("pg_dumpall")
+    pg_dump_path = get_tool_path("pg_dump")
+
+    db_url = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}"
+
+    roles_path = os.path.join(backup_dir, backup_files["roles"])
+    base_roles_cmd = (
+        f'"{pg_dumpall_path}" --roles-only --no-role-passwords --dbname="{db_url}"'
+    )
+
+    excluded_roles = [
+        "postgres",
+        "pg_database_owner",
+        "pg_read_all_data",
+        "pg_write_all_data",
+        "pg_monitor",
+        "pg_read_all_settings",
+        "pg_read_all_stats",
+        "pg_stat_scan_tables",
+        "pg_signal_backend",
+        "anon",
+        "authenticated",
+        "authenticator",
+        "dashboard_user",
+        "pgbouncer",
+        "service_role",
+        "supabase_admin",
+        "supabase_auth_admin",
+        "supabase_etl_admin",
+        "supabase_functions_admin",
+        "supabase_read_only_user",
+        "supabase_realtime_admin",
+        "supabase_replication_admin",
+        "supabase_storage_admin",
+        "pgsodium_keyholder",
+        "pgsodium_keyiduser",
+        "pgsodium_keymaker",
+        "pgsodium_reader",
+    ]
+
+    if os.name == "nt":
+        role_filter_parts = [f'findstr /V /C:" ROLE {role}"' for role in excluded_roles]
+        grant_filter = 'findstr /V /B /C:"GRANT "'
+        roles_command_str = f"{base_roles_cmd} | {' | '.join(role_filter_parts)} | {grant_filter} > \"{roles_path}\""
+    else:
+        role_filter_parts = [f'grep -v " ROLE {role}"' for role in excluded_roles]
+        grant_filter = "grep -v '^GRANT '"
+        roles_command_str = f"{base_roles_cmd} | {' | '.join(role_filter_parts)} | {grant_filter} > {roles_path}"
+
+    # --- Commands for Schema and Data ---
+    schema_path = os.path.join(backup_dir, backup_files["schema"])
+    data_path = os.path.join(backup_dir, backup_files["data"])
+
+    # Base commands without flags that might be unsupported
+    schema_base_command = [
+        pg_dump_path,
+        "--schema-only",
+        "--no-owner",
+        "--no-privileges",
+        "--exclude-schema=auth",
+        "--exclude-schema=extensions",
+        "--exclude-schema=graphql",
+        "--exclude-schema=graphql_public",
+        "--exclude-schema=pgbouncer",
+        "--exclude-schema=realtime",
+        "--exclude-schema=storage",
+        "--exclude-schema=vault",
+        f"--dbname={db_url}",
+    ]
+    data_command = [
+        pg_dump_path,
+        "--data-only",
+        "--exclude-schema=auth",
+        "--exclude-schema=extensions",
+        "--exclude-schema=graphql",
+        "--exclude-schema=graphql_public",
+        "--exclude-schema=pgbouncer",
+        "--exclude-schema=realtime",
+        "--exclude-schema=storage",
+        "--exclude-schema=vault",
+        f"--file={data_path}",
+        f"--dbname={db_url}",
+    ]
+
+    try:
+        logging.info("Running backup for roles...")
+        subprocess.run(
+            roles_command_str, shell=True, check=True, capture_output=True, text=True
+        )
+        logging.info(f"Roles backup created successfully at: {roles_path}")
+        created_files.append({"path": roles_path, "name": backup_files["roles"]})
+
+        # --- SMART SCHEMA BACKUP WITH PYTHON FILTERING ---
+        logging.info("Running backup for schema with smart filtering...")
+
+        # Run pg_dump and capture its output to memory
+        process = subprocess.Popen(
+            schema_base_command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        stdout, stderr = process.communicate()
+
+        if process.returncode != 0:
+            raise subprocess.CalledProcessError(
+                process.returncode, schema_base_command, output=stdout, stderr=stderr
+            )
+
+        # Write to file, filtering out problematic multi-line statements
+        with open(schema_path, "w", encoding="utf-8") as f:
+            in_event_trigger = False
+            for line in stdout.splitlines():
+                # Logic to detect and skip entire event trigger blocks
+                if line.startswith("CREATE EVENT TRIGGER"):
+                    in_event_trigger = True
+                if not in_event_trigger:
+                    # Filter publications if the flag was not supported
+                    if (
+                        "--no-publications" not in schema_base_command
+                        and line.startswith("CREATE PUBLICATION")
+                    ):
+                        continue
+                    f.write(line + "\n")
+                if in_event_trigger and line.endswith(";"):
+                    in_event_trigger = False
+
+        logging.info(f"Schema backup created successfully at: {schema_path}")
+        created_files.append({"path": schema_path, "name": backup_files["schema"]})
+
+        logging.info("Running backup for data...")
+        subprocess.run(data_command, check=True, capture_output=True, text=True)
+        logging.info(f"Data backup created successfully at: {data_path}")
+        created_files.append({"path": data_path, "name": backup_files["data"]})
+
+        return created_files
+
+    except subprocess.CalledProcessError as e:
+        logging.error(f"Error during backup: {e.stderr}")
+        for file_info in created_files:
+            if os.path.exists(file_info["path"]):
+                os.remove(file_info["path"])
+        return None
+    except Exception as e:
+        logging.error(f"An unexpected error occurred during backup: {e}")
+        return None
+
+
+def upload_to_onedrive(files_to_upload):
+    """
+    Uploads a list of backup files to a fixed OneDrive folder (Backups).
+    """
+    if not files_to_upload:
+        logging.error("No files to upload.")
+        return False
+
+    try:
+        access_token = one_drive.get_token()
+    except Exception as e:
+        logging.error(f"Failed to get OneDrive access token: {e}")
+        return False
+
+    try:
+        folder_id_response = one_drive.ensure_nested_folder(access_token, "Backups")
+        folder_id = folder_id_response.get("id")
+    except Exception as e:
+        logging.error(f"Failed to create or find 'Backups' folder: {e}")
+        return False
+
+    if not folder_id:
+        logging.error("Backup folder ID is missing.")
+        return False
+
+    all_successful = True
+    for file_info in files_to_upload:
+        file_path = file_info["path"]
+        file_name = file_info["name"]
+
+        upload_url = (
+            f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/items/"
+            f"{folder_id}:/{file_name}:/content"
+        )
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/octet-stream",
+        }
+
+        try:
+            with open(file_path, "rb") as file_data:
+                response = requests.put(upload_url, headers=headers, data=file_data)
+                response.raise_for_status()
+                logging.info(f"File '{file_name}' uploaded successfully to OneDrive.")
+        except Exception as e:
+            logging.error(f"Error uploading file '{file_name}' to OneDrive: {e}")
+            all_successful = False
+
+    return all_successful
+
+
+def backup_and_upload():
+    """
+    Runs the backup and uploads all files to OneDrive.
+    """
+    created_files = run_backup()
+    if created_files:
+        success = upload_to_onedrive(created_files)
+        for file_info in created_files:
+            try:
+                if os.path.exists(file_info["path"]):
+                    os.remove(file_info["path"])
+                    logging.info(f"Removed local backup file: {file_info['name']}")
+            except OSError as e:
+                logging.error(f"Error removing local file {file_info['name']}: {e}")
+
+        if success:
+            logging.info("Backup and upload process completed successfully.")
+        else:
+            logging.error("One or more uploads failed.")
+    else:
+        logging.error("Backup process failed, no files were created.")
+
+
+def restore_from_onedrive():
+    """
+    Downloads backup files from OneDrive and restores the database
+    by executing them in order using psql.
+    """
+    logging.info("Starting database restore process from OneDrive...")
+
+    backup_files = ["extensions.txt", "roles.sql", "schema.sql", "data.sql"]
+    local_backup_dir = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..",
+        "..",
+        "backups",
+        "restore_temp",
+    )
+    os.makedirs(local_backup_dir, exist_ok=True)
+
+    try:
+        access_token = one_drive.get_token()
+    except Exception as e:
+        logging.error(f"Failed to get OneDrive access token: {e}")
+        return {"status": "error", "message": "Failed to authenticate with OneDrive."}
+
+    try:
+        logging.info("Finding 'Backups' folder on OneDrive...")
+
+        folder_search_url = f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/root/children?$filter=name%20eq%20'Backups'"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        folder_resp = one_drive.make_http_request(folder_search_url, headers=headers)
+
+        if not folder_resp.get("value"):
+
+            raise FileNotFoundError("Backups folder not found on OneDrive.")
+        folder_id = folder_resp["value"][0]["id"]
+
+        for filename in backup_files:
+            logging.info(f"Downloading '{filename}' from OneDrive...")
+            download_url = f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/items/{folder_id}:/{filename}:/content"
+            response = requests.get(download_url, headers=headers, stream=True)
+            response.raise_for_status()
+
+            local_path = os.path.join(local_backup_dir, filename)
+            with open(local_path, "wb") as f:
+                for chunk in response.iter_content(chunk_size=8192):
+                    f.write(chunk)
+            logging.info(f"Successfully downloaded '{filename}' to {local_path}")
+
+    except Exception as e:
+        logging.error(f"Error downloading files from OneDrive: {e}")
+        return {
+            "status": "error",
+            "message": f"Error downloading files from OneDrive: {e}",
+        }
+
+    logging.info("Preparing to enable required PostgreSQL extensions...")
+    conn = None
+    try:
+        extensions_path = os.path.join(local_backup_dir, "extensions.txt")
+        with open(extensions_path, "r") as f:
+            extensions_to_enable = [line.strip() for line in f if line.strip()]
+
+        if not extensions_to_enable:
+            logging.info("No custom extensions listed in extensions.txt. Skipping.")
+        else:
+            conn = psycopg2.connect(
+                host=PG_HOST,
+                port=PG_PORT,
+                dbname=PG_DATABASE,
+                user=PG_USER,
+                password=PG_PASSWORD,
+            )
+            conn.autocommit = True
+            cur = conn.cursor()
+
+            logging.info(f"Found extensions to enable: {extensions_to_enable}")
+            for ext_name in extensions_to_enable:
+                logging.info(f"Enabling extension: {ext_name}")
+                cur.execute(
+                    f'CREATE EXTENSION IF NOT EXISTS "{ext_name}" WITH SCHEMA extensions;'
+                )
+
+            logging.info("All required extensions have been enabled successfully.")
+            cur.close()
+
+    except FileNotFoundError:
+        logging.warning(
+            "extensions.txt not found in backup. Cannot automatically enable extensions."
+        )
+    except Exception as e:
+        error_message = f"An error occurred while enabling extensions: {e}"
+        logging.error(error_message)
+        return {"status": "error", "message": error_message}
+    finally:
+        if conn is not None:
+            conn.close()
+
+    conn = None
+    try:
+        logging.warning(
+            "WIPING PUBLIC SCHEMA. This will delete all existing tables and data."
+        )
+        conn = psycopg2.connect(
+            host=PG_HOST,
+            port=PG_PORT,
+            dbname=PG_DATABASE,
+            user=PG_USER,
+            password=PG_PASSWORD,
+        )
+        conn.autocommit = True
+        cur = conn.cursor()
+        logging.info("Executing: DROP SCHEMA public CASCADE;")
+        cur.execute("DROP SCHEMA public CASCADE;")
+        logging.info("Executing: CREATE SCHEMA public;")
+        cur.execute("CREATE SCHEMA public;")
+        cur.close()
+        logging.info("Public schema has been wiped and recreated.")
+    except Exception as e:
+        error_message = f"An error occurred while wiping the schema: {e}"
+        logging.error(error_message)
+        return {"status": "error", "message": error_message}
+    finally:
+        if conn is not None:
+            conn.close()
+
+    psql_path = get_tool_path("psql")
+    db_url = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}"
+
+    logging.warning("Starting psql restore process...")
+
+    try:
+        restore_order = ["roles.sql", "schema.sql", "data.sql"]
+        filename = None
+        for fname in restore_order:
+            filename = fname
+            local_path = os.path.join(local_backup_dir, filename)
+            logging.info(f"Executing restore for: {filename}")
+
+            command = [
+                psql_path,
+                "--dbname",
+                db_url,
+                "--file",
+                local_path,
+                "--single-transaction",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-a",
+            ]
+
+            result = subprocess.run(command, check=True, capture_output=True, text=True)
+            logging.info(f"Successfully restored {filename}.")
+            logging.debug(f"psql stdout: {result.stdout}")
+
+    except subprocess.CalledProcessError as e:
+        error_message = f"Error during restore of {filename}: {e.stderr}"
+        logging.error(error_message)
+        return {"status": "error", "message": error_message}
+    except Exception as e:
+        error_message = f"An unexpected error occurred during restore: {e}"
+        logging.error(error_message)
+        return {"status": "error", "message": error_message}
+    finally:
+        logging.info("Cleaning up local restore files...")
+        for filename in backup_files:
+            try:
+                if os.path.exists(os.path.join(local_backup_dir, filename)):
+                    os.remove(os.path.join(local_backup_dir, filename))
+            except OSError:
+                pass
+        try:
+            if os.path.exists(local_backup_dir):
+                os.rmdir(local_backup_dir)
+        except OSError:
+            pass
+
+    return {
+        "status": "success",
+        "message": "Database restore process completed successfully.",
+    }

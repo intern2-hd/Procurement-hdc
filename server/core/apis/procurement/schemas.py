@@ -21,11 +21,14 @@ from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.procurement.pr import PR
-from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation as SkuPRBifurcationModel
+from core.models.procurement.sku_pr_bifurcation import (
+    SkuPRBifurcation as SkuPRBifurcationModel,
+)
 
 # Purchase Order Schema
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.models.procurement.open_purchase_order import PurchaseOrderRemarks
+
 
 class MRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
@@ -189,6 +192,7 @@ class AmountBifurcationSchema(ma.SQLAlchemyAutoSchema):
 amount_bifurcation_schema = AmountBifurcationSchema()
 amount_bifurcations_schema = AmountBifurcationSchema(many=True)
 
+
 class InvoiceSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = Invoice
@@ -206,11 +210,12 @@ class InvoiceSchema(ma.SQLAlchemyAutoSchema):
 invoice_schema = InvoiceSchema()
 invoices_schema = InvoiceSchema(many=True)
 
+
 class InventorySchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = Inventory
         load_instance = True
-    
+
     id = ma.auto_field()
     sku = ma.auto_field()
     total_quantity = ma.auto_field()
@@ -237,29 +242,33 @@ class InventorySchema(ma.SQLAlchemyAutoSchema):
     quantity_negative_stock = ma.auto_field()
     updated_at = ma.auto_field()
 
+
 # import these for creating dump dbs
 inventory_schema = InventorySchema()
 inventorys_schema = InventorySchema(many=True)
+
 
 class RFQSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = RFQ
         load_instance = True
-    
+
     id = ma.auto_field()
     due_date = ma.auto_field()
     vendor_code = ma.auto_field()
     owner = ma.auto_field()
 
+
 # import these for creating dump dbs
 rfq_schema = RFQSchema()
 rfqs_schema = RFQSchema(many=True)
+
 
 class SkuRFQBifurcationSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = SkuRFQBifurcation
         load_instance = True
-    
+
     id = ma.auto_field()
     rfqid = ma.auto_field()
     skuid = ma.auto_field()
@@ -268,15 +277,17 @@ class SkuRFQBifurcationSchema(ma.SQLAlchemyAutoSchema):
     delivery_date_suggested = ma.auto_field()
     payment_terms_suggested = ma.auto_field()
 
+
 # import these for creating dump dbs
 sku_rfq_bifurcation_schema = SkuRFQBifurcationSchema()
 sku_rfq_bifurcations_schema = SkuRFQBifurcationSchema(many=True)
+
 
 class SkuVendorRFQBifurcationSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = SkuVendorRFQBifurcation
         load_instance = True
-    
+
     id = ma.auto_field()
     rfqid = ma.auto_field()
     skuid = ma.auto_field()
@@ -287,10 +298,10 @@ class SkuVendorRFQBifurcationSchema(ma.SQLAlchemyAutoSchema):
     delivery_date = ma.auto_field()
     payment_terms = ma.auto_field()
 
+
 # import these for creating dump dbs
 sku_vendor_rfq_bifurcation_schema = SkuVendorRFQBifurcationSchema()
 sku_vendor_rfq_bifurcations_schema = SkuVendorRFQBifurcationSchema(many=True)
-
 
 
 class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
@@ -298,7 +309,6 @@ class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
         model = OpenPurchaseOrder
         load_instance = True
         include_fk = True
-       
 
     order_number = ma.auto_field()
     item_name = ma.auto_field()
@@ -307,37 +317,37 @@ class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
     ordered_quantity = ma.auto_field()
     balance_quantity = ma.auto_field()
     rate = ma.auto_field()
-    
+
     value = ma.auto_field()
     due_on = ma.auto_field()
     overdue = ma.auto_field()
     is_open = ma.auto_field()
 
+
 open_purchase_order_schema = OpenPurchaseOrderSchema()
 open_purchase_orders_schema = OpenPurchaseOrderSchema(many=True)
 
 
-
 class PurchaseOrderRemarksSchema(ma.SQLAlchemyAutoSchema):
     """Schema for reading remarks"""
+
     class Meta:
         model = PurchaseOrderRemarks
         load_instance = True
 
     id = ma.auto_field()
     order_number = ma.auto_field()
-    
+
     remark = ma.auto_field()
     created_at = ma.auto_field()
 
 
-
 purchase_order_remark_schema = PurchaseOrderRemarksSchema()
-purchase_order_remarks_schema = PurchaseOrderRemarksSchema(many=True)  
+purchase_order_remarks_schema = PurchaseOrderRemarksSchema(many=True)
+
 
 class PurchaseOrderRemarksCreateSchema(ma.Schema):
     """Schema for creating new remarks (POST)"""
-
 
     class Meta:
         model = PurchaseOrderRemarks
@@ -347,30 +357,31 @@ class PurchaseOrderRemarksCreateSchema(ma.Schema):
     item_name = ma.Str(required=True)
     remark = ma.Str(required=True)
 
+
 create_remark_schema = PurchaseOrderRemarksCreateSchema()
-
-
 
 
 class PRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = PR
         load_instance = True
-    
+
     id = ma.auto_field()
     owner = ma.auto_field()
     is_new = ma.auto_field()
     remarks = ma.auto_field()
 
+
 # import these for creating dump dbs
 pr_schema = PRSchema()
 prs_schema = PRSchema(many=True)
+
 
 class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = SkuPRBifurcationModel
         load_instance = True
-    
+
     id = ma.auto_field()
     prid = ma.auto_field()
     skuid = ma.auto_field()
@@ -379,12 +390,10 @@ class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     delivery_date = ma.auto_field()
     remarks = ma.auto_field()
 
-    
 
 # import these for creating dump dbs
 sku_pr_bifurcation_schema = SkuPRBifurcation()
 sku_pr_bifurcations_schema = SkuPRBifurcation(many=True)
-
 
 
 class SkuPrMrBifurcation(ma.SQLAlchemyAutoSchema):
@@ -392,14 +401,10 @@ class SkuPrMrBifurcation(ma.SQLAlchemyAutoSchema):
         model = SkuPRBifurcationModel
         load_instance = True
         include_fk = True
-    
 
     id = ma.auto_field()
- 
 
-    mr = ma.Nested(MRSchema, only=( "details", "date", "total_amount","vendor_code"))
-
-    
+    mr = ma.Nested(MRSchema, only=("details", "date", "total_amount", "vendor_code"))
 
 
 sku_pr_mr_schema = SkuPrMrBifurcation()

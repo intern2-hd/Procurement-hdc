@@ -6,6 +6,7 @@ from sqlalchemy import text
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 
+
 def bulk_export_products():
     """
     Optimized product export with better performance and error handling
@@ -16,13 +17,15 @@ def bulk_export_products():
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
+
 def _export_with_single_query():
     """
     Most efficient approach using a single SQL query with JOINs
     """
     # Single query to get all data with JOINs
-    query = text("""
-        SELECT 
+    query = text(
+        """
+        SELECT
             p.sku,
             p.fnsku,
             p.name,
@@ -72,7 +75,7 @@ def _export_with_single_query():
         LEFT JOIN tags t ON pt.tag_id = t.id
         LEFT JOIN product_fabrics pf ON p.id = pf.product_id
         LEFT JOIN fabrics f ON pf.fabric_id = f.id
-        GROUP BY 
+        GROUP BY
         p.id,
         p.sku,
         p.fnsku,
@@ -109,110 +112,112 @@ def _export_with_single_query():
         s.name,
         h.code
     ORDER BY p.id
-    """)
-    
+    """
+    )
+
     # Execute query and get results
     from core import db
+
     result = db.session.execute(query)
-    
+
     # Stream CSV directly without pandas
     output = io.StringIO()
     writer = csv.writer(output)
-    
+
     # Write headers
     headers = [
-    'sku',
-    'fnsku',
-    'name',
-    'mrp',
-    'cop',
-    'description',
-    'remark',
-    'brand',          
-    'classification',  
-    'category',        
-    'sub_category', 
-    'barcode',
-    'myntra_style_id',
-    'asin',
-    'nykaa_style_id',
-    'nykaa_fashion_style_id',
-    'image_url',
-    'tags',      
-    'fabrics',
-    'color',
-    'size',            
-    'hsn',   
-    'calculated_mrp',
-    'landing_price',
-    'cogs',
-    'unit_of_measure',
-    'material',
-    'weight',
-    'height_dimension',
-    'width_dimension',
-    'length_dimension',
-    'vendor_lead_time',
-    'moq',
-    'status',
-    'type',
-    'priority',                 
-]
+        "sku",
+        "fnsku",
+        "name",
+        "mrp",
+        "cop",
+        "description",
+        "remark",
+        "brand",
+        "classification",
+        "category",
+        "sub_category",
+        "barcode",
+        "myntra_style_id",
+        "asin",
+        "nykaa_style_id",
+        "nykaa_fashion_style_id",
+        "image_url",
+        "tags",
+        "fabrics",
+        "color",
+        "size",
+        "hsn",
+        "calculated_mrp",
+        "landing_price",
+        "cogs",
+        "unit_of_measure",
+        "material",
+        "weight",
+        "height_dimension",
+        "width_dimension",
+        "length_dimension",
+        "vendor_lead_time",
+        "moq",
+        "status",
+        "type",
+        "priority",
+    ]
     writer.writerow(headers)
-    
+
     # Write data rows
     row_count = 0
     for row in result:
-        writer.writerow([
-            row.sku or '',
-            row.fnsku or '',
-            row.name or '',
-            row.mrp or '',
-            row.cop or '',
-            row.description or '',
-            row.remark or '',
-            row.brand or '',
-            row.classification or '',
-            row.category or '',
-            row.sub_category or '',
-            row.barcode or '',
-            row.myntra_style_id or '',
-            row.asin or '',
-            row.nykaa_style_id or '',
-            row.nykaa_fashion_style_id or '',
-            row.image_url or '',
-            row.tag_names or '',
-            row.fabric_names or '',
-            row.color or '',
-            row.size or '',
-            row.hsn or '',
-            row.calculated_mrp or '',
-            row.landing_price or '',
-            row.cogs or '',
-            row.unit_of_measure or '',
-            row.material or '',
-            row.weight or '',
-            row.height_dimension or '',
-            row.width_dimension or '',
-            row.length_dimension or '',
-            row.vendor_lead_time or '',
-            row.moq or '',
-            row.status or '',
-            row.type or '',
-            row.priority or ''
-        ])
+        writer.writerow(
+            [
+                row.sku or "",
+                row.fnsku or "",
+                row.name or "",
+                row.mrp or "",
+                row.cop or "",
+                row.description or "",
+                row.remark or "",
+                row.brand or "",
+                row.classification or "",
+                row.category or "",
+                row.sub_category or "",
+                row.barcode or "",
+                row.myntra_style_id or "",
+                row.asin or "",
+                row.nykaa_style_id or "",
+                row.nykaa_fashion_style_id or "",
+                row.image_url or "",
+                row.tag_names or "",
+                row.fabric_names or "",
+                row.color or "",
+                row.size or "",
+                row.hsn or "",
+                row.calculated_mrp or "",
+                row.landing_price or "",
+                row.cogs or "",
+                row.unit_of_measure or "",
+                row.material or "",
+                row.weight or "",
+                row.height_dimension or "",
+                row.width_dimension or "",
+                row.length_dimension or "",
+                row.vendor_lead_time or "",
+                row.moq or "",
+                row.status or "",
+                row.type or "",
+                row.priority or "",
+            ]
+        )
         row_count += 1
-    
+
     if row_count == 0:
         return APIResponse.respond({"message": "No Products in the Database"}, 204)
-    
+
     csv_data = output.getvalue()
     output.close()
-    
+
     return Response(
         csv_data,
-        mimetype='text/csv',
-        headers={
-            "Content-Disposition": "attachment; filename=Product-Master-Data.csv"
-        }
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=Product-Master-Data.csv"},
     )

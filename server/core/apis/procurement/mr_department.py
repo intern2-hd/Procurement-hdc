@@ -10,6 +10,7 @@ from .schemas import mr_department_schema, mr_departments_schema
 
 mr_department_resources = Blueprint("mr_department_resources", __name__)
 
+
 @mr_department_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2])
@@ -23,6 +24,7 @@ def list_all_mr_locations(user_id, user_role):
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
+
 @mr_department_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1])
@@ -32,19 +34,20 @@ def create(user_id, user_role):
     mr_department_name = data["name"]
 
     if MRDepartment.get_by_name(mr_department_name):
-        return APIResponse.respond({"message": f"MR Department {mr_department_name} already exists."}, 403)
-    
+        return APIResponse.respond(
+            {"message": f"MR Department {mr_department_name} already exists."}, 403
+        )
+
     try:
         mr_department = MRDepartment(
-            name=mr_department_name,
-            created_by=user_id,
-            updated_by=user_id
+            name=mr_department_name, created_by=user_id, updated_by=user_id
         )
         db.session.add(mr_department)
         db.session.commit()
         return APIResponse.respond(mr_department_schema.dump(mr_department), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
 
 @mr_department_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
@@ -58,11 +61,15 @@ def edit(user_id, user_role):
     db_mr_department_name_entry = MRDepartment.get_by_name(mr_department_name)
 
     if not MRDepartment.get_by_id(mr_department_id):
-        return APIResponse.respond({"message": f"MR Department {mr_department_name} does not exist."}, 403)
+        return APIResponse.respond(
+            {"message": f"MR Department {mr_department_name} does not exist."}, 403
+        )
     if db_mr_department_name_entry:
         if db_mr_department_name_entry.id != mr_department_id:
-            return APIResponse.respond({"message": f"MR Department {mr_department_name} already exists."}, 403)
-    
+            return APIResponse.respond(
+                {"message": f"MR Department {mr_department_name} already exists."}, 403
+            )
+
     data.pop("id")
     data["updated_by"] = user_id
     try:
@@ -71,9 +78,13 @@ def edit(user_id, user_role):
         )
         db.session.execute(mr_department_update)
         db.session.commit()
-        return APIResponse.respond({"message": f"MR Department {mr_department_name} updated successfully."}, 200)
+        return APIResponse.respond(
+            {"message": f"MR Department {mr_department_name} updated successfully."},
+            200,
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
 
 @mr_department_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
@@ -86,11 +97,16 @@ def delete(user_id, user_role):
     mr_department = MRDepartment.get_by_name(mr_department_name)
 
     if not mr_department:
-        return APIResponse.respond({"message": f"MR Department {mr_department_name} does not exist."}, 403)
-    
+        return APIResponse.respond(
+            {"message": f"MR Department {mr_department_name} does not exist."}, 403
+        )
+
     try:
         db.session.delete(mr_department)
         db.session.commit()
-        return APIResponse.respond({"message": f"MR Department {mr_department_name} deleted successfully."}, 200)
+        return APIResponse.respond(
+            {"message": f"MR Department {mr_department_name} deleted successfully."},
+            200,
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
