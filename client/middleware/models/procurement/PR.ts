@@ -7,4 +7,6 @@ export type PR = {
 
   pr_approved_date: string;
   pr_approved_by: number;
+
+  mrid: number;
 };

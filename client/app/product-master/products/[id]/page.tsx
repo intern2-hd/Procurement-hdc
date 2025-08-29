@@ -107,7 +107,21 @@ const productSchema = z.object({
   priority: z.string().nullable().optional(),
 });
 
+
+const bomingSchema = z.object({
+  
+  product_id: z.number().optional(),
+  image_url: z.string().optional(),
+  sku:z.string().optional(),
+  unit_of_measure: z.string().optional(),
+
+
+
+})
+
 type ProductForm = z.infer<typeof productSchema>;
+
+type bomingForm = z.infer<typeof bomingSchema>;
 
 export default function ProductViewPage() {
   const router = useRouter();
@@ -160,6 +174,14 @@ export default function ProductViewPage() {
     priority: "",
   };
 
+
+  const bomingFormState:bomingForm ={
+    product_id: id,
+    image_url: "",
+    sku: "",
+    unit_of_measure: "",
+  }
+
   const validationToken = useStore((state) => state.validationToken);
   const [formState, setFormState] = useState<ProductForm>(defaultFormState);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
@@ -178,7 +200,7 @@ export default function ProductViewPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   // New state to hold product bombing data
-  const [productBombingData, setProductBombingData] = useState<any[]>([]);
+  const [productBombingData, setProductBombingData] = useState<bomingForm>(bomingFormState);
 
   const [isCarouselOpen, setIsCarouselOpen] = useState(false);
   const [carouselImages, setCarouselImages] = useState<string[]>([]);

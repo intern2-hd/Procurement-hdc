@@ -485,11 +485,18 @@ export default function EditRFQForm({
                         : []
                     }
                     onChange={(selectedOptions) => {
-                      const previousVendorIdsString = field.value;
-                      const commaSeparatedValues = selectedOptions
-                        .map((option) => option.value)
-                        .join(",");
+                      const uniqueValues = new Set(
+                        selectedOptions.map((option) => option.value.toString())
+                      );
+                      
+                      // Check if duplicates were removed and show a toast
+                      if (uniqueValues.size < selectedOptions.length) {
+                        toast.error("Vendor already selected.");
+                      }
+                      
+                      const commaSeparatedValues = Array.from(uniqueValues).join(",");
                       field.onChange(commaSeparatedValues);
+                      const previousVendorIdsString = field.value;
 
                       const prevVendorIds = previousVendorIdsString
                         ? previousVendorIdsString.split(",").map(Number)

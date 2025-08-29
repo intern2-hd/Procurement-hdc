@@ -2,6 +2,7 @@ from core import db
 from core.models.procurement.pr import PR
 from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
+from core.models.procurement.mr import MR
 
 class SkuPRBifurcation(db.Model):
     __tablename__ = "sku_pr_bifurcation"
@@ -14,6 +15,15 @@ class SkuPRBifurcation(db.Model):
     qty = db.Column(db.Integer, nullable=False)
     delivery_date = db.Column(db.Date(), nullable=False)
     remarks = db.Column(db.String(200), nullable=True)
+
+    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=True)
+
+
+    mr = db.relationship("MR", backref="sku_pr_bifurcations")
+
+
+
+
 
     @classmethod
     def get_by_id(cls, id):
@@ -33,3 +43,14 @@ class SkuPRBifurcation(db.Model):
     @classmethod
     def get_all(cls):
         return cls.query.all()
+    
+
+    @classmethod
+    def get_by_mrid(cls, mrid):
+        """Get all SKU PR Bifurcations linked to a given MR id"""
+        return cls.query.filter(cls.mrid == mrid).all()
+    
+    @classmethod
+    def get_by_mrid_skuid(cls, mrid, skuid):
+        """Get all SKU PR Bifurcations linked to a given MR id and SKU id"""
+        return cls.query.filter(cls.skuid == skuid).filter(cls.mrid == mrid).all()
