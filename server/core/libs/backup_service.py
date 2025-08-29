@@ -388,7 +388,7 @@ def restore_from_onedrive():
     try:
         restore_order = ["roles.sql", "schema.sql", "data.sql"]
 
-  
+        filename = None
 
         for fname in restore_order:
             filename = fname
@@ -425,6 +425,5 @@ def restore_from_onedrive():
                 os.rmdir(local_backup_dir)
         except OSError:
             pass
-    
     return {"status": "success", "message": "Database restore process completed successfully."}
 
