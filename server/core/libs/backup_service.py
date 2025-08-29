@@ -1,5 +1,3 @@
-# File: server/core/libs/backup_service.py
-
 import os
 import subprocess
 import datetime
@@ -124,7 +122,6 @@ def upload_to_onedrive(file_path, file_name):
     except OSError as e:
         logging.error(f"Error reading backup file: {e}")
         return False
-
 
 def backup_and_upload():
     """
