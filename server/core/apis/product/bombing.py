@@ -27,7 +27,7 @@ def create(user_id, user_role):
 
     image_url = payload.get("image_url")  # Optional field, default to None
 
-    if not all([product_id, skus, quantity,image_url]):
+    if not all([product_id, skus, quantity]):
         print("payload", payload)
         return APIResponse.respond({"message": "missing required fields"}, 400)
         

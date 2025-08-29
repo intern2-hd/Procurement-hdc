@@ -22,6 +22,7 @@ PG_DATABASE = os.getenv("PG_DATABASE")
 PG_USER = os.getenv("PG_USER")
 PG_PASSWORD = os.getenv("PG_PASSWORD")
 
+
 # OneDrive App Credentials from environment variables
 ONEDRIVE_TENANT_ID = os.getenv("ONEDRIVE_TENANT_ID")
 ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID")
@@ -283,19 +284,23 @@ def restore_from_onedrive():
     local_backup_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "backups", "restore_temp")
     os.makedirs(local_backup_dir, exist_ok=True)
 
+
     try:
         access_token = one_drive.get_token()
     except Exception as e:
         logging.error(f"Failed to get OneDrive access token: {e}")
         return {"status": "error", "message": "Failed to authenticate with OneDrive."}
 
+
     try:
         logging.info("Finding 'Backups' folder on OneDrive...")
+
         folder_search_url = f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/root/children?$filter=name%20eq%20'Backups'"
         headers = {"Authorization": f"Bearer {access_token}"}
         folder_resp = one_drive.make_http_request(folder_search_url, headers=headers)
         
         if not folder_resp.get("value"):
+
             raise FileNotFoundError("Backups folder not found on OneDrive.")
         folder_id = folder_resp["value"][0]["id"]
 
