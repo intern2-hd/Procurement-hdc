@@ -1,0 +1,11 @@
+{
+  "editor.formatOnSave": true,
+  "editor.renderWhitespace": "all",
+
+  "[python]": {
+    "editor.defaultFormatter": "ms-python.black-formatter",
+    "editor.codeActionsOnSave": {
+      "source.organizeImports": "explicit"
+    }
+  }
+}

@@ -4,17 +4,19 @@ import os
 from io import BytesIO
 import pandas as pd
 
+
 def setup_mail():
-    current_app.config['MAIL_SERVER'] = 'smtp.gmail.com'
-    current_app.config['MAIL_PORT'] = os.getenv("MAIL_PORT")
-    current_app.config['MAIL_USE_TLS'] = False
-    current_app.config['MAIL_USE_SSL'] = True
-    current_app.config['MAIL_USERNAME'] = os.getenv("MAIL_USERNAME")
-    current_app.config['MAIL_PASSWORD'] = os.getenv("MAIL_PASSWORD")
-    current_app.config['MAIL_DEFAULT_SENDER'] = os.getenv("MAIL_DEFAULT_SENDER")
+    current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
+    current_app.config["MAIL_PORT"] = os.getenv("MAIL_PORT")
+    current_app.config["MAIL_USE_TLS"] = False
+    current_app.config["MAIL_USE_SSL"] = True
+    current_app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
+    current_app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
+    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAIL_DEFAULT_SENDER")
     current_app.config["MAIL_DEBUG"] = False
     mail = Mail(current_app)
     return mail
+
 
 def po_approval_mail(mrid, po_number, mremail, vendor_code):
     mail = setup_mail()
@@ -26,10 +28,13 @@ def po_approval_mail(mrid, po_number, mremail, vendor_code):
     cc_emails = os.getenv("CC")
     cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
     cc_list.append(mremail)
-    msg = Message("Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list)
+    msg = Message(
+        "Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list
+    )
     msg.subject = f"#MR - {mrid} - {po_number} - Approved!!!"
     mail.send(msg)
     print(f"{mrid} - Approval Email Sent!!!")
+
 
 def po_release_mail(mrid, po_number, mremail, vendor_code, public_url):
     mail = setup_mail()
@@ -43,12 +48,43 @@ def po_release_mail(mrid, po_number, mremail, vendor_code, public_url):
     cc_emails = os.getenv("CC")
     cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
     cc_list.append(mremail)
-    msg = Message("Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list)
+    msg = Message(
+        "Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list
+    )
     msg.subject = f"#MR - {mrid} - {po_number} - Released!!!"
     mail.send(msg)
     print(f"{mrid} - PO Release Email Sent!!!")
 
-def mail_structure(mrid, mrowner, mrdate, mrdetails, vendorcode, poduedate, skuData, uomData, rateData, qtyData, amountBeforeTaxData, sgstData, cgstData, igstData, amountData, extraCharges, extraChargesRemarks, sgstExtraCharges, cgstExtraCharges, igstExtraCharges, extraChargesAmount,grossTotal, mrtype, departmentName, reason, location, paymentTerms):
+
+def mail_structure(
+    mrid,
+    mrowner,
+    mrdate,
+    mrdetails,
+    vendorcode,
+    poduedate,
+    skuData,
+    uomData,
+    rateData,
+    qtyData,
+    amountBeforeTaxData,
+    sgstData,
+    cgstData,
+    igstData,
+    amountData,
+    extraCharges,
+    extraChargesRemarks,
+    sgstExtraCharges,
+    cgstExtraCharges,
+    igstExtraCharges,
+    extraChargesAmount,
+    grossTotal,
+    mrtype,
+    departmentName,
+    reason,
+    location,
+    paymentTerms,
+):
     table_rows = f"""
     <table style="width: 100%; border-collapse: collapse; font-family: Arial, sans-serif; margin-top: 20px;">
         <!-- Metadata Row 1 -->
@@ -174,61 +210,245 @@ def mail_structure(mrid, mrowner, mrdate, mrdetails, vendorcode, poduedate, skuD
     </table>
     """
 
-        
     return table_rows
 
-def excelStructure(mrid, mrowner, mrdate, mrdetails, vendorcode, poduedate, skuData, uomData, rateData, qtyData, amountBeforeTaxData, sgstData, cgstData, igstData, amountData, extraCharges, extraChargesRemarks, sgstExtraCharges, cgstExtraCharges, igstExtraCharges, extraChargesAmount, grossTotal, mrtype, departmentName, reason, location, paymentTerms):
+
+def excelStructure(
+    mrid,
+    mrowner,
+    mrdate,
+    mrdetails,
+    vendorcode,
+    poduedate,
+    skuData,
+    uomData,
+    rateData,
+    qtyData,
+    amountBeforeTaxData,
+    sgstData,
+    cgstData,
+    igstData,
+    amountData,
+    extraCharges,
+    extraChargesRemarks,
+    sgstExtraCharges,
+    cgstExtraCharges,
+    igstExtraCharges,
+    extraChargesAmount,
+    grossTotal,
+    mrtype,
+    departmentName,
+    reason,
+    location,
+    paymentTerms,
+):
     data = [
-        ["MRID", mrid, "MR Created By", mrowner, "Date", mrdate, "", ""], 
-        ["Vendor Code", vendorcode, "MR Type", mrtype, "Details", mrdetails, "PO Due Date", poduedate], 
-        ["Department", departmentName, "Reason", reason, "Location", location, "Payment Terms", paymentTerms], 
-        ["Sr.No.", "Item Code", "Unit", "Quantity", "Rate", "Amount Before Tax", "Tax", "Amount"]
-        ]
-    
+        ["MRID", mrid, "MR Created By", mrowner, "Date", mrdate, "", ""],
+        [
+            "Vendor Code",
+            vendorcode,
+            "MR Type",
+            mrtype,
+            "Details",
+            mrdetails,
+            "PO Due Date",
+            poduedate,
+        ],
+        [
+            "Department",
+            departmentName,
+            "Reason",
+            reason,
+            "Location",
+            location,
+            "Payment Terms",
+            paymentTerms,
+        ],
+        [
+            "Sr.No.",
+            "Item Code",
+            "Unit",
+            "Quantity",
+            "Rate",
+            "Amount Before Tax",
+            "Tax",
+            "Amount",
+        ],
+    ]
+
     for i in range(0, len(skuData)):
         if igstData[i] == "":
-            new_row = [i + 1, skuData[i], uomData[i], qtyData[i], rateData[i], amountBeforeTaxData[i], f"SGST - {sgstData[i]}% + CGST - {cgstData[i]}%", amountData[i]]
+            new_row = [
+                i + 1,
+                skuData[i],
+                uomData[i],
+                qtyData[i],
+                rateData[i],
+                amountBeforeTaxData[i],
+                f"SGST - {sgstData[i]}% + CGST - {cgstData[i]}%",
+                amountData[i],
+            ]
         else:
-            new_row = [i + 1, skuData[i], uomData[i], qtyData[i], rateData[i], amountBeforeTaxData[i], f"IGST - {igstData[i]}%", amountData[i]]
+            new_row = [
+                i + 1,
+                skuData[i],
+                uomData[i],
+                qtyData[i],
+                rateData[i],
+                amountBeforeTaxData[i],
+                f"IGST - {igstData[i]}%",
+                amountData[i],
+            ]
         data.append(new_row)
-    
+
     for i in range(0, len(extraCharges)):
         if extraChargesRemarks[i] != "":
             if extraCharges[i] != "":
                 if igstExtraCharges[i] == "":
-                    data.append(["", "", "", "", extraChargesRemarks[i], extraCharges[i], f"SGST - {sgstExtraCharges[i]}% + CGST - {cgstExtraCharges[i]}%", extraChargesAmount[i]])
+                    data.append(
+                        [
+                            "",
+                            "",
+                            "",
+                            "",
+                            extraChargesRemarks[i],
+                            extraCharges[i],
+                            f"SGST - {sgstExtraCharges[i]}% + CGST - {cgstExtraCharges[i]}%",
+                            extraChargesAmount[i],
+                        ]
+                    )
                 else:
-                    data.append(["", "", "", "", extraChargesRemarks[i], extraCharges[i], f"IGST - {igstExtraCharges[i]}%", extraChargesAmount[i] ])
+                    data.append(
+                        [
+                            "",
+                            "",
+                            "",
+                            "",
+                            extraChargesRemarks[i],
+                            extraCharges[i],
+                            f"IGST - {igstExtraCharges[i]}%",
+                            extraChargesAmount[i],
+                        ]
+                    )
 
     data.append(["", "", "", "", "", "", "Total Amount", grossTotal])
 
     df = pd.DataFrame(data)
     return df
 
-def mrsendMail(mrid, mrowner, mremail, mrdate, mrdetails, vendorcode, poduedate, skuData, uomData, rateData, qtyData, amountBeforeTaxData, sgstData, cgstData, igstData, amountData, extraCharges, extraChargesRemarks, sgstExtraCharges, cgstExtraCharges, igstExtraCharges, extraChargesAmount, grossTotal, mrtype, departmentName, reason, location, paymentTerms):
+
+def mrsendMail(
+    mrid,
+    mrowner,
+    mremail,
+    mrdate,
+    mrdetails,
+    vendorcode,
+    poduedate,
+    skuData,
+    uomData,
+    rateData,
+    qtyData,
+    amountBeforeTaxData,
+    sgstData,
+    cgstData,
+    igstData,
+    amountData,
+    extraCharges,
+    extraChargesRemarks,
+    sgstExtraCharges,
+    cgstExtraCharges,
+    igstExtraCharges,
+    extraChargesAmount,
+    grossTotal,
+    mrtype,
+    departmentName,
+    reason,
+    location,
+    paymentTerms,
+):
     # Getting mail configs
     mail = setup_mail()
 
     # Getting Mail body
-    mail_body = mail_structure(mrid, mrowner, mrdate, mrdetails, vendorcode, poduedate, skuData, uomData, rateData, qtyData, amountBeforeTaxData, sgstData, cgstData, igstData, amountData, extraCharges, extraChargesRemarks, sgstExtraCharges, cgstExtraCharges, igstExtraCharges, extraChargesAmount, grossTotal, mrtype, departmentName, reason, location, paymentTerms)
+    mail_body = mail_structure(
+        mrid,
+        mrowner,
+        mrdate,
+        mrdetails,
+        vendorcode,
+        poduedate,
+        skuData,
+        uomData,
+        rateData,
+        qtyData,
+        amountBeforeTaxData,
+        sgstData,
+        cgstData,
+        igstData,
+        amountData,
+        extraCharges,
+        extraChargesRemarks,
+        sgstExtraCharges,
+        cgstExtraCharges,
+        igstExtraCharges,
+        extraChargesAmount,
+        grossTotal,
+        mrtype,
+        departmentName,
+        reason,
+        location,
+        paymentTerms,
+    )
 
     # Getting Dataframe
-    df = excelStructure(mrid, mrowner, mrdate, mrdetails, vendorcode, poduedate, skuData, uomData, rateData, qtyData, amountBeforeTaxData, sgstData, cgstData, igstData, amountData, extraCharges, extraChargesRemarks, sgstExtraCharges, cgstExtraCharges, igstExtraCharges, extraChargesAmount, grossTotal, mrtype, departmentName, reason, location, paymentTerms)
+    df = excelStructure(
+        mrid,
+        mrowner,
+        mrdate,
+        mrdetails,
+        vendorcode,
+        poduedate,
+        skuData,
+        uomData,
+        rateData,
+        qtyData,
+        amountBeforeTaxData,
+        sgstData,
+        cgstData,
+        igstData,
+        amountData,
+        extraCharges,
+        extraChargesRemarks,
+        sgstExtraCharges,
+        cgstExtraCharges,
+        igstExtraCharges,
+        extraChargesAmount,
+        grossTotal,
+        mrtype,
+        departmentName,
+        reason,
+        location,
+        paymentTerms,
+    )
 
     # Create excel in memory
     output = BytesIO()
-    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        df.to_excel(writer, index=False, sheet_name=f'{mrid}')
+    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+        df.to_excel(writer, index=False, sheet_name=f"{mrid}")
     output.seek(0)
-
 
     cc_emails = os.getenv("CC")
     cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
     cc_list.append(mremail)
-    msg = Message("Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list)
-    msg.attach(filename=f"{mrid}.xlsx",
-    content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    data=output.read())
+    msg = Message(
+        "Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list
+    )
+    msg.attach(
+        filename=f"{mrid}.xlsx",
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        data=output.read(),
+    )
     msg.subject = f"#MR - {mrid} - {vendorcode} - {grossTotal} - Created!!!"
     mail.send(msg)
     print(f"{mrid} - Email Sent!!!")

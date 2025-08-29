@@ -68,7 +68,7 @@ class SkuProductSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = Product
         load_instance = True
-    
+
     id = ma.auto_field()
     sku = ma.auto_field()
     unit_of_measure = ma.auto_field()
@@ -183,12 +183,14 @@ class ProductBombingSchema(ma.SQLAlchemyAutoSchema):
 
     id = ma.auto_field()
     product_id = ma.auto_field()
-    sku = ma.auto_field()    
+    sku = ma.auto_field()
     unit_of_measure = ma.auto_field()
     quantity = ma.auto_field()
     created_at = ma.auto_field()
 
     # Schema for a single object
+
+
 product_bombing_schema = ProductBombingSchema(many=False)
 
 # Schema for a list of objects

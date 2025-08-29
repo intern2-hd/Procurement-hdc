@@ -8,4 +8,3 @@ SCOPES = [
 SERVICE_ACCOUNT_FILE = "service_account_monkey.json"
 creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
 drive_service = build("drive", "v3", credentials=creds)
-

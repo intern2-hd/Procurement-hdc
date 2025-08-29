@@ -2,41 +2,33 @@ from core import db
 from .product import Product
 from core.libs import helpers
 
+
 class ProductBombing(db.Model):
     __tablename__ = "product_bombing"
 
-    id = db.Column(db.Integer, primary_key= True, autoincrement=True, nullable= False)
-    product_id = db.Column(db.Integer, db.ForeignKey(Product.id), nullable =False)
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False)
     sku = db.Column(db.String(50), nullable=False)
     unit_of_measure = db.Column(db.String(100), nullable=True)
     quantity = db.Column(db.Integer, nullable=False)
 
-
     image_url = db.Column(db.Text, nullable=True)
-
 
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
         nullable=True,
     )
-    
+
     @classmethod
-
-
     def create(cls, product_id, sku, unit_of_measure, quantity, image_url):
-
         """Create a new Product Bombing record."""
         product_bombing = cls(
             product_id=product_id,
             sku=sku,
             unit_of_measure=unit_of_measure,
             quantity=quantity,
-
-
-            image_url=image_url  
-
-
+            image_url=image_url,
         )
         db.session.add(product_bombing)
         db.session.commit()

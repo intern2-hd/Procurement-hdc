@@ -1,7 +1,7 @@
-from core.apis.procurement.amount_bifurcation import \
-    amount_bifurcation_resources
-from core.apis.procurement.extra_charges_bifurcation import \
-    extra_charges_bifurcation_resources
+from core.apis.procurement.amount_bifurcation import amount_bifurcation_resources
+from core.apis.procurement.extra_charges_bifurcation import (
+    extra_charges_bifurcation_resources,
+)
 from core.apis.procurement.invoice import invoice_resources
 from core.apis.procurement.mr import mr_resources
 from core.apis.procurement.mr_department import mr_department_resources
@@ -12,8 +12,7 @@ from core.apis.procurement.sku_bifurcation import sku_bifurcation_resources
 from core.apis.product.barcode import product_barcode_resources
 from core.apis.product.brand import product_brand_resources
 from core.apis.product.category.category import product_category_resources
-from core.apis.product.category.sub_category import \
-    product_sub_category_resources
+from core.apis.product.category.sub_category import product_sub_category_resources
 from core.apis.product.classification import product_classification_resources
 from core.apis.product.fabric import product_fabric_resources
 from core.apis.product.hsn import hsn_resources
@@ -32,11 +31,15 @@ from core.apis.procurement.mr_location import mr_location_resources
 from core.apis.procurement.mr_department import mr_department_resources
 from core.apis.procurement.sku_bifurcation import sku_bifurcation_resources
 from core.apis.procurement.amount_bifurcation import amount_bifurcation_resources
-from core.apis.procurement.extra_charges_bifurcation import extra_charges_bifurcation_resources
+from core.apis.procurement.extra_charges_bifurcation import (
+    extra_charges_bifurcation_resources,
+)
 from core.apis.procurement.inventory import inventory_resources
 from core.apis.procurement.rfq import rfq_resources
 from core.apis.procurement.sku_rfq_bifurcation import sku_rfq_bifurcation_resources
-from core.apis.procurement.sku_vendor_rfq_bifurcation import sku_vendor_rfq_bifurcation_resources
+from core.apis.procurement.sku_vendor_rfq_bifurcation import (
+    sku_vendor_rfq_bifurcation_resources,
+)
 from core.apis.product.bombing import product_bombing_resource
 from core.apis.procurement.pr import pr_resources
 from core.apis.procurement.sku_pr_bifurcation import sku_pr_bifurcation_resources
@@ -73,6 +76,6 @@ ALL_API_ROUTES = [
     (product_bombing_resource, "/product/bombing"),
     (pr_resources, "/procurement/pr"),
     (sku_pr_bifurcation_resources, "/procurement/sku-pr-bifurcation"),
-    (open_purchase_order_resources,"/procurement/opr"),
-    (backup_resources,"/api/backup"),
+    (open_purchase_order_resources, "/procurement/opr"),
+    (backup_resources, "/api/backup"),
 ]

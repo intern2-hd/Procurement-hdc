@@ -5,7 +5,13 @@ import requests
 
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
-from core.libs.one_drive import (ensure_nested_folder, get_public_link, get_token, delete_folder, upload_file_by_id)
+from core.libs.one_drive import (
+    ensure_nested_folder,
+    get_public_link,
+    get_token,
+    delete_folder,
+    upload_file_by_id,
+)
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
@@ -15,11 +21,12 @@ from .schemas import product_schema
 
 product_image_resources = Blueprint("product_image_resources", __name__)
 
-USER_ID = os.getenv(
-    "ONEDRIVE_USER_ID"
-)
+USER_ID = os.getenv("ONEDRIVE_USER_ID")
 
-@product_image_resources.route("/upload/<skuid>", methods=["POST"], strict_slashes=False)
+
+@product_image_resources.route(
+    "/upload/<skuid>", methods=["POST"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2])
 def upload_product_images(user_id, user_role, skuid):
@@ -38,7 +45,7 @@ def upload_product_images(user_id, user_role, skuid):
         sku_folder_id = ensure_nested_folder(token, "product_images", sku)
 
         # Ensure the upload folder exists
-        UPLOAD_FOLDER = os.path.join(os.getcwd(), 'upload')
+        UPLOAD_FOLDER = os.path.join(os.getcwd(), "upload")
         os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
         public_urls = []
@@ -46,9 +53,9 @@ def upload_product_images(user_id, user_role, skuid):
             if file and allowed_file(file.filename):
                 ext = file.filename.rsplit(".", 1)[1].lower()
                 unique_name = f"{uuid4().hex}.{ext}"
-                temp_path = os.path.join(os.getcwd(), 'upload', unique_name)
+                temp_path = os.path.join(os.getcwd(), "upload", unique_name)
                 file.save(temp_path)
-    
+
                 # Upload file by folder ID
                 item_id = upload_file_by_id(
                     access_token=token,
@@ -58,7 +65,10 @@ def upload_product_images(user_id, user_role, skuid):
                 )
 
                 # Get public link
-                public_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0] + "?download=1"
+                public_url = (
+                    get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+                    + "?download=1"
+                )
                 public_urls.append(public_url)
 
                 os.remove(temp_path)
@@ -79,7 +89,9 @@ def upload_product_images(user_id, user_role, skuid):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@product_image_resources.route("/delete/<skuid>", methods=["DELETE"], strict_slashes=False)
+@product_image_resources.route(
+    "/delete/<skuid>", methods=["DELETE"], strict_slashes=False
+)
 @check_jwt
 @role_required([1])
 def delete_product_images(user_id, user_role, skuid):
@@ -91,9 +103,11 @@ def delete_product_images(user_id, user_role, skuid):
         product_images_folder_id = os.getenv("ONEDRIVE_PRODUCT_IMAGES_FOLDER_ID")
         if not product_images_folder_id:
             product_images_folder_id = ensure_nested_folder(token, "product_images")
-            
+
         delete_folder(token, sku, product_images_folder_id)
-        return APIResponse.respond({"message": "Images Folder deleted Successfully!"}, 200)
+        return APIResponse.respond(
+            {"message": "Images Folder deleted Successfully!"}, 200
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
