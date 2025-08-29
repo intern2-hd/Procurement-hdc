@@ -120,7 +120,8 @@ Please Take a look at it.
 HDC Team
 
 """  
-        recipients = [premail,"utsavmodi281@gmail.com","vivek.pawar@hairdramacompany.com"]
+        recipients = [premail,"vivek.pawar@hairdramacompany.com"]
+
         send_email(subject, recipients, body=body)
 
 
@@ -213,6 +214,24 @@ def approve(user_id, user_role, prid):
         )
         db.session.execute(pr_approve_query)
         db.session.commit()
+
+        approver_user = User.get_by_id(user_id)
+        approver_name = approver_user.email.split("@")[0].split(".")[0]
+
+        email_to = "falguni.bhavsar@hairdramacompany.com"
+
+        subject = f"Your PR {prid} has been approved"
+        body = f"""
+Hello,
+
+Purchase Request (PR) with ID {prid} has been approved by {approver_name}.
+
+Please proceed with the next steps.
+
+HDC Team
+"""
+        recipients = [email_to]
+        send_email(subject, recipients, body=body)
         return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

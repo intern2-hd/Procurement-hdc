@@ -21,6 +21,11 @@ PG_DATABASE = os.getenv("PG_DATABASE")
 PG_USER = os.getenv("PG_USER")
 PG_PASSWORD = os.getenv("PG_PASSWORD")
 
+# Supabase API Credentials
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+
 # OneDrive App Credentials from environment variables
 ONEDRIVE_TENANT_ID = os.getenv("ONEDRIVE_TENANT_ID")
 ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID")
@@ -137,3 +142,88 @@ def backup_and_upload():
             logging.info(f"Removed local backup file due to upload failure.")
     else:
         logging.error("Backup failed.")
+
+
+def restore_from_onedrive():
+    """
+    Gets the public URL of the daily backup file from OneDrive and
+    calls the Supabase Restore API with that URL.
+    """
+    logging.info("Starting database restore process from OneDrive...")
+    backup_filename = "daily_backup.sql"
+
+    try:
+        access_token = one_drive.get_token()
+    except Exception as e:
+        logging.error(f"Failed to get OneDrive access token: {e}")
+        return {"status": "error", "message": "Failed to authenticate with OneDrive."}
+    
+    # 1. Find the file item ID in the 'Backups' folder
+    try:
+        folder_search_url = f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/root/children?$filter=name%20eq%20'Backups'"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        folder_resp = one_drive.make_http_request(folder_search_url, headers=headers)
+        
+        if not folder_resp.get("value"):
+            logging.error("Backups folder not found on OneDrive.")
+            return {"status": "error", "message": "Backups folder not found on OneDrive."}
+
+        folder_id = folder_resp["value"][0]["id"]
+        
+        file_search_url = f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/items/{folder_id}/children?$filter=name%20eq%20'{backup_filename}'"
+        file_resp = one_drive.make_http_request(file_search_url, headers=headers)
+        
+        if not file_resp.get("value"):
+            logging.error(f"Backup file '{backup_filename}' not found in Backups folder.")
+            return {"status": "error", "message": f"Backup file '{backup_filename}' not found on OneDrive."}
+
+        item_id = file_resp["value"][0]["id"]
+
+        logging.info(f"Found backup file on OneDrive with item ID: {item_id}")
+
+    except Exception as e:
+        logging.error(f"Error finding backup file on OneDrive: {e}")
+        return {"status": "error", "message": f"Error finding backup file on OneDrive: {e}"}
+
+    # 2. Get a public sharing link for the file
+    try:
+        link_response = one_drive.get_public_link(access_token, item_id)
+        if "error" in link_response:
+            logging.error(f"Failed to create public link: {link_response}")
+            return {"status": "error", "message": "Failed to create public link for backup file."}
+        
+        public_url = link_response["link"]["webUrl"]
+        logging.info(f"Obtained public URL for restore: {public_url}")
+
+    except Exception as e:
+        logging.error(f"Error getting public link from OneDrive: {e}")
+        return {"status": "error", "message": f"Error getting public URL from OneDrive: {e}"}
+
+    # 3. Call the Supabase Restore API
+    try:
+        project_ref = SUPABASE_URL.split('.')[0].split('//')[1]
+        
+        supabase_restore_api = f"https://api.supabase.com/v1/projects/{project_ref}/restore"
+        
+        # Use both headers for definitive authentication
+        headers = {
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}", 
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "backup_url": public_url
+        }
+
+        response = requests.post(supabase_restore_api, headers=headers, data=json.dumps(payload))
+        response.raise_for_status()
+
+        logging.info("Supabase Restore API called successfully.")
+        return {"status": "success", "message": "Supabase Restore API called successfully. The restore process is now in progress."}
+
+    except requests.exceptions.RequestException as e:
+        logging.error(f"Error calling Supabase Restore API: {e.response.text if e.response else e}")
+        return {"status": "error", "message": f"Error calling Supabase Restore API: {e.response.text if e.response else e}"}
+    except Exception as e:
+        logging.error(f"An unexpected error occurred during restore: {e}")
+        return {"status": "error", "message": f"An unexpected error occurred: {e}"}
