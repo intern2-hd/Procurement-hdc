@@ -387,7 +387,9 @@ def restore_from_onedrive():
     
     try:
         restore_order = ["roles.sql", "schema.sql", "data.sql"]
+
   
+
         for fname in restore_order:
             filename = fname
             local_path = os.path.join(local_backup_dir, filename)
