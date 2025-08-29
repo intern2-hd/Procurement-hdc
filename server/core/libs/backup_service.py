@@ -10,14 +10,12 @@ import psycopg2
 from dotenv import load_dotenv
 
 # Import the onedrive library to handle folder creation and uploads
-
 from core.libs import one_drive
-# Load envionment variables for local development
 
+# Load environment variables for local development
 load_dotenv()
 
 # DB Credentials from environment variables
-
 PG_HOST = os.getenv("PG_HOST")
 PG_PORT = os.getenv("PG_PORT")
 PG_DATABASE = os.getenv("PG_DATABASE")
@@ -26,7 +24,6 @@ PG_PASSWORD = os.getenv("PG_PASSWORD")
 
 
 # OneDrive App Credentials from environment variables
-
 ONEDRIVE_TENANT_ID = os.getenv("ONEDRIVE_TENANT_ID")
 ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID")
 ONEDRIVE_CLIENT_SECRET = os.getenv("ONEDRIVE_CLIENT_SECRET")
@@ -388,7 +385,7 @@ def restore_from_onedrive():
     
     try:
         restore_order = ["roles.sql", "schema.sql", "data.sql"]
-  
+        filename = None
         for fname in restore_order:
             filename = fname
             local_path = os.path.join(local_backup_dir, filename)
