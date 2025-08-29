@@ -48,11 +48,7 @@ class MR(db.Model):
 
     snooze_date = db.Column(db.Date(), nullable=True)
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
-    created_at = db.Column(
-        db.DateTime(),
-        default=helpers.get_ist_now,
-        nullable=False
-    )
+    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     updated_at = db.Column(
         db.DateTime(),
@@ -227,12 +223,8 @@ class MR(db.Model):
     @classmethod
     def get_new_mrs(cls):
         """Retrives all MRs which are not yet approved and released."""
-        return (
-            cls.query.filter(cls.po_drive_id.is_(None))
-            .order_by(cls.id.asc())
-            .all()
-        )
-        
+        return cls.query.filter(cls.po_drive_id.is_(None)).order_by(cls.id.asc()).all()
+
         # MRs which are not yet approved
         # return (
         #     cls.query.filter(cls.po_approved_date.is_(None))

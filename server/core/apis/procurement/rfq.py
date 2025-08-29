@@ -5,16 +5,14 @@ from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
-from core.models.procurement.sku_vendor_rfq_bifurcaiton import \
-    SkuVendorRFQBifurcation
+from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.product.product import Product
 from core.models.user.user import User
 from flask import Blueprint, request
 from sqlalchemy import update
 from core.libs.sms import send_whatsapp_message
 
-from .schemas import (rfq_schema, rfqs_schema,
-                      sku_vendor_rfq_bifurcations_schema)
+from .schemas import rfq_schema, rfqs_schema, sku_vendor_rfq_bifurcations_schema
 
 rfq_resources = Blueprint("rfq_resources", __name__)
 
@@ -98,9 +96,9 @@ def create(user_id, user_role):
             if vendor and vendor.phone_number:
                 # Call the new function to send the message
                 send_whatsapp_message(
-                    phone_number=vendor.phone_number, 
+                    phone_number=vendor.phone_number,
                     vendor_name=vendor.name,
-                    rfq_id=rfqid
+                    rfq_id=rfqid,
                 )
 
         # Adding entry to SKU RFQ Bifurcation Table
@@ -299,4 +297,3 @@ def get_vendor_new_rfqs(user_id, user_role, vendor_id):
         return APIResponse.respond(rfqs_schema.dump(rfq), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-

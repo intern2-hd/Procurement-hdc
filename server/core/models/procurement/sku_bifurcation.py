@@ -2,8 +2,9 @@ from core import db
 from core.models.procurement.mr import MR
 from core.models.product.product import Product
 
+
 class SkuBifurcation(db.Model):
-    __tablename__="sku_bifurcation"
+    __tablename__ = "sku_bifurcation"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False)
@@ -22,17 +23,17 @@ class SkuBifurcation(db.Model):
     def get_by_mrid(cls, mrid):
         """Retrieves all SKU Bifurcation from the MR id."""
         return cls.query.filter(cls.mrid == mrid).all()
-    
+
     @classmethod
     def get_by_skuid(cls, skuid):
         """Retrieves all SKU Bifurcation from the SKU id."""
         return cls.query.filter(cls.skuid == skuid).all()
-    
+
     @classmethod
     def get_by_mrid_skuid(cls, mrid, skuid):
         """Retrives the SKU Bifurcation from the MR id and SKU id."""
         return cls.query.filter(cls.mrid == mrid).filter(cls.skuid == skuid).first()
-    
+
     @classmethod
     def get_all(cls):
         return cls.query.all()

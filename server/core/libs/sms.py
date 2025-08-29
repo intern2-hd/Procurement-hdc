@@ -7,10 +7,10 @@ logger = logging.getLogger(__name__)
 key = "53a905de-7115-45eb-b8dc-c778c5c61667"
 api_url = "http://bhashsms.com/api/sendmsgutil.php"
 
-user="hairdramaco"
-password="123456"
-sender="BUZWAP"
-priority="wa"
+user = "hairdramaco"
+password = "123456"
+sender = "BUZWAP"
+priority = "wa"
 
 
 def vendor_otp_message(otp, vendor_code, phone_number, stype="auth"):
@@ -22,7 +22,7 @@ def vendor_otp_message(otp, vendor_code, phone_number, stype="auth"):
         "text": "hair_vendor_otp",
         "priority": priority,
         "stype": stype,
-        "params": f"{otp}"
+        "params": f"{otp}",
     }
 
     try:
@@ -43,7 +43,7 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         "text": "po_release_template_1",
         "priority": priority,
         "stype": stype,
-        "Params": f"{name},{public_url}"
+        "Params": f"{name},{public_url}",
     }
 
     try:
@@ -53,6 +53,7 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         print("Error occurred: ", e)
 
     logging.info(f"{response.text}")
+
 
 def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
     rfq_link = f"https://procure.hairdrama.in/procurement/rfqs/vendor/{rfq_id}"
@@ -64,7 +65,7 @@ def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
         "text": "new_rfq_notification_with_link",
         "priority": priority,
         "stype": stype,
-        "params": f"{vendor_name},{rfq_id},{rfq_link}"
+        "params": f"{vendor_name},{rfq_id},{rfq_link}",
     }
 
     try:

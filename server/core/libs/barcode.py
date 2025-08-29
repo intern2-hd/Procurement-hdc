@@ -88,6 +88,7 @@ def draw_amazon_label(c, width, height, product, sku, barcode_data, copies=1):
 
         c.showPage()
 
+
 def draw_inventory_label(c, width, height, sku, barcode_data, copies):
     margin = 6
 
@@ -97,7 +98,9 @@ def draw_inventory_label(c, width, height, sku, barcode_data, copies):
         y_sku = height - margin - 14
         c.drawCentredString(width / 2, y_sku, sku)
 
-        barcode = code128.Code128(barcode_data, barHeight=height * 0.16, barWidth=width * 0.0065)
+        barcode = code128.Code128(
+            barcode_data, barHeight=height * 0.16, barWidth=width * 0.0065
+        )
         x = (width - barcode.width) / 2
         y = y_sku - 30
         barcode.drawOn(c, x, y)

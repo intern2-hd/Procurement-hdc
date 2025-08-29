@@ -11,9 +11,13 @@ from core.models.product.category.sub_category import productSubCategory
 from core.models.product.classification import Classification
 from core.models.product.fabric import Fabric
 from core.models.product.hsn import hsnCode
-from core.models.product.product import (Product, ProductFabric,
-                                         ProductStatusEnum, ProductTag,
-                                         TypeEnum)
+from core.models.product.product import (
+    Product,
+    ProductFabric,
+    ProductStatusEnum,
+    ProductTag,
+    TypeEnum,
+)
 from core.models.product.size import Size
 from core.models.product.tag import Tag
 from flask import request

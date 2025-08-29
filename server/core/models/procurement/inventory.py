@@ -1,8 +1,9 @@
 from core import db
 from core.libs import helpers
 
+
 class Inventory(db.Model):
-    __tablename__="inventory"
+    __tablename__ = "inventory"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     sku = db.Column(db.String(100), nullable=False)
@@ -33,19 +34,19 @@ class Inventory(db.Model):
         db.DateTime(),
         default=helpers.get_ist_now,
         onupdate=helpers.get_ist_now,
-        nullable=True
+        nullable=True,
     )
 
     @classmethod
     def get_by_id(cls, id):
         """Retrieves  the Inventory from its id."""
         return cls.query.filter(cls.id == id).first()
-    
+
     @classmethod
     def get_by_sku(cls, sku):
         """Retrieves the Inventory from its Sku."""
         return cls.query.filter(cls.sku == sku).first()
-    
+
     @classmethod
     def get_by_skus(cls, skus: list[str]):
         """Retrieves all inventory rows matching the given SKUs."""
@@ -53,7 +54,6 @@ class Inventory(db.Model):
             return []
         return cls.query.filter(cls.sku.in_(skus)).all()
 
-    
     @classmethod
     def get_all(cls):
         return cls.query.all()

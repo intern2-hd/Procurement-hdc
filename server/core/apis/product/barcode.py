@@ -1,8 +1,13 @@
 import os
 from threading import Thread
 
-from core.libs.barcode import (delete_file_later, draw_amazon_label,
-                               draw_general_label, draw_inventory_label, mm_to_points)
+from core.libs.barcode import (
+    delete_file_later,
+    draw_amazon_label,
+    draw_general_label,
+    draw_inventory_label,
+    mm_to_points,
+)
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
@@ -52,9 +57,7 @@ def print_barcode(user, role):
                     c, width, height, productName[i], sku[i], barcode[i], quantity[i]
                 )
             elif barcodetype[i] == "inventory":
-                draw_inventory_label(
-                    c, width, height, sku[i], barcode[i], quantity[i]
-                )
+                draw_inventory_label(c, width, height, sku[i], barcode[i], quantity[i])
 
         c.save()
 
@@ -68,4 +71,3 @@ def print_barcode(user, role):
         return response
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
-

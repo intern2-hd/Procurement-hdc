@@ -14,7 +14,7 @@ class Brand(db.Model):
         return db_query.filter(*criterion)
 
     @classmethod
-    def get_by_id(cls, id:int):
+    def get_by_id(cls, id: int):
         """Retrieves the Brand by its id."""
         return cls.query.filter(cls.id == id).first()
 
