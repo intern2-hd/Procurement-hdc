@@ -97,7 +97,7 @@ export default function EditPRForm({
   skuBifurcation,
   userRole,
   allInventory,
-  MR,
+  
 }: EditPRProps) {
   // States
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
