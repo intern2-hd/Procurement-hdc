@@ -220,19 +220,22 @@ def approve(user_id, user_role, prid):
         approver_user = User.get_by_id(user_id)
         approver_name = approver_user.email.split("@")[0].split(".")[0]
 
-        email_to = "falguni.bhavsar@hairdramacompany.com"
-
-        subject = f"Your PR {prid} has been approved"
+        owner_user = User.get_by_id(pr_db.owner)
+        subject = f"PR {prid} has been approved"
         body = f"""
-Hello,
+Hello Team,
 
 Purchase Request (PR) with ID {prid} has been approved by {approver_name}.
+
+PR Owner: {owner_user.first_name}
+Approved By: {approver_name}
+Date Approved: {get_today_date()}
 
 Please proceed with the next steps.
 
 HDC Team
 """
-        recipients = [email_to]
+        recipients = [owner_user.email, approver_user.email]
         send_email(subject, recipients, body=body)
         return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
     except Exception as e:
