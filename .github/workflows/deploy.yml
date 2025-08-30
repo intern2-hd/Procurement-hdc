@@ -36,5 +36,4 @@ jobs:
       - name: Deploy App
         run: |
           echo "✅ Backup succeeded. Proceeding with deployment..."
-          flask db upgrade
           # your deploy steps here (e.g. Render, Docker, Vercel CLI, etc.)
