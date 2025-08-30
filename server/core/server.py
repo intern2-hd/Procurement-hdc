@@ -5,6 +5,7 @@ from flask import jsonify, request
 from core.apis.backup import backup_resources
 
 
+
 # Register all routes
 for blueprint, url_prefix in ALL_API_ROUTES:
     app.register_blueprint(blueprint, url_prefix=url_prefix)

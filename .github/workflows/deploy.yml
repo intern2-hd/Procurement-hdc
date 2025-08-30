@@ -34,6 +34,8 @@ jobs:
       # Step 3: Deploy (only runs if backup succeeded)
       - name: Deploy App
         run: |
+
           echo "✅ Backup succeeded. Triggering Render deployment..."
           curl -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
           
+

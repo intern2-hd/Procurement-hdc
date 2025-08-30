@@ -21,9 +21,9 @@ from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.procurement.pr import PR
-from core.models.procurement.sku_pr_bifurcation import (
-    SkuPRBifurcation as SkuPRBifurcationModel,
-)
+
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation as SkuPRBifurcationModel
+
 
 # Purchase Order Schema
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
@@ -391,9 +391,13 @@ class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     remarks = ma.auto_field()
 
 
+    
+
+
 # import these for creating dump dbs
 sku_pr_bifurcation_schema = SkuPRBifurcation()
 sku_pr_bifurcations_schema = SkuPRBifurcation(many=True)
+
 
 
 class SkuPrMrBifurcation(ma.SQLAlchemyAutoSchema):
@@ -401,11 +405,17 @@ class SkuPrMrBifurcation(ma.SQLAlchemyAutoSchema):
         model = SkuPRBifurcationModel
         load_instance = True
         include_fk = True
+  
+
 
     id = ma.auto_field()
+ 
 
-    mr = ma.Nested(MRSchema, only=("details", "date", "total_amount", "vendor_code"))
+    mr = ma.Nested(MRSchema, only=( "details", "date", "total_amount","vendor_code"))
+
+    
 
 
 sku_pr_mr_schema = SkuPrMrBifurcation()
 sku_pr_mr_schemas = SkuPrMrBifurcation(many=True)
+

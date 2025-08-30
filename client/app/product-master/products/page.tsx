@@ -348,7 +348,7 @@ export default function ProductsPage() {
     }
   };
 
- useEffect(() => {
+useEffect(() => {
         const loadSkus = async () => {
             setIsLoadingSkus(true);
             try {
@@ -371,6 +371,9 @@ export default function ProductsPage() {
         setBombingFormState(prev => ({ ...prev, [key]: value }));
     };
   
+
+
+
         
 
   const loadMoreData = async () => {

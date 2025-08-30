@@ -19,7 +19,14 @@ class SkuPRBifurcation(db.Model):
 
     mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=True)
 
+
+
     mr = db.relationship("MR", backref="sku_pr_bifurcations")
+
+
+
+
+
 
     @classmethod
     def get_by_id(cls, id):
@@ -40,12 +47,15 @@ class SkuPRBifurcation(db.Model):
     def get_all(cls):
         return cls.query.all()
 
+
     @classmethod
     def get_by_mrid(cls, mrid):
         """Get all SKU PR Bifurcations linked to a given MR id"""
         return cls.query.filter(cls.mrid == mrid).all()
 
+    
     @classmethod
     def get_by_mrid_skuid(cls, mrid, skuid):
         """Get all SKU PR Bifurcations linked to a given MR id and SKU id"""
         return cls.query.filter(cls.skuid == skuid).filter(cls.mrid == mrid).all()
+
