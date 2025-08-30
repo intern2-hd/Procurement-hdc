@@ -123,7 +123,7 @@ MAIL_USERNAME=mail_id_to_send_email
 
 ## Database Configuration
 
-### PostgreSQL
+### PostgreSQL:
 
 If using PostgreSQL (DB_VARIANT=postgres), ensure you have PostgreSQL installed and running.
 
