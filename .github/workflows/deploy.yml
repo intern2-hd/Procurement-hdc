@@ -3,7 +3,7 @@ name: Backup and Deploy
 on:
   push:
     branches:
-      - main   
+      - main
 
 jobs:
   backup-and-deploy:
@@ -17,23 +17,23 @@ jobs:
       # Step 2: Run Backup API
       - name: Trigger Backup API
         run: |
-         echo "📡 Calling Backup API..."
-          response=$(curl -s -o /tmp/result.json -w "%{http_code}" \
-            -X POST "https://hairdrama-internal-pbdh.onrender.com/api/backup/run" \
-            -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}")
+          echo "📡 Calling Backup API..."
+           response=$(curl -s -o /tmp/result.json -w "%{http_code}" \
+             -X POST "https://hairdrama-internal-pbdh.onrender.com/api/backup/run" \
+             -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}")
 
-          echo "Backup API Status Code: $response"
-          echo "Response Body:"
-          cat /tmp/result.json
+           echo "Backup API Status Code: $response"
+           echo "Response Body:"
+           cat /tmp/result.json
 
-          if [ "$response" -ne 200 ]; then
-            echo "❌ Backup failed. Stopping deployment."
-            exit 1
-          fi
-
+           if [ "$response" -ne 200 ]; then
+             echo "❌ Backup failed. Stopping deployment."
+             exit 1
+           fi
 
       # Step 3: Deploy (only runs if backup succeeded)
       - name: Deploy App
         run: |
           echo "✅ Backup succeeded. Proceeding with deployment..."
+          flask db upgrade
           # your deploy steps here (e.g. Render, Docker, Vercel CLI, etc.)
