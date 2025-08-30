@@ -15,17 +15,17 @@ jobs:
         uses: actions/checkout@v3
 
       # Step 2: Run Backup API
-      - name: Trigger Backup API
-        id: backup
+      - name: Run Backup API
         run: |
-          response=$(curl -s -o response.json -w "%{http_code}" -X POST \
-            -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}" \
-            https://hairdrama-internal-pbdh.onrender.com/api/backup/run)
-
-          echo "Backup API response code: $response"
-          
-          if [ "$response" != "200" ]; then
-            echo "❌ Backup failed. Please re-run workflow manually."
+          response=$(curl -s -o /tmp/result.json -w "%{http_code}" \
+            -X POST "https://hairdrama-internal-pbdh.onrender.com/api/backup/run" \
+            -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}")
+      
+          echo "Backup API Status: $response"
+          cat /tmp/result.json
+      
+          if [ "$response" -ne 200 ]; then
+            echo "❌ Backup failed. Stopping deployment."
             exit 1
           fi
 
