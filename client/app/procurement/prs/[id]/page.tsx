@@ -65,10 +65,10 @@ export default function PRViewPage() {
         owners.map((u: { id: any; email: string }) => [
           u.id,
           u.email.split("@")[0].split(".")[0].toLowerCase(),
-        ])
+        ]),
       );
       const skuMap = Object.fromEntries(
-        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }])
+        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }]),
       );
 
       // Replace Foreign Keys in PRs

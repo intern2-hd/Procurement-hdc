@@ -40,7 +40,6 @@ import { Textarea } from "./ui/textarea";
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { MR } from "@/middleware/models/procurement/MR";
 
-
 const prFormSchema = z.object({
   remarks: z.string().optional(),
   sku_bifurcation: z
@@ -55,18 +54,18 @@ const prFormSchema = z.object({
         }),
         remarks: z.string().min(1, "Remarks is required"),
         rfqid: z.coerce.number().optional(),
-      })
+      }),
     )
     .min(1, "At least one row is required"),
-    mr_data: z.array(z.object({
-      mr_id: z.coerce.number().optional(),
-      vendor_code: z.string().min(1, "Vendor Code is required").max(500),
-      
-
-    }))
+  mr_data: z
+    .array(
+      z.object({
+        mr_id: z.coerce.number().optional(),
+        vendor_code: z.string().min(1, "Vendor Code is required").max(500),
+      }),
+    )
+    .optional(),
 });
-
-
 
 interface EditPRProps {
   allSkus: Array<Product>;
@@ -75,7 +74,7 @@ interface EditPRProps {
   skuBifurcation: Array<any>;
   userRole: Number | undefined;
   allInventory: Array<Inventory>;
-  MR: MR
+  MR: MR;
 }
 
 type prForm = z.infer<typeof prFormSchema>;
@@ -87,6 +86,7 @@ export default function EditPRForm({
   skuBifurcation,
   userRole,
   allInventory,
+  MR,
 }: EditPRProps) {
   // States
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
@@ -98,7 +98,6 @@ export default function EditPRForm({
     useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
   const [data, setData] = useState<SkuPRBifurcation[]>([]);
-  
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -120,9 +119,8 @@ export default function EditPRForm({
         rfqid: item.rfqid ? item.rfqid : 0,
         delivery_date: new Date(item.delivery_date),
       })),
-      
     }),
-    [updatePrData, updateSkuBifurcation]
+    [updatePrData, updateSkuBifurcation],
   );
 
   // Form Definition
@@ -216,7 +214,7 @@ export default function EditPRForm({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Lookup for fast access
@@ -226,7 +224,7 @@ export default function EditPRForm({
         acc[sku.sku] = sku;
         return acc;
       }, {}),
-    [allSkus]
+    [allSkus],
   );
 
   // Inventory Lookup for fast access
@@ -236,53 +234,47 @@ export default function EditPRForm({
         acc[inventory.sku] = inventory;
         return acc;
       }, {}),
-    [allInventory]
+    [allInventory],
   );
-
 
   // getprmr
 
-const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
-const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
+  const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
+  const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
 
-const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
+  const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
 
-useEffect(() => {
-  async function fetchAllMR() {
-    const newMrDataMap: Record<number, MR[]> = {};
-    const newLoadingMap: Record<number, boolean> = {};
+  useEffect(() => {
+    async function fetchAllMR() {
+      const newMrDataMap: Record<number, MR[]> = {};
+      const newLoadingMap: Record<number, boolean> = {};
 
-    for (const skuItem of updateSkuBifurcation) {
-      const skuId = Number(skuItem.skuid);
-      if (!skuId) continue;
+      for (const skuItem of updateSkuBifurcation) {
+        const skuId = Number(skuItem.skuid);
+        if (!skuId) continue;
 
-      try {
-        newLoadingMap[skuId] = true;
+        try {
+          newLoadingMap[skuId] = true;
 
-        // Make sure your service returns MR[]
-        const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
-        newMrDataMap[skuId] = mrArray;
-
-      } catch (error) {
-        console.error(`Error fetching MR for SKU ${skuId}: `, error);
-        newMrDataMap[skuId] = [];
-      } finally {
-        newLoadingMap[skuId] = false;
+          // Make sure your service returns MR[]
+          const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
+          newMrDataMap[skuId] = mrArray;
+        } catch (error) {
+          console.error(`Error fetching MR for SKU ${skuId}: `, error);
+          newMrDataMap[skuId] = [];
+        } finally {
+          newLoadingMap[skuId] = false;
+        }
       }
+
+      setMrDataMap(newMrDataMap);
+      setLoadingMrMap(newLoadingMap);
     }
 
-    setMrDataMap(newMrDataMap);
-    setLoadingMrMap(newLoadingMap);
-  }
-
-  if (updateSkuBifurcation.length > 0) {
-    fetchAllMR();
-  }
-}, [updateSkuBifurcation]);
-
-
-
-
+    if (updateSkuBifurcation.length > 0) {
+      fetchAllMR();
+    }
+  }, [updateSkuBifurcation]);
 
   return (
     <Form {...form}>
@@ -363,8 +355,8 @@ useEffect(() => {
         </div>
 
         {/* SKU Bifurcation Section */}
-        
-        <div  className="space-y-4">
+
+        <div className="space-y-4">
           <h3 className="text-lg font-medium">SKU Bifurcation</h3>
           {fieldsSku.map((field, index) => (
             <div key={field.id} className="border border-gray-400 rounded-lg ">
@@ -394,7 +386,7 @@ useEffect(() => {
                             if (selectedSku) {
                               form.setValue(
                                 `sku_bifurcation.${index}.uom`,
-                                selectedSku.unit_of_measure
+                                selectedSku.unit_of_measure,
                               );
                             } else {
                               form.setValue(`sku_bifurcation.${index}.uom`, "");
@@ -539,15 +531,15 @@ useEffect(() => {
                         {inventoryData ? (
                           <>
                             <div
-                              className="flex flex-col-4 gap-3 rounded-md px-3 py-2 font-medium 
-                              bg-yellow-200 text-yellow-900 
+                              className="flex flex-col-4 gap-3 rounded-md px-3 py-2 font-medium
+                              bg-yellow-200 text-yellow-900
                               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                             >
                               <div className="flex items-center gap-2">
                                 <span>
                                   Inventory: {inventoryData.total_quantity} (₹
                                   {Number(
-                                    inventoryData.total_value.toFixed(0)
+                                    inventoryData.total_value.toFixed(0),
                                   ).toLocaleString("en-IN")}
                                   )
                                 </span>
@@ -564,11 +556,11 @@ useEffect(() => {
                                 Updated:{" "}
                                 {(() => {
                                   const updatedAt = new Date(
-                                    inventoryData.updated_at
+                                    inventoryData.updated_at,
                                   );
                                   const daysAgo = differenceInDays(
                                     new Date(),
-                                    updatedAt
+                                    updatedAt,
                                   );
                                   return daysAgo === 0
                                     ? "Today"
@@ -585,8 +577,8 @@ useEffect(() => {
                           </>
                         ) : (
                           <div
-                            className="rounded-md px-3 py-2 font-medium 
-                            bg-yellow-200 text-yellow-900 
+                            className="rounded-md px-3 py-2 font-medium
+                            bg-yellow-200 text-yellow-900
                             dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                           >
                             No Inventory Data
@@ -628,79 +620,102 @@ useEffect(() => {
                             </div>
                           )}
                         </div>
-            {/* Material Requests Section */}
-<div className="w-350 h-full mt-3 ">
-  <div
-    className="flex items-between justify-between rounded-md px-3 py-2 font-medium 
-    bg-yellow-200 text-yellow-900 
+                        {/* Material Requests Section */}
+                        <div className="w-350 h-full mt-3 ">
+                          <div
+                            className="flex items-between justify-between rounded-md px-3 py-2 font-medium
+    bg-yellow-200 text-yellow-900
     dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-  >
-    <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">Previous Purchase</span>
-    <Button
-      variant="ghost"
-      size="icon"
-      type="button"
-      onClick={() =>
-        setOpenMRIndex(openMRIndex === index ? null : index)
-      }
-    >
-      <Eye className="w-4 h-4" />
-    </Button>
-  </div>
+                          >
+                            <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">
+                              Previous Purchase
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              type="button"
+                              onClick={() =>
+                                setOpenMRIndex(openMRIndex === index ? null : index)
+                              }
+                            >
+                              <Eye className="w-4 h-4" />
+                            </Button>
+                          </div>
 
-  {openMRIndex === index && (() => {
-    // 👇 get current SKU code from form
-    const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
-    // 👇 find numeric skuid from lookup
-    const currentSkuId = skuLookup[currentSku]?.id;
+                          {openMRIndex === index &&
+                            (() => {
+                              // 👇 get current SKU code from form
+                              const currentSku = form.watch(
+                                `sku_bifurcation.${index}.sku`,
+                              );
+                              // 👇 find numeric skuid from lookup
+                              const currentSkuId = skuLookup[currentSku]?.id;
 
-    if (!currentSkuId) {
-      return (
-        <p className="mt-3 text-sm text-gray-400">
-          No SKU ID found for this row.
-        </p>
-      );
-    }
+                              if (!currentSkuId) {
+                                return (
+                                  <p className="mt-3 text-sm text-gray-400">
+                                    No SKU ID found for this row.
+                                  </p>
+                                );
+                              }
 
-   return (
-      <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
-        <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
-          {loadingMrMap[currentSkuId] ? (
-            <p className="p-9 text-sm text-gray-400">Loading MR data...</p>
-          ) : mrDataMap[currentSkuId]?.length > 0 ? (
-            mrDataMap[currentSkuId].map((mr, idx) => (
-              <div
-                key={idx}
-                className="flex justify-between items-center px-3 py-2 text-sm"
-              >
-                <div className="grid grid-cols-6 gap-20 w-full">
-                  <span><b>POID:</b> {mr.id}</span>
-                  <span><b>Vendor:</b> {String(mr.vendor_code)}</span>
-                  <span><b>Rate:</b> {mr.rate}</span>
-                  <span><b>Quantity:</b> {mr.qty}</span>
-                  <span><b>Date:</b> {mr.date}</span>
-                  <span><Button
-                  variant="ghost"
-                  size="icon"
-                  type="button"
-                  
-                  onClick={() => router.push(`/procurement/mrs/${mr.id}`)}
-                >
-                  <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
-                </Button></span>
-                </div>
-                
-              </div>
-            ))
-          ) : (
-            <p className="p-3 text-sm text-gray-400">No MR data available</p>
-          )}
-        </div>
-      </div>
-    );
-  })()}
-</div>
-
+                              return (
+                                <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
+                                  <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
+                                    {loadingMrMap[currentSkuId] ? (
+                                      <p className="p-9 text-sm text-gray-400">
+                                        Loading MR data...
+                                      </p>
+                                    ) : mrDataMap[currentSkuId]?.length > 0 ? (
+                                      mrDataMap[currentSkuId].map((mr, idx) => (
+                                        <div
+                                          key={idx}
+                                          className="flex justify-between items-center px-3 py-2 text-sm"
+                                        >
+                                          <div className="grid grid-cols-6 gap-20 w-full">
+                                            <span>
+                                              <b>POID:</b> {mr.id}
+                                            </span>
+                                            <span>
+                                              <b>Vendor:</b>{" "}
+                                              {String(mr.vendor_code)}
+                                            </span>
+                                            <span>
+                                              <b>Rate:</b> {mr.rate}
+                                            </span>
+                                            <span>
+                                              <b>Quantity:</b> {mr.qty}
+                                            </span>
+                                            <span>
+                                              <b>Date:</b> {mr.date}
+                                            </span>
+                                            <span>
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                type="button"
+                                                onClick={() =>
+                                                  router.push(
+                                                    `/procurement/mrs/${mr.id}`,
+                                                  )
+                                                }
+                                              >
+                                                <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                                              </Button>
+                                            </span>
+                                          </div>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <p className="p-3 text-sm text-gray-400">
+                                        No MR data available
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                        </div>
                       </div>
                     );
                   })()}
@@ -759,10 +774,6 @@ useEffect(() => {
             )}
         </div>
       </form>
-
-      
     </Form>
-
-    
   );
 }
