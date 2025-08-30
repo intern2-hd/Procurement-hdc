@@ -13,7 +13,9 @@ from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
 from .schemas import pr_schema, prs_schema
 
-# sending mail system
+
+# sending mail system 
+
 from core.libs.helpers import send_email
 
 pr_resources = Blueprint("pr_resources", __name__)

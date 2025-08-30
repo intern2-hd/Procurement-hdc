@@ -25,7 +25,9 @@ def create(user_id, user_role):
 
     image_url = payload.get("image_url")  # Optional field, default to None
 
-    if not all([product_id, skus, quantity]):
+
+    if not all([product_id, skus, quantity,]):
+
         print("payload", payload)
         return APIResponse.respond({"message": "missing required fields"}, 400)
 
@@ -81,26 +83,40 @@ def get_all_bombing(user_id, user_role):
 @check_jwt
 @role_required([1, 2])
 def edit_bombing(user_id, user_role):
-    """Edit a product Bombing record by ID"""
-
     payload = request.get_json()
     record_id = payload.get("id")
 
-    if not record_id:
-        return APIResponse.respond({"message": "id is required"}, 400)
+    product_id = payload.get("product_id")
+
+
+
 
     try:
-        record = ProductBombing.get_by_id(record_id)
-        if not record:
-            return APIResponse.respond({"message": "No records found"}, 404)
-        record.update(
-            unit_of_measure=payload.get("unit_of_measure", record.unit_of_measure),
-            quantity=payload.get("quantity", record.quantity),
-        )
+        if record_id:
+            record = ProductBombing.get_by_id(record_id)
+            if not record:
+                return APIResponse.respond({"message": "No record found"}, 404)
+        else:
+            # if no id, create a new BOM
+            record = ProductBombing(
+                product_id=product_id,
+                skus=payload.get("skus"),
+                unit_of_measure=payload.get("unit_of_measure"),
+                quantity=payload.get("quantity", 0),
+                image_url=payload.get("image_url")
+            )
+            db.session.add(record)
+
+        # update fields regardless
+        record.unit_of_measure = payload.get("unit_of_measure", record.unit_of_measure)
+        record.quantity = payload.get("quantity", record.quantity)
+
         db.session.commit()
         return APIResponse.respond(product_bombing_schema.dump(record), 200)
+
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
+
 
 
 @product_bombing_resource.route("/delete", methods=["DELETE"], strict_slashes=False)

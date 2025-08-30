@@ -17,6 +17,7 @@ class MRType(db.Model):
         onupdate=helpers.get_ist_now,
         nullable=False,
     )
+    
 
     @classmethod
     def get_by_id(cls, id):

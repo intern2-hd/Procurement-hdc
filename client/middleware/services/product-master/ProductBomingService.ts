@@ -7,6 +7,8 @@ export type ProductBombingSku = {
   id: number;
   sku: string;
   unit_of_measure: string;
+  quantity: number;
+  product_id: number;
 
 
   image_url: string;
@@ -63,5 +65,20 @@ export class ProductBomingService{
             },
         });
     }
+
+    public static patchBomingEdit(body: any): CancelablePromise<any> {
+        
+        return __request(OpenAPI, {
+            method: "PATCH",
+            url: "/product/bombing/edit",
+            body: body,
+            errors: {
+                403: `No bombing found for this product.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
+    
 
 }

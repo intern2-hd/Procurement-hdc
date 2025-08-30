@@ -258,6 +258,7 @@ def create(user_id, user_role):
                 )
                 db.session.add(extra_charges_bifurcation)
 
+
         # Sending email
         print(f"{mrid} - Email Pending!!!")
         mrsendMail(

@@ -40,6 +40,10 @@ import { Textarea } from "./ui/textarea";
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { MR } from "@/middleware/models/procurement/MR";
 
+import ImageBombingCarouselDialog from "./ui/ImageBombingCarouselDialog";
+
+
+
 const prFormSchema = z.object({
   remarks: z.string().optional(),
   sku_bifurcation: z
@@ -57,24 +61,29 @@ const prFormSchema = z.object({
       }),
     )
     .min(1, "At least one row is required"),
-  mr_data: z
-    .array(
-      z.object({
-        mr_id: z.coerce.number().optional(),
-        vendor_code: z.string().min(1, "Vendor Code is required").max(500),
-      }),
-    )
-    .optional(),
+
+    mr_data: z.array(z.object({
+      mr_id: z.coerce.number().optional(),
+      vendor_code: z.string().min(1, "Vendor Code is required").max(500),
+      
+
+    }))
+
 });
+
+
 
 interface EditPRProps {
   allSkus: Array<Product>;
   allOwners: Array<User>;
+  allVendors: Array<User>;
   prData: PR;
   skuBifurcation: Array<any>;
   userRole: Number | undefined;
   allInventory: Array<Inventory>;
-  MR: MR;
+
+  MR: MR
+
 }
 
 type prForm = z.infer<typeof prFormSchema>;
@@ -82,6 +91,8 @@ type prForm = z.infer<typeof prFormSchema>;
 export default function EditPRForm({
   allSkus,
   allOwners,
+  allVendors,
+  MR,
   prData,
   skuBifurcation,
   userRole,
@@ -98,6 +109,9 @@ export default function EditPRForm({
     useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
   const [data, setData] = useState<SkuPRBifurcation[]>([]);
+
+  
+
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -119,6 +133,7 @@ export default function EditPRForm({
         rfqid: item.rfqid ? item.rfqid : 0,
         delivery_date: new Date(item.delivery_date),
       })),
+      
     }),
     [updatePrData, updateSkuBifurcation],
   );
@@ -237,44 +252,90 @@ export default function EditPRForm({
     [allInventory],
   );
 
+
+
+const vendorLookup = useMemo(
+  () =>
+    (allVendors ?? []).reduce((acc: Record<number, string>, vendor: User) => {
+      acc[vendor.id] = vendor.name; // 👈 use id
+      return acc;
+    }, {}),
+  [allVendors]
+);
+
+
+useEffect(() => {
+  if (allVendors && Array.isArray(allVendors)) {
+    console.log(
+      "🔎 allVendors:",
+      allVendors.map((v) => ({ id: v.id, name: v.name }))
+    );
+  } else {
+    console.log("⚠️ allVendors is not loaded yet:", allVendors);
+  }
+
+  console.log(
+    "🔎 Example MR vendor_code values:",
+    MR?.data?.map((mr) => mr.vendor_code)
+  );
+}, [allVendors, MR]);
+
+
+
   // getprmr
 
-  const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
-  const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
+const [mrDataMap, setMrDataMap] = useState<Record<number, MR[],>>({});
+const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
 
-  const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
+const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
 
-  useEffect(() => {
-    async function fetchAllMR() {
-      const newMrDataMap: Record<number, MR[]> = {};
-      const newLoadingMap: Record<number, boolean> = {};
+useEffect(() => {
+  async function fetchAllMR() {
+    const newMrDataMap: Record<number, MR[]> = {};
+    const newLoadingMap: Record<number, boolean> = {};
 
-      for (const skuItem of updateSkuBifurcation) {
-        const skuId = Number(skuItem.skuid);
-        if (!skuId) continue;
+    for (const skuItem of updateSkuBifurcation) {
+      const skuId = Number(skuItem.skuid);
+      if (!skuId) continue;
 
-        try {
-          newLoadingMap[skuId] = true;
+      try {
+        newLoadingMap[skuId] = true;
 
-          // Make sure your service returns MR[]
-          const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
-          newMrDataMap[skuId] = mrArray;
-        } catch (error) {
-          console.error(`Error fetching MR for SKU ${skuId}: `, error);
-          newMrDataMap[skuId] = [];
-        } finally {
-          newLoadingMap[skuId] = false;
-        }
+        // Make sure your service returns MR[]
+        const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
+        newMrDataMap[skuId] = mrArray;
+
+      } catch (error) {
+        console.error(`Error fetching MR for SKU ${skuId}: `, error);
+        newMrDataMap[skuId] = [];
+      } finally {
+        newLoadingMap[skuId] = false;
       }
-
-      setMrDataMap(newMrDataMap);
-      setLoadingMrMap(newLoadingMap);
     }
 
-    if (updateSkuBifurcation.length > 0) {
-      fetchAllMR();
-    }
-  }, [updateSkuBifurcation]);
+    setMrDataMap(newMrDataMap);
+    setLoadingMrMap(newLoadingMap);
+  }
+
+  if (updateSkuBifurcation.length > 0) {
+    fetchAllMR();
+  }
+}, [updateSkuBifurcation]);
+
+
+const [isCarouselOpen, setIsCarouselOpen] = useState(false);
+const [carouselImages, setCarouselImages] = useState<string[]>([]);
+
+  const handleOpenCarousel = (imageUrlsString: string) => {
+    const urls = imageUrlsString.split(",").map((url) => url.trim());
+    setCarouselImages(urls);
+    setIsCarouselOpen(true);
+  };
+
+
+
+
+
 
   return (
     <Form {...form}>
@@ -356,11 +417,13 @@ export default function EditPRForm({
 
         {/* SKU Bifurcation Section */}
 
-        <div className="space-y-4">
+        
+        <div  className="space-y-4">
+
           <h3 className="text-lg font-medium">SKU Bifurcation</h3>
           {fieldsSku.map((field, index) => (
-            <div key={field.id} className="border border-gray-400 rounded-lg ">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 items-end">
+            <div key={field.id} className="border border-gray-400 rounded-lg p-4 space-y-4 ">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 items-start">
                 {/* SKU */}
                 <div className="w-full">
                   <FormField
@@ -525,14 +588,18 @@ export default function EditPRForm({
                     const imageData = skuLookup[currentSku]?.image_url ?? "";
                     const imageUrls = imageData.split(",").filter(Boolean);
 
+                    if (!imageUrls) return null;
+
                     return (
                       <div className="flex flex-row-3 gap-10">
                         {/* Inventory Section */}
                         {inventoryData ? (
                           <>
                             <div
-                              className="flex flex-col-4 gap-3 rounded-md px-3 py-2 font-medium
-                              bg-yellow-200 text-yellow-900
+
+                              className="flex flex-col-4 gap-3 rounded-md px-3 py-2 font-medium 
+                              bg-yellow-200 text-yellow-900 
+
                               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                             >
                               <div className="flex items-center gap-2">
@@ -586,136 +653,135 @@ export default function EditPRForm({
                         )}
 
                         {/* Image Section */}
-                        <div className="w-full lg:w-[350px] space-y-2">
-                          {imageUrls.length > 0 ? (
-                            <div className="relative w-full rounded-md overflow-hidden">
-                              <Carousel className="w-full">
-                                <CarouselContent>
-                                  {imageUrls.map((url: string, i: number) => (
-                                    <CarouselItem
-                                      key={`${url}-${i}`}
-                                      className="flex justify-center overflow-hidden rounded-md"
-                                    >
-                                      <img
-                                        src={url}
-                                        alt={`Product image ${i + 1}`}
-                                        className="w-full h-full max-h-36 object-contain"
-                                      />
-                                    </CarouselItem>
-                                  ))}
-                                </CarouselContent>
-                                {imageUrls.length > 1 && (
-                                  <>
-                                    <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                                    <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                                  </>
-                                )}
-                              </Carousel>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-center h-36 bg-muted rounded-md">
-                              <p className="text-muted-foreground">
-                                No images available
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                        {/* Material Requests Section */}
-                        <div className="w-350 h-full mt-3 ">
-                          <div
-                            className="flex items-between justify-between rounded-md px-3 py-2 font-medium
-    bg-yellow-200 text-yellow-900
+
+                       <div className="col-span">
+        {imageUrls.length > 0 ? (
+          <div className="absolute w-full  max-w-[90px] max-h-[100px] mx-auto rounded-lg overflow-hidden border">
+            <Carousel className="w-full">
+              <CarouselContent>
+                {imageUrls.map((url: string, i: number) => (
+                  <CarouselItem
+                    key={`${url}-${i}`}
+                    className="flex justify-center overflow-hidden rounded-md"
+                  >
+                    <img
+                src={url}
+                alt={`Product image ${i + 1}`}
+                className="w-full h-40 object-contain bg-white cursor-pointer"
+                onClick={() => handleOpenCarousel(url)}
+                onError={(e) => {
+                  e.currentTarget.src =
+                    "https://placehold.co/80x80/e2e8f0/7b7b7b?text=N/A";
+                }}
+              />
+                  </CarouselItem>
+                ))}
+              </CarouselContent>
+              {imageUrls.length > 1 && (
+                <>
+                  <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
+                  <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
+                </>
+              )}
+            </Carousel>
+          </div>
+        ) : (
+          <div className="flex items-center justify-center h-40 bg-muted rounded-lg">
+            <p className="text-muted-foreground text-sm">No images available</p>
+          </div>
+        )}
+      </div>
+
+      <ImageBombingCarouselDialog
+        open={isCarouselOpen}
+        onOpenChange={setIsCarouselOpen}
+        images={carouselImages}
+
+      />
+
+
+
+            
+<div className="w-350 h-full mt-3 ml-16 ">
+  <div
+    className="flex items-between justify-between rounded-md px-3 py-2 font-medium 
+    bg-yellow-200 text-yellow-900 
     dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-                          >
-                            <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">
-                              Previous Purchase
-                            </span>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              type="button"
-                              onClick={() =>
-                                setOpenMRIndex(openMRIndex === index ? null : index)
-                              }
-                            >
-                              <Eye className="w-4 h-4" />
-                            </Button>
-                          </div>
+  >
+    <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">Previous Purchase</span>
+    <Button
+      variant="ghost"
+      size="icon"
+      type="button"
+      onClick={() =>
+        setOpenMRIndex(openMRIndex === index ? null : index)
+      }
+    >
+      <Eye className="w-4 h-4" />
+    </Button>
+  </div>
 
-                          {openMRIndex === index &&
-                            (() => {
-                              // 👇 get current SKU code from form
-                              const currentSku = form.watch(
-                                `sku_bifurcation.${index}.sku`,
-                              );
-                              // 👇 find numeric skuid from lookup
-                              const currentSkuId = skuLookup[currentSku]?.id;
+  {openMRIndex === index && (() => {
+    // 👇 get current SKU code from form
+    const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
+    // 👇 find numeric skuid from lookup
+    const currentSkuId = skuLookup[currentSku]?.id;
 
-                              if (!currentSkuId) {
-                                return (
-                                  <p className="mt-3 text-sm text-gray-400">
-                                    No SKU ID found for this row.
-                                  </p>
-                                );
-                              }
+    if (!currentSkuId) {
+      return (
+        <p className="mt-3 text-sm text-gray-400">
+          No SKU ID found for this row.
+        </p>
+      );
+    }
 
-                              return (
-                                <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
-                                  <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
-                                    {loadingMrMap[currentSkuId] ? (
-                                      <p className="p-9 text-sm text-gray-400">
-                                        Loading MR data...
-                                      </p>
-                                    ) : mrDataMap[currentSkuId]?.length > 0 ? (
-                                      mrDataMap[currentSkuId].map((mr, idx) => (
-                                        <div
-                                          key={idx}
-                                          className="flex justify-between items-center px-3 py-2 text-sm"
-                                        >
-                                          <div className="grid grid-cols-6 gap-20 w-full">
-                                            <span>
-                                              <b>POID:</b> {mr.id}
-                                            </span>
-                                            <span>
-                                              <b>Vendor:</b>{" "}
-                                              {String(mr.vendor_code)}
-                                            </span>
-                                            <span>
-                                              <b>Rate:</b> {mr.rate}
-                                            </span>
-                                            <span>
-                                              <b>Quantity:</b> {mr.qty}
-                                            </span>
-                                            <span>
-                                              <b>Date:</b> {mr.date}
-                                            </span>
-                                            <span>
-                                              <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                type="button"
-                                                onClick={() =>
-                                                  router.push(
-                                                    `/procurement/mrs/${mr.id}`,
-                                                  )
-                                                }
-                                              >
-                                                <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
-                                              </Button>
-                                            </span>
-                                          </div>
-                                        </div>
-                                      ))
-                                    ) : (
-                                      <p className="p-3 text-sm text-gray-400">
-                                        No MR data available
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                        </div>
+   return (
+      <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
+        <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
+          {loadingMrMap[currentSkuId] ? (
+            <p className="p-9 text-sm text-gray-400">Loading MR data...</p>
+          ) : mrDataMap[currentSkuId]?.length > 0 ? (
+            mrDataMap[currentSkuId].map((mr, idx) => (
+              <div
+                key={idx}
+                className="flex justify-between items-center px-3 py-2 text-sm"
+              >
+                <div className="grid grid-cols-6 gap-20 w-full">
+                  <span><b>POID:</b> {mr.id}</span>
+                 <span>
+  <b>Vendor:</b>{" "}
+  {vendorLookup[mr.vendor_code] ?? `ID: ${mr.vendor_code}`}
+</span>
+
+
+                  <span><b>Rate:</b> {mr.rate}</span>
+                  <span><b>Quantity:</b> {mr.qty}</span>
+                  <span><b>Date:</b> {mr.date}</span>
+                  <span><Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  
+                  onClick={() => window.open(`/procurement/mrs/${mr.id}`, "_blank")}
+                >
+                  <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                </Button></span>
+                </div>
+                
+                
+              </div>
+            ))
+          ) : (
+            <p className="p-3 text-sm text-gray-400">No MR data available</p>
+          )}
+        </div>
+      </div>
+      
+    );
+  })()}
+</div>
+
+
                       </div>
                     );
                   })()}
@@ -774,6 +840,10 @@ export default function EditPRForm({
             )}
         </div>
       </form>
+
+      
     </Form>
+
+    
   );
 }

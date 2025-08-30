@@ -224,6 +224,13 @@ def upload_file(access_token, sku_folder_id, folder_name, file_path, file_name):
 
 def upload_file_by_id(access_token, folder_id, file_path, file_name):
     """Upload file to OneDrive by folder ID."""
+
+    # Ensure folder_id is always a string
+    if isinstance(folder_id, dict):
+        folder_id = folder_id.get("id")
+    if not folder_id or not isinstance(folder_id, str):
+        raise ValueError(f"Invalid folder_id: {folder_id}")
+
     url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{folder_id}:/{file_name}:/content"
     headers = {"Authorization": f"Bearer {access_token}"}
 
@@ -242,6 +249,7 @@ def upload_file_by_id(access_token, folder_id, file_path, file_name):
         raise Exception(f"Failed to upload file: {response}")
 
     return response.get("id")
+
 
 
 def upload_large_file_by_id(access_token, folder_id, file_path, file_name):

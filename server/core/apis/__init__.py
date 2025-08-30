@@ -76,6 +76,9 @@ ALL_API_ROUTES = [
     (product_bombing_resource, "/product/bombing"),
     (pr_resources, "/procurement/pr"),
     (sku_pr_bifurcation_resources, "/procurement/sku-pr-bifurcation"),
+
+
     (open_purchase_order_resources, "/procurement/opr"),
     (backup_resources, "/api/backup"),
+
 ]
