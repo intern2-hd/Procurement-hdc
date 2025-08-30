@@ -1,0 +1,36 @@
+name: Backup and Deploy
+
+on:
+  push:
+    branches:
+      - main   
+
+jobs:
+  backup-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Step 1: Checkout repo
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      # Step 2: Run Backup API
+      - name: Trigger Backup API
+        id: backup
+        run: |
+          response=$(curl -s -o response.json -w "%{http_code}" -X POST \
+            -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}" \
+            https://hairdrama-internal-pbdh.onrender.com/api/backup/run)
+
+          echo "Backup API response code: $response"
+          
+          if [ "$response" != "200" ]; then
+            echo "❌ Backup failed. Please re-run workflow manually."
+            exit 1
+          fi
+
+      # Step 3: Deploy (only runs if backup succeeded)
+      - name: Deploy App
+        run: |
+          echo "✅ Backup succeeded. Proceeding with deployment..."
+          # your deploy steps here (e.g. Render, Docker, Vercel CLI, etc.)
