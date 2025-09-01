@@ -14,7 +14,7 @@ from core.models.procurement.rfq import RFQ
 from .schemas import pr_schema, prs_schema
 
 
-# sending mail system 
+# sending mail system
 
 from core.libs.helpers import send_email
 
@@ -237,7 +237,11 @@ Please proceed with the next steps.
 
 HDC Team
 """
-        recipients = [owner_user.email, approver_user.email]
+        recipients = [
+            owner_user.email,
+            approver_user.email,
+            "vivek.pawar@hairdramacompany.com",
+        ]
         send_email(subject, recipients, body=body)
         return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
     except Exception as e:
