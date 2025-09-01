@@ -5,6 +5,7 @@ export type MR = {
 
   details: string;
   vendor_code: number;
+  vendor_name: string;
   purchase_state: string;
   total_amount: number;
   po_due_date: string;
