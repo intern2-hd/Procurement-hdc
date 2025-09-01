@@ -284,7 +284,9 @@ useEffect(() => {
 
   // getprmr
 
-const [mrDataMap, setMrDataMap] = useState<Record<number, MR[],>>({});
+
+const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
+
 const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
 
 const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
@@ -746,11 +748,12 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                 key={idx}
                 className="flex justify-between items-center px-3 py-2 text-sm"
               >
-                <div className="grid grid-cols-6 gap-20 w-full">
+
+                <div className="grid grid-cols-7 gap-20 w-full">
                   <span><b>POID:</b> {mr.id}</span>
                  <span>
-  <b>Vendor:</b>{" "}
-  {vendorLookup[mr.vendor_code] ?? `ID: ${mr.vendor_code}`}
+  <b>Vendor:</b> {mr.vendor_name ?? `ID: ${mr.vendor_code}`}
+
 </span>
 
 

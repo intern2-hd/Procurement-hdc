@@ -61,6 +61,8 @@ def get_mr_for_sku(user_id, user_role, skuid):
         mr_data = mr_schema.dump(mr)
         extra = bif_map.get(mr.id, {})
         mr_data.update(extra)  # adds rate, qty
+
+        mr_data["vendor_name"] = mr.vendor.name if mr.vendor else None
         response_data.append(mr_data)
 
     return APIResponse.respond(response_data, 200)
