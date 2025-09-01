@@ -67,7 +67,7 @@ const prFormSchema = z.object({
       vendor_code: z.string().min(1, "Vendor Code is required").max(500),
       
 
-    }))
+    })).optional()
 
 });
 
@@ -285,7 +285,10 @@ useEffect(() => {
   // getprmr
 
 
+
 const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
+
+
 
 const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
 
