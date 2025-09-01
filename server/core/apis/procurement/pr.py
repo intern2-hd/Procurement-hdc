@@ -204,6 +204,7 @@ def approve(user_id, user_role, prid):
         )
 
     try:
+        premail = User.get_by_id(user_id).email
         pr_approve_query = (
             update(PR)
             .where(PR.id == prid)
@@ -229,7 +230,7 @@ Hello Team,
 
 Purchase Request (PR) with ID {prid} has been approved by {approver_name}.
 
-PR Owner: {owner_user.first_name}
+PR Owner: {owner_user.email.split("@")[0].split(".")[0]}
 Approved By: {approver_name}
 Date Approved: {get_today_date()}
 
@@ -238,8 +239,7 @@ Please proceed with the next steps.
 HDC Team
 """
         recipients = [
-            owner_user.email,
-            approver_user.email,
+            premail,
             "vivek.pawar@hairdramacompany.com",
         ]
         send_email(subject, recipients, body=body)
