@@ -57,9 +57,12 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<PR>[] => [
     ),
   },
   {
-    accessorKey: "id",
-    header: sortHeader("PR ID"),
-  },
+  accessorKey: "id",
+  header: sortHeader("PR ID"),
+  
+},
+
+
   {
     accessorKey: "owner",
     header: sortHeader("PR Owner"),
@@ -81,6 +84,7 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<PR>[] => [
 export function PRTable({ data }: PRTableProps) {
   const router = useRouter();
   const columns = getColumns(router);
+  
   return (
     <div className="w-full pb-6">
       <DataTable columns={columns} data={data} />
