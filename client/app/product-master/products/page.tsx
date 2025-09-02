@@ -43,11 +43,12 @@ import InfiniteScroll from "react-infinite-scroll-component";
 import { useProductDropdownStore } from "@/stores/dropdownStore";
 import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
-import { ProductBombingSku, ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
+import {
+  ProductBombingSku,
+  ProductBomingService,
+} from "@/middleware/services/product-master/ProductBomingService";
 
-
-import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog"; 
-
+import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog";
 
 // Schema
 const ProductSchema = z.object({
@@ -122,7 +123,7 @@ export default function ProductsPage() {
       setShowPrintLabelButton((prev) => [...prev, id]);
     } else {
       setShowPrintLabelButton((prev) =>
-        prev.filter((selectedId) => selectedId != id)
+        prev.filter((selectedId) => selectedId != id),
       );
     }
   };
@@ -144,17 +145,14 @@ export default function ProductsPage() {
   const [bombingMessage, setBombingMessage] = useState<MessageState | null>(null);
   const [isLoadingSkus, setIsLoadingSkus] = useState(false);
   const [bombingFormState, setBombingFormState] = useState({
-        selectedSkus: [],
-        quantity: "",
-        unitOfMeasure: "",
+    selectedSkus: [],
+    quantity: "",
+    unitOfMeasure: "",
 
+    imageUrl: "",
 
-        imageUrl: "",
-
-
-
-        bombingData: [],
-    });
+    bombingData: [],
+  });
 
   // Define form fields in a dictionary-like structure
   const formFieldConfigs = [
@@ -280,15 +278,16 @@ export default function ProductsPage() {
   // This function will load all dropdown data
   const loadAllDropdownData = useCallback(async () => {
     try {
-      const [cats, brs, szs, hsn, cls, fabs, productTags] = await Promise.all([
-        ProductCategoriesService.getProductCategories(),
-        ProductBrandsService.getBrands(),
-        ProductSizesService.getSizes(),
-        HsnCodesService.getCodes(),
-        ProductClassificationsService.getClassifications(),
-        ProductFabricsService.getProductFabrics(),
-        ProductTagsService.getProductTags(),
-      ]);
+      const [cats, brs, szs, hsn, cls, fabs, productTagsResponse] =
+        await Promise.all([
+          ProductCategoriesService.getProductCategories(),
+          ProductBrandsService.getBrands(),
+          ProductSizesService.getSizes(),
+          HsnCodesService.getCodes(),
+          ProductClassificationsService.getClassifications(),
+          ProductFabricsService.getProductFabrics(),
+          ProductTagsService.getProductTags(),
+        ]);
 
       setCategories(cats);
       setBrands(brs);
@@ -296,7 +295,11 @@ export default function ProductsPage() {
       setHsnCodes(hsn);
       setClassification(cls);
       setFabrics(fabs);
-      setTags(productTags);
+      if (productTagsResponse && Array.isArray(productTagsResponse.tags)) {
+        setTags(productTagsResponse.tags);
+      } else {
+        setTags([]); // Fallback to an empty array if the structure is wrong
+      }
       setDropdowns({
         globalbrands: brs,
         globalhsnCodes: hsn,
@@ -348,33 +351,31 @@ export default function ProductsPage() {
     }
   };
 
-useEffect(() => {
-        const loadSkus = async () => {
-            setIsLoadingSkus(true);
-            try {
-                // Call the new service to fetch the data
-                const fetchedSkus = await ProductBomingService.getBomingskus();
-                setBombingSkus(fetchedSkus);
-                setBombingMessage({ type: 'success', text: 'SKU list loaded successfully.' });
-            } catch (error) {
-                console.error("Failed to fetch SKUs:", error);
-                setBombingMessage({ type: 'error', text: 'Failed to load SKU list.' });
-            } finally {
-                setIsLoadingSkus(false);
-            }
-        };
-        
-        loadSkus();
-    }, []);
-
-    const handleBombingFormChange = (key: string, value: any) => {
-        setBombingFormState(prev => ({ ...prev, [key]: value }));
+  useEffect(() => {
+    const loadSkus = async () => {
+      setIsLoadingSkus(true);
+      try {
+        // Call the new service to fetch the data
+        const fetchedSkus = await ProductBomingService.getBomingskus();
+        setBombingSkus(fetchedSkus);
+        setBombingMessage({
+          type: "success",
+          text: "SKU list loaded successfully.",
+        });
+      } catch (error) {
+        console.error("Failed to fetch SKUs:", error);
+        setBombingMessage({ type: "error", text: "Failed to load SKU list." });
+      } finally {
+        setIsLoadingSkus(false);
+      }
     };
-  
 
+    loadSkus();
+  }, []);
 
-
-        
+  const handleBombingFormChange = (key: string, value: any) => {
+    setBombingFormState((prev) => ({ ...prev, [key]: value }));
+  };
 
   const loadMoreData = async () => {
     if (!hasMore || isLoading) return;
@@ -419,80 +420,73 @@ useEffect(() => {
   };
 
   const handleSaveProduct = async () => {
-  const result = ProductSchema.safeParse(formState);
-  if (!result.success) {
-    toast.error(result.error.errors[0].message);
-    return;
-  }
-  setIsSubmitting(true);
-
-  try {
-    // 1. Create the product first to get a product ID
-    const newProduct = await ProductsService.postProductCreate(formState);
-    productIdRef.current = newProduct.id;
-
-    let successMessage = "Product created successfully";
-
-    // 2. Iterate and save the 'boming data' for each selected SKU.
-    if (productIdRef.current && bombingFormState.bombingData?.length > 0) {
-      // Use Promise.all to save all bombing data entries concurrently
-      // This maps each item in bombingData to an async API call
-      await Promise.all(bombingFormState.bombingData.map(bomItem =>
-        ProductBomingService.postProductionBoming({
-          product_id: productIdRef.current, // Pass the correct product ID
-          skus: bomItem.sku, // Pass the SKU directly as a string
-          unit_of_measure: bomItem.unit_of_measure,
-          quantity: Number(bomItem.quantity),
-
-
-          image_url: bomItem.image_url, // Pass the image URL if available
-
-
-        })
-      ));
-      successMessage = "Product and BOM data created successfully";
-      console.log("BOM data saved successfully", bombingFormState.bombingData);
+    const result = ProductSchema.safeParse(formState);
+    if (!result.success) {
+      toast.error(result.error.errors[0].message);
+      return;
     }
+    setIsSubmitting(true);
 
+    try {
+      // 1. Create the product first to get a product ID
+      const newProduct = await ProductsService.postProductCreate(formState);
+      productIdRef.current = newProduct.id;
 
-    // 3. Handle image uploads if they exist.
-    if (productIdRef.current && selectedImages.current.length > 0) {
-      const imageUploadResponse =
-        await ProductsImageService.postProductImageImages(
-          productIdRef.current,
-          selectedImages.current
+      let successMessage = "Product created successfully";
+
+      // 2. Iterate and save the 'boming data' for each selected SKU.
+      if (productIdRef.current && bombingFormState.bombingData?.length > 0) {
+        // Use Promise.all to save all bombing data entries concurrently
+        // This maps each item in bombingData to an async API call
+        await Promise.all(
+          bombingFormState.bombingData.map((bomItem) =>
+            ProductBomingService.postProductionBoming({
+              product_id: productIdRef.current, // Pass the correct product ID
+              skus: bomItem.sku, // Pass the SKU directly as a string
+              unit_of_measure: bomItem.unit_of_measure,
+              quantity: Number(bomItem.quantity),
+
+              image_url: bomItem.image_url, // Pass the image URL if available
+            }),
+          ),
         );
+        successMessage = "Product and BOM data created successfully";
+        console.log("BOM data saved successfully", bombingFormState.bombingData);
+      }
 
+      // 3. Handle image uploads if they exist.
+      if (productIdRef.current && selectedImages.current.length > 0) {
+        const imageUploadResponse =
+          await ProductsImageService.postProductImageImages(
+            productIdRef.current,
+            selectedImages.current,
+          );
 
-      const uploadedImageUrls = imageUploadResponse.image_urls.join(",");
+        const uploadedImageUrls = imageUploadResponse.image_urls.join(",");
 
-      await ProductsService.patchProductEdit({
-        id: productIdRef.current,
-        image_url: uploadedImageUrls,
-      });
+        await ProductsService.patchProductEdit({
+          id: productIdRef.current,
+          image_url: uploadedImageUrls,
+        });
 
-      // Update the message to reflect all saved data
-      successMessage = "Product, BOM data, and images created successfully";
+        // Update the message to reflect all saved data
+        successMessage = "Product, BOM data, and images created successfully";
+      }
+
+      setIsSubmitting(false);
+      toast.success(successMessage);
+
+      setDialogOpen(false);
+      setFormState(initialFormState);
+      selectedImages.current = [];
+      setImagePreviews([]);
+      await loadInitialData();
+    } catch (error) {
+      toast.error("Failed to save product, BOM data, or images");
+      console.error("Error saving product or images:", error);
+      setIsSubmitting(false);
     }
-
-    setIsSubmitting(false);
-    toast.success(successMessage);
-
-
-    setDialogOpen(false);
-    setFormState(initialFormState);
-    selectedImages.current = [];
-    setImagePreviews([]);
-    await loadInitialData();
-  } catch (error) {
-    toast.error("Failed to save product, BOM data, or images");
-    console.error("Error saving product or images:", error);
-    setIsSubmitting(false);
-  }
-};
-
-
-
+  };
 
   const filteredProducts = products;
 
@@ -506,7 +500,7 @@ useEffect(() => {
   useEffect(() => {
     if (formState.category) {
       ProductSubCategoriesService.postProductSubCategories(
-        Number(formState.category)
+        Number(formState.category),
       ).then((response) => {
         const subs = response || [];
         setSubCategories(subs);
