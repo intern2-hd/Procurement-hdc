@@ -56,7 +56,7 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
 
 
 def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
-    rfq_link = f"https://procure.hairdrama.in/procurement/rfqs/vendor/{rfq_id}"
+    rfq_link = f"https://procure.hairdrama.in/auth/vendor"
     payload = {
         "user": user,
         "pass": password,
