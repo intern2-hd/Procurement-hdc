@@ -33,6 +33,8 @@ import { FaSpinner } from "react-icons/fa";
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { Textarea } from "./ui/textarea";
 
+import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService"; 
+
 const prFormSchema = z.object({
   sku_bifurcation: z
     .array(
@@ -62,6 +64,10 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
+
+  const [mrHistory, setMrHistory] = useState<Record<string, any[]>>({});
+  const [loadingMR, setLoadingMR] = useState<Record<string, boolean>>({});
+
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -114,6 +120,28 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
       .finally(() => setIsSubmitting(false));
   }
 
+  // Previous Purchases Options
+
+const previousPurchases = async (skuId: number, selectedValue: string) => {
+  setLoadingMR((prev) => ({ ...prev, [selectedValue]: true }));
+
+  try {
+    const data = await SkuPRBifurcationService.getMRBySKU(skuId);
+
+    if (data && data.length > 0) {
+      setMrHistory((prev) => ({ ...prev, [selectedValue]: data }));
+    } else {
+      setMrHistory((prev) => ({ ...prev, [selectedValue]: [] }));
+    }
+  } catch (error) {
+    console.error("Failed to fetch MR:", error);
+    setMrHistory((prev) => ({ ...prev, [selectedValue]: [] }));
+  } finally {
+    setLoadingMR((prev) => ({ ...prev, [selectedValue]: false }));
+  }
+};
+
+
   // Handle form errors and show toasts
   const onError = (errors: any) => {
     // Show toast only for the first error
@@ -123,6 +151,8 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
       toast.error(error.message || `${field} is required`);
     }
   };
+
+
 
   // Handle Smooth SKU Removal
   const handleRemoveSku = async (index: number) => {
@@ -207,7 +237,7 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
                         placeholder="Type at least 3 characters to search SKU"
                         minSearchChars={3}
                         // Update UOM when SKU is selected
-                        onChange={(selectedValue: string) => {
+                        onChange={async(selectedValue: string) => {
                           field.onChange(selectedValue);
 
                           // Find the selected SKU to get its UOM
@@ -219,9 +249,16 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
                               `sku_bifurcation.${index}.uom`,
                               selectedSku.unit_of_measure
                             );
+
+                            if(selectedSku.id){
+                              await previousPurchases(selectedSku.id, selectedValue);
+
+                            }
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
                           }
+
+                          
                         }}
                       />
                       <FormMessage />
@@ -412,6 +449,37 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
                           No Inventory Data
                         </div>
                       )}
+                      <div className="lg:col-span-2">
+    <div className="rounded-md p-6 border bg-gray-50 dark:bg-gray-900">
+      <h4 className="text-sm font-semibold mb-2">Previous Purchases</h4>
+
+      {loadingMR[currentSku] ? (
+        <p className="text-sm text-muted-foreground">Loading...</p>
+      ) : mrHistory[currentSku]?.length > 0 ? (
+        <ul className="divide-y divide-gray-200 dark:divide-gray-700 text-sm">
+          {mrHistory[currentSku].slice(0, 3).map((mr, i) => (
+            <li key={i} className="flex justify-between py-2">
+              <span><b>Rate:</b> {mr.rate}</span>
+              <span><b>Quantity:</b> {mr.qty} {mr.uom}</span>
+              <span><b>Date:</b> {convertDBDateFormat(mr.date)}</span>
+              <span><b>Vendor:</b> {mr.vendor_name ?? `ID: ${mr.vendor_code}`}</span>
+              <span><Button
+                                variant="ghost"
+                                size="icon"
+                                type="button"
+                                
+                                onClick={() => window.open(`/procurement/mrs/${mr.id}`, "_blank")}
+                              >
+                                <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                              </Button></span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">No previous purchases</p>
+      )}
+    </div>
+  </div>
 
                       {/* Image Section */}
                       <div className="w-full lg:w-[350px] space-y-2">
@@ -450,10 +518,14 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
                       </div>
                     </>
                   );
-                })()}
+                })()
+                
+                }
             </div>
           ))}
         </div>
+
+        {/* previous Purchsases */}
 
         {/* Submit Button */}
         <div className="flex justify-center">

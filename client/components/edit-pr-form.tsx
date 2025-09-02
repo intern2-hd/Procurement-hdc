@@ -254,37 +254,6 @@ export default function EditPRForm({
 
 
 
-const vendorLookup = useMemo(
-  () =>
-    (allVendors ?? []).reduce((acc: Record<number, string>, vendor: User) => {
-      acc[vendor.id] = vendor.name; // 👈 use id
-      return acc;
-    }, {}),
-  [allVendors]
-);
-
-
-useEffect(() => {
-  if (allVendors && Array.isArray(allVendors)) {
-    console.log(
-      "🔎 allVendors:",
-      allVendors.map((v) => ({ id: v.id, name: v.name }))
-    );
-  } else {
-    console.log("⚠️ allVendors is not loaded yet:", allVendors);
-  }
-
-  console.log(
-    "🔎 Example MR vendor_code values:",
-    MR?.data?.map((mr) => mr.vendor_code)
-  );
-}, [allVendors, MR]);
-
-
-
-  // getprmr
-
-
 
 const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
 
@@ -336,10 +305,6 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
     setCarouselImages(urls);
     setIsCarouselOpen(true);
   };
-
-
-
-
 
 
   return (
