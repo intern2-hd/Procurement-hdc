@@ -21,17 +21,24 @@ def create(user_id, user_role):
     """Create a new tag."""
     payload = request.get_json()
     name = payload["name"]
+    owners = payload.get("owners")
     if Tag.get_by_name(name):
         return APIResponse.respond({"message": f"name: {name} already exists"}, 403)
     try:
         product_tag = Tag(
             name=name,
+            owners=owners,
             created_by=user_id,
             updated_by=user_id,
         )
         db.session.add(product_tag)
         db.session.commit()
-        return APIResponse.respond(tag_schema.dump(product_tag), 200)
+        created_tag = {
+            "id": product_tag.id,
+            "name": product_tag.name,
+            "owners": product_tag.owners,
+        }
+        return APIResponse.respond(created_tag, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
 
@@ -65,14 +72,14 @@ def edit(user_id, user_role):
 def delete(user_id, user_role):
     """Delete a tag."""
     product_tag_id = request.get_json()["id"]
-    tag = tag.get_by_id(product_tag_id)
+    tag = Tag.get_by_id(product_tag_id)
     # TODO check wheather a product has this tag if yes return error
     try:
         if not tag:
             return APIResponse.respond({"message": "tag does not exist"}, 403)
         db.session.delete(tag)
         db.session.commit()
-        return APIResponse.respond({"message": f"tag: {tag.code} is deleted"}, 200)
+        return APIResponse.respond({"message": f"tag: {tag.name} is deleted"}, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
 
@@ -82,10 +89,13 @@ def delete(user_id, user_role):
 def list_tag(user_id, user_role):
     """List all tags."""
     try:
-        tag = Tag.get_all()
-        if not tag:
+        tags = Tag.get_all()
+        if not tags:
             return APIResponse.respond({"message": "no tag in database"}, 204)
-        return APIResponse.respond(tags_schema.dump(tag), 200)
+        tags_data = [
+            {"id": tag.id, "name": tag.name, "owners": tag.owners} for tag in tags
+        ]
+        return APIResponse.respond({"tags": tags_data}, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
 
@@ -132,7 +142,9 @@ def get_tags_for_product(user_id, user_role, product_id):
     if not product:
         return APIResponse.respond({"error": "Product not found"}, 404)
 
-    tags = [{"id": tag.id, "name": tag.name} for tag in product.tags]
+    tags = [
+        {"id": tag.id, "name": tag.name, "owners": tag.owners} for tag in product.tags
+    ]
 
     return APIResponse.respond(
         {"product_id": product.id, "product_name": product.name, "tags": tags},
