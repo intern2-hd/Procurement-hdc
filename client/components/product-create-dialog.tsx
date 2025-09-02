@@ -1,4 +1,4 @@
-import { ChangeEvent, FC, useState } from "react";
+import { ChangeEvent, FC, useState, useEffect } from "react";
 import {
   Dialog,
   DialogTrigger,
@@ -41,9 +41,11 @@ import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { ImagePlus, Check, X } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
 import { ProductBombingSku } from "@/middleware/services/product-master/ProductBomingService";
+import { ProductTagsService } from "@/middleware/services/product-master/ProductTagsService";
 
 import ImageBombingCarouselDialog from "./ui/ImageBombingCarouselDialog";
 import BOMForm from "./product-creation-boming";
+import { toast } from "sonner";
 
 // Define the type for the form field configuration
 interface FormFieldConfig {
@@ -56,6 +58,7 @@ interface FormFieldConfig {
 interface ProductFormState {
   [key: string]: any;
   tagIds?: number[];
+  owner?: string | null;
   fabricIds?: number[];
   category?: number;
   sub_category?: number;
@@ -109,8 +112,6 @@ interface ProductFormDialogProps {
   handleSave: () => void;
   imagePreviews: string[];
 
-  tags: ProductTag[];
-  setTags: (tags: ProductTag[]) => void;
   fabrics: ProductFabric[];
   setFabrics: (fabrics: ProductFabric[]) => void;
   categories: ProductCategory[];
@@ -173,7 +174,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   handleImageChange,
   handleSave,
   imagePreviews,
-  tags,
   fabrics,
   categories,
   subCategories,
@@ -192,6 +192,29 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   isLoadingSkus, // Add the isLoadingSkus prop here
 }) => {
   const role = useStore((state) => state.user?.role);
+  const [allTags, setAllTags] = useState<ProductTag[]>([]);
+  const [selectedOwner, setSelectedOwner] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      const fetchAllTags = async () => {
+        try {
+          const response = await ProductTagsService.getProductTags();
+          if (response && Array.isArray(response.tags)) {
+            setAllTags(response.tags);
+          } else {
+            // Handle case where response.tags is not an array
+            console.error("Fetched tags is not an array:", response);
+            setAllTags([]);
+          }
+        } catch (error) {
+          console.error("Failed to fetch tags for create dialog", error);
+          toast.error("Could not load collections.");
+          setAllTags([]);
+        }
+      };
+      fetchAllTags();
+    }
+  }, [open]);
 
   const statusOptions = [
     { id: "active", name: "Active" },
@@ -213,14 +236,12 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   ];
 
   const textareaFields = fields.filter((field) =>
-    ["description", "remark"].includes(field.name)
+    ["description", "remark"].includes(field.name),
   );
 
   const [isCarouselOpen, setIsCarouselOpen] = useState(false);
   const [carouselImages, setCarouselImages] = useState<string[]>([]);
   const [initialImageIndex, setInitialImageIndex] = useState(0);
-
-  
 
   // const handleOpenCarousel = (imageUrlsString: string) => {
   //   // 1. Split the string by the comma to get an array of URL strings.
@@ -342,7 +363,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         "tagIds",
                         "description",
                         "remark",
-                      ].includes(field.name)
+                      ].includes(field.name),
                   )
                   .map((fieldConfig) => (
                     <div className="space-y-2" key={fieldConfig.name}>
@@ -425,17 +446,29 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                 </div>
               </div>
               <div className="space-y-2">
-                <Label>Tags</Label>
+                <Label>Collection</Label>
                 <MultiSelectTag
                   selectedIds={formState.tagIds ?? []}
-                  onChange={(selectedIds) =>
-                    handleFormChange("tagIds", selectedIds)
-                  }
+                  onChange={(selectedIds, selectedOptions) => {
+                    handleFormChange("tagIds", selectedIds);
+                    const owners = selectedOptions
+                      .map((opt) => opt.owner)
+                      .filter(Boolean)
+                      .join(", ");
+                    setSelectedOwner(owners);
+                    handleFormChange("owner", owners);
+                  }}
                   placeholder="Select tags..."
-                  options={tags.map((tag) => ({
-                    value: String(tag.id),
-                    label: tag.name ?? "",
-                  }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Owner</Label>
+                <Input
+                  type="text"
+                  value={selectedOwner || ""}
+                  readOnly
+                  className="bg-muted text-muted-foreground"
+                  placeholder="Owner will appear here..."
                 />
               </div>
               <div className="space-y-2">
@@ -457,7 +490,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   onChange={(selected) =>
                     handleFormChange(
                       "fabricIds",
-                      selected.map((s) => Number(s.value))
+                      selected.map((s) => Number(s.value)),
                     )
                   }
                   placeholder="Select fabrics..."
@@ -516,15 +549,12 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
           </div>
         </div>
         <BOMForm
-  bomingSkus={bomingSkus}
-  bombingFormState={bombingFormState}
-  handleBombingFormChange={handleBombingFormChange}
-  isLoadingSkus={isLoadingSkus}
-  bombingMessage={bombingMessage}
-/>
-
-
-
+          bomingSkus={bomingSkus}
+          bombingFormState={bombingFormState}
+          handleBombingFormChange={handleBombingFormChange}
+          isLoadingSkus={isLoadingSkus}
+          bombingMessage={bombingMessage}
+        />
 
         <ImageBombingCarouselDialog
           open={isCarouselOpen}

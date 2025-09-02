@@ -1,22 +1,22 @@
 import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
+import { ProductTag } from "../../models/product-master/ProductTag";
 export class ProductTagsService {
-  public static getProductTags(): CancelablePromise<
-    Array<{ id: number; name: string }>
-  > {
+  public static getProductTags(): CancelablePromise<{ tags: ProductTag[] }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/product/tag/list",
       errors: {
         500: `Internal server error.`,
-        403: `no category found.`,
+        204: `no tags found.`,
       },
     });
   }
   public static postProductTagCreate(body: {
     name: string;
-  }): CancelablePromise<any> {
+    owners?: string | null;
+  }): CancelablePromise<ProductTag> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/product/tag/create",
@@ -41,7 +41,7 @@ export class ProductTagsService {
   public static postProductTagAssign(body: {
     id: number;
     product_id: number;
-    tag_ids: [];
+    tag_ids: number[];
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -68,7 +68,11 @@ export class ProductTagsService {
       },
     });
   }
-  public static getProductTagList(product_id: number): CancelablePromise<any> {
+  public static getProductTagList(product_id: number): CancelablePromise<{
+    product_id: number;
+    product_name: string;
+    tags: ProductTag[];
+  }> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/product/tag/${product_id}`,
