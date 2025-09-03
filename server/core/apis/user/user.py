@@ -127,12 +127,16 @@ def edit(user_id, user_role):
     """Edit an existing User."""
     payload = request.get_json()
     user_id = payload["id"]
-    password = ""
+
     if not User.get_by_id(user_id):
         return APIResponse.respond({"message": "User does not exist"}, 403)
+
     payload.pop("id")
-    if password:
-        payload["password"] = hash_password(payload.get("password"))
+
+    # Fix: Only hash if password is provided in request
+    if "password" in payload and payload["password"]:
+        payload["password"] = hash_password(payload["password"])
+
     try:
         user = update(User).where(User.id == user_id).values(payload)
         db.session.execute(user)
