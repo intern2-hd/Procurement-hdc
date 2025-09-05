@@ -25,9 +25,7 @@ def list_by_prid(user_id, user_role, prid):
     try:
         sku_pr_bifurcation = SkuPRBifurcation.get_by_prid(prid)
         if not sku_pr_bifurcation:
-            return APIResponse.respond(
-                {"message": f"No Sku Bifurcation for PR {id} in Database"}, 204
-            )
+            return APIResponse.respond([], 200)
         return APIResponse.respond(
             sku_pr_bifurcations_schema.dump(sku_pr_bifurcation), 200
         )
