@@ -19,7 +19,7 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { Product } from "@/middleware/models/product-master/Product";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
@@ -34,6 +34,8 @@ import { PRService } from "@/middleware/services/procurement/PRService";
 import { Textarea } from "./ui/textarea";
 
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService"; 
+import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
+import { Combobox } from "./ui/combobox";
 
 const prFormSchema = z.object({
   sku_bifurcation: z
@@ -50,16 +52,55 @@ const prFormSchema = z.object({
       })
     )
     .min(1, "At least one row is required"),
+
+    extra_charges_bifurcation: z.array(
+      z
+        .object({
+          extra_charges: z.coerce.number().min(0, "Extra charges must be positive"),
+          extra_charges_remarks: z.string().optional(),
+          tax: z.coerce.number().min(-1, "Tax should be present"),
+          extra_charges_amount: z.coerce
+            .number()
+            .min(0, "Extra Charges Amount should be present"),
+        })
+        // Make Remarks and Tax required if Extra Charge is present
+        .superRefine((data, ctx) => {
+          // Only apply validation if extra charges is positive
+          if (data.extra_charges && data.extra_charges > 0) {
+            if (
+              !data.extra_charges_remarks ||
+              data.extra_charges_remarks.trim() === ""
+            ) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Remarks is required if Extra Charges is present",
+                path: ["extra_charges_remarks"],
+              });
+            }
+            if (typeof data.tax === "undefined" || data.tax < 0) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Tax is required if Extra Charges is present",
+                path: ["tax"],
+              });
+            }
+          }
+        })
+    ),
+
+    
 });
 
 interface AddPRProps {
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
+  extraChargesBifurcation:Array<ExtraChargesBifurcation>
+  isEditable: boolean;
 }
 
 type prForm = z.infer<typeof prFormSchema>;
 
-export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
+export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcation,isEditable }: AddPRProps) {
   // States
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
@@ -67,6 +108,8 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
 
   const [mrHistory, setMrHistory] = useState<Record<string, any[]>>({});
   const [loadingMR, setLoadingMR] = useState<Record<string, boolean>>({});
+  
+  const [showExtraCharges, setShowExtraCharges] = useState<Record<string, boolean>>({});
 
 
   // Helpers for default form state
@@ -76,13 +119,26 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
     qty: 0,
     delivery_date: undefined,
     remarks: "",
+    amount_before_tax: 0,
+    tax: -1,
+    amount_after_tax: 0,
+    };
+
+  const defaultExtraChargeItem = {
+    extra_charges: 0,
+    extra_charges_remarks: "",
+    tax: -1,
+    extra_charges_amount: 0,
   };
 
   // Default form state
   const defaultFormState: Partial<prForm> = {
     sku_bifurcation: [defaultSkuItem],
+    extra_charges_bifurcation: [defaultExtraChargeItem],
   };
 
+
+  
   // Form Definition
   const form = useForm<prForm>({
     resolver: zodResolver(prFormSchema),
@@ -94,6 +150,16 @@ export default function AddPRForm({ allSkus, allInventory }: AddPRProps) {
     control: form.control,
     name: "sku_bifurcation",
   });
+
+  const {
+      fields: fieldsExtraCharges,
+      insert: insertExtraCharges,
+      remove: removeExtraCharges,
+    } = useFieldArray({
+      control: form.control,
+      name: "extra_charges_bifurcation",
+    });
+  
 
   // Submit handler
   const router = useRouter();
@@ -170,6 +236,10 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
       shouldDirty: false,
     });
 
+
+    
+
+
     // Minimal delay for re-registration
     requestAnimationFrame(() => {
       newValues.forEach((_, idx) => {
@@ -178,6 +248,44 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
       setIsRemoving(false);
     });
   };
+
+  const skuBifurcation = form.watch("sku_bifurcation");
+  const calculateTotalAmount = () => {
+    let total_amount = 0;
+
+    // Adding all Amount After Tax of SKUs
+    form.getValues("sku_bifurcation").forEach((sku) => {
+      total_amount += sku.amount_after_tax;
+    });
+
+    // Adding all Extra Charges Amount
+    form.getValues("extra_charges_bifurcation")?.forEach((extra_charge) => {
+      total_amount += extra_charge.extra_charges_amount;
+    });
+    form.setValue("total_amount", Number(total_amount.toFixed(2)));
+  };
+
+  // Function to calculate Extra Charges Amount
+  const calculateExtraChargesAmount = (index: number) => {
+    let tax = Number(form.getValues(`extra_charges_bifurcation.${index}.tax`)) || 0;
+    if (tax < 0) {
+      tax = 0;
+    }
+    const extra_charges =
+      Number(form.getValues(`extra_charges_bifurcation.${index}.extra_charges`)) ||
+      0;
+    form.setValue(
+      `extra_charges_bifurcation.${index}.extra_charges_amount`,
+      Number(((1 + tax / 100) * extra_charges).toFixed(2))
+    );
+
+    // Update Total Amount
+    calculateTotalAmount();
+  };
+  
+
+
+
 
   // Sku Options
   const skuOptions = useMemo(
@@ -252,6 +360,16 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
 
                             if(selectedSku.id){
                               await previousPurchases(selectedSku.id, selectedValue);
+
+
+                            setShowExtraCharges((prev) => ({
+    ...prev,
+    [selectedValue]: selectedValue.toLowerCase() === "hdc",
+  }));
+
+
+
+                              
 
                             }
                           } else {
@@ -390,6 +508,9 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
                   const imageData = skuLookup[currentSku]?.image_url ?? "";
                   const imageUrls = imageData.split(",").filter(Boolean);
 
+                  
+
+
                   return (
                     <>
                       {/* Inventory Section */}
@@ -521,11 +642,179 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
                 })()
                 
                 }
+                {/* displaying the extra charges bifurcation */}
+
+                {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+  <div className="col-span-full mt-4">
+    <h3 className="text-lg font-medium">OtherServices Charges Bifurcation</h3>
+
+    {fieldsExtraCharges.map((field, index) => (
+      <div
+        key={field.id}
+        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+      >
+        {/* Extra Charges */}
+        <div className="w-full">
+          <FormField
+            control={form.control}
+            name={`extra_charges_bifurcation.${index}.extra_charges`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Extra Charges</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="Enter Extra Charges"
+                    type="number"
+                    {...field}
+                    onChange={(e) => {
+                            field.onChange(e);
+                            calculateExtraChargesAmount(index);
+                          }}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        {/* Extra Charges Remarks */}
+        <div className="w-full">
+          <FormField
+            control={form.control}
+            name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Extra Charges Remarks</FormLabel>
+                <Combobox
+                  options={[
+                    { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
+                    { label: "Discount / Commission on Sales", value: "Discount / Commission on Sales" },
+                    { label: "Freight Charges-Inward", value: "Freight Charges-Inward" },
+                    { label: "Raw Material Processing Charges", value: "Raw Material Processing Charges" },
+                    { label: "Sample/ Raw Material Consumable", value: "Sample/ Raw Material Consumable" },
+                    { label: "Advertising Expenses", value: "Advertising Expenses" },
+                    { label: "Commision Expenss", value: "Commision Expeeness" },
+                    { label: "Courier Charges", value: "Courier Charges" },
+                    { label: "Data Entry Charges", value: "Data Entry Charges" },
+                    { label: "Freight Charges-Outward", value: "Freight Charges-Outward" },
+                    { label: "HR Recruitment and Training Expenses", value: "HR Recruitment and Training Expenses" },
+                    { label: "INTERNET EXPENSE", value: "INTERNET EXPENSE" },
+                    { label: "it maintenance", value: "it maintenance" },
+                    { label: "Marketing Expenses", value: "Marketing Expenses" },
+                    { label: "Office Expenses", value: "Office Expenses" },
+                    { label: "Packing & Forwarding Expenses", value: "Packing & Forwarding Expenses" },
+                    { label: "Printing & Stationary", value: "Printing & Stationary" },
+                    { label: "Professional Fee", value: "Professional Fee" },
+                    { label: "Rent", value: "Rent" },
+                    { label: "Rent for exhibition", value: "Rent for exhibition" },
+                    { label: "Repair & Maintenance", value: "Repair & Maintenance" },
+                    { label: "Retainership Charger", value: "Retainership Charger" },
+                    { label: "Staff Welfare", value: "Staff Welfare" },
+                    { label: "Traveling Expenses", value: "Traveling Expenses" },
+                    { label: "Web Maintenance", value: "Web Maintenance" },
+                    
+                  ]}
+                  value={String(field.value)}
+                  // disabled={!isEditable}
+                  onChange={(e) => field.onChange(e)}
+                  placeholder="Select Othere Services Remarks"
+                />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        {/* Tax on Extra Charges */}
+        <div className="w-full">
+          <FormField
+            control={form.control}
+            name={`extra_charges_bifurcation.${index}.tax`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Tax</FormLabel>
+                <Combobox
+                  options={[
+                    { label: "0%", value: "0" },
+                    { label: "3%", value: "3" },
+                    { label: "5%", value: "5" },
+                    { label: "12%", value: "12" },
+                    { label: "18%", value: "18" },
+                    { label: "28%", value: "28" },
+                  ]}
+                  value={String(field.value)}
+                  // disabled={!isEditable}
+                  onChange={(e) => {
+                          field.onChange(e);
+                          calculateExtraChargesAmount(index);
+                        }}
+                  placeholder="Select Tax on Extra Charges"
+                />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        {/* Extra Charges Amount */}
+        <div className="w-full">
+          <FormField
+            control={form.control}
+            name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Extra Charges Amount</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="Extra Charges Amount"
+                    type="number"
+                    readOnly
+                    // disabled={!isEditable}
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => insertExtraCharges(index + 1, defaultExtraChargeItem)}
+            className="flex items-center justify-center p-2"
+            // disabled={!isEditable}
+          >
+            <Plus className="h-4 w-4" />
+          </Button>
+          {fieldsExtraCharges.length > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => removeExtraCharges(index)}
+              className="flex items-center justify-center p-2"
+              // disabled={!isEditable}
+            >
+              <Minus className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+    ))}
+  </div>
+)}
+
             </div>
           ))}
         </div>
 
-        {/* previous Purchsases */}
+        
 
         {/* Submit Button */}
         <div className="flex justify-center">

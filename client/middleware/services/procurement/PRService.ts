@@ -2,6 +2,7 @@ import { PR } from "../../models/procurement/PR";
 import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
+import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 
 export class PRService {
   // List all PRs
@@ -49,6 +50,13 @@ export class PRService {
       delivery_date: string;
       remarks: string;
     }[];
+    extra_charges_bifurcation:{
+      amount: number;
+      tax: number;
+      remarks: string
+
+    }[];
+
   }): CancelablePromise<PR> {
     return __request(OpenAPI, {
       method: "POST",
@@ -91,6 +99,20 @@ export class PRService {
         204: "PR ID does not exist",
       },
     });
+  }
+
+  public static ExtraChargesBifurcation(body:any): CancelablePromise<ExtraChargesBifurcation>{
+    return __request(OpenAPI,{
+      method:"POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      url: "/procurement/pr/extra-charges-bifurcation",
+      errors: {
+        500: "Internal Server Error",
+      },
+     })
   }
 
   // Delete PR

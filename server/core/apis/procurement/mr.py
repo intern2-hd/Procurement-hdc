@@ -95,6 +95,7 @@ def create(user_id, user_role):
     purchase_state = data["purchase_state"]
     total_amount = data["total_amount"]
     po_due_date = data["po_due_date"]
+    owner_id = data.get("owner", user_id)
 
     type_fk = data["type"]
     department_fk = data["department"]
@@ -147,7 +148,7 @@ def create(user_id, user_role):
             reason=reason_db.id,
             location=location_db.id,
             payment_terms=payment_terms,
-            owner=user_id,
+            owner=owner_id,
             date=get_today_date(),
             created_by=user_id,
             updated_by=user_id,
@@ -155,7 +156,9 @@ def create(user_id, user_role):
         db.session.add(mr)
         db.session.flush()
 
+
         print(mr)
+
 
         mrid = mr.id
 

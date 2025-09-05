@@ -260,7 +260,9 @@ HDC Team
 """
         recipients = [
             premail,
+
             owner_user.email,
+
             "vivek.pawar@hairdramacompany.com",
         ]
         send_email(subject, recipients, body=body)

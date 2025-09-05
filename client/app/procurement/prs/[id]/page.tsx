@@ -5,9 +5,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ProductsService, UsersService } from "@/middleware";
 import { convertDateFormat } from "@/middleware/functions/dataUpdate";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
+import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { Product } from "@/middleware/models/product-master/Product";
 import { User } from "@/middleware/models/User";
+import { ExtraChargesBifurcationService } from "@/middleware/services/procurement/ExtraChargesBifurcationService";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { SkuBifurcationService } from "@/middleware/services/procurement/SkuBifurcationService";
@@ -28,6 +30,7 @@ export default function PRViewPage() {
   const [allOwners, setAllOwners] = useState<Array<User>>([]);
   const [skuBifurcation, setSkuBifurcation] = useState<Array<any>>([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
+  const [otherChargesBifurcation, setOtherChargesBifurcation] = useState<Array<ExtraChargesBifurcation>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const { globalSkus, globalOwners, setDropdowns } = useProcurementDropdownStore();
@@ -46,11 +49,12 @@ export default function PRViewPage() {
     let owners = globalOwners;
 
     try {
-      const [skusRes, ownersRes, prRes, skuBifurcationRes] = await Promise.all([
+      const [skusRes, ownersRes, prRes, skuBifurcationRes,extraChargeRes] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         fetchIfEmpty(owners, UsersService.getAllUser),
         PRService.getPR(prid),
         SkuPRBifurcationService.getByPR(prid),
+        ExtraChargesBifurcationService.getByPr(prid),
       ]);
 
       // Assign updated values
@@ -107,6 +111,7 @@ export default function PRViewPage() {
       setAllOwners(owners);
       setSkuBifurcation(updatedSkuBifurcation);
       setAllInventory(inventory);
+      setOtherChargesBifurcation(extraChargeRes);
     } catch (error) {
       console.error("Error loading PR Data: ", error);
     } finally {
@@ -121,6 +126,8 @@ export default function PRViewPage() {
     };
 
     initializePage();
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (isLoading) {
@@ -156,6 +163,7 @@ export default function PRViewPage() {
       skuBifurcation={skuBifurcation}
       userRole={role}
       allInventory={allInventory}
+      extraChargesBifurcation={otherChargesBifurcation}
     ></EditPRForm>
   );
 }
