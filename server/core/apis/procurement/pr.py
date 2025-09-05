@@ -69,15 +69,23 @@ def get_pr(user_id, user_role, id):
 @check_jwt
 @role_required([1])
 def create(user_id, user_role):
-    """Create a new PR."""
+    """Create a new Purchase Requisition (PR) with SKU bifurcations."""
     data = request.get_json()
 
     try:
-        # Getting owner name
-        premail = User.get_by_id(user_id).email
+        # -------------------------------
+        # Owner Information
+        # -------------------------------
+        user = User.get_by_id(user_id)
+        if not user:
+            raise ValueError("Invalid user ID")
+
+        premail = user.email
         prowner = premail.split("@")[0].split(".")[0]
 
-        # Adding entry to PR Table
+        # -------------------------------
+        # Create PR (not committed yet)
+        # -------------------------------
         pr = PR(
             owner=user_id,
             date=get_today_date(),
@@ -86,56 +94,68 @@ def create(user_id, user_role):
             updated_by=user_id,
         )
         db.session.add(pr)
-        db.session.commit()
+        db.session.flush()  # ensures pr.id is available before commit
+        prid = pr.id
 
-        prdb = pr_schema.dump(pr)
-        prid = prdb["id"]
+        # -------------------------------
+        # Validate SKU data
+        # -------------------------------
+        sku_bifurcation_data = data.get("sku_bifurcation", [])
+        if not sku_bifurcation_data:
+            raise ValueError("At least one SKU bifurcation is required")
 
-        # Adding entry to Sku PR Bifurcation Table
-        sku_bifurcation_data = data["sku_bifurcation"]
         sku_data = Product.get_all_sku_uom()
         sku_lookup_map = {item.sku: item.id for item in sku_data}
-        for i in range(0, len(sku_bifurcation_data)):
-            sku = sku_bifurcation_data[i]["sku"]
+
+        # -------------------------------
+        # Insert SKU bifurcations
+        # -------------------------------
+        for bif in sku_bifurcation_data:
+            sku = bif.get("sku")
             skuid = sku_lookup_map.get(sku)
-            qty = sku_bifurcation_data[i]["qty"]
-            delivery_date = sku_bifurcation_data[i]["delivery_date"]
-            remarks = sku_bifurcation_data[i]["remarks"]
+
+            if not skuid:
+                raise ValueError(f"Invalid SKU: {sku}")
 
             sku_bifurcation = SkuPRBifurcation(
                 prid=prid,
                 skuid=skuid,
-                qty=qty,
-                delivery_date=delivery_date,
-                remarks=remarks,
+                qty=bif.get("qty", 0),
+                delivery_date=bif.get("delivery_date"),
+                remarks=bif.get("remarks"),
             )
             db.session.add(sku_bifurcation)
 
+        # -------------------------------
+        # Commit all changes atomically
+        # -------------------------------
         db.session.commit()
 
-        subject = f"A new Pr has been created by {prowner}-{prid}"
+        # -------------------------------
+        # Notifications
+        # -------------------------------
+        subject = f"A new PR has been created by {prowner}-{prid}"
         body = f"""
 Hello {prowner},
 
-A new Purchase Requestion (pr) is created.
+A new Purchase Requisition (PR) has been created.
 
-PrId:{pr.id}
-PrOwner: {prowner}
+PR ID: {pr.id}
+PR Owner: {prowner}
 Date: {pr.date}
 
-Please Take a look at it.
+Please review it.
 
 HDC Team
-
 """
-
         recipients = [premail, "vivek.pawar@hairdramacompany.com"]
-
         send_email(subject, recipients, body=body)
 
-        return APIResponse.respond(prdb, 200)
+        return APIResponse.respond(pr_schema.dump(pr), 200)
+
     except Exception as e:
-        return HDCoError.server_error(rollback_db=True, error=e)
+        db.session.rollback()
+        return HDCoError.server_error(error=e)
 
 
 @pr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)

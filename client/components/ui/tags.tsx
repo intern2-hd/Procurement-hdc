@@ -8,11 +8,7 @@ import {
   CommandInput,
   CommandItem,
 } from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -21,6 +17,7 @@ import { ProductTagsService } from "@/middleware";
 type Option = {
   label: string;
   value: string;
+  owner: string | null;
 };
 
 interface MultiSelectTagProps {
@@ -28,7 +25,7 @@ interface MultiSelectTagProps {
   options?: Option[];
   selected?: Option[];
   selectedIds?: number[];
-  onChange: (values: Option[]) => void | ((values: number[]) => void);
+  onChange: (selectedIds: number[], selectedOptions: Option[]) => void;
   placeholder?: string;
   className?: string;
   disabled?: boolean;
@@ -71,10 +68,12 @@ export const MultiSelectTag: React.FC<MultiSelectTagProps> = ({
       setLoading(true);
       try {
         const res = await ProductTagsService.getProductTags();
-        const products = Array.isArray(res) ? res : [];
-        const mappedOptions = products.map((tag) => ({
-          label: tag.name,
-          value: tag.id.toString(),
+        const tags = res.tags && Array.isArray(res.tags) ? res.tags : [];
+        const mappedOptions: Option[] = tags.map((tag) => ({
+          label: tag.name || "Unnamed Tag", // Add a fallback for safety
+          value: String(tag.id),
+          // --- CHANGE: Map the 'owners' field from the API response to our internal Option type ---
+          owner: tag.owners || null,
         }));
         setOptions(mappedOptions);
       } catch (error) {
@@ -91,20 +90,23 @@ export const MultiSelectTag: React.FC<MultiSelectTagProps> = ({
   // Handle conversion between selectedIds and selected options
   useEffect(() => {
     if (selectedIds && options.length > 0) {
-      const selectedOptions = options.filter(option =>
-        selectedIds.includes(Number(option.value))
+      const selectedOptions = options.filter((option) =>
+        selectedIds.includes(Number(option.value)),
       );
       setSelected(selectedOptions);
+    } else {
+      // If selectedIds is empty or not provided, clear the selection
+      setSelected([]);
     }
   }, [selectedIds, options]);
 
   // Handle selection of an option
   const handleSelect = (option: Option) => {
-    const isSelected = selected.some(item => item.value === option.value);
+    const isSelected = selected.some((item) => item.value === option.value);
 
     let newSelected: Option[];
     if (isSelected) {
-      newSelected = selected.filter(item => item.value !== option.value);
+      newSelected = selected.filter((item) => item.value !== option.value);
     } else {
       newSelected = [...selected, option];
     }
@@ -112,31 +114,23 @@ export const MultiSelectTag: React.FC<MultiSelectTagProps> = ({
     setSelected(newSelected);
 
     // Handle both callback patterns
-    if (selectedIds !== undefined) {
-      // If selectedIds was passed, assume numeric ids are expected back
-      const numericIds = newSelected.map(item => Number(item.value));
-      (onChange as (values: number[]) => void)(numericIds);
-    } else {
-      // Otherwise return the selected options
-      (onChange as (values: Option[]) => void)(newSelected);
-    }
+    const numericIds = newSelected.map((item) => Number(item.value));
+    // --- CHANGE: Always call onChange with both IDs and the full objects ---
+    onChange(numericIds, newSelected);
   };
 
   // Remove a selected item
   const removeItem = (item: Option) => {
-    const newSelected = selected.filter(i => i.value !== item.value);
+    const newSelected = selected.filter((i) => i.value !== item.value);
     setSelected(newSelected);
 
-    if (selectedIds !== undefined) {
-      const numericIds = newSelected.map(item => Number(item.value));
-      (onChange as (values: number[]) => void)(numericIds);
-    } else {
-      (onChange as (values: Option[]) => void)(newSelected);
-    }
+    const numericIds = newSelected.map((item) => Number(item.value));
+    // --- CHANGE: Always call onChange with both IDs and the full objects ---
+    onChange(numericIds, newSelected);
   };
 
-  const filteredOptions = options.filter(option =>
-    option.label.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredOptions = options.filter((option) =>
+    option.label.toLowerCase().includes(searchTerm.toLowerCase()),
   );
 
   // Create a new tag
@@ -149,20 +143,19 @@ export const MultiSelectTag: React.FC<MultiSelectTagProps> = ({
       });
 
       const newOption: Option = {
-        label: searchTerm.trim(),
-        value: response.id.toString(),
+        label: response.name || searchTerm.trim(),
+        value: String(response.id),
+        // --- CHANGE: Include owner from the API response ---
+        owner: response.owners || null,
       };
 
-      setOptions(prev => [...prev, newOption]);
+      setOptions((prev) => [...prev, newOption]);
       const newSelected = [...selected, newOption];
       setSelected(newSelected);
 
-      if (selectedIds !== undefined) {
-        const numericIds = newSelected.map(item => Number(item.value));
-        (onChange as (values: number[]) => void)(numericIds);
-      } else {
-        (onChange as (values: Option[]) => void)(newSelected);
-      }
+      const numericIds = newSelected.map((item) => Number(item.value));
+      // --- CHANGE: Always call onChange with both IDs and the full objects ---
+      onChange(numericIds, newSelected);
 
       setSearchTerm("");
       setOpen(false);
@@ -181,7 +174,7 @@ export const MultiSelectTag: React.FC<MultiSelectTagProps> = ({
           variant="outline"
           role="combobox"
           aria-expanded={open}
-          disabled={disabled}
+          disabled={disabled || loading}
           className={cn(
             "w-full justify-between h-10 px-3 py-2 text-sm",
             selected.length > 0 ? "h-auto min-h-10" : "h-10",
