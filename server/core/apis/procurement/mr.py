@@ -153,12 +153,11 @@ def create(user_id, user_role):
             updated_by=user_id,
         )
         db.session.add(mr)
-        db.session.commit()
+        db.session.flush()
 
         print(mr)
 
-        mrdb = mr_schema.dump(mr)
-        mrid = mrdb["id"]
+        mrid = mr.id
 
         # Adding entry to Amount Bifurcation Table
         amount_bifurcation_data = data["amount_bifurcation"]
@@ -258,6 +257,7 @@ def create(user_id, user_role):
                 )
                 db.session.add(extra_charges_bifurcation)
 
+        db.session.commit()
 
         # Sending email
         print(f"{mrid} - Email Pending!!!")
@@ -293,10 +293,10 @@ def create(user_id, user_role):
         )
 
         # Committing to DB
-        db.session.commit()
 
-        return APIResponse.respond(mrdb, 200)
+        return APIResponse.respond(mr_schema.dump(mr), 200)
     except Exception as e:
+        db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
 

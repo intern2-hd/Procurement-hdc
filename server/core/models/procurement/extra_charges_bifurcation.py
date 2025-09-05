@@ -9,7 +9,7 @@ class ExtraChargesBifurcation(db.Model):
     mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False)
     amount = db.Column(db.Float, nullable=False)
     tax = db.Column(db.Float, nullable=False)
-    remarks = db.Column(db.String(200), nullable=False)
+    remarks = db.Column(db.String(1000), nullable=False)
 
     @classmethod
     def get_by_id(cls, id):
