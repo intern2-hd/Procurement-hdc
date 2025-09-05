@@ -33,18 +33,27 @@ import { MRReason } from "@/middleware/models/procurement/MRReason";
 import { MRLocation } from "@/middleware/models/procurement/MRLocation";
 import { MonthPicker } from "./ui/month-picker";
 import { MRService } from "@/middleware/services/procurement/MRService";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FaSpinner } from "react-icons/fa";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { InventoryInfo } from "./ui/inventory-info";
 import { User } from "@/middleware/models/User";
 import { differenceInDays } from "date-fns";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
-import { Product } from "@/middleware";
+import { Product, UsersService } from "@/middleware";
+
+import {
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+  SelectValue,
+} from "@/components/ui/select";
 
 const mrFormSchema = z
   .object({
     details: z.string().min(1, "MR Details is required").max(500),
+    owner: z.string().min(1, "MR Owner is required"),
     vendor_code: z.string().min(1, "Vendor Code is required").max(500),
     po_due_date: z.date({
       required_error: "PO Due Date is required",
@@ -123,6 +132,9 @@ const mrFormSchema = z
           }),
       })
     ),
+    
+
+    
     total_amount: z.coerce.number().min(0.01, "Total Amount should be positive"),
     type: z.string().min(1, "MR Type is required"),
     department: z.string().min(1, "Department is required"),
@@ -199,6 +211,7 @@ export default function AddMRForm({
   const defaultFormState: Partial<mrForm> = {
     details: "",
     vendor_code: "",
+    owner: "",
     po_due_date: undefined,
     purchase_state: "",
     payment_terms: "",
@@ -310,6 +323,28 @@ export default function AddMRForm({
     });
   };
 
+  const [users,setUsers] = useState<User[]>([]);
+
+
+  const fetchUser  = async () =>{
+    try{
+      const res = await UsersService.getAllUser();
+      if (!res){
+        return [];
+      }
+      setUsers(res);
+      
+    }
+    catch(error){
+      console.log(error);
+
+
+    }
+  }
+
+  useEffect(()=>{
+    fetchUser();
+  },[])
   // Vendor Options
   const vendorOptions = useMemo(
     () =>
@@ -421,7 +456,7 @@ export default function AddMRForm({
         className="space-y-8 m-4"
       >
         {/* MR Basic Information Section */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full">
           {/* MR Details */}
           <div className="w-full">
             <FormField
@@ -438,6 +473,36 @@ export default function AddMRForm({
               )}
             />
           </div>
+
+          {/* Mr owner  */}
+
+          <div className="w-full">
+  <FormField
+    control={form.control}
+    name="owner"
+    render={({ field }) => (
+      <FormItem>
+        <FormLabel className="required">MR Owner</FormLabel>
+        <FormControl>
+          <Select onValueChange={field.onChange} defaultValue={field.value}>
+            <SelectTrigger>
+              <SelectValue placeholder="Select MR Owner" />
+            </SelectTrigger>
+            <SelectContent>
+              {users.map((user) => (
+                <SelectItem key={user.id} value={String(user.id)}>
+                  {user.name} ({user.email})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FormControl>
+        <FormMessage />
+      </FormItem>
+    )}
+  />
+</div>
+
 
           {/* Vendor Code */}
           <div className="w-full">
