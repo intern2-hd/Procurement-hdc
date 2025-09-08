@@ -644,7 +644,7 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
                 }
                 {/* displaying the extra charges bifurcation */}
 
-                {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+{/*                 {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
   <div className="col-span-full mt-4">
     <h3 className="text-lg font-medium">OtherServices Charges Bifurcation</h3>
 
@@ -652,9 +652,9 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
       <div
         key={field.id}
         className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-      >
+      > */}
         {/* Extra Charges */}
-        <div className="w-full">
+{/*         <div className="w-full">
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.extra_charges`}
@@ -677,9 +677,9 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
             )}
           />
         </div>
-
+ */}
         {/* Extra Charges Remarks */}
-        <div className="w-full">
+{/*         <div className="w-full">
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
@@ -724,10 +724,10 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
               </FormItem>
             )}
           />
-        </div>
+        </div> */}
 
         {/* Tax on Extra Charges */}
-        <div className="w-full">
+{/*         <div className="w-full">
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.tax`}
@@ -755,10 +755,10 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
               </FormItem>
             )}
           />
-        </div>
+        </div> */}
 
         {/* Extra Charges Amount */}
-        <div className="w-full">
+{/*         <div className="w-full">
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
@@ -778,10 +778,10 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
               </FormItem>
             )}
           />
-        </div>
+        </div> */}
 
         {/* Action Buttons */}
-        <div className="flex gap-2">
+{/*         <div className="flex gap-2">
           <Button
             type="button"
             variant="outline"
@@ -798,17 +798,17 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
               variant="outline"
               size="sm"
               onClick={() => removeExtraCharges(index)}
-              className="flex items-center justify-center p-2"
+              className="flex items-center justify-center p-2" */}
               // disabled={!isEditable}
-            >
-              <Minus className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
-      </div>
-    ))}
-  </div>
-)}
+//             >
+//               <Minus className="h-4 w-4" />
+//             </Button>
+//           )}
+//         </div>
+//       </div>
+//     ))}
+//   </div>
+// )}
 
             </div>
           ))}
