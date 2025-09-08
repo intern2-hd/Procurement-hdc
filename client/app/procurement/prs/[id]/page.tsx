@@ -30,7 +30,7 @@ export default function PRViewPage() {
   const [allOwners, setAllOwners] = useState<Array<User>>([]);
   const [skuBifurcation, setSkuBifurcation] = useState<Array<any>>([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
-  const [otherChargesBifurcation, setOtherChargesBifurcation] = useState<Array<ExtraChargesBifurcation>>([]);
+  // const [otherChargesBifurcation, setOtherChargesBifurcation] = useState<Array<ExtraChargesBifurcation>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const { globalSkus, globalOwners, setDropdowns } = useProcurementDropdownStore();
@@ -49,12 +49,12 @@ export default function PRViewPage() {
     let owners = globalOwners;
 
     try {
-      const [skusRes, ownersRes, prRes, skuBifurcationRes,extraChargeRes] = await Promise.all([
+      const [skusRes, ownersRes, prRes, skuBifurcationRes] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         fetchIfEmpty(owners, UsersService.getAllUser),
         PRService.getPR(prid),
         SkuPRBifurcationService.getByPR(prid),
-        ExtraChargesBifurcationService.getByPr(prid),
+        // ExtraChargesBifurcationService.getByPr(prid),
       ]);
 
       // Assign updated values
@@ -111,7 +111,7 @@ export default function PRViewPage() {
       setAllOwners(owners);
       setSkuBifurcation(updatedSkuBifurcation);
       setAllInventory(inventory);
-      setOtherChargesBifurcation(extraChargeRes);
+      // setOtherChargesBifurcation(extraChargeRes);
     } catch (error) {
       console.error("Error loading PR Data: ", error);
     } finally {
@@ -163,7 +163,7 @@ export default function PRViewPage() {
       skuBifurcation={skuBifurcation}
       userRole={role}
       allInventory={allInventory}
-      extraChargesBifurcation={otherChargesBifurcation}
+{/*       extraChargesBifurcation={otherChargesBifurcation} */}
     ></EditPRForm>
   );
 }
