@@ -180,7 +180,7 @@ export default function EditPRForm({
   });
 
   useEffect(() => {
-  if (updateSkuBifurcation || ) {
+  if (updateSkuBifurcation ) {
     form.reset(initialDefaultFormState);
   }
 }, [updateSkuBifurcation, form, initialDefaultFormState]);
