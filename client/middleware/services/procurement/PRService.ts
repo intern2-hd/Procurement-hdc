@@ -50,12 +50,12 @@ export class PRService {
       delivery_date: string;
       remarks: string;
     }[];
-    extra_charges_bifurcation:{
-      amount: number;
-      tax: number;
-      remarks: string
+    // extra_charges_bifurcation:{
+    //   amount: number;
+    //   tax: number;
+    //   remarks: string
 
-    }[];
+    // }[];
 
   }): CancelablePromise<PR> {
     return __request(OpenAPI, {
