@@ -43,7 +43,7 @@ import { MR } from "@/middleware/models/procurement/MR";
 import ImageBombingCarouselDialog from "./ui/ImageBombingCarouselDialog";
 import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 import { Combobox } from "./ui/combobox";
-import { ExtraChargesBifurcationService } from "@/middleware/services/procurement/ExtraChargesBifurcationService";
+
 
 
 
@@ -65,40 +65,7 @@ const prFormSchema = z.object({
     )
     .min(1, "At least one row is required"),
 
-    extra_charges_bifurcation: z.array(
-      z
-        .object({
-          extra_charges: z.coerce.number().min(0, "Extra charges must be positive"),
-          extra_charges_remarks: z.string().optional(),
-          tax: z.coerce.number().min(-1, "Tax should be present"),
-          extra_charges_amount: z.coerce
-            .number()
-            .min(0, "Extra Charges Amount should be present"),
-        })
-        // Make Remarks and Tax required if Extra Charge is present
-        .superRefine((data, ctx) => {
-          // Only apply validation if extra charges is positive
-          if (data.extra_charges && data.extra_charges > 0) {
-            if (
-              !data.extra_charges_remarks ||
-              data.extra_charges_remarks.trim() === ""
-            ) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Remarks is required if Extra Charges is present",
-                path: ["extra_charges_remarks"],
-              });
-            }
-            if (typeof data.tax === "undefined" || data.tax < 0) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Tax is required if Extra Charges is present",
-                path: ["tax"],
-              });
-            }
-          }
-        })
-    ),
+    
 
     mr_data: z.array(z.object({
       mr_id: z.coerce.number().optional(),
@@ -119,7 +86,7 @@ interface EditPRProps {
   skuBifurcation: Array<any>;
   userRole: Number | undefined;
   allInventory: Array<Inventory>;
-  extraChargesBifurcation: Array<ExtraChargesBifurcation>;
+  
   MR: MR
 
 }
@@ -135,7 +102,7 @@ export default function EditPRForm({
   skuBifurcation,
   userRole,
   allInventory,
-  extraChargesBifurcation
+ 
   
 }: EditPRProps) {
   // States
@@ -159,19 +126,11 @@ export default function EditPRForm({
     delivery_date: undefined,
     remarks: "",
     rfqid: 0,
-    amount_before_tax: 0,
-    tax: -1,
-    amount_after_tax: 0,
+    
 
   };
 
-  const defaultExtraChargeItem = {
-    extra_charges: 0,
-    extra_charges_remarks: "",
-    tax: -1,
-    extra_charges_amount: 0,
-  };
-
+  
 
   // Default Form State
   const initialDefaultFormState = useMemo(
@@ -183,17 +142,9 @@ export default function EditPRForm({
       rfqid: item.rfqid ? item.rfqid : 0,
       delivery_date: new Date(item.delivery_date),
     })),
-    extra_charges_bifurcation:
-      extraChargesBifurcation && extraChargesBifurcation.length > 0
-        ? extraChargesBifurcation.map((c) => ({
-            extra_charges: c.amount,
-            tax: c.tax,
-            extra_charges_remarks: c.remarks || "",
-            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-          }))
-        : [defaultExtraChargeItem],
+   
   }),
-  [updatePrData, updateSkuBifurcation, extraChargesBifurcation]
+  [updatePrData, updateSkuBifurcation,]
 );
 
 
@@ -206,7 +157,7 @@ export default function EditPRForm({
     resolver: zodResolver(prFormSchema),
     defaultValues: {
       ...initialDefaultFormState,
-      extra_charges_bifurcation: [defaultExtraChargeItem],
+      
     },
   });
 
@@ -229,10 +180,10 @@ export default function EditPRForm({
   });
 
   useEffect(() => {
-  if (updateSkuBifurcation || extraChargesBifurcation) {
+  if (updateSkuBifurcation || ) {
     form.reset(initialDefaultFormState);
   }
-}, [updateSkuBifurcation, extraChargesBifurcation, form, initialDefaultFormState]);
+}, [updateSkuBifurcation, form, initialDefaultFormState]);
 
 
 
@@ -299,15 +250,7 @@ export default function EditPRForm({
     await PRService.patchEditPR(prDataToSend);
 
     // 2️⃣ Update Extra Charges (only if HDC exists & charges present)
-    if (hasHdc) {
-      const extraChargesData = values.extra_charges_bifurcation.map((charge) => ({
-        amount: charge.extra_charges,
-        tax: charge.tax,
-        remarks: charge.extra_charges_remarks,
-      }));
-
-      await ExtraChargesBifurcationService.editByPr(extraChargesData, updatePrData.id);
-    }
+   
 
     toast.success("PR Edited Successfully!!!");
     // router.push("/procurement/prs")
@@ -336,14 +279,7 @@ export default function EditPRForm({
   try {
     await PRService.deletePR(updatePrData.id);
 
-    const hasHdc =
-      value?.sku_bifurcation?.some(
-        (sku) => sku?.sku?.toLowerCase().includes("hdc")
-      ) || false;
-
-    if (hasHdc) {
-      await ExtraChargesBifurcationService.deleteByPr(updatePrData.id);
-    }
+   
 
     router.push("/procurement/prs");
     toast.success("PR Deleted Successfully!");
@@ -901,7 +837,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                   })()}
               </div>
 
-            {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+{/*             {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
               <div className="col-span-full mt-4">
                 <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
             
@@ -909,9 +845,9 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                   <div
                     key={field.id}
                     className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-                  >
+                  > */}
                     {/* Extra Charges */}
-                    <div className="w-full">
+{/*                     <div className="w-full">
                       <FormField
                         control={form.control}
                         name={`extra_charges_bifurcation.${index}.extra_charges`}
@@ -934,10 +870,10 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                           </FormItem>
                         )}
                       />
-                    </div>
+                    </div> */}
             
                     {/* Extra Charges Remarks */}
-                    <div className="w-full">
+{/*                     <div className="w-full">
                       <FormField
                         control={form.control}
                         name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
@@ -983,9 +919,9 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                         )}
                       />
                     </div>
-            
+             */}
                     {/* Tax on Extra Charges */}
-                    <div className="w-full">
+{/*                     <div className="w-full">
                       <FormField
                         control={form.control}
                         name={`extra_charges_bifurcation.${index}.tax`}
@@ -1013,10 +949,10 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                           </FormItem>
                         )}
                       />
-                    </div>
+                    </div> */}
             
                     {/* Extra Charges Amount */}
-                    <div className="w-full">
+{/*                     <div className="w-full">
                       <FormField
                         control={form.control}
                         name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
@@ -1037,9 +973,9 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                         )}
                       />
                     </div>
-            
+             */}
                     {/* Action Buttons */}
-                    <div className="flex gap-2">
+{/*                     <div className="flex gap-2">
                       <Button
                         type="button"
                         variant="outline"
@@ -1066,7 +1002,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                   </div>
                 ))}
               </div>
-            )}
+            )} */}
             
                         </div>
                       ))}
