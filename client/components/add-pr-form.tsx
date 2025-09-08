@@ -67,7 +67,7 @@ interface AddPRProps {
 
 type prForm = z.infer<typeof prFormSchema>;
 
-export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcation,isEditable }: AddPRProps) {
+export default function AddPRForm({ allSkus, allInventory,isEditable }: AddPRProps) {
   // States
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
