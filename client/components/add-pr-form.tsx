@@ -34,7 +34,7 @@ import { PRService } from "@/middleware/services/procurement/PRService";
 import { Textarea } from "./ui/textarea";
 
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService"; 
-import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
+
 import { Combobox } from "./ui/combobox";
 
 const prFormSchema = z.object({
@@ -53,40 +53,7 @@ const prFormSchema = z.object({
     )
     .min(1, "At least one row is required"),
 
-    extra_charges_bifurcation: z.array(
-      z
-        .object({
-          extra_charges: z.coerce.number().min(0, "Extra charges must be positive"),
-          extra_charges_remarks: z.string().optional(),
-          tax: z.coerce.number().min(-1, "Tax should be present"),
-          extra_charges_amount: z.coerce
-            .number()
-            .min(0, "Extra Charges Amount should be present"),
-        })
-        // Make Remarks and Tax required if Extra Charge is present
-        .superRefine((data, ctx) => {
-          // Only apply validation if extra charges is positive
-          if (data.extra_charges && data.extra_charges > 0) {
-            if (
-              !data.extra_charges_remarks ||
-              data.extra_charges_remarks.trim() === ""
-            ) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Remarks is required if Extra Charges is present",
-                path: ["extra_charges_remarks"],
-              });
-            }
-            if (typeof data.tax === "undefined" || data.tax < 0) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Tax is required if Extra Charges is present",
-                path: ["tax"],
-              });
-            }
-          }
-        })
-    ),
+    
 
     
 });
@@ -94,7 +61,7 @@ const prFormSchema = z.object({
 interface AddPRProps {
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
-  extraChargesBifurcation:Array<ExtraChargesBifurcation>
+  
   isEditable: boolean;
 }
 
@@ -109,7 +76,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
   const [mrHistory, setMrHistory] = useState<Record<string, any[]>>({});
   const [loadingMR, setLoadingMR] = useState<Record<string, boolean>>({});
   
-  const [showExtraCharges, setShowExtraCharges] = useState<Record<string, boolean>>({});
+  
 
 
   // Helpers for default form state
@@ -119,22 +86,14 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     qty: 0,
     delivery_date: undefined,
     remarks: "",
-    amount_before_tax: 0,
-    tax: -1,
-    amount_after_tax: 0,
+   
     };
 
-  const defaultExtraChargeItem = {
-    extra_charges: 0,
-    extra_charges_remarks: "",
-    tax: -1,
-    extra_charges_amount: 0,
-  };
-
+  
   // Default form state
   const defaultFormState: Partial<prForm> = {
     sku_bifurcation: [defaultSkuItem],
-    extra_charges_bifurcation: [defaultExtraChargeItem],
+    
   };
 
 
@@ -151,14 +110,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     name: "sku_bifurcation",
   });
 
-  const {
-      fields: fieldsExtraCharges,
-      insert: insertExtraCharges,
-      remove: removeExtraCharges,
-    } = useFieldArray({
-      control: form.control,
-      name: "extra_charges_bifurcation",
-    });
+ 
   
 
   // Submit handler
@@ -249,39 +201,6 @@ const previousPurchases = async (skuId: number, selectedValue: string) => {
     });
   };
 
-  const skuBifurcation = form.watch("sku_bifurcation");
-  const calculateTotalAmount = () => {
-    let total_amount = 0;
-
-    // Adding all Amount After Tax of SKUs
-    form.getValues("sku_bifurcation").forEach((sku) => {
-      total_amount += sku.amount_after_tax;
-    });
-
-    // Adding all Extra Charges Amount
-    form.getValues("extra_charges_bifurcation")?.forEach((extra_charge) => {
-      total_amount += extra_charge.extra_charges_amount;
-    });
-    form.setValue("total_amount", Number(total_amount.toFixed(2)));
-  };
-
-  // Function to calculate Extra Charges Amount
-  const calculateExtraChargesAmount = (index: number) => {
-    let tax = Number(form.getValues(`extra_charges_bifurcation.${index}.tax`)) || 0;
-    if (tax < 0) {
-      tax = 0;
-    }
-    const extra_charges =
-      Number(form.getValues(`extra_charges_bifurcation.${index}.extra_charges`)) ||
-      0;
-    form.setValue(
-      `extra_charges_bifurcation.${index}.extra_charges_amount`,
-      Number(((1 + tax / 100) * extra_charges).toFixed(2))
-    );
-
-    // Update Total Amount
-    calculateTotalAmount();
-  };
   
 
 
