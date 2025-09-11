@@ -37,14 +37,15 @@ const sortHeader =
     );
   };
 
-const getColumns = (
-  onSelect?: (po: Opr) => void,
-  refreshKey?: number,
-): ColumnDef<GroupedOpr>[] => [
+
+
+const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
+
   {
     id: "expander",
     header: "View",
     cell: ({ row }) => {
+
       // We still apply indentation based on the group level
       return (
         <div
@@ -68,6 +69,7 @@ const getColumns = (
                 <Eye className="w-4 h-4" />
               </Button>
             ) : (
+
               // If it IS COLLAPSED, show the EXPAND icon
               <div className="flex items-center justify-center w-6 h-6">
                 <ChevronRight className="h-4 w-4" />
@@ -88,6 +90,7 @@ const getColumns = (
               <Eye className="w-4 h-4" />
             </Button>
           )}
+
         </div>
       );
     },
@@ -134,8 +137,10 @@ const getColumns = (
       return "";
     },
   },
+
   { accessorKey: "ordered_quantity", header: "Order Quantity" },
   { accessorKey: "balance_quantity", header: sortHeader("Balance Quantity") },
+
   {
     accessorKey: "rate",
     header: "Rate",
@@ -147,7 +152,10 @@ const getColumns = (
     cell: ({ row }) => Number(row.original.value ?? 0).toLocaleString("en-IN"),
   },
   { accessorKey: "due_on", header: sortHeader("Due On") },
+
   { accessorKey: "overdue", header: "Overdue" },
+
+
   {
     accessorKey: "is_open",
     header: "Is Open",
@@ -158,7 +166,7 @@ const getColumns = (
     header: "Remarks",
     cell: ({ row }) => (
       <RemarksCell
-        key={`${row.original.order_number}-${row.original.item_name}-${refreshKey}`}
+
         order_number={row.original.order_number}
         item_name={row.original.item_name}
       />

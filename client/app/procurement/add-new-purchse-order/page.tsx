@@ -155,6 +155,7 @@ export default function OpenPurchaseOrderPage() {
       {},
     );
 
+
     const partyGroups = Object.values(groupedByParty).map((posInParty) => {
       if (posInParty.length === 1) {
         return posInParty[0];
