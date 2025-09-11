@@ -73,7 +73,7 @@ const mrFormSchema = z
           comparative_statement: z
             .string()
             .min(1, "Comparative Statement is required"),
-        })
+        }),
       )
       .min(1, "At least one row is required"),
     extra_charges_bifurcation: z.array(
@@ -108,7 +108,7 @@ const mrFormSchema = z
               });
             }
           }
-        })
+        }),
     ),
     amount_bifurcation: z.array(
       z.object({
@@ -121,7 +121,7 @@ const mrFormSchema = z
           .refine((date) => date.getDate() === 1, {
             message: "Amount Bifurcation Month is required",
           }),
-      })
+      }),
     ),
     total_amount: z.coerce.number().min(0.01, "Total Amount should be positive"),
     type: z.string().min(1, "MR Type is required"),
@@ -133,7 +133,7 @@ const mrFormSchema = z
   .superRefine((data, ctx) => {
     const sumOfBifurcationAmounts = data.amount_bifurcation.reduce(
       (sum, item) => sum + item.amount,
-      0
+      0,
     );
 
     if (sumOfBifurcationAmounts != data.total_amount) {
@@ -317,7 +317,7 @@ export default function AddMRForm({
         label: vendor.name,
         value: vendor.name,
       })),
-    [allVendors]
+    [allVendors],
   );
 
   // Sku Options
@@ -327,7 +327,7 @@ export default function AddMRForm({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Lookup for fast access
@@ -337,7 +337,7 @@ export default function AddMRForm({
         acc[sku.sku] = sku;
         return acc;
       }, {}),
-    [allSkus]
+    [allSkus],
   );
 
   // Inventory Lookup for fast access
@@ -347,7 +347,7 @@ export default function AddMRForm({
         acc[inventory.sku] = inventory;
         return acc;
       }, {}),
-    [allInventory]
+    [allInventory],
   );
 
   // Function to calculate Total Amount
@@ -377,7 +377,7 @@ export default function AddMRForm({
       0;
     form.setValue(
       `extra_charges_bifurcation.${index}.extra_charges_amount`,
-      Number(((1 + tax / 100) * extra_charges).toFixed(2))
+      Number(((1 + tax / 100) * extra_charges).toFixed(2)),
     );
 
     // Update Total Amount
@@ -394,7 +394,7 @@ export default function AddMRForm({
       Number(form.getValues(`sku_bifurcation.${index}.amount_before_tax`)) || 0;
     form.setValue(
       `sku_bifurcation.${index}.amount_after_tax`,
-      Number(((1 + tax / 100) * amount_before_tax).toFixed(2))
+      Number(((1 + tax / 100) * amount_before_tax).toFixed(2)),
     );
 
     // Update Total Amount
@@ -407,7 +407,7 @@ export default function AddMRForm({
     const qty = Number(form.getValues(`sku_bifurcation.${index}.qty`)) || 0;
     form.setValue(
       `sku_bifurcation.${index}.amount_before_tax`,
-      Number((rate * qty).toFixed(2))
+      Number((rate * qty).toFixed(2)),
     );
 
     // Update Amount After Tax
@@ -429,9 +429,9 @@ export default function AddMRForm({
               name="details"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="required">MR Details</FormLabel>
+                  <FormLabel className="required">PO Details</FormLabel>
                   <FormControl>
-                    <Input placeholder="Enter MR Details" {...field} />
+                    <Input placeholder="Enter PO Details" {...field} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -551,7 +551,7 @@ export default function AddMRForm({
                           if (selectedSku) {
                             form.setValue(
                               `sku_bifurcation.${index}.uom`,
-                              selectedSku.unit_of_measure
+                              selectedSku.unit_of_measure,
                             );
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
@@ -770,15 +770,15 @@ export default function AddMRForm({
                       {inventoryData ? (
                         <>
                           <div
-                            className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium 
-                bg-yellow-200 text-yellow-900 
+                            className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium
+                bg-yellow-200 text-yellow-900
                 dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                           >
                             <div className="flex items-center gap-2">
                               <span>
                                 Inventory: {inventoryData.total_quantity} (₹
                                 {Number(
-                                  inventoryData.total_value.toFixed(0)
+                                  inventoryData.total_value.toFixed(0),
                                 ).toLocaleString("en-IN")}
                                 )
                               </span>
@@ -795,11 +795,11 @@ export default function AddMRForm({
                               Updated:{" "}
                               {(() => {
                                 const updatedAt = new Date(
-                                  inventoryData.updated_at
+                                  inventoryData.updated_at,
                                 );
                                 const daysAgo = differenceInDays(
                                   new Date(),
-                                  updatedAt
+                                  updatedAt,
                                 );
                                 return daysAgo === 0
                                   ? "Today"
@@ -816,8 +816,8 @@ export default function AddMRForm({
                         </>
                       ) : (
                         <div
-                          className="rounded-md px-3 py-2 font-medium 
-              bg-yellow-200 text-yellow-900 
+                          className="rounded-md px-3 py-2 font-medium
+              bg-yellow-200 text-yellow-900
               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                         >
                           No Inventory Data
@@ -1121,7 +1121,7 @@ export default function AddMRForm({
               name="type"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="required">MR Type</FormLabel>
+                  <FormLabel className="required">PO Type</FormLabel>
                   <Combobox
                     options={allTypes.map((type: any) => ({
                       label: type.name,
@@ -1129,7 +1129,7 @@ export default function AddMRForm({
                     }))}
                     value={field.value}
                     onChange={field.onChange}
-                    placeholder="Select MR Type"
+                    placeholder="Select PO Type"
                   />
                   <FormMessage />
                 </FormItem>
@@ -1144,7 +1144,7 @@ export default function AddMRForm({
               name="department"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="required">MR Department</FormLabel>
+                  <FormLabel className="required">PO Department</FormLabel>
                   <Combobox
                     options={allDepartments.map((department: any) => ({
                       label: department.name,
@@ -1152,7 +1152,7 @@ export default function AddMRForm({
                     }))}
                     value={field.value}
                     onChange={field.onChange}
-                    placeholder="Select MR Department"
+                    placeholder="Select PO Department"
                   />
                   <FormMessage />
                 </FormItem>
@@ -1167,7 +1167,7 @@ export default function AddMRForm({
               name="reason"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="required">MR Reason</FormLabel>
+                  <FormLabel className="required">PO Reason</FormLabel>
                   <Combobox
                     options={allReasons.map((reason: any) => ({
                       label: reason.name,
@@ -1175,7 +1175,7 @@ export default function AddMRForm({
                     }))}
                     value={field.value}
                     onChange={field.onChange}
-                    placeholder="Select MR Reason"
+                    placeholder="Select PO Reason"
                   />
                   <FormMessage />
                 </FormItem>
@@ -1190,7 +1190,7 @@ export default function AddMRForm({
               name="location"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="required">MR Location</FormLabel>
+                  <FormLabel className="required">PO Location</FormLabel>
                   <Combobox
                     options={allLocations.map((location: any) => ({
                       label: location.name,
@@ -1198,7 +1198,7 @@ export default function AddMRForm({
                     }))}
                     value={field.value}
                     onChange={field.onChange}
-                    placeholder="Select MR Location"
+                    placeholder="Select PO Location"
                   />
                   <FormMessage />
                 </FormItem>
@@ -1213,7 +1213,7 @@ export default function AddMRForm({
             {submitting ? (
               <>
                 <FaSpinner className="animate-spin mr-2" /> {/* spinner icon */}
-                Submitting MR ...
+                Submitting PO ...
               </>
             ) : (
               "Submit"
