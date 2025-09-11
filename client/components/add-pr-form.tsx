@@ -66,6 +66,8 @@ const OtherJobWorkSchema = z.object({
   })).optional(),
 });
 
+import { Combobox } from "./ui/combobox";
+
 const prFormSchema = z.object({
   sku_bifurcation: z
     .array(
@@ -81,6 +83,7 @@ const prFormSchema = z.object({
       })
     )
     .min(1, "At least one row is required"),
+
 
     extra_charges_bifurcation: z.array(
       z
@@ -121,9 +124,11 @@ const prFormSchema = z.object({
     });
   
 
+
 interface AddPRProps {
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
+
   extraChargesBifurcation:Array<ExtraChargesBifurcation>
   otherJobWork:Array<any>
   isEditable: boolean;
@@ -131,11 +136,15 @@ interface AddPRProps {
   allVendors: Array<User>;
 
 
+
 }
 
 type prForm = z.infer<typeof prFormSchema>;
 
+
 export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcation,isEditable,otherJobWork ,allVendors}: AddPRProps) {
+
+
   // States
 
   console.log("AddPRForm - allVendors prop:", allVendors);
@@ -148,7 +157,9 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
   const [mrHistory, setMrHistory] = useState<Record<string, any[]>>({});
   const [loadingMR, setLoadingMR] = useState<Record<string, boolean>>({});
   
+
   const [showExtraCharges, setShowExtraCharges] = useState<Record<string, boolean>>({});
+
 
 
   const [loadingJobWork, setLoadingJobWork] = useState(false);
@@ -169,6 +180,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     qty: 0,
     delivery_date: undefined,
     remarks: "",
+
     amount_before_tax: 0,
     tax: -1,
     amount_after_tax: 0,
@@ -204,6 +216,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     sku_bifurcation: [defaultSkuItem],
     extra_charges_bifurcation: [defaultExtraChargeItem],
     other_job_work:[]
+
   };
 
 
@@ -219,6 +232,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     control: form.control,
     name: "sku_bifurcation",
   });
+
 
   const {
       fields: fieldsExtraCharges,
@@ -248,6 +262,7 @@ useEffect(() => {
             removeOtherJobWork();
         }
     }, [showOtherJobWork, fieldsOtherJobWork, insertOtherJobWork, removeOtherJobWork]);
+
 
   
 
@@ -426,6 +441,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
     });
   };
 
+
   const skuBifurcation = form.watch("sku_bifurcation");
   const calculateTotalAmount = () => {
     let total_amount = 0;
@@ -470,6 +486,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
   
   setShowOtherJobWork(shouldShow);
 }, [form.watch("extra_charges_bifurcation")]);
+
 
 
 
@@ -864,7 +881,9 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                 }
                 {/* displaying the extra charges bifurcation */}
 
+
                 {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+
   <div className="col-span-full mt-4">
     <h3 className="text-lg font-medium">OtherServices Charges Bifurcation</h3>
 
@@ -872,9 +891,11 @@ const handleSaveBOM = (selectedBomData: any[]) => {
       <div
         key={field.id}
         className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+
       >
         {/* Extra Charges */}
         <div className="w-full">
+
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.extra_charges`}
@@ -898,8 +919,10 @@ const handleSaveBOM = (selectedBomData: any[]) => {
           />
         </div>
 
+
         {/* Extra Charges Remarks */}
         <div className="w-full">
+
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
@@ -937,6 +960,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                   ]}
                   value={String(field.value)}
                   // disabled={!isEditable}
+
                   onChange={(e) => {
     field.onChange(e);
 
@@ -944,16 +968,19 @@ const handleSaveBOM = (selectedBomData: any[]) => {
     const shouldShow = e === "Raw Material Processing Charges";
     setShowOtherJobWork(shouldShow);
   }}
+
                   placeholder="Select Othere Services Remarks"
                 />
                 <FormMessage />
               </FormItem>
             )}
           />
+
         </div>
 
         {/* Tax on Extra Charges */}
         <div className="w-full">
+
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.tax`}
@@ -981,10 +1008,12 @@ const handleSaveBOM = (selectedBomData: any[]) => {
               </FormItem>
             )}
           />
+
         </div>
 
         {/* Extra Charges Amount */}
         <div className="w-full">
+
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
@@ -1004,10 +1033,12 @@ const handleSaveBOM = (selectedBomData: any[]) => {
               </FormItem>
             )}
           />
+
         </div>
 
         {/* Action Buttons */}
         <div className="flex gap-2">
+
           <Button
             type="button"
             variant="outline"
@@ -1024,6 +1055,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
               variant="outline"
               size="sm"
               onClick={() => removeExtraCharges(index)}
+
               className="flex items-center justify-center p-2"
               // disabled={!isEditable}
             >
@@ -1120,6 +1152,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                     </FormItem>
                   )}
                 />
+
             </div>
 
             <div className="w-full">
