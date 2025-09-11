@@ -12,7 +12,9 @@ class ExtraChargesBifurcation(db.Model):
     tax = db.Column(db.Float, nullable=False)
     remarks = db.Column(db.String(1000), nullable=False)
 
+
     pr = db.relationship("PR", back_populates="extra_charges")
+
 
     @classmethod
     def get_by_id(cls, id):

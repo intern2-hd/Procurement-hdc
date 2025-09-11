@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, Fragment } from "react";
 import {
   ColumnDef,
   SortingState,
@@ -9,6 +9,7 @@ import {
   getCoreRowModel,
   getSortedRowModel,
   useReactTable,
+  getExpandedRowModel,
 } from "@tanstack/react-table";
 
 import {
@@ -38,29 +39,33 @@ export function DataTable<TData, TValue>({
   data,
 }: DataTableProps<TData, TValue>) {
   // ✅ default sort by "id" ascending
-  const [sorting, setSorting] = useState<SortingState>([
-    { id: "id", desc: false },
-  ]);
+  const [sorting, setSorting] = useState<SortingState>([]);
 
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({
     purchase_booking_ref_number: false,
     purchase_booking_ref: false,
-    remarks: false,
+    remarks: true,
     snooze_date: false,
     po_number: false,
   });
+  const [expanded, setExpanded] = useState({});
 
   const table = useReactTable({
     data,
     columns,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
+    getExpandedRowModel: getExpandedRowModel(),
     state: {
       sorting,
       columnVisibility,
+      expanded,
     },
+
     onSortingChange: setSorting,
     onColumnVisibilityChange: setColumnVisibility,
+    onExpandedChange: setExpanded,
+    getSubRows: (row: any) => row.subRows,
   });
 
   return (
@@ -81,9 +86,7 @@ export function DataTable<TData, TValue>({
                   key={column.id}
                   className="capitalize"
                   checked={column.getIsVisible()}
-                  onCheckedChange={(value) =>
-                    column.toggleVisibility(!!value)
-                  }
+                  onCheckedChange={(value) => column.toggleVisibility(!!value)}
                   onSelect={(e) => e.preventDefault()}
                 >
                   {column.id}
@@ -103,7 +106,7 @@ export function DataTable<TData, TValue>({
                       ? null
                       : flexRender(
                           header.column.columnDef.header,
-                          header.getContext()
+                          header.getContext(),
                         )}
                   </TableHead>
                 ))}
@@ -116,6 +119,10 @@ export function DataTable<TData, TValue>({
                 <TableRow
                   key={row.id}
                   data-state={row.getIsSelected() && "selected"}
+                  className={`${row.getCanExpand() ? "cursor-pointer" : ""}`}
+                  onClick={
+                    row.getCanExpand() ? row.getToggleExpandedHandler() : undefined
+                  }
                 >
                   {row.getVisibleCells().map((cell) => (
                     <TableCell key={cell.id} className="text-center">
