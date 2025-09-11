@@ -12,7 +12,6 @@ from sqlalchemy import update
 from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
 from .schemas import pr_schema, prs_schema
-from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
 
 
 # sending mail system
@@ -57,13 +56,11 @@ def get_pr(user_id, user_role, id):
     """Get a PR with its id."""
     try:
         pr = PR.get_by_id(id)
-        pr_data = pr_schema.dump(pr)
-        if not any(sku["sku"].lower() == "hdc" for sku in pr_data.get("sku_bifurcation", [])):
-           pr_data.pop("extra_charges", None)
-
-
-        print(pr_data)  
-        return APIResponse.respond(pr_data, 200)
+        if not pr:
+            return APIResponse.respond(
+                {"message": f"PR with ID {id} is not found in the Database"}, 204
+            )
+        return APIResponse.respond(pr_schema.dump(pr), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -72,23 +69,18 @@ def get_pr(user_id, user_role, id):
 @check_jwt
 @role_required([1])
 def create(user_id, user_role):
-
-    """Create a new PR with SKU bifurcation and optional extra charges."""
-
+    """Create a new Purchase Requisition (PR) with SKU bifurcations."""
     data = request.get_json()
 
     try:
         # -------------------------------
         # Owner Information
         # -------------------------------
-
         user = User.get_by_id(user_id)
         if not user:
             raise ValueError("Invalid user ID")
 
         premail = user.email
-
-
         prowner = premail.split("@")[0].split(".")[0]
 
         # -------------------------------
@@ -102,7 +94,6 @@ def create(user_id, user_role):
             updated_by=user_id,
         )
         db.session.add(pr)
-
         db.session.flush()  # ensures pr.id is available before commit
         prid = pr.id
 
@@ -113,16 +104,12 @@ def create(user_id, user_role):
         if not sku_bifurcation_data:
             raise ValueError("At least one SKU bifurcation is required")
 
-
         sku_data = Product.get_all_sku_uom()
         sku_lookup_map = {item.sku: item.id for item in sku_data}
 
         # -------------------------------
-
-        # Add SKU Bifurcations
+        # Insert SKU bifurcations
         # -------------------------------
-        sku_bifurcation_data = data.get("sku_bifurcation", [])
-
         for bif in sku_bifurcation_data:
             sku = bif.get("sku")
             skuid = sku_lookup_map.get(sku)
@@ -140,39 +127,16 @@ def create(user_id, user_role):
             db.session.add(sku_bifurcation)
 
         # -------------------------------
-
-        # Handle Extra Charges (HDC case)
-        # -------------------------------
-        has_hdc = any(
-            bif.get("sku", "").lower() == "hdc" for bif in sku_bifurcation_data
-        )
-        if has_hdc:
-            extra_charges_data = data.get("extra_charges_bifurcation", [])
-            for charge in extra_charges_data:
-                extra = ExtraChargesBifurcation(
-                    prid=prid,
-                    amount=charge.get("amount") or charge.get("extra_charges"),
-                    tax=charge.get("tax"),
-                    remarks=charge.get("remarks")
-                    or charge.get("extra_charges_remarks"),
-                )
-                db.session.add(extra)
-
-        # -------------------------------
-        # Commit Everything Atomically
-
+        # Commit all changes atomically
         # -------------------------------
         db.session.commit()
 
         # -------------------------------
-
-        # Notification
-
+        # Notifications
         # -------------------------------
         subject = f"A new PR has been created by {prowner}-{prid}"
         body = f"""
 Hello {prowner},
-
 
 A new Purchase Requisition (PR) has been created.
 
@@ -184,8 +148,7 @@ Please review it.
 
 HDC Team
 """
-        recipients = [premail, "modiutsav2003@gmail.com"]
-
+        recipients = [premail, "vivek.pawar@hairdramacompany.com"]
         send_email(subject, recipients, body=body)
 
         return APIResponse.respond(pr_schema.dump(pr), 200)
@@ -193,7 +156,6 @@ HDC Team
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(error=e)
-
 
 
 @pr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
@@ -240,9 +202,6 @@ def edit(user_id, user_role):
             )
         )
         db.session.execute(pr_bifurcation_edit_query)
-
-
-        
 
     pr_edit_query = update(PR).where(PR.id == prid).values({"is_new": is_new})
     db.session.execute(pr_edit_query)
@@ -338,9 +297,3 @@ def delete(user_id, user_role, prid):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-
-
-
-
-
-    
