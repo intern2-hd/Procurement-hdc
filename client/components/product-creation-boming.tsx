@@ -1,102 +1,181 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, Button } from "@/components/ui/dialog";
-import { useState } from "react";
+"use client";
 
-interface BomSelectionDialogProps {
-  bomData: Array<{
-    id: number;
-    sku: string;
-    unit_of_measure: string;
-    quantity: number;
-    image_url?: string;
-  }>;
-  onClose: () => void;
-  onSave: (selectedBomData: Array<{
-    sku: string;
-    unit_of_measure: string;
-    quantity: number;
-    image_url?: string;
-  }>) => void;
+import { useState } from "react";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
+import { MultiSelect } from "@/components/ui/multi-select";
+import { Button } from "@/components/ui/button";
+import ImageBombingCarouselDialog from "./ui/ImageBombingCarouselDialog";
+import { Label } from "@/components/ui/label";
+import { FaSpinner } from "react-icons/fa";
+
+
+import { ProductBombingSku } from "@/middleware/services/product-master/ProductBomingService";
+
+interface BOMFormProps {
+  bomingSkus: ProductBombingSku[];
+  bombingFormState: {
+    bombingData: {
+      sku: string;
+      unit_of_measure: string;
+      quantity: number;
+      image_url: string;
+    }[];
+    selectedSkus?: string[];
+    unitOfMeasure?: string;
+  };
+  handleBombingFormChange: (field: string, value: any) => void;
+  isLoadingSkus?: boolean;
+  bombingMessage?: { type: string; text: string };
 }
 
-export default function BomSelectionDialog({ bomData, onClose, onSave }: BomSelectionDialogProps) {
-  const [selectedItems, setSelectedItems] = useState<Record<number, { selected: boolean; quantity: number }>>({});
+export default function BOMForm({
+  bomingSkus,
+  bombingFormState,
+  handleBombingFormChange,
+  isLoadingSkus,
+  bombingMessage,
+}: BOMFormProps) {
+  const [isCarouselOpen, setIsCarouselOpen] = useState(false);
+  const [carouselImages, setCarouselImages] = useState<string[]>([]);
 
-  const toggleSelect = (id: number, item: any) => {
-    setSelectedItems((prev) => ({
-      ...prev,
-      [id]: prev[id] ? { ...prev[id], selected: !prev[id].selected } : { selected: true, quantity: item.quantity },
-    }));
+  // Open image carousel
+  const handleOpenCarousel = (imageUrlsString: string) => {
+    const urls = imageUrlsString.split(",").map((url) => url.trim());
+    setCarouselImages(urls);
+    setIsCarouselOpen(true);
   };
 
-  const handleQuantityChange = (id: number, value: number) => {
-    setSelectedItems((prev) => ({
-      ...prev,
-      [id]: { ...prev[id], quantity: value },
-    }));
+  // Handle MultiSelect SKU change with table update
+  const handleSkuBombingChangeWithTable = (selectedItems: any) => {
+    const currentSelectedSkus = selectedItems.map((item: any) => item.value);
+
+    // Keep only SKUs still selected
+    const newBombingData = (bombingFormState.bombingData || []).filter((item) =>
+      currentSelectedSkus.includes(item.sku)
+    );
+
+    // Add any new SKUs
+    currentSelectedSkus.forEach((sku: any) => {
+      if (!newBombingData.find((item) => item.sku === sku)) {
+        const selectedSkuData = bomingSkus.find((item) => item.sku === sku);
+        if (selectedSkuData) {
+          newBombingData.push({
+            sku: sku,
+            unit_of_measure: selectedSkuData.unit_of_measure,
+            quantity: 0,
+            image_url: selectedSkuData.image_url,
+          });
+        }
+      }
+    });
+
+    handleBombingFormChange("bombingData", newBombingData);
+    handleBombingFormChange("selectedSkus", currentSelectedSkus);
   };
 
-  const handleSave = () => {
-    const selectedBomData = bomData
-      .filter((item) => selectedItems[item.id]?.selected)
-      .map((item) => ({
-        sku: item.sku,
-        unit_of_measure: item.unit_of_measure,
-        quantity: selectedItems[item.id].quantity,
-        image_url: item.image_url,
-      }));
-
-    onSave(selectedBomData);
-    onClose();
+  // Handle per-SKU quantity change
+  const handleQuantityChange = (skuToUpdate: string, newQuantity: number) => {
+    const updatedBombingData = bombingFormState.bombingData.map((item) =>
+      item.sku === skuToUpdate ? { ...item, quantity: Number(newQuantity) } : item
+    );
+    handleBombingFormChange("bombingData", updatedBombingData);
   };
 
   return (
-    <Dialog open={true} onOpenChange={onClose}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Select and Add BOM Items</DialogTitle>
-        </DialogHeader>
+    <div className="space-y-4 pt-4 border-t mt-4 px-4 md:px-6">
+      <h3 className="text-lg font-semibold">Product Boming Selection</h3>
+      
 
-        <div className="space-y-4 max-h-96 overflow-y-auto">
-          {bomData.length === 0 ? (
-            <p>No BOM data available for this SKU.</p>
-          ) : (
-            bomData.map((item) => (
-              <div key={item.id} className="flex items-center space-x-4 p-2 border rounded">
-                <input
-                  type="checkbox"
-                  checked={!!selectedItems[item.id]?.selected}
-                  onChange={() => toggleSelect(item.id, item)}
-                />
-                <div className="flex-1">
-                  <p><strong>SKU:</strong> {item.sku}</p>
-                  <p><strong>UOM:</strong> {item.unit_of_measure}</p>
-                  {selectedItems[item.id]?.selected && (
-                    <input
+      {/* SKU MultiSelect */}
+      <div className="space-y-2">
+        <Label htmlFor="bombingSkus">SKUs</Label>
+        {isLoadingSkus ? (
+          <div className="w-full flex items-center justify-center p-4 bg-gray-100 rounded-md">
+            <FaSpinner className="animate-spin text-gray-500 mr-2" />
+            <span className="text-gray-500">Loading SKUs...</span>
+          </div>
+        ) : (
+          <MultiSelect
+            options={(bomingSkus ?? []).map((item) => ({
+              value: item.sku,
+              label: item.sku,
+            }))}
+            selected={(bombingFormState?.bombingData ?? []).map((item) => ({
+              value: item.sku,
+              label: item.sku,
+            }))}
+            onChange={handleSkuBombingChangeWithTable}
+            placeholder="Select SKUs..."
+          />
+        )}
+      </div>
+
+      {/* Table */}
+      {bombingFormState?.bombingData?.length > 0 && (
+        <div className="space-y-2">
+          <h4 className="font-medium">Selected SKUs</h4>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>SKU</TableHead>
+                <TableHead>Unit of Measure</TableHead>
+                <TableHead>Quantity</TableHead>
+                <TableHead>Images</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {bombingFormState.bombingData.map((item) => (
+                <TableRow key={item.sku}>
+                  <TableCell>{item.sku}</TableCell>
+                  <TableCell>{item.unit_of_measure}</TableCell>
+                  <TableCell>
+                    <Input
                       type="number"
-                      className="border px-2 py-1 w-20"
-                      min={1}
-                      value={selectedItems[item.id].quantity}
-                      onChange={(e) => handleQuantityChange(item.id, Number(e.target.value))}
+                      value={item.quantity}
+                      onChange={(e) =>
+                        handleQuantityChange(item.sku, Number(e.target.value))
+                      }
+                      className="w-24"
                     />
-                  )}
-                </div>
-                <div>
-                  {item.image_url ? (
-                    <img src={item.image_url} alt={item.sku} className="w-12 h-12 object-cover" />
-                  ) : (
-                    <div className="w-12 h-12 bg-gray-200 flex items-center justify-center text-sm">N/A</div>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
+                  </TableCell>
+                  <TableCell>
+                    {item.image_url ? (
+                      <img
+                        src={item.image_url}
+                        alt={item.sku}
+                        className="w-12 h-12 object-cover cursor-pointer rounded-md"
+                        onClick={() => handleOpenCarousel(item.image_url)}
+                        onError={(e) => {
+                          e.currentTarget.src =
+                            "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+                        }}
+                      />
+                    ) : (
+                      <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
+                        N/A
+                      </div>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </div>
+      )}
 
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleSave}>Save</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      <ImageBombingCarouselDialog
+        open={isCarouselOpen}
+        onOpenChange={setIsCarouselOpen}
+        images={carouselImages}
+      />
+    </div>
   );
 }

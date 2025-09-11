@@ -6,6 +6,7 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.models.procurement.pr import PR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
 from core.models.user.user import User
 from core.libs.helpers import get_today_date
 from sqlalchemy import update
@@ -110,12 +111,18 @@ def create(user_id, user_role):
         # -------------------------------
         # Insert SKU bifurcations
         # -------------------------------
+
+        hdc_sku_present = False
+
         for bif in sku_bifurcation_data:
             sku = bif.get("sku")
             skuid = sku_lookup_map.get(sku)
 
             if not skuid:
                 raise ValueError(f"Invalid SKU: {sku}")
+            
+            if sku.lower() == "hdc":
+                hdc_sku_present = True
 
             sku_bifurcation = SkuPRBifurcation(
                 prid=prid,
@@ -125,6 +132,28 @@ def create(user_id, user_role):
                 remarks=bif.get("remarks"),
             )
             db.session.add(sku_bifurcation)
+            print(sku_bifurcation)
+
+
+            
+
+        
+
+
+
+            if hdc_sku_present:
+                extra_charges_bifurcation_data = data.get("extra_charges_bifurcation", [])
+                for charge_bif in extra_charges_bifurcation_data:
+                    extra_charge_bifurcation = ExtraChargesBifurcation(
+                        prid=prid,
+                        amount=charge_bif.get("extra_charges", 0),
+                    tax=charge_bif.get("tax", 0),
+                    remarks=charge_bif.get("extra_charges_remarks", ""),
+                    )
+                    db.session.add(extra_charge_bifurcation)
+                    print(extra_charge_bifurcation)
+
+
 
         # -------------------------------
         # Commit all changes atomically
@@ -149,7 +178,7 @@ Please review it.
 HDC Team
 """
         recipients = [premail, "vivek.pawar@hairdramacompany.com"]
-        send_email(subject, recipients, body=body)
+        # send_email(subject, recipients, body=body)
 
         return APIResponse.respond(pr_schema.dump(pr), 200)
 
