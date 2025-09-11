@@ -10,6 +10,9 @@ from core.models.product.tag import Tag
 from core.models.product.bombing import ProductBombing
 
 
+
+
+
 class ProductSchema(ma.SQLAlchemySchema):
     class Meta:
         model = Product
@@ -195,3 +198,6 @@ product_bombing_schema = ProductBombingSchema(many=False)
 
 # Schema for a list of objects
 product_bombings_schema = ProductBombingSchema(many=True)
+
+
+

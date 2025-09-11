@@ -20,6 +20,8 @@ class ProductBombing(db.Model):
         nullable=True,
     )
 
+    
+
     @classmethod
     def create(cls, product_id, sku, unit_of_measure, quantity, image_url):
         """Create a new Product Bombing record."""

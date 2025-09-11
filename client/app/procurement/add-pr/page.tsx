@@ -1,6 +1,6 @@
 "use client";
 
-import { ProductsService } from "@/middleware";
+import { ProductsService, UsersService } from "@/middleware";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { Product } from "@/middleware/models/product-master/Product";
@@ -11,11 +11,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import AddPRForm from "@/components/add-pr-form";
+import { User } from "@/middleware/models/User";
+import { set } from "date-fns";
 
 export default function AddPRPage() {
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
-
+  const [allVendors, setAllVendors] = useState<Array<User>>([]);
   const [allSkus, setAllSkus] = useState<Array<Product>>([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -31,18 +33,22 @@ export default function AddPRPage() {
 
   const loadAllData = async () => {
     let skus: Product[] = globalSkus;
+    let allVendors: User[] = globalSkus;
 
     try {
-      const [skusRes, inventoryRes] = await Promise.all([
+      const [skusRes, inventoryRes,allVendorsRes] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         InventoryService.getAllInventory(),
+        fetchIfEmpty(allVendors, UsersService.getAllVendors),
       ]);
 
       // Assign updated values
       skus = skusRes;
+      allVendors = allVendorsRes;
 
       // Update zustand store
       setDropdowns({ globalSkus: skus });
+      setAllVendors(allVendors);
 
       setAllSkus(skus);
       setAllInventory(inventoryRes);
@@ -89,7 +95,7 @@ export default function AddPRPage() {
 
   return (
     <>
-      <AddPRForm allSkus={allSkus} allInventory={allInventory} />
+      <AddPRForm allSkus={allSkus} allInventory={allInventory} allVendors={allVendors}  />
     </>
   );
 }

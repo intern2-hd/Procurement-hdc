@@ -183,6 +183,8 @@ export default function AddMRForm({
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
 
+  console.log("AddMRForm - allVendors prop:", allVendors);
+
   // Helpers for default form state
   const defaultSkuItem = {
     sku: "",
