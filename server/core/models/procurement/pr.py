@@ -3,6 +3,7 @@ from core.libs import helpers
 from core.models.user.user import User
 
 
+
 class PR(db.Model):
     __tablename__ = "pr"
 
@@ -24,6 +25,16 @@ class PR(db.Model):
         onupdate=helpers.get_ist_now,
         nullable=False,
     )
+    # Relationship: one PR → many ExtraChargesBifurcation
+    extra_charges = db.relationship(
+        "ExtraChargesBifurcation",
+        back_populates="pr",
+        cascade="all, delete-orphan",)
+    
+    job_works = db.relationship("JobWork", back_populates="pr", cascade="all, delete-orphan")
+    
+    
+    
 
     @classmethod
     def get_by_id(cls, id):

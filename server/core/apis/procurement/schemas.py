@@ -30,6 +30,9 @@ from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.models.procurement.open_purchase_order import PurchaseOrderRemarks
 
 
+from core.models.procurement.job_work import JobWork
+
+
 class MRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = MR
@@ -151,6 +154,7 @@ class ExtraChargesBifurcationSchema(ma.SQLAlchemyAutoSchema):
 
     id = ma.auto_field()
     mrid = ma.auto_field()
+    prid = ma.auto_field()
     amount = ma.auto_field()
     tax = ma.auto_field()
     remarks = ma.auto_field()
@@ -159,6 +163,23 @@ class ExtraChargesBifurcationSchema(ma.SQLAlchemyAutoSchema):
 # import these for creating dump dbs
 extra_charges_bifurcation_schema = ExtraChargesBifurcationSchema()
 extra_charges_bifurcations_schema = ExtraChargesBifurcationSchema(many=True)
+
+
+
+class ExtraPrChargesBifurcationSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = ExtraChargesBifurcation
+        load_instance = True
+
+    prid = ma.auto_field()
+    amount = ma.auto_field()
+    tax = ma.auto_field()
+    remarks = ma.auto_field()
+
+extra_charge_pr_bifurcation_schema = ExtraPrChargesBifurcationSchema()
+extra_charges_pr_bifurcation_schema = ExtraPrChargesBifurcationSchema(many=True)
+
+
 
 
 class BudgetSchema(ma.SQLAlchemyAutoSchema):
@@ -365,16 +386,23 @@ class PRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = PR
         load_instance = True
+        include_fk = True
+        include_relationships = True  # make sure relationships get serialized
 
     id = ma.auto_field()
     owner = ma.auto_field()
     is_new = ma.auto_field()
     remarks = ma.auto_field()
 
+    # 👇 this must be inside the class
+    extra_charges = ma.Nested("ExtraPrChargesBifurcationSchema", many=True)
+
 
 # import these for creating dump dbs
 pr_schema = PRSchema()
 prs_schema = PRSchema(many=True)
+
+
 
 
 class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
@@ -419,3 +447,25 @@ class SkuPrMrBifurcation(ma.SQLAlchemyAutoSchema):
 sku_pr_mr_schema = SkuPrMrBifurcation()
 sku_pr_mr_schemas = SkuPrMrBifurcation(many=True)
 
+
+
+
+class JobWorkSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = JobWork
+        load_instance = True
+
+
+    id = ma.auto_field()
+    prid = ma.auto_field()
+    vendor_code = ma.auto_field()
+    skuid = ma.auto_field()
+    qty = ma.auto_field()
+    cop_in_house = ma.auto_field()
+    cop_in_job = ma.auto_field()
+    Vendor_rate = ma.auto_field()
+    remarks = ma.auto_field()
+    bom_data = ma.auto_field()
+
+job_work_schema = JobWorkSchema(many=False)
+job_works_schema = JobWorkSchema(many=True)
