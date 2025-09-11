@@ -301,6 +301,7 @@ async function onSubmit(values: prForm) {
     } as PrPayloadType;
 
     const prResponse = await PRService.postCreatePR(prPayload);
+    toast.success("PR data saved successfully!");
     const prid = prResponse.id;
 
     if (other_job_work && other_job_work.length > 0) {
@@ -336,7 +337,7 @@ async function onSubmit(values: prForm) {
         console.log("Submitting Job Work item:", jobWorkPayload);
         await JobWorkService.postJobWork(jobWorkPayload);
       }
-      toast.success("Job Work data saved successfully!");
+      toast.success("Pr with Job work  data saved successfully!");
     }
 
     router.push("/procurement/prs");

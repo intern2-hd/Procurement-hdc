@@ -21,6 +21,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { PRTable } from "@/components/pr-table";
 import { Button } from "@/components/ui/button";
+import { User } from "@/middleware/models/User";
+import { set } from "date-fns";
 
 export default function PRsPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
@@ -31,6 +33,7 @@ export default function PRsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [allPRs, setAllPRs] = useState<Array<any>>([]);
   const [allOwners, setAllOwners] = useState<Array<any>>([]);
+  const [allVendors, setAllVendors] = useState<Array<User>>([]);
 
   const { globalOwners, setDropdowns } = useProcurementDropdownStore();
 
@@ -41,18 +44,22 @@ export default function PRsPage() {
     }
 
     let owners = globalOwners;
+    let allVendors = globalOwners;
 
     try {
       // Get all the required data
       const prRes = await (showAll ? PRService.getAllPRs() : PRService.getNewPRs());
 
-      const [ownersRes] = await Promise.all([
+      const [ownersRes,allVendorsRes] = await Promise.all([
         fetchIfEmpty(owners, UsersService.getAllUser),
+        fetchIfEmpty(allVendors, UsersService.getAllVendors),
       ]);
       owners = ownersRes;
+      allVendors = allVendorsRes;
 
       // Update zustand store
       setDropdowns({ globalOwners: owners });
+      setAllVendors(allVendors);
 
       // Create lookup maps
       const ownerMap = Object.fromEntries(
@@ -70,6 +77,7 @@ export default function PRsPage() {
       }));
 
       // Update States
+      setAllVendors(allVendors);
       setAllPRs(updatedPRs);
       setAllOwners(owners);
     } catch (error) {
