@@ -45,7 +45,8 @@ import { UsersService } from "@/middleware";
 import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogHeader } from "./ui/dialog";
 import BOMForm from "./product-creation-boming";
-import BomSelectionDialog from './job_work_bom'
+
+import JobBomSelectionDialog from "./job_work_bom";
 
 
 
@@ -301,6 +302,9 @@ async function onSubmit(values: prForm) {
     } as PrPayloadType;
 
     const prResponse = await PRService.postCreatePR(prPayload);
+
+    toast.success("PR data saved successfully!");
+
     const prid = prResponse.id;
 
     if (other_job_work && other_job_work.length > 0) {
@@ -336,7 +340,9 @@ async function onSubmit(values: prForm) {
         console.log("Submitting Job Work item:", jobWorkPayload);
         await JobWorkService.postJobWork(jobWorkPayload);
       }
-      toast.success("Job Work data saved successfully!");
+
+      toast.success("Pr with Job work  data saved successfully!");
+
     }
 
     router.push("/procurement/prs");
@@ -1298,7 +1304,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
           <DialogTitle>Add BOM Data for Row {index}</DialogTitle>
         </DialogHeader>
 
-        <BomSelectionDialog
+        <JobBomSelectionDialog
           bomingSkus={allSkus} // Pass the list of available SKUs
           bombingFormState={bomDataMap[index] || []}
           handleBombingFormChange={(updatedData) => {
