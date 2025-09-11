@@ -35,6 +35,7 @@ export type GroupedOpr = Opr & {
   subRows?: Opr[];
   _raw_date?: string;
   _raw_due_on?: string;
+  groupLevel?: 0 | 1 | 2;
 };
 
 export default function OpenPurchaseOrderPage() {
@@ -142,9 +143,14 @@ export default function OpenPurchaseOrderPage() {
     return { filteredPOs: finalFilteredData, counts: newCounts };
   }, [allPos, activeTab, searchTerm]);
 
+  // In OpenPurchaseOrderPage.tsx, replace the entire groupedAndSortedPOs hook with this:
+
+  // In OpenPurchaseOrderPage.tsx, replace the groupedAndSortedPOs hook again with this new version:
+
   const groupedAndSortedPOs = useMemo((): GroupedOpr[] => {
     if (!filteredPOs) return [];
 
+    // Level 0: Group all items by Party Name
     const groupedByParty = filteredPOs.reduce<Record<string, GroupedOpr[]>>(
       (acc, po) => {
         const key = po.party_name || "Unknown Party";
@@ -155,12 +161,10 @@ export default function OpenPurchaseOrderPage() {
       {},
     );
 
-
-    const partyGroups = Object.values(groupedByParty).map((posInParty) => {
-      if (posInParty.length === 1) {
-        return posInParty[0];
-      }
-
+    // Process each Party group to create the final hierarchy
+    const partyGroups = Object.values(groupedByParty).flatMap((posInParty) => {
+      // Use flatMap to handle single-order parties
+      // Level 1: Inside the party, group all items by Order Number
       const groupedByOrder = posInParty.reduce<Record<string, GroupedOpr[]>>(
         (acc, po) => {
           const key = po.order_number || "Unknown Order";
@@ -171,51 +175,74 @@ export default function OpenPurchaseOrderPage() {
         {},
       );
 
-      const orderNumberGroups = Object.values(groupedByOrder).map((posInOrder) => {
-        if (posInOrder.length === 1) {
-          return posInOrder[0];
-        }
+      // Transform each Order group based on your rules (Cases 2 & 3)
+      const transformedOrderHeads = Object.values(groupedByOrder).map(
+        (posInOrder) => {
+          if (posInOrder.length === 1) {
+            return { ...posInOrder[0], subRows: [] };
+          }
 
-        const sortedItems = [...posInOrder].sort((a, b) =>
-          (a.item_name || "").localeCompare(b.item_name || ""),
-        );
-        const representativeItem = sortedItems[0];
+          const sortedItems = [...posInOrder].sort((a, b) =>
+            (a.item_name || "").localeCompare(b.item_name || ""),
+          );
+          const promotedItemAsParent = sortedItems[0];
+          const remainingItems = sortedItems.slice(1);
 
-        return {
-          ...representativeItem,
-          isGroupHeader: true,
-          poCount: sortedItems.length,
-          // FIX #1: Exclude the representative item from the sub-rows
-          subRows: sortedItems.slice(1),
-        };
+          return {
+            ...promotedItemAsParent,
+            poCount: sortedItems.length,
+            subRows: remainingItems,
+          };
+        },
+      );
+
+      // If the party only has one logical order group, return it directly.
+      if (transformedOrderHeads.length === 1) {
+        return transformedOrderHeads; // flatMap will handle the array
+      }
+
+      // ======================== NEW LOGIC STARTS HERE ========================
+      // If the party has multiple orders, promote the first order to represent the party.
+      const sortKey = activeTab === "closed" ? "_raw_date" : "_raw_due_on";
+
+      const sortedOrderHeads = [...transformedOrderHeads].sort((a, b) => {
+        const timeA = new Date(a[sortKey] || 0).getTime();
+        const timeB = new Date(b[sortKey] || 0).getTime();
+        return activeTab === "closed" ? timeB - timeA : timeA - timeB;
       });
 
-      const sortedOrderGroups = [...orderNumberGroups].sort((a, b) => {
-        const dueOnA = new Date(a._raw_due_on || 0).getTime();
-        const dueOnB = new Date(b._raw_due_on || 0).getTime();
-        if (activeTab === "overdue" || activeTab === "new") return dueOnA - dueOnB;
-        if (activeTab === "closed") return dueOnB - dueOnA;
-        return dueOnA - dueOnB;
-      });
+      // The first order group becomes the representative for the entire party.
+      const representativeOrderHead = sortedOrderHeads[0];
 
-      const representativeOrder = sortedOrderGroups[0];
+      // The rest of the order groups will become its siblings/children.
+      const otherOrderHeads = sortedOrderHeads.slice(1);
 
+      // Combine the representative's own children with the other order groups.
+      const combinedSubRows = [
+        ...(representativeOrderHead.subRows || []),
+        ...otherOrderHeads,
+      ];
+
+      // Create the new top-level row for the party.
       return {
-        ...representativeOrder,
+        ...representativeOrderHead,
+        // Ensure the correct party name is on the top-level representative row.
         party_name: posInParty[0].party_name,
-        isGroupHeader: true,
+        // The total count is for all items in the party.
         poCount: posInParty.length,
-        // FIX #2: Exclude the representative order from the sub-rows
-        subRows: sortedOrderGroups.slice(1),
+        // Assign the newly combined children.
+        subRows: combinedSubRows,
       };
-    }); // Sort the top-level Party Name groups
+      // ========================= NEW LOGIC ENDS HERE =========================
+    });
+
+    // Sort the final list of top-level rows
+    const finalSortKey = activeTab === "closed" ? "_raw_date" : "_raw_due_on";
 
     partyGroups.sort((groupA, groupB) => {
-      const dueOnA = new Date(groupA._raw_due_on || 0).getTime();
-      const dueOnB = new Date(groupB._raw_due_on || 0).getTime();
-      if (activeTab === "overdue" || activeTab === "new") return dueOnA - dueOnB;
-      if (activeTab === "closed") return dueOnB - dueOnA;
-      return dueOnA - dueOnB;
+      const timeA = new Date(groupA[finalSortKey] || 0).getTime();
+      const timeB = new Date(groupB[finalSortKey] || 0).getTime();
+      return activeTab === "closed" ? timeB - timeA : timeA - timeB;
     });
 
     return partyGroups;
