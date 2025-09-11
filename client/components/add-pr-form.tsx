@@ -45,7 +45,8 @@ import { UsersService } from "@/middleware";
 import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogHeader } from "./ui/dialog";
 import BOMForm from "./product-creation-boming";
-import BomSelectionDialog from './job_work_bom'
+
+import JobBomSelectionDialog from "./job_work_bom";
 
 
 
@@ -1303,7 +1304,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
           <DialogTitle>Add BOM Data for Row {index}</DialogTitle>
         </DialogHeader>
 
-        <BomSelectionDialog
+        <JobBomSelectionDialog
           bomingSkus={allSkus} // Pass the list of available SKUs
           bombingFormState={bomDataMap[index] || []}
           handleBombingFormChange={(updatedData) => {

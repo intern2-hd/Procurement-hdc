@@ -11,7 +11,7 @@ interface BomSelectionDialogProps {
   onClose: () => void;
 }
 
-export default function BomSelectionDialog({
+export default function JobBomSelectionDialog({
   bomingSkus,
   bombingFormState,
   handleBombingFormChange,
