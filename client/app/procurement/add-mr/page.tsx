@@ -34,7 +34,7 @@ export default function AddMRPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   const {
-    globalVendors,
+    globalVendors,  
     globalSkus,
     globalMRType,
     globalMRDepartment,
