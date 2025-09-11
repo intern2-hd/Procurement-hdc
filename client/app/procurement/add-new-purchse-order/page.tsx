@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import useSearchStore from "@/stores/searchStore";
-import {OpenPurchaseOrderService} from "@/middleware/services/procurement/OpenPurchaseOrderService";
+import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import useStore from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { UsersService } from "@/middleware";
@@ -29,74 +29,66 @@ import { OprTable } from "@/components/Npo-table";
 
 import { PODetail } from "@/components/poDeatils";
 
+export type GroupedOpr = Opr & {
+  isGroupHeader?: boolean;
+  poCount?: number;
+  subRows?: Opr[];
+  _raw_date?: string;
+  _raw_due_on?: string;
+};
 
-
-
-
-export default function OpenPurchaseOrderPage(){
+export default function OpenPurchaseOrderPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
 
-  const [showAll, setShowAll] = useState(false);
+  const [activeTab, setActiveTab] = useState("new");
   const [isLoading, setIsLoading] = useState(true);
-  const [allPos, setAllPos] = useState<Array<Opr>>([]);
+  const [allPos, setAllPos] = useState<Array<GroupedOpr>>([]);
   const [selectedPO, setSelectedPO] = useState<Opr | null>(null);
-
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
 
-  const {  globalPoLocation ,globalPoRemarks,setDropdowns } =
+  const { globalPoLocation, globalPoRemarks, setDropdowns } =
     useProcurementDropdownStore();
 
-    const loadAllData = async () => {
-        const valid = await validationToken();
-        if (!valid) {
-          router.push("/auth/login");
-        }
-    
-        
-        let Pos = globalPoLocation;
-        
-    
-        try {
-          // Get all required data
-          const mrRes = await (showAll ? OpenPurchaseOrderService.getAllOpenPurchaseOrders() : OpenPurchaseOrderService.getAllNewOpenPurchaseOrders());
-          
-          
-          const [PosRes] = await Promise.all([
-            
-            fetchIfEmpty(Pos, OpenPurchaseOrderService.getAllOpenPurchaseOrders),
-            
-          ]);
-          Pos = PosRes;
-          
-          
+  const loadAllData = async () => {
+    const valid = await validationToken();
+    if (!valid) {
+      router.push("/auth/login");
+    }
 
-          setDropdowns({
-            globalPoLocation: Pos
+    let Pos = globalPoLocation;
+
+    try {
+      // Get all required data
+      const mrRes = await OpenPurchaseOrderService.getAllOpenPurchaseOrders();
+
+      const [PosRes] = await Promise.all([
+        fetchIfEmpty(Pos, OpenPurchaseOrderService.getAllOpenPurchaseOrders),
+      ]);
+      Pos = PosRes;
+
+      setDropdowns({
+        globalPoLocation: Pos,
       });
 
       // Create lookup maps
-      const PosMap = Object.fromEntries(Pos.map((v) => [v.order_number, v.item_name]));
-
-
-
+      const PosMap = Object.fromEntries(
+        Pos.map((v) => [v.order_number, v.item_name]),
+      );
 
       const updatedPos = mrRes.map((Po) => ({
         ...Po,
-        
-       
-        date: convertDateFormat(Po.date),
-        }));
-      
 
-      
+        _raw_date: Po.date,
+        _raw_due_on: Po.due_on,
+        date: Po.date ? convertDateFormat(Po.date) : "",
+        due_on: Po.due_on ? convertDateFormat(Po.due_on) : "",
+      }));
 
       // Update States
       setAllPos(updatedPos);
-      
-     
     } catch (error) {
       setAllPos([]);
       console.error(`OprData Fetching Error: ${error}`);
@@ -104,25 +96,112 @@ export default function OpenPurchaseOrderPage(){
       setIsLoading(false);
     }
   };
+
   useEffect(() => {
     loadAllData();
-  }, [showAll]);
+  }, [activeTab]);
 
+  const { filteredPOs, counts } = useMemo(() => {
+    let dataToFilter: GroupedOpr[] = allPos;
 
-  const filteredPOs = useMemo(() => {
-  const term = searchTerm.trim().toLowerCase();
-  if (!term) return allPos;
+    // 1. Select and filter data based on the active tab
+    switch (activeTab) {
+      case "new":
+        dataToFilter = allPos.filter(
+          (po) => (po.is_open === true && po.overdue == null) || po.overdue === "",
+        );
+        break;
+      case "overdue":
+        dataToFilter = allPos.filter(
+          (po) => po.is_open === true && po.overdue != null && po.overdue !== "",
+        );
+        break;
+      case "closed":
+        dataToFilter = allPos.filter((po) => po.is_open === false);
+        break;
+      default:
+        dataToFilter = [];
+    }
+    const term = searchTerm.trim().toLowerCase();
+    const finalFilteredData = !term
+      ? dataToFilter
+      : dataToFilter.filter((po) =>
+          [po.order_number, po.item_name, po.party_name].some(
+            (val) => val?.toLowerCase().includes(term),
+          ),
+        );
 
-  return allPos.filter((po) => {
-    const orderMatch = po.order_number?.toLowerCase().includes(term);
-    const itemMatch = po.item_name?.toLowerCase().includes(term);
-    const remarksMatch = po.remarks?.toLowerCase().includes(term);
-    const partyName = po.party_name?.toLowerCase().includes(term);
-    const idMatch = String(po.order_number || "").includes(term);
+    const newCounts = {
+      new: allPos.filter((po) => po.is_open && (!po.overdue || po.overdue === ""))
+        .length,
+      overdue: allPos.filter((po) => po.is_open && po.overdue && po.overdue !== "")
+        .length,
+      closed: allPos.filter((po) => !po.is_open).length,
+    };
 
-    return orderMatch || itemMatch || remarksMatch || partyName || idMatch;
-  });
-}, [allPos, searchTerm]);
+    return { filteredPOs: finalFilteredData, counts: newCounts };
+  }, [allPos, activeTab, searchTerm]);
+
+  const groupedAndSortedPOs = useMemo((): GroupedOpr[] => {
+    if (!filteredPOs) return [];
+
+    const groupedByParty = filteredPOs.reduce<Record<string, GroupedOpr[]>>(
+      (acc, po) => {
+        const key = po.party_name || "Unknown Party";
+        if (!acc[key]) acc[key] = [];
+        acc[key].push(po);
+        return acc;
+      },
+      {},
+    );
+
+    const partyGroups = Object.values(groupedByParty).map((pos) => {
+      if (pos.length === 1) {
+        return pos[0];
+      }
+      const sortedPOs = [...pos].sort((a, b) => {
+        if (activeTab === "overdue") {
+          const overdueA = a.overdue ? parseInt(a.overdue) : 0;
+          const overdueB = b.overdue ? parseInt(b.overdue) : 0;
+          return overdueB - overdueA;
+        }
+        const dateA = new Date(
+          activeTab === "closed" ? a._raw_date : a._raw_due_on || 0,
+        ).getTime();
+        const dateB = new Date(
+          activeTab === "closed" ? b._raw_date : b._raw_due_on || 0,
+        ).getTime();
+        return activeTab === "closed" ? dateB - dateA : dateA - dateB;
+      });
+
+      const representativePo = sortedPOs[0];
+      return {
+        ...representativePo,
+        isGroupHeader: true,
+        poCount: pos.length,
+        subRows: sortedPOs.slice(1),
+        // Use a unique ID for the group row
+        // order_number: representativePo.order_number,
+      };
+    });
+
+    partyGroups.sort((groupA, groupB) => {
+      if (activeTab === "overdue") {
+        const overdueA = groupA.overdue ? parseInt(groupA.overdue) : 0;
+        const overdueB = groupB.overdue ? parseInt(groupB.overdue) : 0;
+        return overdueB - overdueA;
+      }
+      const dateA = new Date(
+        activeTab === "closed" ? groupA._raw_date : groupA._raw_due_on || 0,
+      ).getTime();
+      const dateB = new Date(
+        activeTab === "closed" ? groupB._raw_date : groupB._raw_due_on || 0,
+      ).getTime();
+      return activeTab === "closed" ? dateB - dateA : dateA - dateB;
+    });
+
+    return partyGroups;
+  }, [filteredPOs, activeTab]);
 
   const handleFileUpload = async (file: File) => {
     try {
@@ -174,14 +253,9 @@ export default function OpenPurchaseOrderPage(){
     );
   }
 
-
-    return(
-        <>
-        
-        
-            
-
-             {selectedPO ? (
+  return (
+    <>
+      {selectedPO ? (
         <div className="p-4">
           <Button variant="outline" onClick={() => setSelectedPO(null)}>
             ← Back to list
@@ -190,42 +264,37 @@ export default function OpenPurchaseOrderPage(){
         </div>
       ) : (
         <Tabs
-          defaultValue={showAll ? "all" : "new"}
-          onValueChange={(value) => {
-            const isAll = value === "all";
-            setIsLoading(true);
-            setShowAll(isAll);
-          }}
+          value={activeTab}
+          defaultValue="new"
+          onValueChange={(value) => setActiveTab(value)}
           className="w-full"
         >
           <div className="flex items-center gap-4 my-5 justify-between">
             <div className="flex items-center gap-4">
-            <h2 className="text-3xl font-semibold">POs</h2>
-            <TabsList className="p-1">
-              <TabsTrigger value="new">Open POs</TabsTrigger>
-              <TabsTrigger value="all">All POs</TabsTrigger>
-            </TabsList>
+              <h2 className="text-3xl font-semibold">POs</h2>
+              <TabsList className="p-1">
+                <TabsTrigger value="new">New POs ({counts.new}) </TabsTrigger>
+                <TabsTrigger value="overdue">
+                  Overdue POs ({counts.overdue}){" "}
+                </TabsTrigger>
+                <TabsTrigger value="closed">
+                  Closed POs ({counts.closed}){" "}
+                </TabsTrigger>
+              </TabsList>
             </div>
             <div className="flex items-center gap-4">
-            <Button onClick={() => setUploadDialogOpen(true)}>
-              Upload Inventory
-            </Button>
-            <UploadFileDialog
-              onUpload={handleFileUpload}
-              open={uploadDialogOpen}
-              setOpen={setUploadDialogOpen}
-            />
+              <Button onClick={() => setUploadDialogOpen(true)}>Upload POs</Button>
+              <UploadFileDialog
+                onUpload={handleFileUpload}
+                open={uploadDialogOpen}
+                setOpen={setUploadDialogOpen}
+              />
             </div>
           </div>
 
-          <TabsContent value={showAll ? "all" : "new"} className="mt-0">
-            <OprTable data={filteredPOs} onSelect={setSelectedPO} />
-
-          </TabsContent>
+          <OprTable data={groupedAndSortedPOs} onSelect={setSelectedPO} />
         </Tabs>
       )}
-        </>
-    )
-        }
-    
-    
+    </>
+  );
+}
