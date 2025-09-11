@@ -157,7 +157,9 @@ def create(user_id, user_role):
         db.session.flush()
 
 
+
         print(mr)
+
 
 
         mrid = mr.id
