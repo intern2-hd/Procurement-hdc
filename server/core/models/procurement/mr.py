@@ -16,7 +16,7 @@ class MR(db.Model):
     date = db.Column(db.Date(), default=helpers.get_today_date, nullable=False)
     details = db.Column(db.String(500), nullable=False)
     vendor_code = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
-    # vendor code relationship with vendor name
+    
     vendor = db.relationship("User", foreign_keys=[vendor_code])
 
     purchase_state = db.Column(db.String(100), nullable=False)

@@ -110,6 +110,9 @@ class Product(db.Model):
     )
     tags = association_proxy("tag_links", "tag")
 
+    
+    
+
     color = db.Column(db.String(100), nullable=True)
     size = db.Column(db.Integer, db.ForeignKey(Size.id), nullable=True)
     hsn = db.Column(db.Integer, db.ForeignKey(hsnCode.id), nullable=True)
@@ -142,6 +145,9 @@ class Product(db.Model):
     )
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+
+
+
 
     @classmethod
     def get_by_id(cls, _id):

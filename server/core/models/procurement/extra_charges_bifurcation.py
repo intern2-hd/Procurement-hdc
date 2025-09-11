@@ -6,10 +6,13 @@ class ExtraChargesBifurcation(db.Model):
     __tablename__ = "extra_charges_bifurcation"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False)
+    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=True)
+    prid = db.Column(db.Integer, db.ForeignKey("pr.id"), nullable=True)
     amount = db.Column(db.Float, nullable=False)
     tax = db.Column(db.Float, nullable=False)
     remarks = db.Column(db.String(1000), nullable=False)
+
+    pr = db.relationship("PR", back_populates="extra_charges")
 
     @classmethod
     def get_by_id(cls, id):
@@ -29,3 +32,8 @@ class ExtraChargesBifurcation(db.Model):
     @classmethod
     def get_all(cls):
         return cls.query.all()
+    
+    @classmethod
+    def get_by_prid(cls, prid):
+        """Retrieves all Extra Charges Bifurcation from the PR id."""
+        return cls.query.filter(cls.prid == prid).all()

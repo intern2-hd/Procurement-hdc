@@ -24,7 +24,7 @@ export default function PRViewPage() {
   const role = useStore((state) => state.user?.role);
   const router = useRouter();
   const pathname = usePathname();
-
+  const [allVendors, setAllVendors] = useState<Array<User>>([]);
   const [prData, setPrData] = useState<any>();
   const [allSkus, setAllSkus] = useState<Array<Product>>([]);
   const [allOwners, setAllOwners] = useState<Array<User>>([]);
@@ -33,7 +33,7 @@ export default function PRViewPage() {
   const [otherChargesBifurcation, setOtherChargesBifurcation] = useState<Array<ExtraChargesBifurcation>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const { globalSkus, globalOwners, setDropdowns } = useProcurementDropdownStore();
+  const { globalSkus, globalOwners, setDropdowns,globalVendors } = useProcurementDropdownStore();
 
   const prid = Number(pathname.split("/").pop());
 
@@ -47,19 +47,23 @@ export default function PRViewPage() {
   const loadAllData = async () => {
     let skus: Product[] = globalSkus;
     let owners = globalOwners;
+    let vendors: User[] = globalVendors;
+
 
     try {
-      const [skusRes, ownersRes, prRes, skuBifurcationRes,extraChargeRes] = await Promise.all([
+      const [skusRes, ownersRes, prRes, skuBifurcationRes,extraChargeRes,vendorRes] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         fetchIfEmpty(owners, UsersService.getAllUser),
         PRService.getPR(prid),
         SkuPRBifurcationService.getByPR(prid),
         ExtraChargesBifurcationService.getByPr(prid),
+        fetchIfEmpty(vendors, UsersService.getAllVendors),
       ]);
 
       // Assign updated values
       skus = skusRes;
       owners = ownersRes;
+      vendors = vendorRes;
 
       // Update Zustand store
       setDropdowns({ globalSkus: skus, globalOwners: owners });
@@ -105,7 +109,7 @@ export default function PRViewPage() {
         console.warn("Inventory fetch failed or returned empty:", invError);
         inventory = []; // fallback to empty
       }
-
+      setAllVendors(vendors);
       setPrData(updatedPRs);
       setAllSkus(skus);
       setAllOwners(owners);
@@ -157,6 +161,7 @@ export default function PRViewPage() {
 
   return (
     <EditPRForm
+      allVendors={allVendors}
       allSkus={allSkus}
       allOwners={allOwners}
       prData={prData}
