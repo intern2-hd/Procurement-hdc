@@ -44,7 +44,7 @@ export function DataTable<TData, TValue>({
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({
     purchase_booking_ref_number: false,
     purchase_booking_ref: false,
-    remarks: true,
+    remarks: false,
     snooze_date: false,
     po_number: false,
   });

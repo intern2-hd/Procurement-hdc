@@ -37,10 +37,7 @@ const sortHeader =
     );
   };
 
-const getColumns = (
-  onSelect?: (po: Opr) => void,
-  refreshKey?: number,
-): ColumnDef<GroupedOpr>[] => [
+const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
   {
     id: "expander",
     header: "View",
@@ -113,12 +110,24 @@ const getColumns = (
     accessorKey: "order_number",
     header: sortHeader("Order Number"),
     cell: ({ row }) => {
-      // Hide for Level 2 (Item) because it's repetitive
-      if (row.depth === 2) return "";
-      // Make bold for Level 1 (Order Group)
-      if (row.depth === 1)
+      // Get the parent row using the correct function
+      const parentRow = row.getParentRow();
+
+      // If the parent row exists and its order number is the same, show nothing.
+      if (
+        parentRow &&
+        row.original.order_number === parentRow.original.order_number
+      ) {
+        return "";
+      }
+
+      // For the order numbers that ARE displayed:
+      // If it's a sub-group (like an order under a party), make it bold.
+      if (row.depth === 1) {
         return <span className="font-semibold">{row.original.order_number}</span>;
-      // Show normally for Level 0 (Party Group)
+      }
+
+      // Otherwise (for top-level rows at depth 0), just display it normally.
       return row.original.order_number;
     },
   },
@@ -134,8 +143,10 @@ const getColumns = (
       return "";
     },
   },
+
   { accessorKey: "ordered_quantity", header: "Order Quantity" },
   { accessorKey: "balance_quantity", header: sortHeader("Balance Quantity") },
+
   {
     accessorKey: "rate",
     header: "Rate",
@@ -147,7 +158,9 @@ const getColumns = (
     cell: ({ row }) => Number(row.original.value ?? 0).toLocaleString("en-IN"),
   },
   { accessorKey: "due_on", header: sortHeader("Due On") },
+
   { accessorKey: "overdue", header: "Overdue" },
+
   {
     accessorKey: "is_open",
     header: "Is Open",
@@ -158,7 +171,6 @@ const getColumns = (
     header: "Remarks",
     cell: ({ row }) => (
       <RemarksCell
-        key={`${row.original.order_number}-${row.original.item_name}-${refreshKey}`}
         order_number={row.original.order_number}
         item_name={row.original.item_name}
       />
