@@ -155,49 +155,66 @@ export default function OpenPurchaseOrderPage() {
       {},
     );
 
-    const partyGroups = Object.values(groupedByParty).map((pos) => {
-      if (pos.length === 1) {
-        return pos[0];
+    const partyGroups = Object.values(groupedByParty).map((posInParty) => {
+      if (posInParty.length === 1) {
+        return posInParty[0];
       }
-      const sortedPOs = [...pos].sort((a, b) => {
-        if (activeTab === "overdue") {
-          const overdueA = a.overdue ? parseInt(a.overdue) : 0;
-          const overdueB = b.overdue ? parseInt(b.overdue) : 0;
-          return overdueB - overdueA;
+
+      const groupedByOrder = posInParty.reduce<Record<string, GroupedOpr[]>>(
+        (acc, po) => {
+          const key = po.order_number || "Unknown Order";
+          if (!acc[key]) acc[key] = [];
+          acc[key].push(po);
+          return acc;
+        },
+        {},
+      );
+
+      const orderNumberGroups = Object.values(groupedByOrder).map((posInOrder) => {
+        if (posInOrder.length === 1) {
+          return posInOrder[0];
         }
-        const dateA = new Date(
-          activeTab === "closed" ? a._raw_date : a._raw_due_on || 0,
-        ).getTime();
-        const dateB = new Date(
-          activeTab === "closed" ? b._raw_date : b._raw_due_on || 0,
-        ).getTime();
-        return activeTab === "closed" ? dateB - dateA : dateA - dateB;
+
+        const sortedItems = [...posInOrder].sort((a, b) =>
+          (a.item_name || "").localeCompare(b.item_name || ""),
+        );
+        const representativeItem = sortedItems[0];
+
+        return {
+          ...representativeItem,
+          isGroupHeader: true,
+          poCount: sortedItems.length,
+          // FIX #1: Exclude the representative item from the sub-rows
+          subRows: sortedItems.slice(1),
+        };
       });
 
-      const representativePo = sortedPOs[0];
+      const sortedOrderGroups = [...orderNumberGroups].sort((a, b) => {
+        const dueOnA = new Date(a._raw_due_on || 0).getTime();
+        const dueOnB = new Date(b._raw_due_on || 0).getTime();
+        if (activeTab === "overdue" || activeTab === "new") return dueOnA - dueOnB;
+        if (activeTab === "closed") return dueOnB - dueOnA;
+        return dueOnA - dueOnB;
+      });
+
+      const representativeOrder = sortedOrderGroups[0];
+
       return {
-        ...representativePo,
+        ...representativeOrder,
+        party_name: posInParty[0].party_name,
         isGroupHeader: true,
-        poCount: pos.length,
-        subRows: sortedPOs.slice(1),
-        // Use a unique ID for the group row
-        // order_number: representativePo.order_number,
+        poCount: posInParty.length,
+        // FIX #2: Exclude the representative order from the sub-rows
+        subRows: sortedOrderGroups.slice(1),
       };
-    });
+    }); // Sort the top-level Party Name groups
 
     partyGroups.sort((groupA, groupB) => {
-      if (activeTab === "overdue") {
-        const overdueA = groupA.overdue ? parseInt(groupA.overdue) : 0;
-        const overdueB = groupB.overdue ? parseInt(groupB.overdue) : 0;
-        return overdueB - overdueA;
-      }
-      const dateA = new Date(
-        activeTab === "closed" ? groupA._raw_date : groupA._raw_due_on || 0,
-      ).getTime();
-      const dateB = new Date(
-        activeTab === "closed" ? groupB._raw_date : groupB._raw_due_on || 0,
-      ).getTime();
-      return activeTab === "closed" ? dateB - dateA : dateA - dateB;
+      const dueOnA = new Date(groupA._raw_due_on || 0).getTime();
+      const dueOnB = new Date(groupB._raw_due_on || 0).getTime();
+      if (activeTab === "overdue" || activeTab === "new") return dueOnA - dueOnB;
+      if (activeTab === "closed") return dueOnB - dueOnA;
+      return dueOnA - dueOnB;
     });
 
     return partyGroups;
