@@ -8,7 +8,7 @@ export class TokenService {
 
   getAuthorizationHeader() {
     const token = useStore.getState().token;
-    return token ? `Bearer ${token}` : "";
+    return token ? `Bearer ${token}` : null;
   }
 
   set token(value: string | null | undefined) {
