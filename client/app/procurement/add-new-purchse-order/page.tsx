@@ -45,8 +45,10 @@ export default function OpenPurchaseOrderPage() {
 
   const [activeTab, setActiveTab] = useState("new");
   const [isLoading, setIsLoading] = useState(true);
-  const [allPos, setAllPos] = useState<Array<GroupedOpr>>([]);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [allPos, setAllPos] = useState<Array<Opr>>([]);
   const [selectedPO, setSelectedPO] = useState<Opr | null>(null);
+  const user = useStore((state) => state.user);
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
 
@@ -81,6 +83,7 @@ export default function OpenPurchaseOrderPage() {
 
       const updatedPos = mrRes.map((Po) => ({
         ...Po,
+        id: `${Po.order_number}-${Po.item_name}`,
 
         _raw_date: Po.date,
         _raw_due_on: Po.due_on,
@@ -101,6 +104,46 @@ export default function OpenPurchaseOrderPage() {
   useEffect(() => {
     loadAllData();
   }, [activeTab]);
+
+  const handleTallySync = async () => {
+    setIsSyncing(true);
+    toast.info("Step 1/2: Fetching Open POs from Tally...");
+
+    try {
+      // Step 1: GET the latest open PO data from the Tally tables
+      const openPOData = await OpenPurchaseOrderService.getOpenPOsFromTally();
+      console.log("Data received from Tally sync:", openPOData);
+
+      // Give user feedback based on what was found
+      if (!openPOData || openPOData.length === 0) {
+        toast.info(
+          "Step 2/2: No open POs found in Tally. Processing this will close existing orders in the app.",
+        );
+      } else {
+        toast.info(
+          `Step 2/2: Found ${openPOData.length} open PO items. Processing...`,
+        );
+      }
+
+      // Step 2: POST the data to our new endpoint to be processed (insert, update, close)
+      const response = await OpenPurchaseOrderService.processSyncedPOs(openPOData);
+
+      // The backend will send back a success message, which we display here.
+      toast.success(response.message || "Sync completed successfully!");
+
+      // Step 3: Refresh the data on the page to show the changes
+      await loadAllData();
+    } catch (err: any) {
+      console.error("Tally Sync Error: ", err);
+      toast.error(
+        err.body?.message ||
+          err.message ||
+          "An error occurred during the Tally sync process.",
+      );
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const { filteredPOs, counts } = useMemo(() => {
     let dataToFilter: GroupedOpr[] = allPos;
@@ -328,7 +371,13 @@ export default function OpenPurchaseOrderPage() {
               </TabsList>
             </div>
             <div className="flex items-center gap-4">
-              <Button onClick={() => setUploadDialogOpen(true)}>Upload POs</Button>
+              <Button
+                onClick={handleTallySync}
+                disabled={isSyncing || user?.role !== 7}
+              >
+                {isSyncing ? "Syncing..." : "Sync from Tally"}
+              </Button>
+              <Button onClick={() => setUploadDialogOpen(true)}>Upload PO's</Button>
               <UploadFileDialog
                 onUpload={handleFileUpload}
                 open={uploadDialogOpen}

@@ -147,14 +147,21 @@ export function Navigation() {
       <div className="container flex h-16 items-center justify-between">
         {/* Logo - Always visible */}
         <div className="mr-4 flex">
-          <Link
-            href="/"
-            className="mr-6 flex items-center space-x-2 hover:scale-105 transition-all duration-200"
-          >
-            <span className="hidden font-bold sm:inline-block">Hair Drama</span>
-          </Link>
+          {role === 6 ? (
+            // If role is 6, render a non-clickable span with disabled styles
+            <div className="mr-6 flex items-center space-x-2 cursor-not-allowed text-muted-foreground">
+              <span className="hidden font-bold sm:inline-block">Hair Drama</span>
+            </div>
+          ) : (
+            // For all other roles, render the normal clickable link
+            <Link
+              href="/"
+              className="mr-6 flex items-center space-x-2 hover:scale-105 transition-all duration-200"
+            >
+              <span className="hidden font-bold sm:inline-block">Hair Drama</span>
+            </Link>
+          )}
         </div>
-
         {!token ? (
           // If not logged in, only ThemeToggle is shown
           <div className="w-full flex justify-end">
@@ -167,16 +174,16 @@ export function Navigation() {
               {isProcurementPage
                 ? renderFullNavbar(procurementNavbarData)
                 : isProductPage
-                ? renderFullNavbar(productNavbarData)
-                : renderFullNavbar(homeNavbarData)}
+                  ? renderFullNavbar(productNavbarData)
+                  : renderFullNavbar(homeNavbarData)}
             </div>
 
             {/* Mobile Navbar */}
             {isProcurementPage
               ? renderMobileNavbar(procurementNavbarData)
               : isProductPage
-              ? renderMobileNavbar(productNavbarData)
-              : renderMobileNavbar(homeNavbarData)}
+                ? renderMobileNavbar(productNavbarData)
+                : renderMobileNavbar(homeNavbarData)}
 
             <div className="flex flex-1 items-center justify-between space-x-2 md:justify-end">
               <div className="w-full flex-1 md:w-auto md:flex-none">
