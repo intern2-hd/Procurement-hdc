@@ -35,6 +35,7 @@ export type GroupedOpr = Opr & {
   subRows?: Opr[];
   _raw_date?: string;
   _raw_due_on?: string;
+  groupLevel?: 0 | 1 | 2;
 };
 
 export default function OpenPurchaseOrderPage() {
@@ -44,8 +45,10 @@ export default function OpenPurchaseOrderPage() {
 
   const [activeTab, setActiveTab] = useState("new");
   const [isLoading, setIsLoading] = useState(true);
-  const [allPos, setAllPos] = useState<Array<GroupedOpr>>([]);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [allPos, setAllPos] = useState<Array<Opr>>([]);
   const [selectedPO, setSelectedPO] = useState<Opr | null>(null);
+  const user = useStore((state) => state.user);
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
 
@@ -80,6 +83,7 @@ export default function OpenPurchaseOrderPage() {
 
       const updatedPos = mrRes.map((Po) => ({
         ...Po,
+        id: `${Po.order_number}-${Po.item_name}`,
 
         _raw_date: Po.date,
         _raw_due_on: Po.due_on,
@@ -100,6 +104,46 @@ export default function OpenPurchaseOrderPage() {
   useEffect(() => {
     loadAllData();
   }, [activeTab]);
+
+  const handleTallySync = async () => {
+    setIsSyncing(true);
+    toast.info("Step 1/2: Fetching Open POs from Tally...");
+
+    try {
+      // Step 1: GET the latest open PO data from the Tally tables
+      const openPOData = await OpenPurchaseOrderService.getOpenPOsFromTally();
+      console.log("Data received from Tally sync:", openPOData);
+
+      // Give user feedback based on what was found
+      if (!openPOData || openPOData.length === 0) {
+        toast.info(
+          "Step 2/2: No open POs found in Tally. Processing this will close existing orders in the app.",
+        );
+      } else {
+        toast.info(
+          `Step 2/2: Found ${openPOData.length} open PO items. Processing...`,
+        );
+      }
+
+      // Step 2: POST the data to our new endpoint to be processed (insert, update, close)
+      const response = await OpenPurchaseOrderService.processSyncedPOs(openPOData);
+
+      // The backend will send back a success message, which we display here.
+      toast.success(response.message || "Sync completed successfully!");
+
+      // Step 3: Refresh the data on the page to show the changes
+      await loadAllData();
+    } catch (err: any) {
+      console.error("Tally Sync Error: ", err);
+      toast.error(
+        err.body?.message ||
+          err.message ||
+          "An error occurred during the Tally sync process.",
+      );
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const { filteredPOs, counts } = useMemo(() => {
     let dataToFilter: GroupedOpr[] = allPos;
@@ -142,9 +186,14 @@ export default function OpenPurchaseOrderPage() {
     return { filteredPOs: finalFilteredData, counts: newCounts };
   }, [allPos, activeTab, searchTerm]);
 
+  // In OpenPurchaseOrderPage.tsx, replace the entire groupedAndSortedPOs hook with this:
+
+  // In OpenPurchaseOrderPage.tsx, replace the groupedAndSortedPOs hook again with this new version:
+
   const groupedAndSortedPOs = useMemo((): GroupedOpr[] => {
     if (!filteredPOs) return [];
 
+    // Level 0: Group all items by Party Name
     const groupedByParty = filteredPOs.reduce<Record<string, GroupedOpr[]>>(
       (acc, po) => {
         const key = po.party_name || "Unknown Party";
@@ -155,12 +204,10 @@ export default function OpenPurchaseOrderPage() {
       {},
     );
 
-
-    const partyGroups = Object.values(groupedByParty).map((posInParty) => {
-      if (posInParty.length === 1) {
-        return posInParty[0];
-      }
-
+    // Process each Party group to create the final hierarchy
+    const partyGroups = Object.values(groupedByParty).flatMap((posInParty) => {
+      // Use flatMap to handle single-order parties
+      // Level 1: Inside the party, group all items by Order Number
       const groupedByOrder = posInParty.reduce<Record<string, GroupedOpr[]>>(
         (acc, po) => {
           const key = po.order_number || "Unknown Order";
@@ -171,51 +218,74 @@ export default function OpenPurchaseOrderPage() {
         {},
       );
 
-      const orderNumberGroups = Object.values(groupedByOrder).map((posInOrder) => {
-        if (posInOrder.length === 1) {
-          return posInOrder[0];
-        }
+      // Transform each Order group based on your rules (Cases 2 & 3)
+      const transformedOrderHeads = Object.values(groupedByOrder).map(
+        (posInOrder) => {
+          if (posInOrder.length === 1) {
+            return { ...posInOrder[0], subRows: [] };
+          }
 
-        const sortedItems = [...posInOrder].sort((a, b) =>
-          (a.item_name || "").localeCompare(b.item_name || ""),
-        );
-        const representativeItem = sortedItems[0];
+          const sortedItems = [...posInOrder].sort((a, b) =>
+            (a.item_name || "").localeCompare(b.item_name || ""),
+          );
+          const promotedItemAsParent = sortedItems[0];
+          const remainingItems = sortedItems.slice(1);
 
-        return {
-          ...representativeItem,
-          isGroupHeader: true,
-          poCount: sortedItems.length,
-          // FIX #1: Exclude the representative item from the sub-rows
-          subRows: sortedItems.slice(1),
-        };
+          return {
+            ...promotedItemAsParent,
+            poCount: sortedItems.length,
+            subRows: remainingItems,
+          };
+        },
+      );
+
+      // If the party only has one logical order group, return it directly.
+      if (transformedOrderHeads.length === 1) {
+        return transformedOrderHeads; // flatMap will handle the array
+      }
+
+      // ======================== NEW LOGIC STARTS HERE ========================
+      // If the party has multiple orders, promote the first order to represent the party.
+      const sortKey = activeTab === "closed" ? "_raw_date" : "_raw_due_on";
+
+      const sortedOrderHeads = [...transformedOrderHeads].sort((a, b) => {
+        const timeA = new Date(a[sortKey] || 0).getTime();
+        const timeB = new Date(b[sortKey] || 0).getTime();
+        return activeTab === "closed" ? timeB - timeA : timeA - timeB;
       });
 
-      const sortedOrderGroups = [...orderNumberGroups].sort((a, b) => {
-        const dueOnA = new Date(a._raw_due_on || 0).getTime();
-        const dueOnB = new Date(b._raw_due_on || 0).getTime();
-        if (activeTab === "overdue" || activeTab === "new") return dueOnA - dueOnB;
-        if (activeTab === "closed") return dueOnB - dueOnA;
-        return dueOnA - dueOnB;
-      });
+      // The first order group becomes the representative for the entire party.
+      const representativeOrderHead = sortedOrderHeads[0];
 
-      const representativeOrder = sortedOrderGroups[0];
+      // The rest of the order groups will become its siblings/children.
+      const otherOrderHeads = sortedOrderHeads.slice(1);
 
+      // Combine the representative's own children with the other order groups.
+      const combinedSubRows = [
+        ...(representativeOrderHead.subRows || []),
+        ...otherOrderHeads,
+      ];
+
+      // Create the new top-level row for the party.
       return {
-        ...representativeOrder,
+        ...representativeOrderHead,
+        // Ensure the correct party name is on the top-level representative row.
         party_name: posInParty[0].party_name,
-        isGroupHeader: true,
+        // The total count is for all items in the party.
         poCount: posInParty.length,
-        // FIX #2: Exclude the representative order from the sub-rows
-        subRows: sortedOrderGroups.slice(1),
+        // Assign the newly combined children.
+        subRows: combinedSubRows,
       };
-    }); // Sort the top-level Party Name groups
+      // ========================= NEW LOGIC ENDS HERE =========================
+    });
+
+    // Sort the final list of top-level rows
+    const finalSortKey = activeTab === "closed" ? "_raw_date" : "_raw_due_on";
 
     partyGroups.sort((groupA, groupB) => {
-      const dueOnA = new Date(groupA._raw_due_on || 0).getTime();
-      const dueOnB = new Date(groupB._raw_due_on || 0).getTime();
-      if (activeTab === "overdue" || activeTab === "new") return dueOnA - dueOnB;
-      if (activeTab === "closed") return dueOnB - dueOnA;
-      return dueOnA - dueOnB;
+      const timeA = new Date(groupA[finalSortKey] || 0).getTime();
+      const timeB = new Date(groupB[finalSortKey] || 0).getTime();
+      return activeTab === "closed" ? timeB - timeA : timeA - timeB;
     });
 
     return partyGroups;
@@ -301,7 +371,13 @@ export default function OpenPurchaseOrderPage() {
               </TabsList>
             </div>
             <div className="flex items-center gap-4">
-              <Button onClick={() => setUploadDialogOpen(true)}>Upload POs</Button>
+              <Button
+                onClick={handleTallySync}
+                disabled={isSyncing || user?.role !== 7}
+              >
+                {isSyncing ? "Syncing..." : "Sync from Tally"}
+              </Button>
+              <Button onClick={() => setUploadDialogOpen(true)}>Upload PO's</Button>
               <UploadFileDialog
                 onUpload={handleFileUpload}
                 open={uploadDialogOpen}

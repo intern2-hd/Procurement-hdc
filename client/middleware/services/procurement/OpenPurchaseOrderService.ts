@@ -1,89 +1,113 @@
-import {Opr,PurchaseOrderRemark} from "../../models/procurement/Opr";
+import { Opr, PurchaseOrderRemark } from "../../models/procurement/Opr";
 import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
 export class OpenPurchaseOrderService {
-
-    public static getAllOpenPurchaseOrders(): CancelablePromise<Array<Opr>>{
-        return __request(OpenAPI,{
-            method: "GET",
-            url: "/procurement/opr/All",
-            errors: {
-                500: "Internal Server Error",
-                204: "No Open Purchase Orders Found",
-            },
-        })
-
-    }
-
-    public static postBulkOpenPurchseOrders(file:File): CancelablePromise<any>{
-        return __request(OpenAPI,{
-            method:"POST",
-            url: "/procurement/opr/bulk",
-            formData:{
-                file: file,
-            }
-            ,
-            errors: {
-                500: "Internal Server Error",
-                400: "Unsupported File Format",
-                402: "Wrong File Structure",
-            },
-
-        })
-    }
-    public static postRemarks(body:{
-        order_number: string;
-        item_name: string;
-        remark: string;
-    }): CancelablePromise<PurchaseOrderRemark> {
-        return __request(OpenAPI, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: body,
-            url: "/procurement/opr/remarks",
-            errors: {
-                500: "Internal Server Error",
-                400: "Invalid Data Provided",
-            },
-        });
-    }
-
-    public static getRemarks(order_number: string, item_name: string): CancelablePromise<PurchaseOrderRemark[]> {
+  public static getAllOpenPurchaseOrders(): CancelablePromise<Array<Opr>> {
     return __request(OpenAPI, {
-        method: "GET",
-        url: "/procurement/opr/remarks",
-        query: { order_number, item_name },
-        errors: {
-            500: "Internal Server Error",
-            400: "Invalid Data Provided",
-        },
+      method: "GET",
+      url: "/procurement/opr/All",
+      errors: {
+        500: "Internal Server Error",
+        204: "No Open Purchase Orders Found",
+      },
     });
-}
+  }
 
+  public static postBulkOpenPurchseOrders(file: File): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/opr/bulk",
+      formData: {
+        file: file,
+      },
+      errors: {
+        500: "Internal Server Error",
+        400: "Unsupported File Format",
+        402: "Wrong File Structure",
+      },
+    });
+  }
+  public static postRemarks(body: {
+    order_number: string;
+    item_name: string;
+    remark: string;
+  }): CancelablePromise<PurchaseOrderRemark> {
+    return __request(OpenAPI, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      url: "/procurement/opr/remarks",
+      errors: {
+        500: "Internal Server Error",
+        400: "Invalid Data Provided",
+      },
+    });
+  }
 
-    public static getAllNewOpenPurchaseOrders(): CancelablePromise<Array<Opr>> {
-        return __request(OpenAPI, {
-            method: "GET",
-            url: "/procurement/opr/new",
-            errors: {
-                500: "Internal Server Error",
-                204: "No New Open Purchase Orders Found",
-            },
-        });
-    }
-    public static getOpenPurchaseOrderById(order_number: string, item_name: string): CancelablePromise<Opr> {
-        return __request(OpenAPI, {
-            method: "GET",
-            url: `/procurement/opr/${order_number}/${item_name}`,
-            errors: {
-                500: "Internal Server Error",
-                204: `Open Purchase Order with ID ${order_number} and item name ${item_name} not found`,
-            },
-        });
-    }
+  public static getRemarks(
+    order_number: string,
+    item_name: string,
+  ): CancelablePromise<PurchaseOrderRemark[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/opr/remarks",
+      query: { order_number, item_name },
+      errors: {
+        500: "Internal Server Error",
+        400: "Invalid Data Provided",
+      },
+    });
+  }
 
+  public static getAllNewOpenPurchaseOrders(): CancelablePromise<Array<Opr>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/opr/new",
+      errors: {
+        500: "Internal Server Error",
+        204: "No New Open Purchase Orders Found",
+      },
+    });
+  }
+  public static getOpenPurchaseOrderById(
+    order_number: string,
+    item_name: string,
+  ): CancelablePromise<Opr> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/opr/${order_number}/${item_name}`,
+      errors: {
+        500: "Internal Server Error",
+        204: `Open Purchase Order with ID ${order_number} and item name ${item_name} not found`,
+      },
+    });
+  }
+
+  public static getOpenPOsFromTally(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/opr/from_tally", // Correct URL
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Add this new function to your OpenPurchaseOrderService class
+
+  public static processSyncedPOs(poData: any[]): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/opr/process_tally_data",
+      body: poData,
+      mediaType: "application/json",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

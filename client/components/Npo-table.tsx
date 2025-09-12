@@ -37,15 +37,11 @@ const sortHeader =
     );
   };
 
-
-
 const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
-
   {
     id: "expander",
     header: "View",
     cell: ({ row }) => {
-
       // We still apply indentation based on the group level
       return (
         <div
@@ -69,7 +65,6 @@ const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
                 <Eye className="w-4 h-4" />
               </Button>
             ) : (
-
               // If it IS COLLAPSED, show the EXPAND icon
               <div className="flex items-center justify-center w-6 h-6">
                 <ChevronRight className="h-4 w-4" />
@@ -90,7 +85,6 @@ const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
               <Eye className="w-4 h-4" />
             </Button>
           )}
-
         </div>
       );
     },
@@ -116,12 +110,24 @@ const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
     accessorKey: "order_number",
     header: sortHeader("Order Number"),
     cell: ({ row }) => {
-      // Hide for Level 2 (Item) because it's repetitive
-      if (row.depth === 2) return "";
-      // Make bold for Level 1 (Order Group)
-      if (row.depth === 1)
+      // Get the parent row using the correct function
+      const parentRow = row.getParentRow();
+
+      // If the parent row exists and its order number is the same, show nothing.
+      if (
+        parentRow &&
+        row.original.order_number === parentRow.original.order_number
+      ) {
+        return "";
+      }
+
+      // For the order numbers that ARE displayed:
+      // If it's a sub-group (like an order under a party), make it bold.
+      if (row.depth === 1) {
         return <span className="font-semibold">{row.original.order_number}</span>;
-      // Show normally for Level 0 (Party Group)
+      }
+
+      // Otherwise (for top-level rows at depth 0), just display it normally.
       return row.original.order_number;
     },
   },
@@ -155,7 +161,6 @@ const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
 
   { accessorKey: "overdue", header: "Overdue" },
 
-
   {
     accessorKey: "is_open",
     header: "Is Open",
@@ -166,7 +171,6 @@ const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
     header: "Remarks",
     cell: ({ row }) => (
       <RemarksCell
-
         order_number={row.original.order_number}
         item_name={row.original.item_name}
       />
