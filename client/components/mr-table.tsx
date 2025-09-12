@@ -108,7 +108,7 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
   },
   {
     accessorKey: "mr_review",
-    header: "PO Review",
+    header: "PO Request Review",
     cell: ({ row }) => {
       const date = row.original.mr_review_date;
       return dateToTick(date);
