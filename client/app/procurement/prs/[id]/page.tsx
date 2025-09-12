@@ -21,6 +21,9 @@ import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
+import { JobWork } from "@/middleware/models/procurement/job_work";
+
 export default function PRViewPage() {
   const validationToken = useStore((state) => state.validationToken);
   const role = useStore((state) => state.user?.role);
@@ -34,6 +37,8 @@ export default function PRViewPage() {
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
 
   const [otherChargesBifurcation, setOtherChargesBifurcation] = useState<Array<ExtraChargesBifurcation>>([]);
+
+  const [jobWork,setJobWork] = useState<Array<JobWork>>([]);
 
   const [isLoading, setIsLoading] = useState(true);
 
