@@ -49,12 +49,14 @@ const sortHeader =
     );
   };
 
+
 const getColumns = (
   onSelect?: (po: Opr) => void,
   detailsCache?: Record<string, PoVendorDetails>,
   loadingPo?: string | null,
   onFetchDetails?: (orderNumber: string) => void,
 ): ColumnDef<GroupedOpr>[] => [
+
   {
     id: "expander",
     header: "View",
@@ -242,6 +244,7 @@ const getColumns = (
   { accessorKey: "due_on", header: sortHeader("Due On") },
 
   { accessorKey: "overdue", header: "Overdue" },
+
 
   {
     accessorKey: "remarks",

@@ -53,6 +53,7 @@ export class OpenPurchaseOrderService {
     });
   }
 
+
   public static getRemarks(
     order_number: string,
     item_name: string,
@@ -125,6 +126,7 @@ export class OpenPurchaseOrderService {
       errors: {
         500: "Internal Server Error",
         404: "Details not found for this order number",
+
       },
     });
   }

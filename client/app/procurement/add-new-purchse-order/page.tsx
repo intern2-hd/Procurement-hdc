@@ -57,6 +57,7 @@ export default function OpenPurchaseOrderPage() {
   >({});
   const [loadingPo, setLoadingPo] = useState<string | null>(null);
 
+
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
 
   const { globalPoLocation, globalPoRemarks, setDropdowns } =
@@ -135,6 +136,7 @@ export default function OpenPurchaseOrderPage() {
       setLoadingPo(null);
     }
   };
+
 
   const handleTallySync = async () => {
     setIsSyncing(true);
@@ -291,11 +293,13 @@ export default function OpenPurchaseOrderPage() {
       // The rest of the order groups will become its siblings/children.
       const otherOrderHeads = sortedOrderHeads.slice(1);
 
+
       // Combine the representative's own children with the other order groups.
       const combinedSubRows = [
         ...(representativeOrderHead.subRows || []),
         ...otherOrderHeads,
       ];
+
 
       // Create the new top-level row for the party.
       return {
