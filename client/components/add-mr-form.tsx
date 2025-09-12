@@ -23,7 +23,7 @@ import { useForm, useFieldArray } from "react-hook-form";
 import { useRouter } from "next/navigation";
 import { Combobox } from "./ui/combobox";
 import { OptimizedCombobox } from "./ui/optimized-combobox";
-import { Eye } from "lucide-react";
+import { Eye, Users } from "lucide-react";
 import { DatePicker } from "./ui/date-picker";
 import { toast } from "sonner";
 import { Plus, Minus } from "lucide-react";
@@ -478,32 +478,27 @@ export default function AddMRForm({
 
           {/* Mr owner  */}
 
-          <div className="w-full">
-  <FormField
-    control={form.control}
-    name="owner"
-    render={({ field }) => (
-      <FormItem>
-        <FormLabel className="required">MR Owner</FormLabel>
-        <FormControl>
-          <Select onValueChange={field.onChange} defaultValue={field.value}>
-            <SelectTrigger>
-              <SelectValue placeholder="Select MR Owner" />
-            </SelectTrigger>
-            <SelectContent>
-              {users.map((user) => (
-                <SelectItem key={user.id} value={String(user.id)}>
-                  {user.name} ({user.email})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </FormControl>
-        <FormMessage />
-      </FormItem>
-    )}
-  />
-</div>
+          <FormField
+  control={form.control}
+  name="owner"
+  render={({ field }) => (
+    <FormItem>
+      <FormLabel className="required">PO Owner</FormLabel>
+      <Combobox
+        // Use the correct `users` array
+        options={users.map((user) => ({
+    // Use a fallback for the label. If user.name is null, use the email.
+    label: user.name && user.name !== "null" ? `${user.name} (${user.email})` : user.email,
+    value: String(user.id),
+  }))}
+        value={field.value}
+        onChange={field.onChange}
+        placeholder="Select PO Owner"
+      />
+      <FormMessage />
+    </FormItem>
+  )}
+/>
 
 
           {/* Vendor Code */}
