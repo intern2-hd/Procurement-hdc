@@ -3,6 +3,11 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
+export interface PoVendorDetails {
+  mr_id: number; // Assuming mr_id is a number
+  vendor_name: string;
+  vendor_number: string;
+}
 export class OpenPurchaseOrderService {
   public static getAllOpenPurchaseOrders(): CancelablePromise<Array<Opr>> {
     return __request(OpenAPI, {
@@ -107,6 +112,19 @@ export class OpenPurchaseOrderService {
       mediaType: "application/json",
       errors: {
         500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getPurchaseOrderDetails(
+    order_number: string,
+  ): CancelablePromise<PoVendorDetails> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/opr/details/${order_number}`,
+      errors: {
+        500: "Internal Server Error",
+        404: "Details not found for this order number",
       },
     });
   }
