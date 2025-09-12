@@ -60,9 +60,9 @@ const editVendorRfqFormSchema = z.object({
             qty: z.coerce.number().optional(),
             delivery_date: z.date().optional(),
             payment_terms: z.string().optional(),
-          })
+          }),
         ),
-      })
+      }),
     )
     .min(1, "At least one row is required"),
 });
@@ -87,12 +87,25 @@ export default function EditVendorRFQForm({
   // States
   const [isEditable, setIsEditable] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDueDatePassed, setIsDueDatePassed] = useState(false);
 
   useEffect(() => {
     if (skuVendorRfqBifurcation[0]?.rate) {
       setIsEditable(false);
     }
-  }, [skuVendorRfqBifurcation]);
+    if (rfqData?.due_date) {
+      const rfqDueDate = new Date(rfqData.due_date);
+      const today = new Date();
+
+      // Set time to 00:00:00 to compare dates only.
+      // A vendor can submit ON the due date.
+      today.setHours(0, 0, 0, 0);
+
+      if (today > rfqDueDate) {
+        setIsDueDatePassed(true);
+      }
+    }
+  }, [skuVendorRfqBifurcation, rfqData]);
 
   // Helper for default form state
   const defaultSkuItem = {
@@ -198,7 +211,7 @@ export default function EditVendorRFQForm({
         acc[vendor.id] = vendor.name;
         return acc;
       }, {}),
-    [allVendors]
+    [allVendors],
   );
 
   // Sku Lookup for fast access
@@ -208,7 +221,7 @@ export default function EditVendorRFQForm({
         acc[sku.sku] = sku;
         return acc;
       }, {}),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Options
@@ -218,7 +231,7 @@ export default function EditVendorRFQForm({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   return (
@@ -283,12 +296,12 @@ export default function EditVendorRFQForm({
                             if (selectedSku) {
                               form.setValue(
                                 `sku_bifurcation.${index}.uom_suggested`,
-                                selectedSku.unit_of_measure
+                                selectedSku.unit_of_measure,
                               );
                             } else {
                               form.setValue(
                                 `sku_bifurcation.${index}.uom_suggested`,
-                                ""
+                                "",
                               );
                             }
                           }}
@@ -424,7 +437,7 @@ export default function EditVendorRFQForm({
                 {form.watch(`sku_bifurcation.${index}.sku_suggested`) &&
                   (() => {
                     const currentSku = form.watch(
-                      `sku_bifurcation.${index}.sku_suggested`
+                      `sku_bifurcation.${index}.sku_suggested`,
                     );
                     const imageData = skuLookup[currentSku]?.image_url ?? "";
                     const imageUrls = imageData.split(",").filter(Boolean);
@@ -510,7 +523,7 @@ export default function EditVendorRFQForm({
                             onChange={(e) => {
                               field.onChange(e);
                             }}
-                            disabled={!isEditable}
+                            disabled={!isEditable || isDueDatePassed}
                           />
                         </FormControl>
                         <FormMessage />
@@ -535,7 +548,7 @@ export default function EditVendorRFQForm({
                             onChange={(e) => {
                               field.onChange(e);
                             }}
-                            disabled={!isEditable}
+                            disabled={!isEditable || isDueDatePassed}
                           />
                         </FormControl>
                         <FormMessage />
@@ -556,7 +569,7 @@ export default function EditVendorRFQForm({
                           value={field.value}
                           onChange={field.onChange}
                           placeholder="Select Delivery Date"
-                          disabled={!isEditable}
+                          disabled={!isEditable || isDueDatePassed}
                         />
                         <FormMessage />
                       </FormItem>
@@ -576,7 +589,7 @@ export default function EditVendorRFQForm({
                           <Input
                             placeholder="Enter Payment Terms"
                             {...field}
-                            disabled={!isEditable}
+                            disabled={!isEditable || isDueDatePassed}
                           />
                         </FormControl>
                         <FormMessage />
@@ -590,8 +603,20 @@ export default function EditVendorRFQForm({
         </div>
 
         {/* Submit Button */}
-        {isEditable ? (
-          <div className="flex justify-center">
+        <div className="flex flex-col items-center justify-center pt-4">
+          {isDueDatePassed ? (
+            // Message when the due date has passed
+            <p className="text-destructive text-center mb-4 font-semibold">
+              The due date for this RFQ has passed. You can no longer submit a
+              quote.
+            </p>
+          ) : !isEditable ? (
+            // Message when the quote has already been submitted
+            <p className="text-green-600 dark:text-green-500 text-center mb-4 font-semibold">
+              You have already submitted your quote for this RFQ.
+            </p>
+          ) : (
+            // Show the submit button only if editable and not past due date
             <Button
               type="submit"
               className="w-60 h-70 text-lg"
@@ -599,17 +624,15 @@ export default function EditVendorRFQForm({
             >
               {isSubmitting ? (
                 <>
-                  <FaSpinner className="animate-spin mr-2" /> {/* spinner icon */}
+                  <FaSpinner className="animate-spin mr-2" />
                   Submitting RFQ ...
                 </>
               ) : (
                 "Submit"
               )}
             </Button>
-          </div>
-        ) : (
-          <></>
-        )}
+          )}
+        </div>
       </form>
     </Form>
   );
