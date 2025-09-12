@@ -1,7 +1,10 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import useSearchStore from "@/stores/searchStore";
-import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
+import {
+  OpenPurchaseOrderService,
+  PoVendorDetails,
+} from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import useStore from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { UsersService } from "@/middleware";
@@ -49,6 +52,11 @@ export default function OpenPurchaseOrderPage() {
   const [allPos, setAllPos] = useState<Array<Opr>>([]);
   const [selectedPO, setSelectedPO] = useState<Opr | null>(null);
   const user = useStore((state) => state.user);
+  const [poDetailsCache, setPoDetailsCache] = useState<
+    Record<string, PoVendorDetails>
+  >({});
+  const [loadingPo, setLoadingPo] = useState<string | null>(null);
+
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
 
@@ -104,6 +112,31 @@ export default function OpenPurchaseOrderPage() {
   useEffect(() => {
     loadAllData();
   }, [activeTab]);
+
+  const handleFetchPoDetails = async (orderNumber: string) => {
+    if (poDetailsCache[orderNumber]) {
+      return; // Already in cache, do nothing
+    }
+    setLoadingPo(orderNumber);
+    try {
+      const details =
+        await OpenPurchaseOrderService.getPurchaseOrderDetails(orderNumber);
+      setPoDetailsCache((prevCache) => ({
+        ...prevCache,
+        [orderNumber]: details,
+      }));
+    } catch (error) {
+      console.error(`Failed to fetch details for PO ${orderNumber}:`, error);
+      // Add an error state to the cache to prevent refetching
+      setPoDetailsCache((prevCache) => ({
+        ...prevCache,
+        [orderNumber]: { vendor_name: "Error", vendor_number: "Could not load" },
+      }));
+    } finally {
+      setLoadingPo(null);
+    }
+  };
+
 
   const handleTallySync = async () => {
     setIsSyncing(true);
@@ -260,11 +293,13 @@ export default function OpenPurchaseOrderPage() {
       // The rest of the order groups will become its siblings/children.
       const otherOrderHeads = sortedOrderHeads.slice(1);
 
+
       // Combine the representative's own children with the other order groups.
       const combinedSubRows = [
         ...(representativeOrderHead.subRows || []),
         ...otherOrderHeads,
       ];
+
 
       // Create the new top-level row for the party.
       return {
@@ -386,7 +421,13 @@ export default function OpenPurchaseOrderPage() {
             </div>
           </div>
 
-          <OprTable data={groupedAndSortedPOs} onSelect={setSelectedPO} />
+          <OprTable
+            data={groupedAndSortedPOs}
+            onSelect={setSelectedPO}
+            detailsCache={poDetailsCache}
+            loadingPo={loadingPo}
+            onFetchDetails={handleFetchPoDetails}
+          />
         </Tabs>
       )}
     </>

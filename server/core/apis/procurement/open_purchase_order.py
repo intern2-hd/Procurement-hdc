@@ -752,6 +752,60 @@ def get_order_request(user_id, user_role):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+# Add this new endpoint function. A good place is right before the GET /remarks endpoint.
+
+# In open_purchase_order.py
+
+
+@open_purchase_order_resources.route(
+    "/details/<path:order_number>", methods=["GET"], strict_slashes=False
+)  # CHANGED string to path
+@check_jwt
+@role_required([1, 2, 7])
+def get_po_vendor_details(user_id, user_role, order_number):
+    """Fetch vendor and MR details for a specific purchase order."""
+    if not order_number:
+        return APIResponse.respond({"message": "Order number is required"}, 400)
+
+    # This is the query you provided, made secure with parameters
+    sql_query = text(
+        """
+        SELECT
+            mr.id as mr_id,
+            u.name as vendor_name,
+            u.phone_number as vendor_number
+        FROM "OpenPurchaseOrder" opo
+        JOIN "mr" mr ON opo.order_number = mr.po_number
+        JOIN "users" u ON mr.vendor_code = u.id
+        WHERE opo.order_number = :order_num
+        LIMIT 1;
+    """
+    )
+
+    try:
+        # Execute the query with the order_number parameter
+        result = db.session.execute(sql_query, {"order_num": order_number}).fetchone()
+
+        if not result:
+            return APIResponse.respond(
+                {"message": "Details not found for this order number"}, 404
+            )
+
+        # Convert the result to a dictionary and send as JSON
+        details = {
+            "mr_id": result.mr_id,
+            "vendor_name": result.vendor_name,
+            "vendor_number": result.vendor_number,
+        }
+        return APIResponse.respond(details, 200)
+
+    except Exception as e:
+        print(
+            f"Error fetching PO details for {order_number}: {e}"
+        )  # Log error for debugging
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
 @open_purchase_order_resources.route("/remarks", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2])
