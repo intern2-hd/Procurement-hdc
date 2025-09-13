@@ -2,6 +2,7 @@ export type MR = {
   id: number;
   owner: number;
   date: string;
+  grn: boolean;
 
   details: string;
   vendor_code: number;
