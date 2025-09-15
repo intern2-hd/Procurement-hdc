@@ -1,7 +1,8 @@
 import enum
 import logging
 import uuid
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, Optional
+from itertools import zip_longest
 
 import pandas as pd
 from core import db
@@ -87,6 +88,8 @@ def _resolve_fk(field: str, value: str) -> int | None:
 
     model, lookup_attr, _ = _FK_FIELDS[field]
     value_norm = str(value).strip().lower()
+    if value_norm.endswith(".0"):
+        value_norm = value_norm[:-2]
     cache_key = (field, value_norm)
 
     if cache_key in _FK_CACHE:
@@ -182,12 +185,12 @@ def bulk_import_products(user_id: int, _user_role):
         logger.info(f"Import {import_id}: Reading file {file.filename}")
         df = _read_file_to_dataframe(file)
         logger.info(f"Import {import_id}: Validating dataframe with {len(df)} rows")
-        df, col_map, tags_col, fabrics_col = _validate_and_prepare_dataframe(
-            df, import_id
+        df, col_map, tags_col, tag_owners_col, fabrics_col = (
+            _validate_and_prepare_dataframe(df, import_id)
         )
         logger.info(f"Import {import_id}: Processing {len(df)} products in batches")
         processed = _process_products_in_batches(
-            (df, col_map, tags_col, fabrics_col), user_id, import_id
+            (df, col_map, tags_col, tag_owners_col, fabrics_col), user_id, import_id
         )
 
         logger.info(
@@ -238,7 +241,7 @@ def _read_file_to_dataframe(file):
 
 def _validate_and_prepare_dataframe(
     df: pd.DataFrame, import_id: str
-) -> Tuple[pd.DataFrame, Dict, str, str]:
+) -> Tuple[pd.DataFrame, Dict, Optional[str], Optional[str], Optional[str]]:
     logger.info(
         f"Import {import_id}: Validating dataframe - {len(df)} rows, columns: {list(df.columns)}"
     )
@@ -259,10 +262,13 @@ def _validate_and_prepare_dataframe(
         raise ValueError("Missing 'sku' field matching product model")
 
     tags_col = "tags" if "tags" in df.columns else None
+    tag_owners_col = "tag_owners" if "tag_owners" in df.columns else None
     fabrics_col = "fabrics" if "fabrics" in df.columns else None
     keep_cols = list(col_map.values())
     if tags_col:
         keep_cols.append(tags_col)
+    if tag_owners_col:
+        keep_cols.append(tag_owners_col)
     if fabrics_col:
         keep_cols.append(fabrics_col)
 
@@ -281,7 +287,7 @@ def _validate_and_prepare_dataframe(
         mapped_columns=len(col_map),
     )
 
-    return df, col_map, tags_col, fabrics_col
+    return df, col_map, tags_col, tag_owners_col, fabrics_col
 
 
 def _validate_mrp_for_new_skus(df: pd.DataFrame, col_map: Dict, import_id: str):
@@ -456,7 +462,7 @@ def _create_column_mapping(df_cols, model_cols):
 
 
 def _process_products_in_batches(df_tup, user_id, import_id):
-    df, col_map, tags_col, fabrics_col = df_tup
+    df, col_map, tags_col, tag_owners_col, fabrics_col = df_tup
     BATCH = 100
     total, processed = len(df), 0
     _audit(
@@ -486,7 +492,14 @@ def _process_products_in_batches(df_tup, user_id, import_id):
         # ------------------------------------------ #
 
         batch_processed = _process_batch(
-            batch_df, col_map, tags_col, fabrics_col, user_id, import_id, batch_num
+            batch_df,
+            col_map,
+            tags_col,
+            tag_owners_col,
+            fabrics_col,
+            user_id,
+            import_id,
+            batch_num,
         )
         processed += batch_processed
 
@@ -511,11 +524,18 @@ def _process_products_in_batches(df_tup, user_id, import_id):
 
 
 def _process_batch(
-    batch_df, col_map, tags_col, fabrics_col, user_id, import_id, batch_num
+    batch_df,
+    col_map,
+    tags_col,
+    tag_owners_col,
+    fabrics_col,
+    user_id,
+    import_id,
+    batch_num,
 ):
     rows = batch_df.to_dict("records")
     payload: List[Dict] = []
-    sku_tags: Dict[str, List[str]] = {}
+    sku_tags_data: Dict[str, List[Tuple[str, Optional[str]]]] = {}
     sku_fabrics: Dict[str, List[str]] = {}
 
     skus = [row.get(col_map["sku"]) for row in rows]
@@ -540,9 +560,17 @@ def _process_batch(
             )
 
         if tags_col and tags_col in row:
-            tag_list = _extract_tag_names(row.get(tags_col, ""))
-            if tag_list:
-                sku_tags[sku] = tag_list
+            tag_names = _extract_list_values(row.get(tags_col, ""))
+            tag_owners = []
+            if tag_owners_col and tag_owners_col in row:
+                tag_owners = _extract_list_values(row.get(tag_owners_col, ""))
+
+            # Pair names with owners, handling mismatched lengths
+            if tag_names:
+                tags_with_owners = list(
+                    zip_longest(tag_names, tag_owners, fillvalue=None)
+                )
+                sku_tags_data[sku] = tags_with_owners
 
         if fabrics_col and fabrics_col in row:
             fab_list = _extract_list_values(row.get(fabrics_col, ""))
@@ -551,7 +579,7 @@ def _process_batch(
 
     if payload:
         inserted, updated = _save_products(payload, import_id)
-        _process_product_tags(sku_tags, user_id, import_id)
+        _process_product_tags(sku_tags_data, user_id, import_id)
         _process_product_fabrics(sku_fabrics, import_id)
         _audit(
             "batch_saved",
@@ -676,21 +704,23 @@ def _save_products(records: List[Dict], import_id: str) -> Tuple[int, int]:
     return len(new_objs), updated
 
 
-def _process_product_tags(sku_tags: Dict[str, List[str]], user_id: int, import_id: str):
+def _process_product_tags(
+    sku_tags: Dict[str, List[Tuple[str, str]]], user_id: int, import_id: str
+):
     if not sku_tags:
         return
 
     _audit("tag_processing_start", import_id=import_id, sku_count=len(sku_tags))
 
     total_tags_processed = 0
-    for sku, names in sku_tags.items():
+    for sku, tags_with_owners in sku_tags.items():
         prod = Product.get_by_sku(sku)
         if not prod:
             logger.debug(
                 "SKU %s not found for tag processing [Import: %s]", sku, import_id
             )
             continue
-        tags_linked = _create_and_link_tags(prod, names, user_id, import_id)
+        tags_linked = _create_and_link_tags(prod, tags_with_owners, user_id, import_id)
         total_tags_processed += tags_linked
 
     _audit(
@@ -701,24 +731,31 @@ def _process_product_tags(sku_tags: Dict[str, List[str]], user_id: int, import_i
 
 
 def _create_and_link_tags(
-    prod: Product, names: List[str], user_id: int, import_id: str
+    prod: Product, tags_data: List[Tuple[str, str]], user_id: int, import_id: str
 ) -> int:
+    names = [name for name, owner in tags_data if name]
+    if not names:
+        return 0
     existing = db.session.query(Tag).filter(Tag.name.in_(names)).all()
     tag_map = {t.name: t for t in existing}
 
     tags_linked = 0
-    for name in names:
+    for name, owner in tags_data:
+        if not name:  # Skip if the tag name is empty
+            continue
+
         tag = tag_map.get(name)
         if not tag:
+            # This is a new tag, create it with the owner
             tag = Tag(
                 name=name,
+                owners=owner,  # <-- THE NEW FIELD
                 created_by=user_id,
                 updated_by=user_id,
                 created_at=get_ist_now(),
             )
             db.session.add(tag)
             db.session.flush()
-
         if not any(link.tag_id == tag.id for link in prod.tag_links):
             db.session.add(ProductTag(product_id=prod.id, tag_id=tag.id))
             tags_linked += 1
