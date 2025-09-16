@@ -59,6 +59,14 @@ elif db_variant == "postgres":
     app.config["SQLALCHEMY_DATABASE_URI"] = (
         f"postgresql://{pg_user}:{pg_pass}@{pg_host}:{pg_port}/{pg_db}"
     )
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+        # Sets the base number of connections to keep open (e.g., 5)
+        "pool_size": 5,
+        # Allows extra connections during spikes (e.g., 2, for a total of 7)
+        "max_overflow": 2,
+        # Refreshes connections older than 30 minutes (1800s) for stability
+        "pool_recycle": 1800,
+    }
 
     
 

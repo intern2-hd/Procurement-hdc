@@ -63,6 +63,7 @@ def _export_with_single_query():
             h.code as hsn,
             -- Aggregate tags and fabrics
             STRING_AGG(DISTINCT t.name, ',') as tag_names,
+            STRING_AGG(DISTINCT t.owners, ',') as tag_owners,
             STRING_AGG(DISTINCT f.name, ',') as fabric_names
         FROM products p
         LEFT JOIN brands b ON p.brand = b.id
@@ -144,6 +145,7 @@ def _export_with_single_query():
         "nykaa_fashion_style_id",
         "image_url",
         "tags",
+        "tag_owners",
         "fabrics",
         "color",
         "size",
@@ -188,6 +190,7 @@ def _export_with_single_query():
                 row.nykaa_fashion_style_id or "",
                 row.image_url or "",
                 row.tag_names or "",
+                row.tag_owners or "",
                 row.fabric_names or "",
                 row.color or "",
                 row.size or "",
