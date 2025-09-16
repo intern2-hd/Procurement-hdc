@@ -1,8 +1,15 @@
 // components/Npo-table.tsx
 import { ColumnDef, HeaderContext } from "@tanstack/react-table";
-import { ArrowUpDown, ChevronDown, ChevronRight, Eye } from "lucide-react";
+import {
+  ArrowUpDown,
+  MoreHorizontal,
+  Loader2,
+  ChevronRight,
+  Eye,
+} from "lucide-react";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
+import Link from "next/link";
 import { Opr, PurchaseOrderRemark } from "@/middleware/models/procurement/Opr";
 import {
   Tooltip,
@@ -15,10 +22,15 @@ import { OpenPurchaseOrderService } from "@/middleware/services/procurement/Open
 import { RemarksCell } from "./RemarksCell";
 import { GroupedOpr } from "../app/procurement/add-new-purchse-order/page";
 import { number } from "zod";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { PoVendorDetails } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 
 type OprTableProps = {
   data: GroupedOpr[];
   onSelect?: (po: Opr) => void;
+  detailsCache: Record<string, PoVendorDetails>;
+  loadingPo: string | null;
+  onFetchDetails: (orderNumber: string) => void;
 };
 
 // Function to sort columns
@@ -37,7 +49,14 @@ const sortHeader =
     );
   };
 
-const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
+
+const getColumns = (
+  onSelect?: (po: Opr) => void,
+  detailsCache?: Record<string, PoVendorDetails>,
+  loadingPo?: string | null,
+  onFetchDetails?: (orderNumber: string) => void,
+): ColumnDef<GroupedOpr>[] => [
+
   {
     id: "expander",
     header: "View",
@@ -146,26 +165,100 @@ const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
 
   { accessorKey: "ordered_quantity", header: "Order Quantity" },
   { accessorKey: "balance_quantity", header: sortHeader("Balance Quantity") },
+  {
+    id: "details",
+    header: "Details",
+    cell: ({ row }) => {
+      const po = row.original;
+      if (po.isGroupHeader || !po.order_number) {
+        return null;
+      }
 
-  {
-    accessorKey: "rate",
-    header: "Rate",
-    cell: ({ row }) => Number(row.original.rate ?? 0).toLocaleString("en-IN"),
-  },
-  {
-    accessorKey: "value",
-    header: "Value",
-    cell: ({ row }) => Number(row.original.value ?? 0).toLocaleString("en-IN"),
+      const details = detailsCache?.[po.order_number];
+      const isLoading = loadingPo === po.order_number;
+      const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+
+      useEffect(() => {
+  if (details) {
+    setIsPopoverOpen(true);
+  }
+}, [details]);
+
+      return (
+        <Popover
+  open={isPopoverOpen}
+  onOpenChange={(isOpen: boolean) => {
+    if (isOpen) {
+      if (details) {
+        setIsPopoverOpen(true);
+      } else if (!isLoading) {
+        onFetchDetails?.(po.order_number);
+      }
+    } else {
+      setIsPopoverOpen(false);
+    }
+  }}
+>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" className="h-8 w-8 p-0" disabled={isLoading}>
+              <span className="sr-only">Open details</span>
+              {/* Show loader on the button itself if it's loading */}
+              {isLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <MoreHorizontal className="h-4 w-4" />
+              )}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-80" align="end">
+            <div className="grid gap-4">
+              <div className="space-y-2">
+                <h4 className="font-medium leading-none">Vendor & PO Details</h4>
+                <p className="text-sm text-muted-foreground">
+                  For PO: {po.order_number}
+                </p>
+              </div>
+              {/* The loader is no longer needed here, we show details once they exist */}
+              {details ? (
+                <div className="grid gap-2">
+                  <div className="grid grid-cols-3 items-center gap-4">
+                    <span className="font-semibold text-sm">Vendor</span>
+                    <span className="col-span-2 text-sm">
+                      {details.vendor_name || "N/A"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 items-center gap-4">
+                    <span className="font-semibold text-sm">Contact</span>
+                    <span className="col-span-2 text-sm">
+                      {details.vendor_number || "N/A"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 items-center gap-4">
+                    <span className="font-semibold text-sm">PO Link</span>
+                    <Link
+                      href={`/procurement/mrs/${details.mr_id}`}
+                      className="col-span-2 text-sm text-primary hover:underline"
+                    >
+                      View PO #{details.mr_id}
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Click to load details.
+                </p>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      );
+    },
   },
   { accessorKey: "due_on", header: sortHeader("Due On") },
 
   { accessorKey: "overdue", header: "Overdue" },
 
-  {
-    accessorKey: "is_open",
-    header: "Is Open",
-    cell: ({ row }) => (row.original.is_open ? "✅" : "❌"),
-  },
+
   {
     accessorKey: "remarks",
     header: "Remarks",
@@ -178,8 +271,14 @@ const getColumns = (onSelect?: (po: Opr) => void): ColumnDef<GroupedOpr>[] => [
   },
 ];
 
-export function OprTable({ data, onSelect }: OprTableProps) {
-  const columns = getColumns(onSelect);
+export function OprTable({
+  data,
+  onSelect,
+  detailsCache,
+  loadingPo,
+  onFetchDetails,
+}: OprTableProps) {
+  const columns = getColumns(onSelect, detailsCache, loadingPo, onFetchDetails);
   return (
     <div className="w-full pb-6">
       <DataTable columns={columns} data={data} />

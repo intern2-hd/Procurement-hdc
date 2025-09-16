@@ -26,6 +26,10 @@ def upgrade():
     with op.batch_alter_table('mr', schema=None) as batch_op:
         batch_op.alter_column('grn', server_default=None)
 
+
+
+        
+
     # ### end Alembic commands ###
 
 
