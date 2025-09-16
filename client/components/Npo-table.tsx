@@ -174,16 +174,29 @@ const getColumns = (
 
       const details = detailsCache?.[po.order_number];
       const isLoading = loadingPo === po.order_number;
+      const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+
+      useEffect(() => {
+  if (details) {
+    setIsPopoverOpen(true);
+  }
+}, [details]);
 
       return (
         <Popover
-          onOpenChange={(isOpen: boolean) => {
-            if (isOpen && !details && !isLoading) {
-              // Prevent refetch if already loading
-              onFetchDetails?.(po.order_number);
-            }
-          }}
-        >
+  open={isPopoverOpen}
+  onOpenChange={(isOpen: boolean) => {
+    if (isOpen) {
+      if (details) {
+        setIsPopoverOpen(true);
+      } else if (!isLoading) {
+        onFetchDetails?.(po.order_number);
+      }
+    } else {
+      setIsPopoverOpen(false);
+    }
+  }}
+>
           <PopoverTrigger asChild>
             <Button variant="ghost" className="h-8 w-8 p-0" disabled={isLoading}>
               <span className="sr-only">Open details</span>

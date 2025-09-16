@@ -23,6 +23,8 @@ import os
 import gc
 import re
 
+from sqlalchemy import or_
+
 
 open_purchase_order_resources = Blueprint("open_purchase_order_resources", __name__)
 
@@ -811,15 +813,24 @@ def get_po_vendor_details(user_id, user_role, order_number):
 @role_required([1, 2])
 def get_remarks(user, role):
     "Fetch remarks for a given open purchase order"
-    order_number = request.args.get("order_number")
-    item_name = request.args.get("item_name")
+    order_numbers = request.args.getlist("order_number")
+    item_names = request.args.getlist("item_name")
 
-    if not order_number or not item_name:
-        return APIResponse.respond({"message": "Missing required parameters"}, 400)
+    # The lists must have the same length and not be empty
+    if not order_numbers or not item_names or len(order_numbers) != len(item_names):
+        return APIResponse.respond({"message": "Invalid or missing parameters. Please provide matching lists of order_number and item_name."}, 400)
+    
+    # Create a list of conditions to filter the query
+    conditions = []
+    for i in range(len(order_numbers)):
+        conditions.append(
+            (PurchaseOrderRemarks.order_number == order_numbers[i]) &
+            (PurchaseOrderRemarks.item_name == item_names[i])
+        )
+        print(f"Added condition for order_number: {order_numbers[i]}, item_name: {item_names[i]},length of conditions: {len(order_numbers)}")
 
-    remarks = PurchaseOrderRemarks.query.filter_by(
-        order_number=order_number, item_name=item_name
-    ).all()
+    # Use a single query with an `or_` clause to fetch all remarks
+    remarks = PurchaseOrderRemarks.query.filter(or_(*conditions)).all()
 
     return APIResponse.respond(purchase_order_remarks_schema.dump(remarks), 200)
 

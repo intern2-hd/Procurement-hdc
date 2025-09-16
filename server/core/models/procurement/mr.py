@@ -59,6 +59,7 @@ class MR(db.Model):
         onupdate=helpers.get_ist_now,
         nullable=False,
     )
+    grn = db.Column(db.Boolean, nullable=False, default=True)
 
     @classmethod
     def get_by_id(cls, id):

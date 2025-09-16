@@ -93,3 +93,109 @@ def create_job_work(user_id, user_role):
         db.session.rollback()
         return HDCoError.server_error(error=e, rollback_db=False)
 
+
+
+@jobWork_resources.route("/prid/<int:prid>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def get_job_work(  user_id,user_role,prid):
+    try:
+        jobWork = JobWork.get_by_prid(prid)
+        if not jobWork:
+            return APIResponse.respond({
+                    "data": [],
+                    "message": "No Job Work found for the given PR ID"
+                }, 404)
+        print(jobWork)
+        return APIResponse.respond({
+            "data": job_works_schema.dump(jobWork),
+            "message": "Job Work fetched successfully"
+        }, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@jobWork_resources.route("edit/<int:prid>", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def update_job_work(user_id, user_role, prid):
+    try:
+        if not prid:
+            return HDCoError.bad_request(message="PR ID is required")
+        
+        data = request.get_json() 
+        if not data or "other_job_work" not in data:
+            return HDCoError.bad_request(message="other_job_work data is required")
+
+        other_job_work_list = data["other_job_work"]
+
+        # Check if the received data is a list as expected
+        if not isinstance(other_job_work_list, list):
+            return HDCoError.bad_request(message="Expected 'other_job_work' to be a list of job work items.")
+
+        updated_records = []
+
+        for job in other_job_work_list:
+            # Check if each item in the list is a dictionary
+            if not isinstance(job, dict):
+                raise TypeError("Each job item in the list must be a dictionary.")
+
+            skuid = job.get("skuid")
+            qty = job.get("qty")
+            cop_in_house = job.get("cop_in_house")
+            cop_in_job = job.get("cop_in_job")
+            vendor_code = job.get("vendor_code")
+            vendor_rate = job.get("vendor_rate")
+            remarks = job.get("remarks", "")
+            
+            # Fetch the existing job work record
+            editJobWork = JobWork.query.filter_by(prid=prid, skuid=skuid, vendor_code=vendor_code).first()
+            
+            if editJobWork:
+                editJobWork.qty = qty
+                editJobWork.cop_in_house = cop_in_house
+                editJobWork.cop_in_job = cop_in_job
+                editJobWork.vendor_rate = vendor_rate
+                editJobWork.remarks = remarks
+                db.session.add(editJobWork)
+                updated_records.append(editJobWork)
+
+        db.session.commit()
+
+        # Return the list of all updated records
+        return APIResponse.respond({
+            "data": job_works_schema.dump(updated_records, many=True),
+            "message": "Job Work edited successfully",
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        # More specific error handling
+        if isinstance(e, TypeError):
+            return HDCoError.bad_request(message=str(e))
+        return HDCoError.server_error(error=e, rollback_db=False)
+    
+
+
+@jobWork_resources.route("/delete/<int:prid>", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def delete_job_work(user_id, user_role, prid):
+    try:
+        jobwork = JobWork.get_by_prid(prid)
+        if not jobwork:
+            return APIResponse.respond({
+                "data": [],
+                "message": "No Job Work found for the given PR ID"
+            },404)
+        
+        for bom in jobwork:
+            db.session.delete(bom)
+        db.session.delete(jobwork)
+        db.session.commit()
+        return APIResponse.respond({
+            "data": job_works_schema.dump(jobwork),
+            "message": "Job Work deleted successfully"
+        }, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
