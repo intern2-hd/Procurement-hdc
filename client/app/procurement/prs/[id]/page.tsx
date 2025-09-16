@@ -9,19 +9,15 @@ import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraCh
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { Product } from "@/middleware/models/product-master/Product";
 import { User } from "@/middleware/models/User";
-
 import { ExtraChargesBifurcationService } from "@/middleware/services/procurement/ExtraChargesBifurcationService";
-
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 import { PRService } from "@/middleware/services/procurement/PRService";
-import { SkuBifurcationService } from "@/middleware/services/procurement/SkuBifurcationService";
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
+import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
 import useStore from "@/stores/authStore";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-
-import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
 import { JobWork } from "@/middleware/models/procurement/job_work";
 
 export default function PRViewPage() {
@@ -29,28 +25,23 @@ export default function PRViewPage() {
   const role = useStore((state) => state.user?.role);
   const router = useRouter();
   const pathname = usePathname();
-  const [allVendors, setAllVendors] = useState<Array<User>>([]);
+  const prid = Number(pathname.split("/").pop());
+
+  const [allVendors, setAllVendors] = useState<User[]>([]);
+  const [allOwners, setAllOwners] = useState<User[]>([]);
+  const [allSkus, setAllSkus] = useState<Product[]>([]);
   const [prData, setPrData] = useState<any>();
-  const [allSkus, setAllSkus] = useState<Array<Product>>([]);
-  const [allOwners, setAllOwners] = useState<Array<User>>([]);
-  const [skuBifurcation, setSkuBifurcation] = useState<Array<any>>([]);
-  const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
-
-  const [otherChargesBifurcation, setOtherChargesBifurcation] = useState<Array<ExtraChargesBifurcation>>([]);
-
-  const [jobWork,setJobWork] = useState<Array<JobWork>>([]);
-
+  const [skuBifurcation, setSkuBifurcation] = useState<any[]>([]);
+  const [allInventory, setAllInventory] = useState<Inventory[]>([]);
+  const [otherChargesBifurcation, setOtherChargesBifurcation] = useState<ExtraChargesBifurcation[]>([]);
+  const [jobWork, setJobWork] = useState<JobWork[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const { globalSkus, globalOwners, setDropdowns,globalVendors } = useProcurementDropdownStore();
-
-  const prid = Number(pathname.split("/").pop());
+  const { globalSkus, globalOwners, setDropdowns, globalVendors } = useProcurementDropdownStore();
 
   const checkValidation = async () => {
     const valid = await validationToken();
-    if (!valid) {
-      router.push("/auth/login");
-    }
+    if (!valid) router.push("/auth/login");
   };
 
   const loadAllData = async () => {
@@ -58,40 +49,52 @@ export default function PRViewPage() {
     let owners = globalOwners;
     let vendors: User[] = globalVendors;
 
-
     try {
-      const [skusRes, ownersRes, prRes, skuBifurcationRes,extraChargeRes,vendorRes] = await Promise.all([
+      const [
+        skusRes,
+        ownersRes,
+        prRes,
+        skuBifurcationRes,
+        extraChargeRes,
+        vendorRes,
+        jobResRaw,
+      ] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         fetchIfEmpty(owners, UsersService.getAllUser),
         PRService.getPR(prid),
         SkuPRBifurcationService.getByPR(prid),
-
         ExtraChargesBifurcationService.getByPr(prid),
         fetchIfEmpty(vendors, UsersService.getAllVendors),
-
+        JobWorkService.getJobWorkByPrid(prid).catch((err) => {
+          // If 404, return empty array
+          if (err?.status === 404) return [];
+          throw err;
+        }),
       ]);
+
+      // Normalize Job Work
+      const normalizedJobWork = Array.isArray(jobResRaw)
+        ? jobResRaw
+        : jobResRaw?.data
+        ? jobResRaw.data
+        : [];
 
       // Assign updated values
       skus = skusRes;
       owners = ownersRes;
       vendors = vendorRes;
 
-      // Update Zustand store
       setDropdowns({ globalSkus: skus, globalOwners: owners });
 
-      // Create lookup maps
       const ownerMap = Object.fromEntries(
-        owners.map((u: { id: any; email: string }) => [
-          u.id,
-          u.email.split("@")[0].split(".")[0].toLowerCase(),
-        ]),
+        owners.map((u: any) => [u.id, u.email.split("@")[0].split(".")[0].toLowerCase()])
       );
       const skuMap = Object.fromEntries(
-        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }]),
+        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }])
       );
 
-      // Replace Foreign Keys in PRs
-      const updatedPRs = {
+      // Update PR
+      const updatedPR = {
         ...prRes,
         owner: ownerMap[prRes.owner] || "",
         owner_id: prRes.owner,
@@ -99,69 +102,58 @@ export default function PRViewPage() {
         pr_approved_date: convertDateFormat(prRes.pr_approved_date),
       };
 
-      // Replace Foreign Keys in Sku Bifurcation
+      // Update SKU Bifurcation
       const skuList: string[] = [];
-      const updatedSkuBifurcation = skuBifurcationRes.map((skuItem) => {
-        const skuCode = skuMap[skuItem.skuid].code;
+      const updatedSkuBifurcation = (skuBifurcationRes || []).map((skuItem) => {
+        const skuCode = skuMap[skuItem.skuid]?.code || "";
         skuList.push(skuCode);
         return {
           ...skuItem,
           sku: skuCode,
-          uom: skuMap[skuItem.skuid].uom,
+          uom: skuMap[skuItem.skuid]?.uom || "",
         };
       });
 
+      // Inventory
       let inventory: Inventory[] = [];
       try {
-        if (skuList.length > 0) {
-          inventory = await InventoryService.getInventoryBySkus(skuList);
-        }
-      } catch (invError) {
-        console.warn("Inventory fetch failed or returned empty:", invError);
-        inventory = []; // fallback to empty
+        if (skuList.length) inventory = await InventoryService.getInventoryBySkus(skuList);
+      } catch (err) {
+        inventory = [];
       }
+
+      // Set states
       setAllVendors(vendors);
-      setPrData(updatedPRs);
-      setAllSkus(skus);
       setAllOwners(owners);
+      setAllSkus(skus);
+      setPrData(updatedPR);
       setSkuBifurcation(updatedSkuBifurcation);
       setAllInventory(inventory);
+      setOtherChargesBifurcation(extraChargeRes || []);
+      setJobWork(normalizedJobWork);
 
-      setOtherChargesBifurcation(extraChargeRes);
-
-    } catch (error) {
-      console.error("Error loading PR Data: ", error);
+    } catch (err) {
+      console.error("Error loading PR Data:", err);
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    const initializePage = async () => {
+    const initialize = async () => {
       await checkValidation();
       await loadAllData();
     };
-
-    initializePage();
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    initialize();
   }, []);
 
   if (isLoading) {
     return (
-      // Add a single parent div to wrap all the generated rows
       <div className="space-y-6">
-        {" "}
-        {[...Array(5)].map((_, index1) => (
-          // Each of these divs represents one row
-          <div
-            key={`row-${index1}`}
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 m-4"
-          >
-            {/* Loop to create 4 individual field skeletons within this single row */}
-            {[...Array(4)].map((_, index) => (
-              <div key={`field-${index1}-${index}`} className="w-full">
-                {" "}
+        {[...Array(5)].map((_, i) => (
+          <div key={i} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 m-4">
+            {[...Array(4)].map((_, j) => (
+              <div key={j} className="w-full">
                 <Skeleton className="h-10 w-full mb-2" />
                 <Skeleton className="h-10 w-12" />
               </div>
@@ -171,6 +163,7 @@ export default function PRViewPage() {
       </div>
     );
   }
+  console.log("jobwork : data ",jobWork)
 
   return (
     <EditPRForm
@@ -181,9 +174,8 @@ export default function PRViewPage() {
       skuBifurcation={skuBifurcation}
       userRole={role}
       allInventory={allInventory}
-
       extraChargesBifurcation={otherChargesBifurcation}
-
-    ></EditPRForm>
+      jobWork={jobWork}
+    />
   );
 }

@@ -129,7 +129,7 @@ const prFormSchema = z.object({
 interface AddPRProps {
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
-
+  allOwners: Array<User>;
   extraChargesBifurcation:Array<ExtraChargesBifurcation>
   otherJobWork:Array<any>
   isEditable: boolean;
@@ -148,8 +148,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
 
   // States
 
-  console.log("AddPRForm - allVendors prop:", allVendors);
-  console.log("AddPRForm - allSkus prop:", allSkus);
+  
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
@@ -159,7 +158,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
   const [loadingMR, setLoadingMR] = useState<Record<string, boolean>>({});
   
 
-  const [showExtraCharges, setShowExtraCharges] = useState<Record<string, boolean>>({});
+  const [showExtraCharges, setShowExtraCharges] = useState(false);
 
 
 
@@ -603,18 +602,9 @@ const handleSaveBOM = (selectedBomData: any[]) => {
 
                             if(selectedSku.id){
                               await previousPurchases(selectedSku.id, selectedValue);
-
-
-                            setShowExtraCharges((prev) => ({
-    ...prev,
-    [selectedValue]: selectedValue.toLowerCase() === "hdc",
-  }));
-
-
-
-                              
-
                             }
+
+ setShowExtraCharges(selectedValue.toLowerCase() === "hdc");
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
                           }
@@ -887,11 +877,10 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                 }
                 {/* displaying the extra charges bifurcation */}
 
-
-                {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+  {(showExtraCharges) && (
 
   <div className="col-span-full mt-4">
-    <h3 className="text-lg font-medium">OtherServices Charges Bifurcation</h3>
+    <h3 className="text-lg font-medium">Service Details</h3>
 
     {fieldsExtraCharges.map((field, index) => (
       <div
@@ -905,9 +894,10 @@ const handleSaveBOM = (selectedBomData: any[]) => {
           <FormField
             control={form.control}
             name={`extra_charges_bifurcation.${index}.extra_charges`}
+            
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Extra Charges</FormLabel>
+                <FormLabel className="required">Charges</FormLabel>
                 <FormControl>
                   <Input
                     placeholder="Enter Extra Charges"
@@ -934,7 +924,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
             name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Extra Charges Remarks</FormLabel>
+                <FormLabel className="required">Service Remarks</FormLabel>
                 <Combobox
                   options={[
                     { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
@@ -992,7 +982,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
             name={`extra_charges_bifurcation.${index}.tax`}
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Tax</FormLabel>
+                <FormLabel className="required">Tax</FormLabel>
                 <Combobox
                   options={[
                     { label: "0%", value: "0" },
@@ -1025,7 +1015,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
             name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Extra Charges Amount</FormLabel>
+                <FormLabel className="required">Total Amount</FormLabel>
                 <FormControl>
                   <Input
                     placeholder="Extra Charges Amount"

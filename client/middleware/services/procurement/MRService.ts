@@ -46,6 +46,7 @@ export class MRService {
     vendor_code: string;
     po_due_date: string;
     purchase_state: string;
+    grn: boolean;
     sku_bifurcation: {
       sku: string;
       uom: string;

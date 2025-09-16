@@ -96,6 +96,7 @@ def create(user_id, user_role):
     total_amount = data["total_amount"]
     po_due_date = data["po_due_date"]
     owner_id = data.get("owner", user_id)
+    grn = data.get("grn")
 
     type_fk = data["type"]
     department_fk = data["department"]
@@ -135,6 +136,7 @@ def create(user_id, user_role):
         # Getting owner name
         mremail = User.get_by_id(user_id).email
         mrowner = mremail.split("@")[0].split(".")[0]
+        print(f"MR Owner: {mrowner}, Email: {mremail}")
 
         # Adding entry to MR Table
         mr = MR(
@@ -152,6 +154,7 @@ def create(user_id, user_role):
             date=get_today_date(),
             created_by=user_id,
             updated_by=user_id,
+            grn =grn
         )
         db.session.add(mr)
         db.session.flush()
@@ -272,6 +275,7 @@ def create(user_id, user_role):
             mremail=mremail,
             mrdate=get_view_date(get_today_date()),
             mrdetails=details,
+            grn=grn,
             vendorcode=vendor_code_fk,
             poduedate=get_view_date(po_due_date),
             skuData=skuData,

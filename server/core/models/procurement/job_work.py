@@ -35,24 +35,13 @@ class JobWork(db.Model):
 
 
 
-@classmethod
-def create(cls,prid,vendor_name,skuid,qty,cop_in_house,cop_in_job,remarks,bom_data):
-    jobwork = cls(
-        prid=prid,
-        vendor_name=vendor_name,
-        skuid=skuid,
-        qty=qty,
-        cop_in_house=cop_in_house,
-        cop_in_job=cop_in_job,
-        Vendor_rate=Vendor_rate,
-        remarks=remarks,
-        bom_data=bom_data
-    )
-    db.session.add(jobwork)
-    db.session.commit()
-    return jobwork
 
 
+
+
+    @classmethod
+    def get_by_prid(cls, prid):
+       return cls.query.filter_by(prid=prid).all()
 
 
 
