@@ -1,5 +1,6 @@
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import Link from "next/link";
 import {
   Form,
   FormControl,
@@ -33,7 +34,7 @@ import { FaSpinner } from "react-icons/fa";
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { Textarea } from "./ui/textarea";
 
-import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService"; 
+import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 import { Combobox } from "./ui/combobox";
 
@@ -48,8 +49,6 @@ import BOMForm from "./product-creation-boming";
 
 import JobBomSelectionDialog from "./job_work_bom";
 
-
-
 const OtherJobWorkSchema = z.object({
   vendor_code: z.number().optional(),
   skuid: z.string().optional(),
@@ -58,16 +57,18 @@ const OtherJobWorkSchema = z.object({
   cop_in_job: z.number().optional(),
   vendor_rate: z.number().optional(),
   remarks: z.string().optional(),
-  bom_data: z.array(z.object({
-    SelectedSkus: z.array(z.string()).optional(), 
-    unit_of_measure: z.string().optional(),
-    quantity: z.number().optional(),
-    image_url: z.string().optional(),
-    remarks: z.string().optional(),
-  })).optional(),
+  bom_data: z
+    .array(
+      z.object({
+        SelectedSkus: z.array(z.string()).optional(),
+        unit_of_measure: z.string().optional(),
+        quantity: z.number().optional(),
+        image_url: z.string().optional(),
+        remarks: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
-
-
 
 const prFormSchema = z.object({
   sku_bifurcation: z
@@ -81,74 +82,69 @@ const prFormSchema = z.object({
           invalid_type_error: "Please select a valid date",
         }),
         remarks: z.string().min(1, "Remarks is required"),
-      })
+      }),
     )
     .min(1, "At least one row is required"),
 
-
-    extra_charges_bifurcation: z.array(
-      z
-        .object({
-          extra_charges: z.coerce.number().min(0, "Extra charges must be positive"),
-          extra_charges_remarks: z.string().optional(),
-          tax: z.coerce.number().min(-1, "Tax should be present"),
-          extra_charges_amount: z.coerce
-            .number()
-            .min(0, "Extra Charges Amount should be present"),
-        })
-        // Make Remarks and Tax required if Extra Charge is present
-        .superRefine((data, ctx) => {
-          // Only apply validation if extra charges is positive
-          if (data.extra_charges && data.extra_charges > 0) {
-            if (
-              !data.extra_charges_remarks ||
-              data.extra_charges_remarks.trim() === ""
-            ) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Remarks is required if Extra Charges is present",
-                path: ["extra_charges_remarks"],
-              });
-            }
-            if (typeof data.tax === "undefined" || data.tax < 0) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Tax is required if Extra Charges is present",
-                path: ["tax"],
-              });
-            }
+  extra_charges_bifurcation: z.array(
+    z
+      .object({
+        extra_charges: z.coerce.number().min(0, "Extra charges must be positive"),
+        extra_charges_remarks: z.string().optional(),
+        tax: z.coerce.number().min(-1, "Tax should be present"),
+        extra_charges_amount: z.coerce
+          .number()
+          .min(0, "Extra Charges Amount should be present"),
+      })
+      // Make Remarks and Tax required if Extra Charge is present
+      .superRefine((data, ctx) => {
+        // Only apply validation if extra charges is positive
+        if (data.extra_charges && data.extra_charges > 0) {
+          if (
+            !data.extra_charges_remarks ||
+            data.extra_charges_remarks.trim() === ""
+          ) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Remarks is required if Extra Charges is present",
+              path: ["extra_charges_remarks"],
+            });
           }
-        })
-    ),
+          if (typeof data.tax === "undefined" || data.tax < 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Tax is required if Extra Charges is present",
+              path: ["tax"],
+            });
+          }
+        }
+      }),
+  ),
   other_job_work: z.array(OtherJobWorkSchema).optional(),
-
-    });
-  
-
+});
 
 interface AddPRProps {
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
   allOwners: Array<User>;
-  extraChargesBifurcation:Array<ExtraChargesBifurcation>
-  otherJobWork:Array<any>
+  extraChargesBifurcation: Array<ExtraChargesBifurcation>;
+  otherJobWork: Array<any>;
   isEditable: boolean;
-  
+
   allVendors: Array<User>;
-
-
-
 }
 
 type prForm = z.infer<typeof prFormSchema>;
 
-
-export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcation,isEditable,otherJobWork ,allVendors}: AddPRProps) {
-
-
+export default function AddPRForm({
+  allSkus,
+  allInventory,
+  extraChargesBifurcation,
+  isEditable,
+  otherJobWork,
+  allVendors,
+}: AddPRProps) {
   // States
-
-  
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
@@ -156,22 +152,14 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
 
   const [mrHistory, setMrHistory] = useState<Record<string, any[]>>({});
   const [loadingMR, setLoadingMR] = useState<Record<string, boolean>>({});
-  
 
   const [showExtraCharges, setShowExtraCharges] = useState(false);
 
-
-
   const [loadingJobWork, setLoadingJobWork] = useState(false);
-  const [jobWorkData , setJobWorkData] = useState<Record<string, JobWork[]>>({});
+  const [jobWorkData, setJobWorkData] = useState<Record<string, JobWork[]>>({});
   const [showOtherJobWork, setShowOtherJobWork] = useState(false);
 
-  
-
-
-
-
-  // this is my setup for Job work in add pr form so for this i had done some work but now i need your help for 
+  // this is my setup for Job work in add pr form so for this i had done some work but now i need your help for
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -184,7 +172,7 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     amount_before_tax: 0,
     tax: -1,
     amount_after_tax: 0,
-    };
+  };
 
   const defaultExtraChargeItem = {
     extra_charges: 0,
@@ -193,34 +181,32 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     extra_charges_amount: 0,
   };
 
-
   const OtherJobWorkItem = {
-  vendor_code: "",
-  skuid: "",
-  qty: 0,
-  cop_in_house: 0,
-  cop_in_job: 0,
-  vendor_rate: 0,
-  remarks: "",
-  bom_data: [{
-    SelectedSkus: [""], 
-    unit_of_measure: "",
-    quantity: 0,
-    image_url: "",
+    vendor_code: "",
+    skuid: "",
+    qty: 0,
+    cop_in_house: 0,
+    cop_in_job: 0,
+    vendor_rate: 0,
     remarks: "",
-  }]
-};
+    bom_data: [
+      {
+        SelectedSkus: [""],
+        unit_of_measure: "",
+        quantity: 0,
+        image_url: "",
+        remarks: "",
+      },
+    ],
+  };
 
   // Default form state
   const defaultFormState: Partial<prForm> = {
     sku_bifurcation: [defaultSkuItem],
     extra_charges_bifurcation: [defaultExtraChargeItem],
-    other_job_work:[]
-
+    other_job_work: [],
   };
 
-
-  
   // Form Definition
   const form = useForm<prForm>({
     resolver: zodResolver(prFormSchema),
@@ -233,177 +219,170 @@ export default function AddPRForm({ allSkus, allInventory,extraChargesBifurcatio
     name: "sku_bifurcation",
   });
 
+  const {
+    fields: fieldsExtraCharges,
+    insert: insertExtraCharges,
+    remove: removeExtraCharges,
+  } = useFieldArray({
+    control: form.control,
+    name: "extra_charges_bifurcation",
+  });
 
   const {
-      fields: fieldsExtraCharges,
-      insert: insertExtraCharges,
-      remove: removeExtraCharges,
-    } = useFieldArray({
-      control: form.control,
-      name: "extra_charges_bifurcation",
-    });
+    fields: fieldsOtherJobWork,
+    insert: insertOtherJobWork,
+    remove: removeOtherJobWork,
+  } = useFieldArray({
+    control: form.control,
+    name: "other_job_work",
+  });
 
-  const {
-  fields: fieldsOtherJobWork,
-  insert: insertOtherJobWork,
-  remove: removeOtherJobWork,
-} = useFieldArray({
-  control: form.control,
-  name: "other_job_work",
-});
-
-
-useEffect(() => {
-        if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
-            // If the section should be visible but there are no items, add one
-           insertOtherJobWork(OtherJobWorkItem);
-        } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
-            // If the section should be hidden but has items, remove them all
-            removeOtherJobWork();
-        }
-    }, [showOtherJobWork, fieldsOtherJobWork, insertOtherJobWork, removeOtherJobWork]);
-
-
-  
+  useEffect(() => {
+    if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
+      // If the section should be visible but there are no items, add one
+      insertOtherJobWork(OtherJobWorkItem);
+    } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
+      // If the section should be hidden but has items, remove them all
+      removeOtherJobWork();
+    }
+  }, [
+    showOtherJobWork,
+    fieldsOtherJobWork,
+    insertOtherJobWork,
+    removeOtherJobWork,
+  ]);
 
   // Submit handler
   const router = useRouter();
   // Define a type for the payload being sent to the main PR API
-// This handles the type transformation for `delivery_date`
-interface PrPayloadType {
-  sku_bifurcation: {
-    sku: string;
-    uom: string;
-    qty: number;
-    delivery_date: string; // The date is now a string for the API
-    remarks: string;
-  }[];
-  // Include other top-level fields from your form that are part of the main API
-  // such as extra_charges_bifurcation if that's also part of the main PR API
-  extra_charges_bifurcation: any[]; // Or a more specific type
-  // ... any other main PR fields
-}
+  // This handles the type transformation for `delivery_date`
+  interface PrPayloadType {
+    sku_bifurcation: {
+      sku: string;
+      uom: string;
+      qty: number;
+      delivery_date: string; // The date is now a string for the API
+      remarks: string;
+    }[];
+    // Include other top-level fields from your form that are part of the main API
+    // such as extra_charges_bifurcation if that's also part of the main PR API
+    extra_charges_bifurcation: any[]; // Or a more specific type
+    // ... any other main PR fields
+  }
 
-// All imports and other code remain the same.
+  // All imports and other code remain the same.
 
-async function onSubmit(values: prForm) {
-  setIsSubmitting(true);
+  async function onSubmit(values: prForm) {
+    setIsSubmitting(true);
 
-  try {
-    const { other_job_work, ...mainPrData } = values;
+    try {
+      const { other_job_work, ...mainPrData } = values;
 
-    const prPayload = {
-      ...mainPrData,
-      sku_bifurcation: mainPrData.sku_bifurcation.map((sku) => ({
-        ...sku,
-        delivery_date: convertDBDateFormat(sku.delivery_date),
-      })),
-    } as PrPayloadType;
+      const prPayload = {
+        ...mainPrData,
+        sku_bifurcation: mainPrData.sku_bifurcation.map((sku) => ({
+          ...sku,
+          delivery_date: convertDBDateFormat(sku.delivery_date),
+        })),
+      } as PrPayloadType;
 
-    const prResponse = await PRService.postCreatePR(prPayload);
+      const prResponse = await PRService.postCreatePR(prPayload);
 
-    toast.success("PR data saved successfully!");
+      toast.success("PR data saved successfully!");
 
-    const prid = prResponse.id;
+      const prid = prResponse.id;
 
-    if (other_job_work && other_job_work.length > 0) {
-      for (let i = 0; i < other_job_work.length; i++) {
-        const jobWorkItem = other_job_work[i];
-        
-        const vendor = allVendors.find(v => v.id === (jobWorkItem.vendor_code));
-        const sku = allSkus.find(s => s.sku === jobWorkItem.skuid);
+      if (other_job_work && other_job_work.length > 0) {
+        for (let i = 0; i < other_job_work.length; i++) {
+          const jobWorkItem = other_job_work[i];
 
-        if (!vendor || !sku) {
-           toast.error(`Vendor or SKU not found for item at index ${i}. Please check your input.`);
-           return;
+          const vendor = allVendors.find((v) => v.id === jobWorkItem.vendor_code);
+          const sku = allSkus.find((s) => s.sku === jobWorkItem.skuid);
+
+          if (!vendor || !sku) {
+            toast.error(
+              `Vendor or SKU not found for item at index ${i}. Please check your input.`,
+            );
+            return;
+          }
+
+          const bomData = bomDataMap[i] || [];
+
+          // Correct the bom_data payload to use the 'sku' key
+
+          const jobWorkPayload = {
+            prid: prid,
+            vendor_code: vendor.id,
+            skuid: sku.id,
+            qty: jobWorkItem.qty,
+            cop_in_house: jobWorkItem.cop_in_house,
+            cop_in_job: jobWorkItem.cop_in_job,
+            Vendor_rate: jobWorkItem.vendor_rate,
+            remarks: jobWorkItem.remarks,
+            // Now send the corrected BOM data
+            bomData: bomDataMap[i] || [],
+          };
+
+          console.log("Submitting Job Work item:", jobWorkPayload);
+          await JobWorkService.postJobWork(jobWorkPayload);
         }
 
-        const bomData = bomDataMap[i] || [];
-
-        // Correct the bom_data payload to use the 'sku' key
-        
-        
-        const jobWorkPayload = {
-          prid: prid,
-          vendor_code: vendor.id,
-          skuid: sku.id, 
-          qty: jobWorkItem.qty,
-          cop_in_house: jobWorkItem.cop_in_house,
-          cop_in_job: jobWorkItem.cop_in_job,
-          Vendor_rate: jobWorkItem.vendor_rate,
-          remarks: jobWorkItem.remarks,
-          // Now send the corrected BOM data
-          bomData :bomDataMap[i] || []
-        };
-
-        console.log("Submitting Job Work item:", jobWorkPayload);
-        await JobWorkService.postJobWork(jobWorkPayload);
+        toast.success("Pr with Job work  data saved successfully!");
       }
 
-      toast.success("Pr with Job work  data saved successfully!");
-
+      router.push("/procurement/prs");
+    } catch (error) {
+      console.error("Submission Error: ", error);
+      toast.error("An error occurred during submission. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
-
-    router.push("/procurement/prs");
-  } catch (error) {
-    console.error("Submission Error: ", error);
-    toast.error("An error occurred during submission. Please try again.");
-  } finally {
-    setIsSubmitting(false);
   }
-}
-
-
-
 
   // Previous Purchases Options
 
-const previousPurchases = async (skuId: number, selectedValue: string) => {
-  setLoadingMR((prev) => ({ ...prev, [selectedValue]: true }));
+  const previousPurchases = async (skuId: number, selectedValue: string) => {
+    setLoadingMR((prev) => ({ ...prev, [selectedValue]: true }));
 
-  try {
-    const data = await SkuPRBifurcationService.getMRBySKU(skuId);
+    try {
+      const data = await SkuPRBifurcationService.getMRBySKU(skuId);
 
-    if (data && data.length > 0) {
-      setMrHistory((prev) => ({ ...prev, [selectedValue]: data }));
-    } else {
+      if (data && data.length > 0) {
+        setMrHistory((prev) => ({ ...prev, [selectedValue]: data }));
+      } else {
+        setMrHistory((prev) => ({ ...prev, [selectedValue]: [] }));
+      }
+    } catch (error) {
+      console.error("Failed to fetch MR:", error);
       setMrHistory((prev) => ({ ...prev, [selectedValue]: [] }));
+    } finally {
+      setLoadingMR((prev) => ({ ...prev, [selectedValue]: false }));
     }
-  } catch (error) {
-    console.error("Failed to fetch MR:", error);
-    setMrHistory((prev) => ({ ...prev, [selectedValue]: [] }));
-  } finally {
-    setLoadingMR((prev) => ({ ...prev, [selectedValue]: false }));
-  }
-};
+  };
 
+  const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
+  const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
 
-const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
-const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
-
-const fetchBomData = async (skuId: number, rowIndex: number) => {
-  try {
-    const res = await ProductBomingService.getBomingByProductId(skuId);
-    if (res && res.length > 0) {
-      console.log(`BOM data for row ${rowIndex}`, res);
-      setBomDataMap(prev => ({ ...prev, [rowIndex]: res }));
-    } else {
-      setBomDataMap(prev => ({ ...prev, [rowIndex]: [] }));
+  const fetchBomData = async (skuId: number, rowIndex: number) => {
+    try {
+      const res = await ProductBomingService.getBomingByProductId(skuId);
+      if (res && res.length > 0) {
+        console.log(`BOM data for row ${rowIndex}`, res);
+        setBomDataMap((prev) => ({ ...prev, [rowIndex]: res }));
+      } else {
+        setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
+      }
+    } catch (error) {
+      console.error("Failed to fetch BOM data:", error);
+      setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
     }
-  } catch (error) {
-    console.error("Failed to fetch BOM data:", error);
-    setBomDataMap(prev => ({ ...prev, [rowIndex]: [] }));
-  }
-};
+  };
 
-const [selectedBoms, setSelectedBoms] = useState<any[]>([]);
+  const [selectedBoms, setSelectedBoms] = useState<any[]>([]);
 
-const handleSaveBOM = (selectedBomData: any[]) => {
-  setSelectedBoms(selectedBomData);
-};
-
-
-
+  const handleSaveBOM = (selectedBomData: any[]) => {
+    setSelectedBoms(selectedBomData);
+  };
 
   // Handle form errors and show toasts
   const onError = (errors: any) => {
@@ -414,8 +393,6 @@ const handleSaveBOM = (selectedBomData: any[]) => {
       toast.error(error.message || `${field} is required`);
     }
   };
-
-
 
   // Handle Smooth SKU Removal
   const handleRemoveSku = async (index: number) => {
@@ -433,10 +410,6 @@ const handleSaveBOM = (selectedBomData: any[]) => {
       shouldDirty: false,
     });
 
-
-    
-
-
     // Minimal delay for re-registration
     requestAnimationFrame(() => {
       newValues.forEach((_, idx) => {
@@ -445,7 +418,6 @@ const handleSaveBOM = (selectedBomData: any[]) => {
       setIsRemoving(false);
     });
   };
-
 
   const skuBifurcation = form.watch("sku_bifurcation");
   const calculateTotalAmount = () => {
@@ -474,28 +446,22 @@ const handleSaveBOM = (selectedBomData: any[]) => {
       0;
     form.setValue(
       `extra_charges_bifurcation.${index}.extra_charges_amount`,
-      Number(((1 + tax / 100) * extra_charges).toFixed(2))
+      Number(((1 + tax / 100) * extra_charges).toFixed(2)),
     );
 
     // Update Total Amount
     calculateTotalAmount();
   };
-  
 
   useEffect(() => {
-  const extraCharges = form.getValues("extra_charges_bifurcation");
-  
-  const shouldShow = extraCharges.some(
-    (item) => item.extra_charges_remarks === "Raw Material Processing Charges"
-  );
-  
-  setShowOtherJobWork(shouldShow);
-}, [form.watch("extra_charges_bifurcation")]);
+    const extraCharges = form.getValues("extra_charges_bifurcation");
 
+    const shouldShow = extraCharges.some(
+      (item) => item.extra_charges_remarks === "Raw Material Processing Charges",
+    );
 
-
-
-
+    setShowOtherJobWork(shouldShow);
+  }, [form.watch("extra_charges_bifurcation")]);
 
   // Sku Options
   const skuOptions = useMemo(
@@ -504,7 +470,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Lookup for fast access
@@ -514,36 +480,31 @@ const handleSaveBOM = (selectedBomData: any[]) => {
         acc[sku.sku] = sku;
         return acc;
       }, {}),
-    [allSkus]
+    [allSkus],
   );
 
   const [users, setUsers] = useState<Array<User>>([]);
 
-  const fetchUser  = async () =>{
-      try{
-        const res = await UsersService.getAllUser();
-        if (!res){
-          return [];
-        }
-        setUsers(res);
-        
+  const fetchUser = async () => {
+    try {
+      const res = await UsersService.getAllUser();
+      if (!res) {
+        return [];
       }
-      catch(error){
-        console.log(error);
-  
-  
-      }
+      setUsers(res);
+    } catch (error) {
+      console.log(error);
     }
-  
-    useEffect(()=>{
-      fetchUser();
-    },[])
+  };
 
+  useEffect(() => {
+    fetchUser();
+  }, []);
 
   const vendorOptions = useMemo(() => {
     return allVendors
-      .filter(vendor => vendor.name) // This line prevents the 'trim' error
-      .map(vendor => ({
+      .filter((vendor) => vendor.name) // This line prevents the 'trim' error
+      .map((vendor) => ({
         label: vendor.name,
         value: vendor.id,
       }));
@@ -556,7 +517,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
         acc[inventory.sku] = inventory;
         return acc;
       }, {}),
-    [allInventory]
+    [allInventory],
   );
 
   return (
@@ -587,7 +548,7 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                         placeholder="Type at least 3 characters to search SKU"
                         minSearchChars={3}
                         // Update UOM when SKU is selected
-                        onChange={async(selectedValue: string) => {
+                        onChange={async (selectedValue: string) => {
                           field.onChange(selectedValue);
 
                           // Find the selected SKU to get its UOM
@@ -597,25 +558,47 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                           if (selectedSku) {
                             form.setValue(
                               `sku_bifurcation.${index}.uom`,
-                              selectedSku.unit_of_measure
+                              selectedSku.unit_of_measure,
                             );
 
-                            if(selectedSku.id){
-                              await previousPurchases(selectedSku.id, selectedValue);
+                            if (selectedSku.id) {
+                              await previousPurchases(
+                                selectedSku.id,
+                                selectedValue,
+                              );
                             }
 
- setShowExtraCharges(selectedValue.toLowerCase() === "hdc");
+                            setShowExtraCharges(
+                              selectedValue.toLowerCase() === "hdc",
+                            );
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
                           }
-
-                          
                         }}
                       />
                       <FormMessage />
                     </FormItem>
                   )}
                 />
+                {(() => {
+                  const currentSkuValue = form.watch(
+                    `sku_bifurcation.${index}.sku`,
+                  );
+                  const selectedSku = skuLookup[currentSkuValue];
+                  if (selectedSku && selectedSku.id) {
+                    return (
+                      <Link
+                        href={`/product-master/products/${selectedSku.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm text-blue-600 hover:underline mt-1 inline-block"
+                      >
+                        View Product Details
+                      </Link>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               {/* UOM */}
@@ -687,14 +670,14 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                   control={form.control}
                   name={`sku_bifurcation.${index}.remarks`}
                   render={({ field }) => (
-                    <FormItem >
+                    <FormItem>
                       <FormLabel className="required">Remarks</FormLabel>
                       <FormControl>
                         <Textarea
-            placeholder="Enter Remarks"
-            className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto"
-            {...field}
-          />
+                          placeholder="Enter Remarks"
+                          className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto"
+                          {...field}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -741,24 +724,21 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                   const imageData = skuLookup[currentSku]?.image_url ?? "";
                   const imageUrls = imageData.split(",").filter(Boolean);
 
-                  
-
-
                   return (
                     <>
                       {/* Inventory Section */}
                       {inventoryData ? (
                         <>
                           <div
-                            className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium 
-                bg-yellow-200 text-yellow-900 
+                            className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium
+                bg-yellow-200 text-yellow-900
                 dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                           >
                             <div className="flex items-center gap-2">
                               <span>
                                 Inventory: {inventoryData.total_quantity} (₹
                                 {Number(
-                                  inventoryData.total_value.toFixed(0)
+                                  inventoryData.total_value.toFixed(0),
                                 ).toLocaleString("en-IN")}
                                 )
                               </span>
@@ -775,11 +755,11 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                               Updated:{" "}
                               {(() => {
                                 const updatedAt = new Date(
-                                  inventoryData.updated_at
+                                  inventoryData.updated_at,
                                 );
                                 const daysAgo = differenceInDays(
                                   new Date(),
-                                  updatedAt
+                                  updatedAt,
                                 );
                                 return daysAgo === 0
                                   ? "Today"
@@ -796,44 +776,65 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                         </>
                       ) : (
                         <div
-                          className="rounded-md px-3 py-2 font-medium 
-              bg-yellow-200 text-yellow-900 
+                          className="rounded-md px-3 py-2 font-medium
+              bg-yellow-200 text-yellow-900
               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                         >
                           No Inventory Data
                         </div>
                       )}
                       <div className="lg:col-span-2">
-    <div className="rounded-md p-6 border bg-gray-50 dark:bg-gray-900">
-      <h4 className="text-sm font-semibold mb-2">Previous Purchases</h4>
+                        <div className="rounded-md p-6 border bg-gray-50 dark:bg-gray-900">
+                          <h4 className="text-sm font-semibold mb-2">
+                            Previous Purchases
+                          </h4>
 
-      {loadingMR[currentSku] ? (
-        <p className="text-sm text-muted-foreground">Loading...</p>
-      ) : mrHistory[currentSku]?.length > 0 ? (
-        <ul className="divide-y divide-gray-200 dark:divide-gray-700 text-sm">
-          {mrHistory[currentSku].slice(0, 3).map((mr, i) => (
-            <li key={i} className="flex justify-between py-2">
-              <span><b>Rate:</b> {mr.rate}</span>
-              <span><b>Quantity:</b> {mr.qty} {mr.uom}</span>
-              <span><b>Date:</b> {convertDBDateFormat(mr.date)}</span>
-              <span><b>Vendor:</b> {mr.vendor_name ?? `ID: ${mr.vendor_code}`}</span>
-              <span><Button
-                                variant="ghost"
-                                size="icon"
-                                type="button"
-                                
-                                onClick={() => window.open(`/procurement/mrs/${mr.id}`, "_blank")}
-                              >
-                                <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
-                              </Button></span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">No previous purchases</p>
-      )}
-    </div>
-  </div>
+                          {loadingMR[currentSku] ? (
+                            <p className="text-sm text-muted-foreground">
+                              Loading...
+                            </p>
+                          ) : mrHistory[currentSku]?.length > 0 ? (
+                            <ul className="divide-y divide-gray-200 dark:divide-gray-700 text-sm">
+                              {mrHistory[currentSku].slice(0, 3).map((mr, i) => (
+                                <li key={i} className="flex justify-between py-2">
+                                  <span>
+                                    <b>Rate:</b> {mr.rate}
+                                  </span>
+                                  <span>
+                                    <b>Quantity:</b> {mr.qty} {mr.uom}
+                                  </span>
+                                  <span>
+                                    <b>Date:</b> {convertDBDateFormat(mr.date)}
+                                  </span>
+                                  <span>
+                                    <b>Vendor:</b>{" "}
+                                    {mr.vendor_name ?? `ID: ${mr.vendor_code}`}
+                                  </span>
+                                  <span>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      type="button"
+                                      onClick={() =>
+                                        window.open(
+                                          `/procurement/mrs/${mr.id}`,
+                                          "_blank",
+                                        )
+                                      }
+                                    >
+                                      <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                                    </Button>
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-sm text-muted-foreground">
+                              No previous purchases
+                            </p>
+                          )}
+                        </div>
+                      </div>
 
                       {/* Image Section */}
                       <div className="w-full lg:w-[350px] space-y-2">
@@ -872,500 +873,597 @@ const handleSaveBOM = (selectedBomData: any[]) => {
                       </div>
                     </>
                   );
-                })()
-                
-                }
-                {/* displaying the extra charges bifurcation */}
+                })()}
+              {/* displaying the extra charges bifurcation */}
 
-  {(showExtraCharges) && (
+              {showExtraCharges && (
+                <div className="col-span-full mt-4">
+                  <h3 className="text-lg font-medium">Service Details</h3>
 
-  <div className="col-span-full mt-4">
-    <h3 className="text-lg font-medium">Service Details</h3>
-
-    {fieldsExtraCharges.map((field, index) => (
-      <div
-        key={field.id}
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-
-      >
-        {/* Extra Charges */}
-        <div className="w-full">
-
-          <FormField
-            control={form.control}
-            name={`extra_charges_bifurcation.${index}.extra_charges`}
-            
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel className="required">Charges</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="Enter Extra Charges"
-                    type="number"
-                    {...field}
-                    onChange={(e) => {
-                            field.onChange(e);
-                            calculateExtraChargesAmount(index);
-                          }}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </div>
-
-
-        {/* Extra Charges Remarks */}
-        <div className="w-full">
-
-          <FormField
-            control={form.control}
-            name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel className="required">Service Remarks</FormLabel>
-                <Combobox
-                  options={[
-                    { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
-                    { label: "Discount / Commission on Sales", value: "Discount / Commission on Sales" },
-                    { label: "Freight Charges-Inward", value: "Freight Charges-Inward" },
-                    { label: "Raw Material Processing Charges", value: "Raw Material Processing Charges" },
-                    { label: "Sample/ Raw Material Consumable", value: "Sample/ Raw Material Consumable" },
-                    { label: "Advertising Expenses", value: "Advertising Expenses" },
-                    { label: "Commision Expenss", value: "Commision Expeeness" },
-                    { label: "Courier Charges", value: "Courier Charges" },
-                    { label: "Data Entry Charges", value: "Data Entry Charges" },
-                    { label: "Freight Charges-Outward", value: "Freight Charges-Outward" },
-                    { label: "HR Recruitment and Training Expenses", value: "HR Recruitment and Training Expenses" },
-                    { label: "INTERNET EXPENSE", value: "INTERNET EXPENSE" },
-                    { label: "it maintenance", value: "it maintenance" },
-                    { label: "Marketing Expenses", value: "Marketing Expenses" },
-                    { label: "Office Expenses", value: "Office Expenses" },
-                    { label: "Packing & Forwarding Expenses", value: "Packing & Forwarding Expenses" },
-                    { label: "Printing & Stationary", value: "Printing & Stationary" },
-                    { label: "Professional Fee", value: "Professional Fee" },
-                    { label: "Rent", value: "Rent" },
-                    { label: "Rent for exhibition", value: "Rent for exhibition" },
-                    { label: "Repair & Maintenance", value: "Repair & Maintenance" },
-                    { label: "Retainership Charger", value: "Retainership Charger" },
-                    { label: "Staff Welfare", value: "Staff Welfare" },
-                    { label: "Traveling Expenses", value: "Traveling Expenses" },
-                    { label: "Web Maintenance", value: "Web Maintenance" },
-                    
-                  ]}
-                  value={String(field.value)}
-                  // disabled={!isEditable}
-
-                  onChange={(e) => {
-    field.onChange(e);
-
-    // Extra safeguard to update state immediately
-    const shouldShow = e === "Raw Material Processing Charges";
-    setShowOtherJobWork(shouldShow);
-  }}
-
-                  placeholder="Select Othere Services Remarks"
-                />
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-        </div>
-
-        {/* Tax on Extra Charges */}
-        <div className="w-full">
-
-          <FormField
-            control={form.control}
-            name={`extra_charges_bifurcation.${index}.tax`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel className="required">Tax</FormLabel>
-                <Combobox
-                  options={[
-                    { label: "0%", value: "0" },
-                    { label: "3%", value: "3" },
-                    { label: "5%", value: "5" },
-                    { label: "12%", value: "12" },
-                    { label: "18%", value: "18" },
-                    { label: "28%", value: "28" },
-                  ]}
-                  value={String(field.value)}
-                  // disabled={!isEditable}
-                  onChange={(e) => {
-                          field.onChange(e);
-                          calculateExtraChargesAmount(index);
-                        }}
-                  placeholder="Select Tax on Extra Charges"
-                />
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-        </div>
-
-        {/* Extra Charges Amount */}
-        <div className="w-full">
-
-          <FormField
-            control={form.control}
-            name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel className="required">Total Amount</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="Extra Charges Amount"
-                    type="number"
-                    readOnly
-                    // disabled={!isEditable}
-                    {...field}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex gap-2">
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => insertExtraCharges(index + 1, defaultExtraChargeItem)}
-            className="flex items-center justify-center p-2"
-            // disabled={!isEditable}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
-          {fieldsExtraCharges.length > 1 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => removeExtraCharges(index)}
-
-              className="flex items-center justify-center p-2"
-              // disabled={!isEditable}
-            >
-              <Minus className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
-      </div>
-    ))}
-  </div>
-)}
-
-{showOtherJobWork && (
-  <div className="col-span-full mt-4">
-    <h3 className="text-lg font-medium">Other Job Work Bifurcation</h3>
-    {fieldsOtherJobWork.map((field,index)=>(
-
-      
-      
-  
-      <div
-        key={field.id}
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-      >
-        <div className="w-full">
-          <FormField
-            control={form.control}
-            name={`other_job_work.${index}.vendor_code`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel >Vendor Name</FormLabel>
-                <FormControl>
-                  <OptimizedCombobox
-  options={vendorOptions.length > 0 ? vendorOptions : [{ label: "No vendors available", value: "" }]}
-  value={field.value}
-  onChange={field.onChange}
-  placeholder="Type at least 3 characters to search Vendor Name"
-/>
-</FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <div className="w-full">
-          <FormField
-            control={form.control}
-            name={`other_job_work.${index}.skuid`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel  >Sku Code</FormLabel>
-                <FormControl>
-                  <OptimizedCombobox
-  options={skuOptions.length > 0 ? skuOptions : [{ label: "No Sku Codes available", value: "" }]}
-  value={field.value}
-  onChange={async(selectedValue: string) => {
-    field.onChange(selectedValue);
-
-     const selectedSku = skuLookup[selectedValue];
-
-    if (selectedSku?.id) {
-                await fetchBomData(Number(selectedSku.id), index);
-              }
-  }}
-  placeholder="Type at least 3 characters to search Sku Code"
-/>
-</FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          </div>
-          <div className="w-full">
-
-            <FormField
-                  control={form.control}
-                  name={`other_job_work.${index}.qty`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel >Qty</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Qty"
-                          type="number"
-                          {...field}
-                          // Calculate Amount Before Tax
-                          onChange={(e) => {
-                            field.onChange(Number(e.target.value));
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-            </div>
-
-            <div className="w-full">
-
-            <FormField
-                  control={form.control}
-                  name={`other_job_work.${index}.cop_in_house`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel >Cop In House</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Cost of Production In House"
-                          type="number"
-                          {...field}
-                          // Calculate Amount Before Tax
-                          onChange={(e) => {
-                            field.onChange(Number(e.target.value));
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-            </div>
-            <div className="w-full">
-
-            <FormField
-                  control={form.control}
-                  name={`other_job_work.${index}.cop_in_job`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel >Cop In Job</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Cost of Production In Job"
-                          type="number"
-                          {...field}
-                          // Calculate Amount Before Tax
-                          onChange={(e) => {
-                            field.onChange(Number(e.target.value));
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-            </div>
+                  {fieldsExtraCharges.map((field, index) => (
+                    <div
+                      key={field.id}
+                      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+                    >
+                      {/* Extra Charges Remarks */}
                       <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="required">
+                                Service Category
+                              </FormLabel>
+                              <Combobox
+                                options={[
+                                  {
+                                    label: "Design & Develoment Charges",
+                                    value: "Design & Develoment Charges",
+                                  },
+                                  {
+                                    label: "Discount / Commission on Sales",
+                                    value: "Discount / Commission on Sales",
+                                  },
+                                  {
+                                    label: "Freight Charges-Inward",
+                                    value: "Freight Charges-Inward",
+                                  },
+                                  {
+                                    label: "Raw Material Processing Charges",
+                                    value: "Raw Material Processing Charges",
+                                  },
+                                  {
+                                    label: "Sample/ Raw Material Consumable",
+                                    value: "Sample/ Raw Material Consumable",
+                                  },
+                                  {
+                                    label: "Advertising Expenses",
+                                    value: "Advertising Expenses",
+                                  },
+                                  {
+                                    label: "Commision Expenss",
+                                    value: "Commision Expeeness",
+                                  },
+                                  {
+                                    label: "Courier Charges",
+                                    value: "Courier Charges",
+                                  },
+                                  {
+                                    label: "Data Entry Charges",
+                                    value: "Data Entry Charges",
+                                  },
+                                  {
+                                    label: "Freight Charges-Outward",
+                                    value: "Freight Charges-Outward",
+                                  },
+                                  {
+                                    label: "HR Recruitment and Training Expenses",
+                                    value: "HR Recruitment and Training Expenses",
+                                  },
+                                  {
+                                    label: "INTERNET EXPENSE",
+                                    value: "INTERNET EXPENSE",
+                                  },
+                                  {
+                                    label: "it maintenance",
+                                    value: "it maintenance",
+                                  },
+                                  {
+                                    label: "Marketing Expenses",
+                                    value: "Marketing Expenses",
+                                  },
+                                  {
+                                    label: "Office Expenses",
+                                    value: "Office Expenses",
+                                  },
+                                  {
+                                    label: "Packing & Forwarding Expenses",
+                                    value: "Packing & Forwarding Expenses",
+                                  },
+                                  {
+                                    label: "Printing & Stationary",
+                                    value: "Printing & Stationary",
+                                  },
+                                  {
+                                    label: "Professional Fee",
+                                    value: "Professional Fee",
+                                  },
+                                  { label: "Rent", value: "Rent" },
+                                  {
+                                    label: "Rent for exhibition",
+                                    value: "Rent for exhibition",
+                                  },
+                                  {
+                                    label: "Repair & Maintenance",
+                                    value: "Repair & Maintenance",
+                                  },
+                                  {
+                                    label: "Retainership Charger",
+                                    value: "Retainership Charger",
+                                  },
+                                  {
+                                    label: "Staff Welfare",
+                                    value: "Staff Welfare",
+                                  },
+                                  {
+                                    label: "Traveling Expenses",
+                                    value: "Traveling Expenses",
+                                  },
+                                  {
+                                    label: "Web Maintenance",
+                                    value: "Web Maintenance",
+                                  },
+                                ]}
+                                value={String(field.value)}
+                                // disabled={!isEditable}
 
-            <FormField
-                  control={form.control}
-                  name={`other_job_work.${index}.vendor_rate`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel >Vendor rate</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Cost of Vendor Rate"
-                          type="number"
-                          {...field}
-                          // Calculate Amount Before Tax
-                          onChange={(e) => {
-                            field.onChange(Number(e.target.value));
-                          }}
+                                onChange={(e) => {
+                                  field.onChange(e);
+
+                                  // Extra safeguard to update state immediately
+                                  const shouldShow =
+                                    e === "Raw Material Processing Charges";
+                                  setShowOtherJobWork(shouldShow);
+                                }}
+                                placeholder="Select Othere Services Remarks"
+                              />
+                              <FormMessage />
+                            </FormItem>
+                          )}
                         />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-            </div>
-            <div className="w-full ">
-                <FormField
-                  control={form.control}
-                  name={`other_job_work.${index}.remarks`}
-                  render={({ field }) => (
-                    <FormItem >
-                      <FormLabel >Remarks</FormLabel>
-                      <FormControl>
-                        <Textarea
-            placeholder="Enter Remarks"
-            className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto 
-            overflow-x-auto"
-            {...field}
-          />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-              <div>
-                {bomDataMap[index]?.length >0?(<div>
-                <p className="text-green-600">BOM Data Found</p>
-                
-              </div>):(<button
-                type="button"
-                className="text-blue-600 underline"
-                onClick={() => setShowBomDialogIndex(index)}
-              >
-                Add BOM Data
-              </button>)}
+                      </div>
+                      {/* Extra Charges */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="required">Charges</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Extra Charges"
+                                  type="number"
+                                  {...field}
+                                  onChange={(e) => {
+                                    field.onChange(e);
+                                    calculateExtraChargesAmount(index);
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-              {bomDataMap[index]?.length > 0 && (
-    <div className="mt-4">
-      <h4 className="font-semibold">Selected BOM SKUs</h4>
-      <table className="w-full table-auto border">
-        <thead>
-          <tr>
-            <th className="border px-2 py-1">SKU</th>
-            <th className="border px-2 py-1">Unit of Measure</th>
-            <th className="border px-2 py-1">Quantity</th>
-            <th className="border px-2 py-1">Image</th>
-          </tr>
-        </thead>
-        <tbody>
-          {bomDataMap[index].map((bomItem: any, i: number) => (
-            <tr key={i}>
-              <td className="border px-2 py-1">{bomItem.sku}</td>
-              <td className="border px-2 py-1">{bomItem.unit_of_measure}</td>
-              <td className="border px-2 py-1">{bomItem.quantity}</td>
-              <td className="border px-2 py-1">
-                {bomItem.image_url ? (
-                  <img src={bomItem.image_url} alt={bomItem.sku} className="w-12 h-12 object-cover" />
-                ) : (
-                  <span>N/A</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )}
+                      {/* Tax on Extra Charges */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.tax`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="required">Tax%</FormLabel>
+                              <Combobox
+                                options={[
+                                  { label: "0%", value: "0" },
+                                  { label: "3%", value: "3" },
+                                  { label: "5%", value: "5" },
+                                  { label: "12%", value: "12" },
+                                  { label: "18%", value: "18" },
+                                  { label: "28%", value: "28" },
+                                ]}
+                                value={String(field.value)}
+                                // disabled={!isEditable}
+                                onChange={(e) => {
+                                  field.onChange(e);
+                                  calculateExtraChargesAmount(index);
+                                }}
+                                placeholder="Select Tax on Extra Charges"
+                              />
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-              {showBomDialogIndex === index && (
-    <Dialog open={true} onOpenChange={(open) => !open && setShowBomDialogIndex(null)}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Add BOM Data for Row {index}</DialogTitle>
-        </DialogHeader>
+                      {/* Extra Charges Amount */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="required">
+                                Total Amount
+                              </FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Extra Charges Amount"
+                                  type="number"
+                                  readOnly
+                                  // disabled={!isEditable}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-        <JobBomSelectionDialog
-          bomingSkus={allSkus} // Pass the list of available SKUs
-          bombingFormState={bomDataMap[index] || []}
-          handleBombingFormChange={(updatedData) => {
-            setBomDataMap((prev) => ({
-              ...prev,
-              [index]: updatedData,
-            }));
-          }}
-          isLoadingSkus={false} // Set as needed
-          bombingMessage=""
-        />
-
-        <div className="flex justify-end mt-4 space-x-4">
-          <Button variant="outline" onClick={() => setShowBomDialogIndex(null)}>
-            Cancel
-          </Button>
-
-          <Button
-            onClick={() => {
-              form.setValue(`other_job_work.${index}.bom_data`, bomDataMap[index]);
-              setShowBomDialogIndex(null);
-            }}
-          >
-            Save BOM Data
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  )}
-
-
-                
+                      {/* Action Buttons */}
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            insertExtraCharges(index + 1, defaultExtraChargeItem)
+                          }
+                          className="flex items-center justify-center p-2"
+                          // disabled={!isEditable}
+                        >
+                          <Plus className="h-4 w-4" />
+                        </Button>
+                        {fieldsExtraCharges.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => removeExtraCharges(index)}
+                            className="flex items-center justify-center p-2"
+                            // disabled={!isEditable}
+                          >
+                            <Minus className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
+              )}
 
-                {/* Action Buttons */}
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => insertOtherJobWork(index + 1, OtherJobWorkItem)}
-            className="flex items-center justify-center p-2"
-            // disabled={!isEditable}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
-          {fieldsOtherJobWork.length > 1 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => removeOtherJobWork(index)}
-              className="flex items-center justify-center p-2"
-              // disabled={!isEditable}
-            >
-              <Minus className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
+              {showOtherJobWork && (
+                <div className="col-span-full mt-4">
+                  <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
+                  {fieldsOtherJobWork.map((field, index) => (
+                    <div
+                      key={field.id}
+                      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+                    >
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.vendor_code`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Vendor Name</FormLabel>
+                              <FormControl>
+                                <OptimizedCombobox
+                                  options={
+                                    vendorOptions.length > 0
+                                      ? vendorOptions
+                                      : [
+                                          {
+                                            label: "No vendors available",
+                                            value: "",
+                                          },
+                                        ]
+                                  }
+                                  value={field.value}
+                                  onChange={field.onChange}
+                                  placeholder="Type at least 3 characters to search Vendor Name"
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-</div>
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.skuid`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Sku Code</FormLabel>
+                              <FormControl>
+                                <OptimizedCombobox
+                                  options={
+                                    skuOptions.length > 0
+                                      ? skuOptions
+                                      : [
+                                          {
+                                            label: "No Sku Codes available",
+                                            value: "",
+                                          },
+                                        ]
+                                  }
+                                  value={field.value}
+                                  onChange={async (selectedValue: string) => {
+                                    field.onChange(selectedValue);
 
-    ))}
+                                    const selectedSku = skuLookup[selectedValue];
 
-  </div>
-)}
-          </div>
+                                    if (selectedSku?.id) {
+                                      await fetchBomData(
+                                        Number(selectedSku.id),
+                                        index,
+                                      );
+                                    }
+                                  }}
+                                  placeholder="Type at least 3 characters to search Sku Code"
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.qty`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Qty</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Qty"
+                                  type="number"
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.cop_in_house`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Cop In House</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Cost of Production In House"
+                                  type="number"
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.cop_in_job`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Cop In Job</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Cost of Production In Job"
+                                  type="number"
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.vendor_rate`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Vendor rate</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Cost of Vendor Rate"
+                                  type="number"
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full ">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.remarks`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Remarks</FormLabel>
+                              <FormControl>
+                                <Textarea
+                                  placeholder="Enter Remarks"
+                                  className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto
+            overflow-x-auto"
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div>
+                        {bomDataMap[index]?.length > 0 ? (
+                          <div>
+                            <p className="text-green-600">BOM Data Found</p>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="text-blue-600 underline"
+                            onClick={() => setShowBomDialogIndex(index)}
+                          >
+                            Add BOM Data
+                          </button>
+                        )}
+
+                        {bomDataMap[index]?.length > 0 && (
+                          <div className="mt-4">
+                            <h4 className="font-semibold">Selected BOM SKUs</h4>
+                            <table className="w-full table-auto border">
+                              <thead>
+                                <tr>
+                                  <th className="border px-2 py-1">SKU</th>
+                                  <th className="border px-2 py-1">
+                                    Unit of Measure
+                                  </th>
+                                  <th className="border px-2 py-1">Quantity</th>
+                                  <th className="border px-2 py-1">Image</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {bomDataMap[index].map(
+                                  (bomItem: any, i: number) => (
+                                    <tr key={i}>
+                                      <td className="border px-2 py-1">
+                                        {bomItem.sku}
+                                      </td>
+                                      <td className="border px-2 py-1">
+                                        {bomItem.unit_of_measure}
+                                      </td>
+                                      <td className="border px-2 py-1">
+                                        {bomItem.quantity}
+                                      </td>
+                                      <td className="border px-2 py-1">
+                                        {bomItem.image_url ? (
+                                          <img
+                                            src={bomItem.image_url}
+                                            alt={bomItem.sku}
+                                            className="w-12 h-12 object-cover"
+                                          />
+                                        ) : (
+                                          <span>N/A</span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ),
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {showBomDialogIndex === index && (
+                          <Dialog
+                            open={true}
+                            onOpenChange={(open) =>
+                              !open && setShowBomDialogIndex(null)
+                            }
+                          >
+                            <DialogContent className="max-w-2xl">
+                              <DialogHeader>
+                                <DialogTitle>
+                                  Add BOM Data for Row {index}
+                                </DialogTitle>
+                              </DialogHeader>
+
+                              <JobBomSelectionDialog
+                                bomingSkus={allSkus} // Pass the list of available SKUs
+                                bombingFormState={bomDataMap[index] || []}
+                                handleBombingFormChange={(updatedData) => {
+                                  setBomDataMap((prev) => ({
+                                    ...prev,
+                                    [index]: updatedData,
+                                  }));
+                                }}
+                                isLoadingSkus={false} // Set as needed
+                                bombingMessage=""
+                              />
+
+                              <div className="flex justify-end mt-4 space-x-4">
+                                <Button
+                                  variant="outline"
+                                  onClick={() => setShowBomDialogIndex(null)}
+                                >
+                                  Cancel
+                                </Button>
+
+                                <Button
+                                  onClick={() => {
+                                    form.setValue(
+                                      `other_job_work.${index}.bom_data`,
+                                      bomDataMap[index],
+                                    );
+                                    setShowBomDialogIndex(null);
+                                  }}
+                                >
+                                  Save BOM Data
+                                </Button>
+                              </div>
+                            </DialogContent>
+                          </Dialog>
+                        )}
+                      </div>
+
+                      {/* Action Buttons */}
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            insertOtherJobWork(index + 1, OtherJobWorkItem)
+                          }
+                          className="flex items-center justify-center p-2"
+                          // disabled={!isEditable}
+                        >
+                          <Plus className="h-4 w-4" />
+                        </Button>
+                        {fieldsOtherJobWork.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => removeOtherJobWork(index)}
+                            className="flex items-center justify-center p-2"
+                            // disabled={!isEditable}
+                          >
+                            <Minus className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </div>
-
-        
 
         {/* Submit Button */}
         <div className="flex justify-center">

@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { MultiSelectTag } from "@/components/ui/tags";
 import { Combobox } from "@/components/ui/combobox";
+import { User } from "@/middleware/models/User";
 import {
   Carousel,
   CarouselContent,
@@ -140,6 +141,7 @@ interface ProductFormDialogProps {
 
   fields: FormFieldConfig[];
   isSubmitting: boolean;
+  allVendors: User[];
 }
 
 const MessageAlert = ({ message }) => {
@@ -190,6 +192,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
 
   bombingMessage,
   isLoadingSkus, // Add the isLoadingSkus prop here
+  allVendors,
 }) => {
   const role = useStore((state) => state.user?.role);
   const [allTags, setAllTags] = useState<ProductTag[]>([]);
@@ -233,6 +236,14 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     { id: "MPG", name: "MPG" },
     { id: "PKG", name: "PKG" },
     { id: "RM", name: "RM" },
+  ];
+  const valueOptions = [
+    { id: "LOW", name: "Low" },
+    { id: "HIGH", name: "High" },
+  ];
+  const utilizationOptions = [
+    { id: "LOW", name: "Low" },
+    { id: "HIGH", name: "High" },
   ];
 
   const textareaFields = fields.filter((field) =>
@@ -363,6 +374,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         "tagIds",
                         "description",
                         "remark",
+                        "preferred_vendor_ids",
                       ].includes(field.name),
                   )
                   .map((fieldConfig) => (
@@ -496,6 +508,31 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   placeholder="Select fabrics..."
                 />
               </div>
+              <div className="space-y-2">
+                <Label>Preferred Vendors</Label>
+                <MultiSelect
+                  options={allVendors.map((vendor) => ({
+                    value: String(vendor.id),
+                    label: vendor.name,
+                  }))}
+                  selected={
+                    formState.preferred_vendor_ids?.map((id: number) => {
+                      const vendor = allVendors.find((v) => v.id === id);
+                      return {
+                        value: String(id),
+                        label: vendor ? vendor.name : "",
+                      };
+                    }) ?? []
+                  }
+                  onChange={(selected) =>
+                    handleFormChange(
+                      "preferred_vendor_ids",
+                      selected.map((s) => Number(s.value)),
+                    )
+                  }
+                  placeholder="Select preferred vendors..."
+                />
+              </div>
               {[
                 { label: "Category", name: "category", options: categories },
                 {
@@ -524,6 +561,12 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   label: "Class (Priority)",
                   name: "priority",
                   options: priorityOptions,
+                },
+                { label: "Value", name: "value", options: valueOptions },
+                {
+                  label: "Utilization",
+                  name: "utilization",
+                  options: utilizationOptions,
                 },
               ].map(({ label, name, options }) => (
                 <div className="space-y-2" key={name}>

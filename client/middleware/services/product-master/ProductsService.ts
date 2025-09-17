@@ -11,7 +11,7 @@ export class ProductsService {
    * @throws ApiError
    */
   public static getProductsByIds(
-    ids: Array<number>
+    ids: Array<number>,
   ): CancelablePromise<Array<Product>> {
     const query = ids.join(",");
 
@@ -36,7 +36,7 @@ export class ProductsService {
   public static getProducts(
     page: number = 1,
     perPage: number = 10,
-    searchTerm?: string
+    searchTerm?: string,
   ): CancelablePromise<{
     products?: Array<Product>;
     pagination?: {
@@ -311,7 +311,7 @@ export class ProductsService {
     /**
      * The ID of the product to retrieve.
      */
-    id?: number
+    id?: number,
   ): CancelablePromise<Product> {
     return __request(OpenAPI, {
       method: "GET",
@@ -335,6 +335,22 @@ export class ProductsService {
       },
     });
   }
+
+  public static postProductBulkUpdateStock(file: File): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/bulk-update-stock",
+      formData: {
+        file: file,
+      },
+      mediaType: "multipart/form-data",
+      errors: {
+        400: `Bad Request: The file may be missing or have incorrect columns.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
   public static getProductBulkExport(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
