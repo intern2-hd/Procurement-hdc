@@ -126,7 +126,7 @@ const prFormSchema = z.object({
 interface AddPRProps {
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
-
+  allOwners: Array<User>;
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
   otherJobWork: Array<any>;
   isEditable: boolean;
@@ -146,9 +146,6 @@ export default function AddPRForm({
 }: AddPRProps) {
   // States
 
-  console.log("AddPRForm - allVendors prop:", allVendors);
-  console.log("AddPRForm - allSkus prop:", allSkus);
-
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
@@ -156,9 +153,7 @@ export default function AddPRForm({
   const [mrHistory, setMrHistory] = useState<Record<string, any[]>>({});
   const [loadingMR, setLoadingMR] = useState<Record<string, boolean>>({});
 
-  const [showExtraCharges, setShowExtraCharges] = useState<Record<string, boolean>>(
-    {},
-  );
+  const [showExtraCharges, setShowExtraCharges] = useState(false);
 
   const [loadingJobWork, setLoadingJobWork] = useState(false);
   const [jobWorkData, setJobWorkData] = useState<Record<string, JobWork[]>>({});
@@ -571,13 +566,11 @@ export default function AddPRForm({
                                 selectedSku.id,
                                 selectedValue,
                               );
-
-                              setShowExtraCharges((prev) => ({
-                                ...prev,
-                                [selectedValue]:
-                                  selectedValue.toLowerCase() === "hdc",
-                              }));
                             }
+
+                            setShowExtraCharges(
+                              selectedValue.toLowerCase() === "hdc",
+                            );
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
                           }
@@ -883,11 +876,9 @@ export default function AddPRForm({
                 })()}
               {/* displaying the extra charges bifurcation */}
 
-              {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+              {showExtraCharges && (
                 <div className="col-span-full mt-4">
-                  <h3 className="text-lg font-medium">
-                    OtherServices Charges Bifurcation
-                  </h3>
+                  <h3 className="text-lg font-medium">Service Details</h3>
 
                   {fieldsExtraCharges.map((field, index) => (
                     <div
@@ -901,7 +892,7 @@ export default function AddPRForm({
                           name={`extra_charges_bifurcation.${index}.extra_charges`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Extra Charges</FormLabel>
+                              <FormLabel className="required">Charges</FormLabel>
                               <FormControl>
                                 <Input
                                   placeholder="Enter Extra Charges"
@@ -926,7 +917,9 @@ export default function AddPRForm({
                           name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Extra Charges Remarks</FormLabel>
+                              <FormLabel className="required">
+                                Service Remarks
+                              </FormLabel>
                               <Combobox
                                 options={[
                                   {
@@ -1053,7 +1046,7 @@ export default function AddPRForm({
                           name={`extra_charges_bifurcation.${index}.tax`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Tax</FormLabel>
+                              <FormLabel className="required">Tax</FormLabel>
                               <Combobox
                                 options={[
                                   { label: "0%", value: "0" },
@@ -1084,7 +1077,9 @@ export default function AddPRForm({
                           name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Extra Charges Amount</FormLabel>
+                              <FormLabel className="required">
+                                Total Amount
+                              </FormLabel>
                               <FormControl>
                                 <Input
                                   placeholder="Extra Charges Amount"

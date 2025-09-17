@@ -61,6 +61,7 @@ def mail_structure(
     mrowner,
     mrdate,
     mrdetails,
+    grn,
     vendorcode,
     poduedate,
     skuData,
@@ -107,6 +108,8 @@ def mail_structure(
             <td style="padding: 10px; border: 1px solid #000;">{mrdetails}</td>
             <td style="padding: 10px; border: 1px solid #000; font-weight: bold;">PO Due Date</td>
             <td style="padding: 10px; border: 1px solid #000;">{poduedate}</td>
+            <td style="padding: 10px; border: 1px solid #000; font-weight: bold;">PO Due Date</td>
+            <td style="padding: 10px; border: 1px solid #000;">{grn}</td>
         </tr>
 
         <!-- Metadata Row 3 -->
@@ -218,6 +221,7 @@ def excelStructure(
     mrowner,
     mrdate,
     mrdetails,
+    grn,
     vendorcode,
     poduedate,
     skuData,
@@ -248,7 +252,10 @@ def excelStructure(
             "Vendor Code",
             vendorcode,
             "MR Type",
+            
             mrtype,
+            "Grn",
+            grn,
             "Details",
             mrdetails,
             "PO Due Date",
@@ -342,6 +349,7 @@ def mrsendMail(
     mrowner,
     mremail,
     mrdate,
+    grn,
     mrdetails,
     vendorcode,
     poduedate,
@@ -376,6 +384,7 @@ def mrsendMail(
         mrowner,
         mrdate,
         mrdetails,
+        grn,
         vendorcode,
         poduedate,
         skuData,
@@ -407,6 +416,7 @@ def mrsendMail(
         mrowner,
         mrdate,
         mrdetails,
+        grn,
         vendorcode,
         poduedate,
         skuData,

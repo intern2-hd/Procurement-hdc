@@ -42,6 +42,7 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     owner = ma.auto_field()
     date = ma.auto_field()
     details = ma.auto_field()
+    grn = ma.auto_field()
     vendor_code = ma.auto_field()
     purchase_state = ma.auto_field()
     total_amount = ma.auto_field()

@@ -18,7 +18,7 @@ import {
   CarouselNext,
   CarouselPrevious,
 } from "@/components/ui/carousel";
-import { z } from "zod";
+import { boolean, z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useFieldArray } from "react-hook-form";
 import { useRouter } from "next/navigation";
@@ -62,6 +62,7 @@ const mrFormSchema = z
     }),
     purchase_state: z.string().min(1, "Purchase State is required").max(100),
     payment_terms: z.string().min(1, "Payment Terms is required").max(200),
+    grn: z.boolean().optional(),
     sku_bifurcation: z
       .array(
         z.object({
@@ -222,6 +223,7 @@ export default function AddMRForm({
     department: "",
     reason: "",
     location: "",
+    grn: true,
   };
 
   // Form Definition
@@ -611,6 +613,16 @@ export default function AddMRForm({
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
                           }
+                          const currentSkuBifurcation =
+                            form.getValues("sku_bifurcation");
+                          const newSkuValues = currentSkuBifurcation.map(
+                            (s, idx) => (idx === index ? selectedValue : s.sku),
+                          );
+
+                          const containsHdc =
+                            newSkuValues.includes("hdc") ||
+                            selectedValue.toLowerCase() === "hdc";
+                          form.setValue("grn", !containsHdc);
                         }}
                       />
                       {(() => {
@@ -1274,6 +1286,24 @@ export default function AddMRForm({
                     onChange={field.onChange}
                     placeholder="Select PO Location"
                   />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+        </div>
+        <div className="w-full">
+          <div className="w-full">
+            <FormField
+              control={form.control}
+              name="grn"
+              disabled
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>GRN (Auto Set)</FormLabel>
+                  <FormControl>
+                    <Input {...field} />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}

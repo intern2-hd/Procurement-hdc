@@ -22,7 +22,7 @@ export default function AddPRPage() {
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const { globalSkus, setDropdowns } = useProcurementDropdownStore();
+  const { globalSkus, setDropdowns ,globalVendors} = useProcurementDropdownStore();
 
   const checkValidation = async () => {
     const valid = await validationToken();
@@ -33,7 +33,7 @@ export default function AddPRPage() {
 
   const loadAllData = async () => {
     let skus: Product[] = globalSkus;
-    let allVendors: User[] = globalSkus;
+    let allVendors: User[] = globalVendors;
 
     try {
       const [skusRes, inventoryRes,allVendorsRes] = await Promise.all([
