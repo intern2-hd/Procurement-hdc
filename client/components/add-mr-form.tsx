@@ -10,6 +10,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
+import Link from "next/link";
 import {
   Carousel,
   CarouselContent,
@@ -61,7 +62,7 @@ const mrFormSchema = z
     }),
     purchase_state: z.string().min(1, "Purchase State is required").max(100),
     payment_terms: z.string().min(1, "Payment Terms is required").max(200),
-    grn:z.boolean().optional(),
+    grn: z.boolean().optional(),
     sku_bifurcation: z
       .array(
         z.object({
@@ -133,9 +134,7 @@ const mrFormSchema = z
           }),
       }),
     ),
-    
 
-    
     total_amount: z.coerce.number().min(0.01, "Total Amount should be positive"),
     type: z.string().min(1, "MR Type is required"),
     department: z.string().min(1, "Department is required"),
@@ -183,8 +182,6 @@ export default function AddMRForm({
   const [submitting, setSubmitting] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
-
-  console.log("AddMRForm - allVendors prop:", allVendors);
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -282,7 +279,6 @@ export default function AddMRForm({
     console.log(dataToSend);
     MRService.postCreateMR(dataToSend)
       .then((response) => {
-        console.log(response);
         router.push("/procurement/mrs");
         toast.success("MR Form submitted successfully!");
       })
@@ -327,28 +323,23 @@ export default function AddMRForm({
     });
   };
 
-  const [users,setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
 
-
-  const fetchUser  = async () =>{
-    try{
+  const fetchUser = async () => {
+    try {
       const res = await UsersService.getAllUser();
-      if (!res){
+      if (!res) {
         return [];
       }
       setUsers(res);
-      
-    }
-    catch(error){
+    } catch (error) {
       console.log(error);
-
-
     }
-  }
+  };
 
-  useEffect(()=>{
+  useEffect(() => {
     fetchUser();
-  },[])
+  }, []);
   // Vendor Options
   const vendorOptions = useMemo(
     () =>
@@ -481,27 +472,29 @@ export default function AddMRForm({
           {/* Mr owner  */}
 
           <FormField
-  control={form.control}
-  name="owner"
-  render={({ field }) => (
-    <FormItem>
-      <FormLabel className="required">PO Owner</FormLabel>
-      <Combobox
-        // Use the correct `users` array
-        options={users.map((user) => ({
-    // Use a fallback for the label. If user.name is null, use the email.
-    label: user.name && user.name !== "null" ? `${user.name} (${user.email})` : user.email,
-    value: String(user.id),
-  }))}
-        value={field.value}
-        onChange={field.onChange}
-        placeholder="Select PO Owner"
-      />
-      <FormMessage />
-    </FormItem>
-  )}
-/>
-
+            control={form.control}
+            name="owner"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="required">PO Owner</FormLabel>
+                <Combobox
+                  // Use the correct `users` array
+                  options={users.map((user) => ({
+                    // Use a fallback for the label. If user.name is null, use the email.
+                    label:
+                      user.name && user.name !== "null"
+                        ? `${user.name} (${user.email})`
+                        : user.email,
+                    value: String(user.id),
+                  }))}
+                  value={field.value}
+                  onChange={field.onChange}
+                  placeholder="Select PO Owner"
+                />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
           {/* Vendor Code */}
           <div className="w-full">
@@ -620,15 +613,37 @@ export default function AddMRForm({
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
                           }
-                          const currentSkuBifurcation = form.getValues('sku_bifurcation');
-  const newSkuValues = currentSkuBifurcation.map((s, idx) =>
-    idx === index ? selectedValue : s.sku
-  );
+                          const currentSkuBifurcation =
+                            form.getValues("sku_bifurcation");
+                          const newSkuValues = currentSkuBifurcation.map(
+                            (s, idx) => (idx === index ? selectedValue : s.sku),
+                          );
 
-  const containsHdc = newSkuValues.includes('hdc') || selectedValue.toLowerCase() === 'hdc';
-  form.setValue('grn', !containsHdc);
+                          const containsHdc =
+                            newSkuValues.includes("hdc") ||
+                            selectedValue.toLowerCase() === "hdc";
+                          form.setValue("grn", !containsHdc);
                         }}
                       />
+                      {(() => {
+                        const currentSkuValue = form.watch(
+                          `sku_bifurcation.${index}.sku`,
+                        );
+                        const selectedSku = skuLookup[currentSkuValue];
+                        if (selectedSku && selectedSku.id) {
+                          return (
+                            <Link
+                              href={`/product-master/products/${selectedSku.id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sm text-blue-600 hover:underline mt-1 inline-block"
+                            >
+                              View Product Details
+                            </Link>
+                          );
+                        }
+                        return null;
+                      })()}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -1279,26 +1294,21 @@ export default function AddMRForm({
         </div>
         <div className="w-full">
           <div className="w-full">
-
             <FormField
-  control={form.control}
-  name="grn"
-  disabled
-  render={({ field }) => (
-    <FormItem>
-      <FormLabel>GRN (Auto Set)</FormLabel>
-      <FormControl>
-        <Input {...field}  />
-      </FormControl>
-      <FormMessage />
-    </FormItem>
-  )}
-/>
-
+              control={form.control}
+              name="grn"
+              disabled
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>GRN (Auto Set)</FormLabel>
+                  <FormControl>
+                    <Input {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
           </div>
-
-          
-
         </div>
 
         {/* Submit Button */}

@@ -54,6 +54,12 @@ def _export_with_single_query():
             p.status,
             p.type,
             p.priority,
+            p.value,
+            p.utilization,
+            p.min_stock,
+            p.max_stock,
+            p.available_stock,
+            p.daily_run_rate,
             -- Get related data via JOINs
             b.name as brand,
             c.name as classification,
@@ -64,7 +70,8 @@ def _export_with_single_query():
             -- Aggregate tags and fabrics
             STRING_AGG(DISTINCT t.name, ',') as tag_names,
             STRING_AGG(DISTINCT t.owners, ',') as tag_owners,
-            STRING_AGG(DISTINCT f.name, ',') as fabric_names
+            STRING_AGG(DISTINCT f.name, ',') as fabric_names,
+            STRING_AGG(DISTINCT v.name, ',') as preferred_vendors
         FROM products p
         LEFT JOIN brands b ON p.brand = b.id
         LEFT JOIN classifications c ON p.classification = c.id
@@ -76,6 +83,8 @@ def _export_with_single_query():
         LEFT JOIN tags t ON pt.tag_id = t.id
         LEFT JOIN product_fabrics pf ON p.id = pf.product_id
         LEFT JOIN fabrics f ON pf.fabric_id = f.id
+        LEFT JOIN product_preferred_vendors ppv ON p.id = ppv.product_id
+        LEFT JOIN users v ON ppv.vendor_id = v.id
         GROUP BY
         p.id,
         p.sku,
@@ -106,6 +115,12 @@ def _export_with_single_query():
         p.status,
         p.type,
         p.priority,
+        p.value,
+        p.utilization,
+        p.min_stock,
+        p.max_stock,
+        p.available_stock,
+        p.daily_run_rate,
         b.name,
         c.name,
         cat.code,
@@ -147,6 +162,7 @@ def _export_with_single_query():
         "tags",
         "tag_owners",
         "fabrics",
+        "preferred_vendors",
         "color",
         "size",
         "hsn",
@@ -164,6 +180,12 @@ def _export_with_single_query():
         "status",
         "type",
         "priority",
+        "value",
+        "utilization",
+        "min_stock",
+        "max_stock",
+        "available_stock",
+        "daily_run_rate",
     ]
     writer.writerow(headers)
 
@@ -192,6 +214,7 @@ def _export_with_single_query():
                 row.tag_names or "",
                 row.tag_owners or "",
                 row.fabric_names or "",
+                row.preferred_vendors or "",
                 row.color or "",
                 row.size or "",
                 row.hsn or "",
@@ -209,6 +232,12 @@ def _export_with_single_query():
                 row.status or "",
                 row.type or "",
                 row.priority or "",
+                row.value or "",
+                row.utilization or "",
+                row.min_stock or "",
+                row.max_stock or "",
+                row.available_stock or "",
+                row.daily_run_rate or "",
             ]
         )
         row_count += 1

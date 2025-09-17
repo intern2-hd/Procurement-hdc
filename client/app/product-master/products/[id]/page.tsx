@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import useStore from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
+import { differenceInDays, formatDistanceToNow } from "date-fns";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { MultiSelectTag } from "@/components/ui/tags";
+import { User } from "@/middleware/models/User";
 import {
   ProductCategoriesService,
   ProductSizesService,
@@ -19,6 +21,7 @@ import {
   HsnCodesService,
   ProductClassificationsService,
   ProductsImageService,
+  UsersService,
   // Added to fetch BOM data
 } from "@/middleware";
 import {
@@ -100,6 +103,7 @@ const productSchema = z.object({
   color: z.string().nullable().optional(),
   fabricIds: z.array(z.number()).nullable().optional(),
   tagIds: z.array(z.number()).nullable().optional(),
+  preferred_vendor_ids: z.array(z.number()).optional(),
   owner: z.string().nullable().optional(),
   unit_of_measure: z.string().nullable().optional(),
   material: z.string().nullable().optional(),
@@ -118,6 +122,13 @@ const productSchema = z.object({
   status: z.string().nullable().optional(),
   type: z.string().nullable().optional(),
   priority: z.string().nullable().optional(),
+  value: z.string().nullable().optional(),
+  utilization: z.string().nullable().optional(),
+  min_stock: z.number().nullable().optional(),
+  max_stock: z.number().nullable().optional(),
+  available_stock: z.number().nullable().optional(),
+  daily_run_rate: z.number().nullable().optional(),
+  stock_updated_at: z.string().nullable().optional(),
 });
 
 const bomingSchema = z.object({
@@ -171,6 +182,7 @@ export default function ProductViewPage(
     hsn: 0,
     fabricIds: [],
     tagIds: [],
+    preferred_vendor_ids: [],
     owner: null,
     unit_of_measure: "",
     classification: 0,
@@ -192,6 +204,13 @@ export default function ProductViewPage(
     status: "",
     type: "",
     priority: "",
+    value: "LOW",
+    utilization: "LOW",
+    min_stock: 5,
+    max_stock: 10,
+    available_stock: 0,
+    daily_run_rate: 0,
+    stock_updated_at: null,
   };
 
   const bomingFormState: bomingForm = {
@@ -235,6 +254,8 @@ export default function ProductViewPage(
   const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [allVendors, setAllVendors] = useState<User[]>([]);
+  const [dropdownsLoading, setDropdownsLoading] = useState(true);
 
   // New state to hold product bombing data
   const [productBombingData, setProductBombingData] =
@@ -380,6 +401,10 @@ export default function ProductViewPage(
     { name: "remark", label: "Remark", type: "text" },
     { name: "vendor_lead_time", label: "Vendor lead time", type: "number" },
     { name: "moq", label: "MOQ", type: "number" },
+    { name: "min_stock", label: "Min Stock", type: "number" },
+    { name: "max_stock", label: "Max Stock", type: "number" },
+    { name: "available_stock", label: "Available Stock", type: "number" },
+    { name: "daily_run_rate", label: "Daily Run Rate (DRR)", type: "number" },
   ];
 
   // Status
@@ -400,6 +425,14 @@ export default function ProductViewPage(
     { id: "MPG", name: "MPG" },
     { id: "PKG", name: "PKG" },
     { id: "RM", name: "RM" },
+  ];
+  const valueOptions = [
+    { id: "HIGH", name: "High" },
+    { id: "LOW", name: "Low" },
+  ];
+  const utilizationOptions = [
+    { id: "HIGH", name: "High" },
+    { id: "LOW", name: "Low" },
   ];
 
   const isUserValid = async () => {
@@ -447,6 +480,7 @@ export default function ProductViewPage(
 
   // Load dropdowns of the product
   const loadDropdowns = async () => {
+    setDropdownsLoading(true);
     if (globalhsnCodes.length == 0) {
       [globalbrands, globalhsnCodes, globalclassifications] = await Promise.all([
         ProductBrandsService.getBrands(),
@@ -455,18 +489,26 @@ export default function ProductViewPage(
       ]);
     }
 
-    const [cats, szs, fabs] = await Promise.all([
-      ProductCategoriesService.getProductCategories(),
-      ProductSizesService.getSizes(),
-      ProductFabricsService.getProductFabrics(),
-      // ProductTagsService.getProductTags(),
-    ]);
-    setCategories(cats);
-    setBrands(globalbrands);
-    setSizes(szs);
-    setHsnCodes(globalhsnCodes);
-    setClassifications(globalclassifications);
-    setFabrics(fabs);
+    try {
+      const [cats, szs, fabs, vendors] = await Promise.all([
+        ProductCategoriesService.getProductCategories(),
+        ProductSizesService.getSizes(),
+        ProductFabricsService.getProductFabrics(),
+        UsersService.getAllVendors(), // Fetch vendors
+      ]);
+      setCategories(cats);
+      setBrands(globalbrands);
+      setSizes(szs);
+      setHsnCodes(globalhsnCodes);
+      setClassifications(globalclassifications);
+      setFabrics(fabs);
+      setAllVendors(vendors); // Set vendors
+    } catch (error) {
+      console.error("Failed to load dropdowns", error);
+      toast.error("Failed to load form options.");
+    } finally {
+      setDropdownsLoading(false); // Finish loading
+    }
   };
 
   const loadProductFabrics = async (productId: number) => {
@@ -709,6 +751,19 @@ export default function ProductViewPage(
         setProduct(productData);
         setFormState(productData);
 
+        if (
+          productData.preferred_vendors &&
+          Array.isArray(productData.preferred_vendors)
+        ) {
+          const vendorIds = productData.preferred_vendors.map(
+            (vendor: any) => vendor.id,
+          );
+          setFormState((prevState: any) => ({
+            ...prevState,
+            preferred_vendor_ids: vendorIds,
+          }));
+        }
+
         // --- NEW: Set all tags for the dropdown component ---
         if (allTagsResponse && Array.isArray(allTagsResponse.tags)) {
           setAllTags(allTagsResponse.tags);
@@ -774,6 +829,7 @@ export default function ProductViewPage(
         fabricIds: selectedFabrics,
         tagIds: selectedTags,
         owner: selectedOwner,
+        preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
       };
 
       // 2. Validate the sanitized data
@@ -934,7 +990,11 @@ export default function ProductViewPage(
             </>
           ) : (
             <>
-              <Button variant="outline" onClick={handleEditToggle}>
+              <Button
+                variant="outline"
+                onClick={handleEditToggle}
+                disabled={dropdownsLoading}
+              >
                 Edit
               </Button>
               <DeleteConfirmationDialog
@@ -983,6 +1043,16 @@ export default function ProductViewPage(
                 )}
               </div>
             ))}
+            {product?.stock_updated_at && (
+              <div className="space-y-2 pt-4 mt-4 border-t">
+                <Label className="font-semibold">Stock Levels Last Updated:</Label>
+                <p className="text-sm text-muted-foreground">
+                  {formatDistanceToNow(new Date(product.stock_updated_at), {
+                    addSuffix: true,
+                  })}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Right Side: Dropdowns */}
@@ -1143,6 +1213,39 @@ export default function ProductViewPage(
                 )}
               </div>
               <div className="space-y-2">
+                <Label className="font-semibold">Preferred Vendors:</Label>
+                {isEditing ? (
+                  <MultiSelect
+                    options={allVendors.map((vendor) => ({
+                      value: String(vendor.id),
+                      label: vendor.name,
+                    }))}
+                    selected={
+                      formState.preferred_vendor_ids?.map((id: number) => {
+                        const vendor = allVendors.find((v) => v.id === id);
+                        return {
+                          value: String(id),
+                          label: vendor ? vendor.name : "",
+                        };
+                      }) ?? []
+                    }
+                    onChange={(selected) =>
+                      handleChange(
+                        "preferred_vendor_ids",
+                        selected.map((s) => Number(s.value)),
+                      )
+                    }
+                    placeholder="Select preferred vendors..."
+                  />
+                ) : (
+                  <p className="text-muted-foreground">
+                    {product?.preferred_vendors
+                      ?.map((v: any) => v.name)
+                      .join(", ") || "N/A"}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-2">
                 <Label className="font-semibold">Collection:</Label>
                 {isEditing ? (
                   <MultiSelectTag
@@ -1242,6 +1345,43 @@ export default function ProductViewPage(
                 ) : (
                   <p className="text-muted-foreground">
                     {selectedPriority?.name ?? "N/A"}
+                  </p>
+                )}
+              </div>
+              {/* Value */}
+              <div className="space-y-2">
+                <Label className="font-semibold">Value:</Label>
+                {isEditing ? (
+                  <Combobox
+                    options={valueOptions.map((v) => ({
+                      label: v.name,
+                      value: v.id,
+                    }))}
+                    value={formState.value ?? undefined}
+                    onChange={(value) => handleChange("value", value)}
+                    placeholder="Select Value"
+                  />
+                ) : (
+                  <p className="text-muted-foreground">{product?.value ?? "N/A"}</p>
+                )}
+              </div>
+
+              {/* Utilization */}
+              <div className="space-y-2">
+                <Label className="font-semibold">Utilization:</Label>
+                {isEditing ? (
+                  <Combobox
+                    options={utilizationOptions.map((u) => ({
+                      label: u.name,
+                      value: u.id,
+                    }))}
+                    value={formState.utilization ?? undefined}
+                    onChange={(value) => handleChange("utilization", value)}
+                    placeholder="Select Utilization"
+                  />
+                ) : (
+                  <p className="text-muted-foreground">
+                    {product?.utilization ?? "N/A"}
                   </p>
                 )}
               </div>
