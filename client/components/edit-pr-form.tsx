@@ -11,9 +11,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
+import Link from "next/link";
 import { OptimizedCombobox } from "./ui/optimized-combobox";
 import { DatePicker } from "./ui/date-picker";
-import Link from "next/link";
 import { Check, Eye, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   Form,
@@ -150,6 +150,7 @@ interface EditPRProps {
   allInventory: Array<Inventory>;
 
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
+  jobWork: Array<JobWork>;
 
   MR: MR;
 }
@@ -165,6 +166,7 @@ export default function EditPRForm({
   skuBifurcation,
   userRole,
   allInventory,
+  jobWork,
 
   extraChargesBifurcation,
 }: EditPRProps) {
@@ -407,6 +409,13 @@ export default function EditPRForm({
         );
       }
 
+      if (otherJobWorkDataToSend?.length > 0) {
+        await JobWorkService.editJobWork(
+          otherJobWorkDataToSend, // wrap in object
+          updatePrData.id,
+        );
+      }
+
       toast.success("PR Edited Successfully!!!");
       // router.push("/procurement/prs")
     } catch (error) {
@@ -530,6 +539,15 @@ export default function EditPRForm({
       }, {}),
     [allInventory],
   );
+
+  const vendorOptions = useMemo(() => {
+    return allVendors
+      .filter((vendor) => vendor.name) // This line prevents the 'trim' error
+      .map((vendor) => ({
+        label: vendor.name,
+        value: vendor.id,
+      }));
+  }, [allVendors]);
 
   const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
 
@@ -1066,39 +1084,13 @@ export default function EditPRForm({
 
               {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
                 <div className="col-span-full mt-4">
-                  <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
+                  <h3 className="text-lg font-medium">Service Details</h3>
 
                   {fieldsExtraCharges.map((field, index) => (
                     <div
                       key={field.id}
                       className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
                     >
-                      {/* Extra Charges */}
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`extra_charges_bifurcation.${index}.extra_charges`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Extra Charges</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter Extra Charges"
-                                  type="number"
-                                  {...field}
-                                  disabled={!isEditable}
-                                  onChange={(e) => {
-                                    field.onChange(e);
-                                    calculateExtraChargesAmount(index);
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-
                       {/* Extra Charges Remarks */}
                       <div className="w-full">
                         <FormField
@@ -1106,7 +1098,7 @@ export default function EditPRForm({
                           name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Extra Charges Remarks</FormLabel>
+                              <FormLabel>Service Category</FormLabel>
                               <Combobox
                                 options={[
                                   {
@@ -1217,6 +1209,31 @@ export default function EditPRForm({
                           )}
                         />
                       </div>
+                      {/* Extra Charges */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Charges</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Extra Charges"
+                                  type="number"
+                                  {...field}
+                                  disabled={!isEditable}
+                                  onChange={(e) => {
+                                    field.onChange(e);
+                                    calculateExtraChargesAmount(index);
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
                       {/* Tax on Extra Charges */}
                       <div className="w-full">
@@ -1225,7 +1242,7 @@ export default function EditPRForm({
                           name={`extra_charges_bifurcation.${index}.tax`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Tax</FormLabel>
+                              <FormLabel>Tax %</FormLabel>
                               <Combobox
                                 options={[
                                   { label: "0%", value: "0" },
@@ -1256,7 +1273,7 @@ export default function EditPRForm({
                           name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Extra Charges Amount</FormLabel>
+                              <FormLabel> Amount</FormLabel>
                               <FormControl>
                                 <Input
                                   placeholder="Extra Charges Amount"
@@ -1306,9 +1323,7 @@ export default function EditPRForm({
 
               {showOtherJobWork && (
                 <div className="col-span-full mt-4">
-                  <h3 className="text-lg font-medium">
-                    Other Job Work Bifurcation
-                  </h3>
+                  <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
                   {fieldsOtherJobWork.map((field, index) => (
                     <div
                       key={field.id}
@@ -1547,7 +1562,7 @@ export default function EditPRForm({
                                             />
                                           ) : (
                                             <span className="text-gray-500">
-                                              N/A
+                                              No Image{" "}
                                             </span>
                                           )}
                                         </td>
@@ -1557,7 +1572,7 @@ export default function EditPRForm({
                                 </table>
                               </div>
                             ) : (
-                              <p className="text-gray-500">N/A</p>
+                              <p className="text-gray-500">Not Bom Selected</p>
                             )}
                           </div>
                         );

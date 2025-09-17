@@ -885,31 +885,6 @@ export default function AddPRForm({
                       key={field.id}
                       className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
                     >
-                      {/* Extra Charges */}
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`extra_charges_bifurcation.${index}.extra_charges`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="required">Charges</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter Extra Charges"
-                                  type="number"
-                                  {...field}
-                                  onChange={(e) => {
-                                    field.onChange(e);
-                                    calculateExtraChargesAmount(index);
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-
                       {/* Extra Charges Remarks */}
                       <div className="w-full">
                         <FormField
@@ -918,7 +893,7 @@ export default function AddPRForm({
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel className="required">
-                                Service Remarks
+                                Service Category
                               </FormLabel>
                               <Combobox
                                 options={[
@@ -1038,6 +1013,30 @@ export default function AddPRForm({
                           )}
                         />
                       </div>
+                      {/* Extra Charges */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="required">Charges</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Extra Charges"
+                                  type="number"
+                                  {...field}
+                                  onChange={(e) => {
+                                    field.onChange(e);
+                                    calculateExtraChargesAmount(index);
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
                       {/* Tax on Extra Charges */}
                       <div className="w-full">
@@ -1046,7 +1045,7 @@ export default function AddPRForm({
                           name={`extra_charges_bifurcation.${index}.tax`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel className="required">Tax</FormLabel>
+                              <FormLabel className="required">Tax%</FormLabel>
                               <Combobox
                                 options={[
                                   { label: "0%", value: "0" },
@@ -1129,9 +1128,7 @@ export default function AddPRForm({
 
               {showOtherJobWork && (
                 <div className="col-span-full mt-4">
-                  <h3 className="text-lg font-medium">
-                    Other Job Work Bifurcation
-                  </h3>
+                  <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
                   {fieldsOtherJobWork.map((field, index) => (
                     <div
                       key={field.id}
