@@ -19,7 +19,9 @@ import {
   ProductClassificationsService,
   ProductFabricsService,
   ProductTagsService,
+  UsersService,
 } from "@/middleware";
+import { User } from "@/middleware/models/User";
 
 import { UploadFileDialog } from "@/components/ui/bulk-upload";
 import { Product } from "@/middleware/models/product-master/Product";
@@ -91,6 +93,13 @@ const ProductSchema = z.object({
   status: z.string().nullable().optional(),
   type: z.string().nullable().optional(),
   priority: z.string().nullable().optional(),
+  value: z.string().nullable().optional(),
+  utilization: z.string().nullable().optional(),
+  min_stock: z.number().nullable().optional(),
+  max_stock: z.number().nullable().optional(),
+  available_stock: z.number().nullable().optional(),
+  daily_run_rate: z.number().nullable().optional(),
+  preferred_vendor_ids: z.array(z.number()).optional(),
 });
 
 type ProductForm = z.infer<typeof ProductSchema>; // Define ProductForm type
@@ -106,6 +115,7 @@ export default function ProductsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"card" | "table">("table");
+  // const [dropdownsLoading, setDropdownsLoading] = useState(true);
   const { setDropdowns } = useProductDropdownStore(); // Destructure setDropdowns directly
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -140,6 +150,7 @@ export default function ProductsPage() {
   const [classification, setClassification] = useState<ProductClassification[]>([]);
   const [fabrics, setFabrics] = useState<ProductFabric[]>([]);
   const [tags, setTags] = useState<ProductTag[]>([]);
+  const [allVendors, setAllVendors] = useState<User[]>([]);
 
   const [bombingSkus, setBombingSkus] = useState<ProductBombingSku[]>([]);
   const [bombingMessage, setBombingMessage] = useState<MessageState | null>(null);
@@ -228,6 +239,12 @@ export default function ProductsPage() {
     { name: "fabricIds", label: "Fabrics", type: "array", initialValue: [] },
     { name: "tagIds", label: "Collections", type: "array", initialValue: [] },
     {
+      name: "preferred_vendor_ids",
+      label: "Preferred Vendors",
+      type: "array",
+      initialValue: [],
+    },
+    {
       name: "vendor_lead_time",
       label: "Vendor lead time",
       type: "number",
@@ -238,6 +255,20 @@ export default function ProductsPage() {
       label: "MOQ",
       type: "number",
       initialValue: null,
+    },
+    { name: "min_stock", label: "Min Stock", type: "number", initialValue: 5 },
+    { name: "max_stock", label: "Max Stock", type: "number", initialValue: 10 },
+    {
+      name: "available_stock",
+      label: "Available Stock",
+      type: "number",
+      initialValue: 0,
+    },
+    {
+      name: "daily_run_rate",
+      label: "Daily Run Rate (DRR)",
+      type: "number",
+      initialValue: 0,
     },
     {
       name: "type",
@@ -266,7 +297,12 @@ export default function ProductsPage() {
     return acc;
   }, {}) as ProductForm;
 
-  const [formState, setFormState] = useState<any>(initialFormState);
+  const [formState, setFormState] = useState<any>({
+    ...initialFormState,
+    value: "LOW",
+    utilization: "LOW",
+    preferred_vendor_ids: [],
+  });
 
   const selectedImages = useRef<File[]>([]); // Use useRef for selectedImages
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
@@ -277,8 +313,9 @@ export default function ProductsPage() {
 
   // This function will load all dropdown data
   const loadAllDropdownData = useCallback(async () => {
+    // setDropdownsLoading(true);
     try {
-      const [cats, brs, szs, hsn, cls, fabs, productTagsResponse] =
+      const [cats, brs, szs, hsn, cls, fabs, productTagsResponse, vendors] =
         await Promise.all([
           ProductCategoriesService.getProductCategories(),
           ProductBrandsService.getBrands(),
@@ -287,6 +324,7 @@ export default function ProductsPage() {
           ProductClassificationsService.getClassifications(),
           ProductFabricsService.getProductFabrics(),
           ProductTagsService.getProductTags(),
+          UsersService.getAllVendors(),
         ]);
 
       setCategories(cats);
@@ -295,6 +333,7 @@ export default function ProductsPage() {
       setHsnCodes(hsn);
       setClassification(cls);
       setFabrics(fabs);
+      setAllVendors(vendors);
       if (productTagsResponse && Array.isArray(productTagsResponse.tags)) {
         setTags(productTagsResponse.tags);
       } else {
@@ -309,6 +348,9 @@ export default function ProductsPage() {
       console.error("Failed to load dropdown data:", error);
       toast.error("Failed to load product form data.");
     }
+    // finally {
+    //   setDropdownsLoading(false); // Set loading to false when done
+    // }
   }, [setDropdowns]);
 
   const loadInitialData = async (term = "") => {
@@ -406,16 +448,25 @@ export default function ProductsPage() {
     }
   };
 
-  const handleFileUpload = async (file: File) => {
+  const handleFileUpload = async (file: File, uploadType: "create" | "stock") => {
     try {
-      const res = await ProductsService.postProductBulkImport(file);
-      console.log(res);
-      toast.success("Products were imported successfully");
-
+      if (uploadType === "stock") {
+        // Call the new stock update service
+        const res = await ProductsService.postProductBulkUpdateStock(file);
+        toast.success(res.message || "Stock levels updated successfully.");
+      } else {
+        // This is the original 'create' new products logic
+        const res = await ProductsService.postProductBulkImport(file);
+        toast.success(res.message || "Products were imported successfully.");
+      }
+      // Reload the product list to show changes
       await loadInitialData();
-    } catch (error) {
-      console.error(error);
-      toast.error("Failed to import products");
+    } catch (error: any) {
+      // Display a more helpful error message from the backend if available
+      const errorMessage =
+        error.body?.message || "An error occurred during the upload.";
+      toast.error(errorMessage);
+      console.error("Upload error:", error);
     }
   };
 
@@ -591,7 +642,6 @@ export default function ProductsPage() {
       />
     </div>
   );
-
   return (
     <div className="min-h-screen flex flex-col">
       <main className="flex-1 container py-4 md:py-8">
@@ -678,6 +728,7 @@ export default function ProductsPage() {
               bomingSkus={bombingSkus}
               isLoadingSkus={isLoadingSkus}
               bombingMessage={bombingMessage}
+              allVendors={allVendors}
             />
             {/* Dialog of Print Labels */}
             <Dialog

@@ -23,6 +23,9 @@ class User(db.Model):
         onupdate=helpers.get_ist_now,
         nullable=False,
     )
+    preferred_product_links = db.relationship(
+        "ProductPreferredVendor", back_populates="vendor", cascade="all, delete-orphan"
+    )
 
     @classmethod
     def filter(cls, *criterion):

@@ -10,6 +10,8 @@ from flask import Blueprint, request, url_for
 
 from core.libs.bulk_import import bulk_import_products
 from core.libs.bulk_export import bulk_export_products
+from core.libs.bulk_stock_update import bulk_update_stock_levels
+from core.models.product.product import ProductPreferredVendor
 
 from .schemas import product_schema, products_schema, sku_products_schema
 
@@ -80,6 +82,11 @@ def create(user_id, user_role):
         for tid in tag_ids:
             db.session.add(ProductTag(product_id=product.id, tag_id=tid))
 
+        # Handle Many-to-Many: Preferred Vendors
+        vendor_ids = payload.get("preferred_vendor_ids", [])
+        for vid in vendor_ids:
+            db.session.add(ProductPreferredVendor(product_id=product.id, vendor_id=vid))
+
         db.session.commit()
         return APIResponse.respond(product_schema.dump(product), 200)
 
@@ -134,7 +141,15 @@ def edit(user_id, user_role):
 
             tags = Tag.query.filter(Tag.id.in_(payload["tagIds"])).all()
             product.tag_links = [ProductTag(tag=t) for t in tags]
+        if "preferred_vendor_ids" in payload:
+            from core.models.user.user import User
 
+            vendors = User.query.filter(
+                User.id.in_(payload["preferred_vendor_ids"])
+            ).all()
+            product.preferred_vendor_links = [
+                ProductPreferredVendor(vendor=v) for v in vendors
+            ]
         db.session.commit()
         return APIResponse.respond(product_schema.dump(product), 200)
 
@@ -307,6 +322,14 @@ def bulk_export_excel():
 @role_required([1, 2])
 def bulk_export(user_id, user_roles):
     return bulk_export_products()
+
+
+@product_resources.route("/bulk-update-stock", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1])  # Or whichever roles should have access
+def update_stock(user_id, user_role):
+    """Bulk update stock levels from a CSV file."""
+    return bulk_update_stock_levels()
 
 
 @product_resources.route("/ids", methods=["GET"], strict_slashes=False)

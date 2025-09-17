@@ -18,7 +18,11 @@ from core.models.product.product import (
     ProductStatusEnum,
     ProductTag,
     TypeEnum,
+    ProductValueEnum,
+    ProductUtilizationEnum,
+    ProductPreferredVendor,
 )
+from core.models.user.user import User
 from core.models.product.size import Size
 from core.models.product.tag import Tag
 from flask import request
@@ -126,6 +130,8 @@ def _validate_foreign_keys(batch_df: pd.DataFrame):
 _ENUM_FIELDS: dict[str, type[enum.Enum]] = {
     "status": ProductStatusEnum,
     "type": TypeEnum,
+    "value": ProductValueEnum,
+    "utilization": ProductUtilizationEnum,
 }
 
 
@@ -185,12 +191,14 @@ def bulk_import_products(user_id: int, _user_role):
         logger.info(f"Import {import_id}: Reading file {file.filename}")
         df = _read_file_to_dataframe(file)
         logger.info(f"Import {import_id}: Validating dataframe with {len(df)} rows")
-        df, col_map, tags_col, tag_owners_col, fabrics_col = (
+        df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col = (
             _validate_and_prepare_dataframe(df, import_id)
         )
         logger.info(f"Import {import_id}: Processing {len(df)} products in batches")
         processed = _process_products_in_batches(
-            (df, col_map, tags_col, tag_owners_col, fabrics_col), user_id, import_id
+            (df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col),
+            user_id,
+            import_id,
         )
 
         logger.info(
@@ -241,7 +249,9 @@ def _read_file_to_dataframe(file):
 
 def _validate_and_prepare_dataframe(
     df: pd.DataFrame, import_id: str
-) -> Tuple[pd.DataFrame, Dict, Optional[str], Optional[str], Optional[str]]:
+) -> Tuple[
+    pd.DataFrame, Dict, Optional[str], Optional[str], Optional[str], Optional[str]
+]:
     logger.info(
         f"Import {import_id}: Validating dataframe - {len(df)} rows, columns: {list(df.columns)}"
     )
@@ -264,6 +274,9 @@ def _validate_and_prepare_dataframe(
     tags_col = "tags" if "tags" in df.columns else None
     tag_owners_col = "tag_owners" if "tag_owners" in df.columns else None
     fabrics_col = "fabrics" if "fabrics" in df.columns else None
+    preferred_vendors_col = (
+        "preferred_vendors" if "preferred_vendors" in df.columns else None
+    )
     keep_cols = list(col_map.values())
     if tags_col:
         keep_cols.append(tags_col)
@@ -271,6 +284,8 @@ def _validate_and_prepare_dataframe(
         keep_cols.append(tag_owners_col)
     if fabrics_col:
         keep_cols.append(fabrics_col)
+    if preferred_vendors_col:  # Add this
+        keep_cols.append(preferred_vendors_col)
 
     df = df[keep_cols].dropna(subset=[col_map["sku"]])
 
@@ -287,7 +302,7 @@ def _validate_and_prepare_dataframe(
         mapped_columns=len(col_map),
     )
 
-    return df, col_map, tags_col, tag_owners_col, fabrics_col
+    return df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col
 
 
 def _validate_mrp_for_new_skus(df: pd.DataFrame, col_map: Dict, import_id: str):
@@ -445,6 +460,63 @@ def _process_product_fabrics(sku_fabrics: Dict[str, List[str]], import_id: str):
     )
 
 
+def _process_product_vendors(sku_vendors: Dict[str, List[str]], import_id: str):
+    if not sku_vendors:
+        return
+
+    _audit("vendor_processing_start", import_id=import_id, sku_count=len(sku_vendors))
+
+    for sku, vendor_names in sku_vendors.items():
+        prod = Product.get_by_sku(sku)
+        if not prod:
+            logger.debug(
+                "SKU %s not found for vendor processing [Import: %s]", sku, import_id
+            )
+            continue
+        _create_and_link_vendors(prod, vendor_names, import_id)
+
+
+def _create_and_link_vendors(
+    prod: Product, vendor_names: List[str], import_id: str
+) -> int:
+    # First, clear existing vendor relationships for this product
+    prod.preferred_vendor_links.clear()
+    db.session.flush()
+
+    if not vendor_names:
+        db.session.commit()
+        return 0
+
+    # Find all matching vendors in one query
+    # Assumes vendors have role ID 6, as per your User model
+    existing_vendors = (
+        db.session.query(User).filter(User.name.in_(vendor_names), User.role == 6).all()
+    )
+    vendor_map = {v.name: v for v in existing_vendors}
+
+    vendors_linked = 0
+    for name in vendor_names:
+        vendor = vendor_map.get(name)
+        if vendor:
+            # Create a new link
+            link = ProductPreferredVendor(product_id=prod.id, vendor_id=vendor.id)
+            db.session.add(link)
+            vendors_linked += 1
+        else:
+            logger.warning(
+                "Vendor '%s' not found for SKU %s [Import: %s]",
+                name,
+                prod.sku,
+                import_id,
+            )
+
+    db.session.commit()
+    logger.debug(
+        "Linked %d vendors to SKU %s [Import: %s]", vendors_linked, prod.sku, import_id
+    )
+    return vendors_linked
+
+
 def _extract_list_values(s):
     if _is_empty(s):
         return []
@@ -462,7 +534,7 @@ def _create_column_mapping(df_cols, model_cols):
 
 
 def _process_products_in_batches(df_tup, user_id, import_id):
-    df, col_map, tags_col, tag_owners_col, fabrics_col = df_tup
+    df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col = df_tup
     BATCH = 100
     total, processed = len(df), 0
     _audit(
@@ -497,6 +569,7 @@ def _process_products_in_batches(df_tup, user_id, import_id):
             tags_col,
             tag_owners_col,
             fabrics_col,
+            preferred_vendors_col,
             user_id,
             import_id,
             batch_num,
@@ -529,6 +602,7 @@ def _process_batch(
     tags_col,
     tag_owners_col,
     fabrics_col,
+    preferred_vendors_col,
     user_id,
     import_id,
     batch_num,
@@ -537,6 +611,7 @@ def _process_batch(
     payload: List[Dict] = []
     sku_tags_data: Dict[str, List[Tuple[str, Optional[str]]]] = {}
     sku_fabrics: Dict[str, List[str]] = {}
+    sku_vendors: Dict[str, List[str]] = {}
 
     skus = [row.get(col_map["sku"]) for row in rows]
     existing_skus = {
@@ -576,11 +651,16 @@ def _process_batch(
             fab_list = _extract_list_values(row.get(fabrics_col, ""))
             if fab_list:
                 sku_fabrics[sku] = fab_list
+        if preferred_vendors_col and preferred_vendors_col in row:  # Add this block
+            vendor_list = _extract_list_values(row.get(preferred_vendors_col, ""))
+            if vendor_list:
+                sku_vendors[sku] = vendor_list
 
     if payload:
         inserted, updated = _save_products(payload, import_id)
         _process_product_tags(sku_tags_data, user_id, import_id)
         _process_product_fabrics(sku_fabrics, import_id)
+        _process_product_vendors(sku_vendors, import_id)
         _audit(
             "batch_saved",
             import_id=import_id,
