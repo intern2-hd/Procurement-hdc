@@ -130,7 +130,7 @@ export default function OpenPurchaseOrderPage() {
       // Add an error state to the cache to prevent refetching
       setPoDetailsCache((prevCache) => ({
         ...prevCache,
-        [orderNumber]: { vendor_name: "Error", vendor_number: "Could not load" },
+        [orderNumber]:{ vendor_name: "Error", vendor_number: "Could not load" },
       }));
     } finally {
       setLoadingPo(null);

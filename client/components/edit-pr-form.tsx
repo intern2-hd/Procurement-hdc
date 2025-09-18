@@ -1104,7 +1104,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
             {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
 
               <div className="col-span-full mt-4">
-                <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
+                <h3 className="text-lg font-medium">Service Details</h3>
             
                 {fieldsExtraCharges.map((field, index) => (
                   <div
@@ -1120,7 +1120,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                         name={`extra_charges_bifurcation.${index}.extra_charges`}
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Extra Charges</FormLabel>
+                            <FormLabel>Charges</FormLabel>
                             <FormControl>
                               <Input
                                 placeholder="Enter Extra Charges"
@@ -1148,7 +1148,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                         name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Extra Charges Remarks</FormLabel>
+                            <FormLabel>Service Remarks</FormLabel>
                             <Combobox
                               options={[
                                 { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
@@ -1231,7 +1231,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                         name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Extra Charges Amount</FormLabel>
+                            <FormLabel> Amount</FormLabel>
                             <FormControl>
                               <Input
                                 placeholder="Extra Charges Amount"
@@ -1504,7 +1504,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                         className="w-12 h-12 object-cover"
                       />
                     ) : (
-                      <span className="text-gray-500">N/A</span>
+                      <span className="text-gray-500">No Image </span>
                     )}
                   </td>
                 </tr>
@@ -1513,7 +1513,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
           </table>
         </div>
       ) : (
-        <p className="text-gray-500">N/A</p>
+        <p className="text-gray-500">Not Bom Selected</p>
       )}
     </div>
   );

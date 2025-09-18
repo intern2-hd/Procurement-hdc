@@ -130,4 +130,14 @@ export class OpenPurchaseOrderService {
       },
     });
   }
+
+  public static getPoProcessing(order_number: string):CancelablePromise<any>{
+    return __request(OpenAPI,{
+      method:"GET",
+      url:`/procurement/opr/processing/${order_number}`,
+      errors:{
+        500:"Internal Server Error",
+        404:"Details not found for this order number",
+    }})
+  }
 }

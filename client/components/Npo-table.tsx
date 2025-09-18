@@ -124,30 +124,46 @@ const getColumns = (
     },
   },
   {
-    accessorKey: "order_number",
-    header: sortHeader("Order Number"),
-    cell: ({ row }) => {
-      // Get the parent row using the correct function
-      const parentRow = row.getParentRow();
+  accessorKey: "order_number",
+  header: sortHeader("Order Number"),
+  cell: ({ row }) => {
+    const parentRow = row.getParentRow();
 
-      // If the parent row exists and its order number is the same, show nothing.
-      if (
-        parentRow &&
-        row.original.order_number === parentRow.original.order_number
-      ) {
-        return "";
-      }
+    if (
+      parentRow &&
+      row.original.order_number === parentRow.original.order_number
+    ) {
+      return "";
+    }
 
-      // For the order numbers that ARE displayed:
-      // If it's a sub-group (like an order under a party), make it bold.
-      if (row.depth === 1) {
-        return <span className="font-semibold">{row.original.order_number}</span>;
-      }
+    const displayOrderNumber =
+      row.depth === 1 ? (
+        <span className="font-semibold">{row.original.order_number}</span>
+      ) : (
+        row.original.order_number
+      );
 
-      // Otherwise (for top-level rows at depth 0), just display it normally.
-      return row.original.order_number;
-    },
+      const orderNumber = row.original.order_number.replace(/,/g, '/');
+
+      
+
+
+    // Make it a Link that goes to the detail page
+    return (
+      <Button
+  variant="link"
+  onClick={() => {
+    window.open(`/procurement/po-processing/${orderNumber}`, "_blank");
+  }}
+  className="text-primary hover:underline"
+>
+  {displayOrderNumber}
+</Button>
+    );
   },
+},
+
+  
   { accessorKey: "item_name", header: sortHeader("Item Name") },
 
   {
