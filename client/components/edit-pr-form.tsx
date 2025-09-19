@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
+import Link from "next/link";
 import { OptimizedCombobox } from "./ui/optimized-combobox";
 import { DatePicker } from "./ui/date-picker";
 import { Check, Eye, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
@@ -61,15 +62,18 @@ const OtherJobWorkSchema = z.object({
   cop_in_job: z.number().optional(),
   vendor_rate: z.number().optional(),
   remarks: z.string().optional(),
-  bom_data: z.array(z.object({
-    SelectedSkus: z.array(z.string()).optional(), 
-    unit_of_measure: z.string().optional(),
-    quantity: z.number().optional(),
-    image_url: z.string().optional(),
-    remarks: z.string().optional(),
-  })).optional(),
+  bom_data: z
+    .array(
+      z.object({
+        SelectedSkus: z.array(z.string()).optional(),
+        unit_of_measure: z.string().optional(),
+        quantity: z.number().optional(),
+        image_url: z.string().optional(),
+        remarks: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
-
 
 const prFormSchema = z.object({
   remarks: z.string().optional(),
@@ -89,55 +93,52 @@ const prFormSchema = z.object({
     )
     .min(1, "At least one row is required"),
 
-
-    extra_charges_bifurcation: z.array(
-      z
-        .object({
-          extra_charges: z.coerce.number().min(0, "Extra charges must be positive"),
-          extra_charges_remarks: z.string().optional(),
-          tax: z.coerce.number().min(-1, "Tax should be present"),
-          extra_charges_amount: z.coerce
-            .number()
-            .min(0, "Extra Charges Amount should be present"),
-        })
-        // Make Remarks and Tax required if Extra Charge is present
-        .superRefine((data, ctx) => {
-          // Only apply validation if extra charges is positive
-          if (data.extra_charges && data.extra_charges > 0) {
-            if (
-              !data.extra_charges_remarks ||
-              data.extra_charges_remarks.trim() === ""
-            ) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Remarks is required if Extra Charges is present",
-                path: ["extra_charges_remarks"],
-              });
-            }
-            if (typeof data.tax === "undefined" || data.tax < 0) {
-              ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                message: "Tax is required if Extra Charges is present",
-                path: ["tax"],
-              });
-            }
+  extra_charges_bifurcation: z.array(
+    z
+      .object({
+        extra_charges: z.coerce.number().min(0, "Extra charges must be positive"),
+        extra_charges_remarks: z.string().optional(),
+        tax: z.coerce.number().min(-1, "Tax should be present"),
+        extra_charges_amount: z.coerce
+          .number()
+          .min(0, "Extra Charges Amount should be present"),
+      })
+      // Make Remarks and Tax required if Extra Charge is present
+      .superRefine((data, ctx) => {
+        // Only apply validation if extra charges is positive
+        if (data.extra_charges && data.extra_charges > 0) {
+          if (
+            !data.extra_charges_remarks ||
+            data.extra_charges_remarks.trim() === ""
+          ) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Remarks is required if Extra Charges is present",
+              path: ["extra_charges_remarks"],
+            });
           }
-        })
-    ),
+          if (typeof data.tax === "undefined" || data.tax < 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Tax is required if Extra Charges is present",
+              path: ["tax"],
+            });
+          }
+        }
+      }),
+  ),
 
-    other_job_work: z.array(OtherJobWorkSchema).optional(),
+  other_job_work: z.array(OtherJobWorkSchema).optional(),
 
-
-    mr_data: z.array(z.object({
-      mr_id: z.coerce.number().optional(),
-      vendor_code: z.string().min(1, "Vendor Code is required").max(500),
-      
-
-    })).optional()
-
+  mr_data: z
+    .array(
+      z.object({
+        mr_id: z.coerce.number().optional(),
+        vendor_code: z.string().min(1, "Vendor Code is required").max(500),
+      }),
+    )
+    .optional(),
 });
-
-
 
 interface EditPRProps {
   allSkus: Array<Product>;
@@ -151,10 +152,7 @@ interface EditPRProps {
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
   jobWork: Array<JobWork>;
 
-  
-
-  MR: MR
-
+  MR: MR;
 }
 
 type prForm = z.infer<typeof prFormSchema>;
@@ -169,11 +167,8 @@ export default function EditPRForm({
   userRole,
   allInventory,
   jobWork,
-  
 
-  extraChargesBifurcation
-
-  
+  extraChargesBifurcation,
 }: EditPRProps) {
   // States
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
@@ -181,13 +176,8 @@ export default function EditPRForm({
   const [isEditable, setIsEditable] = useState(false);
   const [updatePrData, setUpdatedPrData] = useState(prData);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [updateSkuBifurcation, setUpdatedSkuBifurcation] =useState<Array<SkuPRBifurcation>>(skuBifurcation);
-
-  
-
-
-  
-
+  const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
+    useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -201,7 +191,6 @@ export default function EditPRForm({
     amount_before_tax: 0,
     tax: -1,
     amount_after_tax: 0,
-
   };
 
   const defaultExtraChargeItem = {
@@ -211,84 +200,80 @@ export default function EditPRForm({
     extra_charges_amount: 0,
   };
 
-
   const OtherJobWorkItem = {
-  vendor_code: "",
-  skuid: "",
-  qty: 0,
-  cop_in_house: 0,
-  cop_in_job: 0,
-  vendor_rate: 0,
-  remarks: "",
-  bom_data: [{
-    sku: [""], 
-    unit_of_measure: "",
-    quantity: 0,
-    image_url: "",
+    vendor_code: "",
+    skuid: "",
+    qty: 0,
+    cop_in_house: 0,
+    cop_in_job: 0,
+    vendor_rate: 0,
     remarks: "",
-  }]
-};
-
-
-  // Default Form State
-  // Default Form State
-const initialDefaultFormState = useMemo(() => {
-  const state: any = {
-    remarks: "",
-    sku_bifurcation: updateSkuBifurcation?.map(item => ({
-      ...defaultSkuItem,
-      ...item,
-      rfqid: item.rfqid || 0,
-      delivery_date: item.delivery_date ? new Date(item.delivery_date) : undefined,
-    })) || [],
-    extra_charges_bifurcation: extraChargesBifurcation?.length
-      ? extraChargesBifurcation.map(c => ({
-          extra_charges: c.amount,
-          tax: c.tax,
-          extra_charges_remarks: c.remarks || "",
-          extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-        }))
-      : [defaultExtraChargeItem],
-    other_job_work: jobWork?.length
-      ? jobWork.map(j => ({
-          skuid: String(j.skuid || j.id || ""),
-          qty: j.qty,
-          cop_in_house: j.cop_in_house,
-          cop_in_job: j.cop_in_job,
-          vendor_code: j.vendor_code,
-          vendor_rate: j.Vendor_rate ?? 0,
-          remarks: j.remarks,
-          bom_data: j.bom_data?.map(b=>({
-            sku: b.sku || "",
-            quantity: b.quantity || 0,
-            unit_of_measure: b.unit_of_measure || "",
-            image_url: b.image_url || "", // if you have image URL
-            
-
-          }))
-        }))
-      : [], // <-- always an array, even if empty
+    bom_data: [
+      {
+        sku: [""],
+        unit_of_measure: "",
+        quantity: 0,
+        image_url: "",
+        remarks: "",
+      },
+    ],
   };
 
-  return state;
-}, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
-console.log("Initial Default Form State: ", initialDefaultFormState.other_job_work);
+  // Default Form State
+  // Default Form State
+  const initialDefaultFormState = useMemo(() => {
+    const state: any = {
+      remarks: "",
+      sku_bifurcation:
+        updateSkuBifurcation?.map((item) => ({
+          ...defaultSkuItem,
+          ...item,
+          rfqid: item.rfqid || 0,
+          delivery_date: item.delivery_date
+            ? new Date(item.delivery_date)
+            : undefined,
+        })) || [],
+      extra_charges_bifurcation: extraChargesBifurcation?.length
+        ? extraChargesBifurcation.map((c) => ({
+            extra_charges: c.amount,
+            tax: c.tax,
+            extra_charges_remarks: c.remarks || "",
+            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
+          }))
+        : [defaultExtraChargeItem],
+      other_job_work: jobWork?.length
+        ? jobWork.map((j) => ({
+            skuid: String(j.skuid || j.id || ""),
+            qty: j.qty,
+            cop_in_house: j.cop_in_house,
+            cop_in_job: j.cop_in_job,
+            vendor_code: j.vendor_code,
+            vendor_rate: j.Vendor_rate ?? 0,
+            remarks: j.remarks,
+            bom_data: j.bom_data?.map((b) => ({
+              sku: b.sku || "",
+              quantity: b.quantity || 0,
+              unit_of_measure: b.unit_of_measure || "",
+              image_url: b.image_url || "", // if you have image URL
+            })),
+          }))
+        : [], // <-- always an array, even if empty
+    };
 
-
-
-
-
-  
-  
+    return state;
+  }, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
+  console.log(
+    "Initial Default Form State: ",
+    initialDefaultFormState.other_job_work,
+  );
 
   // Form Definition
   const form = useForm<prForm>({
-  resolver: zodResolver(prFormSchema),
-  defaultValues: initialDefaultFormState,
-});
+    resolver: zodResolver(prFormSchema),
+    defaultValues: initialDefaultFormState,
+  });
 
   console.log("Form State After Reset", form.getValues());
-
 
   // Watching Remarks
   const remarksValue = form.watch("remarks");
@@ -317,35 +302,28 @@ console.log("Initial Default Form State: ", initialDefaultFormState.other_job_wo
     name: "other_job_work",
   });
 
- useEffect(() => {
-  form.reset(initialDefaultFormState);
-}, [initialDefaultFormState, form]);
+  useEffect(() => {
+    form.reset(initialDefaultFormState);
+  }, [initialDefaultFormState, form]);
 
+  const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
+  const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
 
-
-
-
-const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
-const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
-
-const fetchBomData = async (skuId: number, rowIndex: number) => {
-  try {
-    const res = await ProductBomingService.getBomingByProductId(skuId);
-    if (res && res.length > 0) {
-      console.log(`BOM data for row ${rowIndex}`, res);
-      setBomDataMap(prev => ({ ...prev, [rowIndex]: res }));
-    } else {
-      setBomDataMap(prev => ({ ...prev, [rowIndex]: [] }));
+  const fetchBomData = async (skuId: number, rowIndex: number) => {
+    try {
+      const res = await ProductBomingService.getBomingByProductId(skuId);
+      if (res && res.length > 0) {
+        console.log(`BOM data for row ${rowIndex}`, res);
+        setBomDataMap((prev) => ({ ...prev, [rowIndex]: res }));
+      } else {
+        setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
+      }
+    } catch (error) {
+      console.error("Failed to fetch BOM data:", error);
+      setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
     }
-  } catch (error) {
-    console.error("Failed to fetch BOM data:", error);
-    setBomDataMap(prev => ({ ...prev, [rowIndex]: [] }));
-  }
-};
+  };
 
-
-
-  
   const calculateTotalAmount = () => {
     let total_amount = 0;
 
@@ -372,7 +350,7 @@ const fetchBomData = async (skuId: number, rowIndex: number) => {
       0;
     form.setValue(
       `extra_charges_bifurcation.${index}.extra_charges_amount`,
-      Number(((1 + tax / 100) * extra_charges).toFixed(2))
+      Number(((1 + tax / 100) * extra_charges).toFixed(2)),
     );
 
     // Update Total Amount
@@ -382,75 +360,72 @@ const fetchBomData = async (skuId: number, rowIndex: number) => {
   // Submit Handler
   const router = useRouter();
   async function onSubmit(values: prForm) {
-  setIsSubmitting(true);
+    setIsSubmitting(true);
 
-  // Prepare PR update payload
-  const prDataToSend = {
-    ...values,
-    id: updatePrData.id,
-    sku_bifurcation: values.sku_bifurcation.map((sku) => ({
-      ...sku,
-      delivery_date: sku.delivery_date
-        ? convertDBDateFormat(sku.delivery_date)
-        : undefined,
-      rfqid: sku.rfqid ? Number(sku.rfqid) : null,
-    })),
-  };
+    // Prepare PR update payload
+    const prDataToSend = {
+      ...values,
+      id: updatePrData.id,
+      sku_bifurcation: values.sku_bifurcation.map((sku) => ({
+        ...sku,
+        delivery_date: sku.delivery_date
+          ? convertDBDateFormat(sku.delivery_date)
+          : undefined,
+        rfqid: sku.rfqid ? Number(sku.rfqid) : null,
+      })),
+    };
 
-  const otherJobWorkDataToSend = values.other_job_work?.map((job)=>({
-  skuid: Number(job.skuid),
-  qty: Number(job.qty),
-  cop_in_house: Number(job.cop_in_house),
-  cop_in_job: Number(job.cop_in_job),
-  vendor_code: Number(job.vendor_code),
-  vendor_rate: Number(job.vendor_rate),
-  remarks: job.remarks || "",
-  }))
-  console.log("otherJobWorkDataToSend",otherJobWorkDataToSend)
+    const otherJobWorkDataToSend = values.other_job_work?.map((job) => ({
+      skuid: Number(job.skuid),
+      qty: Number(job.qty),
+      cop_in_house: Number(job.cop_in_house),
+      cop_in_job: Number(job.cop_in_job),
+      vendor_code: Number(job.vendor_code),
+      vendor_rate: Number(job.vendor_rate),
+      remarks: job.remarks || "",
+    }));
+    console.log("otherJobWorkDataToSend", otherJobWorkDataToSend);
 
-  
+    const hasHdc = values.sku_bifurcation.some(
+      (sku) => sku.sku?.toLowerCase() === "hdc",
+    );
 
-  const hasHdc = values.sku_bifurcation.some(
-    (sku) => sku.sku?.toLowerCase() === "hdc"
-  );
+    try {
+      // 1️⃣ Update PR
+      await PRService.patchEditPR(prDataToSend);
 
-  try {
-    // 1️⃣ Update PR
-    await PRService.patchEditPR(prDataToSend);
+      // 2️⃣ Update Extra Charges (only if HDC exists & charges present)
 
-    // 2️⃣ Update Extra Charges (only if HDC exists & charges present)
+      if (hasHdc) {
+        const extraChargesData = values.extra_charges_bifurcation.map((charge) => ({
+          amount: charge.extra_charges,
+          tax: charge.tax,
+          remarks: charge.extra_charges_remarks,
+        }));
 
-    if (hasHdc) {
-      const extraChargesData = values.extra_charges_bifurcation.map((charge) => ({
-        amount: charge.extra_charges,
-        tax: charge.tax,
-        remarks: charge.extra_charges_remarks,
-      }));
+        await ExtraChargesBifurcationService.editByPr(
+          extraChargesData,
+          updatePrData.id,
+        );
+      }
 
-      await ExtraChargesBifurcationService.editByPr(extraChargesData, updatePrData.id);
+      if (otherJobWorkDataToSend?.length > 0) {
+        await JobWorkService.editJobWork(
+          otherJobWorkDataToSend, // wrap in object
+          updatePrData.id,
+        );
+      }
+
+      toast.success("PR Edited Successfully!!!");
+      // router.push("/procurement/prs")
+    } catch (error) {
+      console.error("PR Editing Error: ", error);
+      toast.error("Failed to update PR or Extra Charges");
+    } finally {
+      setIsSubmitting(false);
+      setIsEditable(false);
     }
-
-    if(otherJobWorkDataToSend?.length >0){
-      await JobWorkService.editJobWork(
-     otherJobWorkDataToSend,  // wrap in object
-    updatePrData.id
-  );
-
-    }
-
-
-
-
-    toast.success("PR Edited Successfully!!!");
-    // router.push("/procurement/prs")
-  } catch (error) {
-    console.error("PR Editing Error: ", error);
-    toast.error("Failed to update PR or Extra Charges");
-  } finally {
-    setIsSubmitting(false);
-    setIsEditable(false);
   }
-}
 
   // Handle form errors and show toasts
   const onError = (errors: any) => {
@@ -465,63 +440,55 @@ const fetchBomData = async (skuId: number, rowIndex: number) => {
 
   // Handle PR Delete and show toasts
   async function onDelete(value: prForm) {
-  try {
-    await PRService.deletePR(updatePrData.id);
+    try {
+      await PRService.deletePR(updatePrData.id);
 
+      const hasHdc =
+        value?.sku_bifurcation?.some(
+          (sku) => sku?.sku?.toLowerCase().includes("hdc"),
+        ) || false;
 
-    const hasHdc =
-      value?.sku_bifurcation?.some(
-        (sku) => sku?.sku?.toLowerCase().includes("hdc")
-      ) || false;
+      if (hasHdc) {
+        await ExtraChargesBifurcationService.deleteByPr(updatePrData.id);
+      }
 
-    if (hasHdc) {
-      await ExtraChargesBifurcationService.deleteByPr(updatePrData.id);
+      if (value?.other_job_work?.length > 0) {
+        await JobWorkService.deleteJobWork(updatePrData.id);
+      }
+
+      router.push("/procurement/prs");
+      toast.success("PR Deleted Successfully!");
+    } catch (error) {
+      toast.error("Failed to delete PR");
+      console.error("PR Delete error: ", error);
     }
-
-    if(value?.other_job_work?.length>0){
-      await JobWorkService.deleteJobWork(updatePrData.id);
-    }
-
-
-    router.push("/procurement/prs");
-    toast.success("PR Deleted Successfully!");
-  } catch (error) {
-    toast.error("Failed to delete PR");
-    console.error("PR Delete error: ", error);
   }
-}
 
-const [showOtherJobWork, setShowOtherJobWork] = useState(false);
+  const [showOtherJobWork, setShowOtherJobWork] = useState(false);
 
+  useEffect(() => {
+    if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
+      // If the section should be visible but there are no items, add one
+      insertOtherJobWork(OtherJobWorkItem);
+    } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
+      // If the section should be hidden but has items, remove them all
+      removeOtherJobWork();
+    }
+  }, [
+    showOtherJobWork,
+    fieldsOtherJobWork,
+    insertOtherJobWork,
+    removeOtherJobWork,
+  ]);
 
+  const extraCharges = form.watch("extra_charges_bifurcation");
 
-useEffect(() => {
-        if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
-            // If the section should be visible but there are no items, add one
-           insertOtherJobWork(OtherJobWorkItem);
-        } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
-            // If the section should be hidden but has items, remove them all
-            removeOtherJobWork();
-        }
-    }, [showOtherJobWork, fieldsOtherJobWork, insertOtherJobWork, removeOtherJobWork]);
-
-
-
-    const extraCharges = form.watch("extra_charges_bifurcation");
-
-useEffect(() => {
-  const shouldShow = extraCharges.some(
-    (item) => item.extra_charges_remarks === "Raw Material Processing Charges"
-  );
-  setShowOtherJobWork(shouldShow);
-}, [extraCharges]);
-
-
-
-
-    
-
-
+  useEffect(() => {
+    const shouldShow = extraCharges.some(
+      (item) => item.extra_charges_remarks === "Raw Material Processing Charges",
+    );
+    setShowOtherJobWork(shouldShow);
+  }, [extraCharges]);
 
   // PR Approve Function
   async function onPRApprove() {
@@ -536,22 +503,21 @@ useEffect(() => {
 
   // Sku Options
   const skuOptions = useMemo(() => {
-  return allSkus
-    .filter((sku: any) => sku.sku) // Ensure sku.sku is present
-    .map((sku: any) => ({
-      label: sku.sku,       // Display label
-      value: String(sku.id || sku.skuid), // Set value as the SKU id
-    }));
-}, [allSkus]);
+    return allSkus
+      .filter((sku: any) => sku.sku) // Ensure sku.sku is present
+      .map((sku: any) => ({
+        label: sku.sku, // Display label
+        value: String(sku.id || sku.skuid), // Set value as the SKU id
+      }));
+  }, [allSkus]);
 
-
-const skuOption = useMemo(
+  const skuOption = useMemo(
     () =>
       allSkus.map((sku: any) => ({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Lookup for fast access
@@ -572,78 +538,63 @@ const skuOption = useMemo(
         return acc;
       }, {}),
     [allInventory],
-
-    
   );
-
-  
-
 
   const vendorOptions = useMemo(() => {
     return allVendors
-      .filter(vendor => vendor.name) // This line prevents the 'trim' error
-      .map(vendor => ({
+      .filter((vendor) => vendor.name) // This line prevents the 'trim' error
+      .map((vendor) => ({
         label: vendor.name,
         value: vendor.id,
       }));
   }, [allVendors]);
 
+  const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
 
+  const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
 
+  const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
 
+  useEffect(() => {
+    async function fetchAllMR() {
+      const newMrDataMap: Record<number, MR[]> = {};
+      const newLoadingMap: Record<number, boolean> = {};
 
+      for (const skuItem of updateSkuBifurcation) {
+        const skuId = Number(skuItem.skuid);
+        if (!skuId) continue;
 
-const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
+        try {
+          newLoadingMap[skuId] = true;
 
-
-
-const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
-
-const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
-
-useEffect(() => {
-  async function fetchAllMR() {
-    const newMrDataMap: Record<number, MR[]> = {};
-    const newLoadingMap: Record<number, boolean> = {};
-
-    for (const skuItem of updateSkuBifurcation) {
-      const skuId = Number(skuItem.skuid);
-      if (!skuId) continue;
-
-      try {
-        newLoadingMap[skuId] = true;
-
-        // Make sure your service returns MR[]
-        const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
-        newMrDataMap[skuId] = mrArray;
-
-      } catch (error) {
-        console.error(`Error fetching MR for SKU ${skuId}: `, error);
-        newMrDataMap[skuId] = [];
-      } finally {
-        newLoadingMap[skuId] = false;
+          // Make sure your service returns MR[]
+          const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
+          newMrDataMap[skuId] = mrArray;
+        } catch (error) {
+          console.error(`Error fetching MR for SKU ${skuId}: `, error);
+          newMrDataMap[skuId] = [];
+        } finally {
+          newLoadingMap[skuId] = false;
+        }
       }
+
+      setMrDataMap(newMrDataMap);
+      setLoadingMrMap(newLoadingMap);
     }
 
-    setMrDataMap(newMrDataMap);
-    setLoadingMrMap(newLoadingMap);
-  }
+    if (updateSkuBifurcation.length > 0) {
+      fetchAllMR();
+    }
+  }, [updateSkuBifurcation]);
 
-  if (updateSkuBifurcation.length > 0) {
-    fetchAllMR();
-  }
-}, [updateSkuBifurcation]);
-
-
-const [isCarouselOpen, setIsCarouselOpen] = useState(false);
-const [carouselImages, setCarouselImages] = useState<string[]>([]);
+  const [isCarouselOpen, setIsCarouselOpen] = useState(false);
+  const [carouselImages, setCarouselImages] = useState<string[]>([]);
 
   const handleOpenCarousel = (imageUrlsString: string) => {
     const urls = imageUrlsString.split(",").map((url) => url.trim());
     setCarouselImages(urls);
     setIsCarouselOpen(true);
   };
-
 
   return (
     <Form {...form}>
@@ -699,17 +650,17 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
 
             {/* Delete Button and Confirm Dialog */}
             {prData && !prData.pr_approved_date && (
-  <DeleteConfirmationDialog
-    open={deleteDialogOpen}
-    onOpenChange={setDeleteDialogOpen}
-    onConfirm={onDelete}
-    itemName={`PR-${updatePrData.id}`}
-    strict={true}
-    confirmPhrase={`delete PR ${updatePrData.id} permanently`}
-    className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
-    variant="outline"
-  />
-)}
+              <DeleteConfirmationDialog
+                open={deleteDialogOpen}
+                onOpenChange={setDeleteDialogOpen}
+                onConfirm={onDelete}
+                itemName={`PR-${updatePrData.id}`}
+                strict={true}
+                confirmPhrase={`delete PR ${updatePrData.id} permanently`}
+                className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
+                variant="outline"
+              />
+            )}
           </div>
         )}
 
@@ -718,19 +669,21 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
           {/* PR Owner */}
           <div className="w-full">PR Owner: {updatePrData?.owner || "Unknown"}</div>
 
-
           {/* RFQ Date */}
-          <div className="w-full">PR Created: {updatePrData?.date || "Unknown"}</div>
+          <div className="w-full">
+            PR Created: {updatePrData?.date || "Unknown"}
+          </div>
         </div>
 
         {/* SKU Bifurcation Section */}
 
-        
-        <div  className="space-y-4">
-
+        <div className="space-y-4">
           <h3 className="text-lg font-medium">SKU Bifurcation</h3>
           {fieldsSku.map((field, index) => (
-            <div key={field.id} className="border border-gray-400 rounded-lg p-4 space-y-4 ">
+            <div
+              key={field.id}
+              className="border border-gray-400 rounded-lg p-4 space-y-4 "
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 items-start">
                 {/* SKU */}
                 <div className="w-full">
@@ -759,15 +712,30 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                                 `sku_bifurcation.${index}.uom`,
                                 selectedSku.unit_of_measure,
                               );
-
-                              
-                            } 
-                            
-                            else {
+                            } else {
                               form.setValue(`sku_bifurcation.${index}.uom`, "");
                             }
                           }}
                         />
+                        {(() => {
+                          const currentSkuValue = form.watch(
+                            `sku_bifurcation.${index}.sku`,
+                          );
+                          const selectedSku = skuLookup[currentSkuValue];
+                          if (selectedSku && selectedSku.id) {
+                            return (
+                              <Link
+                                href={`/product-master/products/${selectedSku.id}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-sm text-blue-600 hover:underline mt-1 inline-block"
+                              >
+                                View Product Details
+                              </Link>
+                            );
+                          }
+                          return null;
+                        })()}
                         <FormMessage />
                       </FormItem>
                     )}
@@ -908,9 +876,8 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
                         {inventoryData ? (
                           <>
                             <div
-
-                              className="flex flex-col-4 gap-3 rounded-md px-3 py-2 font-medium 
-                              bg-yellow-200 text-yellow-900 
+                              className="flex flex-col-4 gap-3 rounded-md px-3 py-2 font-medium
+                              bg-yellow-200 text-yellow-900
 
                               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                             >
@@ -966,599 +933,685 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
 
                         {/* Image Section */}
 
-                       <div className="col-span">
-        {imageUrls.length > 0 ? (
-          <div className="absolute w-full  max-w-[90px] max-h-[100px] mx-auto rounded-lg overflow-hidden border">
-            <Carousel className="w-full">
-              <CarouselContent>
-                {imageUrls.map((url: string, i: number) => (
-                  <CarouselItem
-                    key={`${url}-${i}`}
-                    className="flex justify-center overflow-hidden rounded-md"
-                  >
-                    <img
-                src={url}
-                alt={`Product image ${i + 1}`}
-                className="w-full h-40 object-contain bg-white cursor-pointer"
-                onClick={() => handleOpenCarousel(url)}
-                onError={(e) => {
-                  e.currentTarget.src =
-                    "https://placehold.co/80x80/e2e8f0/7b7b7b?text=N/A";
-                }}
-              />
-                  </CarouselItem>
-                ))}
-              </CarouselContent>
-              {imageUrls.length > 1 && (
-                <>
-                  <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                  <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                </>
-              )}
-            </Carousel>
-          </div>
-        ) : (
-          <div className="flex items-center justify-center h-40 bg-muted rounded-lg">
-            <p className="text-muted-foreground text-sm">No images available</p>
-          </div>
-        )}
-      </div>
+                        <div className="col-span">
+                          {imageUrls.length > 0 ? (
+                            <div className="absolute w-full  max-w-[90px] max-h-[100px] mx-auto rounded-lg overflow-hidden border">
+                              <Carousel className="w-full">
+                                <CarouselContent>
+                                  {imageUrls.map((url: string, i: number) => (
+                                    <CarouselItem
+                                      key={`${url}-${i}`}
+                                      className="flex justify-center overflow-hidden rounded-md"
+                                    >
+                                      <img
+                                        src={url}
+                                        alt={`Product image ${i + 1}`}
+                                        className="w-full h-40 object-contain bg-white cursor-pointer"
+                                        onClick={() => handleOpenCarousel(url)}
+                                        onError={(e) => {
+                                          e.currentTarget.src =
+                                            "https://placehold.co/80x80/e2e8f0/7b7b7b?text=N/A";
+                                        }}
+                                      />
+                                    </CarouselItem>
+                                  ))}
+                                </CarouselContent>
+                                {imageUrls.length > 1 && (
+                                  <>
+                                    <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
+                                    <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
+                                  </>
+                                )}
+                              </Carousel>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-center h-40 bg-muted rounded-lg">
+                              <p className="text-muted-foreground text-sm">
+                                No images available
+                              </p>
+                            </div>
+                          )}
+                        </div>
 
-      <ImageBombingCarouselDialog
-        open={isCarouselOpen}
-        onOpenChange={setIsCarouselOpen}
-        images={carouselImages}
+                        <ImageBombingCarouselDialog
+                          open={isCarouselOpen}
+                          onOpenChange={setIsCarouselOpen}
+                          images={carouselImages}
+                        />
 
-      />
-
-
-
-            
-<div className="w-350 h-full mt-3 ml-16 ">
-  <div
-    className="flex items-between justify-between rounded-md px-3 py-2 font-medium 
-    bg-yellow-200 text-yellow-900 
+                        <div className="w-350 h-full mt-3 ml-16 ">
+                          <div
+                            className="flex items-between justify-between rounded-md px-3 py-2 font-medium
+    bg-yellow-200 text-yellow-900
     dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-  >
-    <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">Previous Purchase</span>
-    <Button
-      variant="ghost"
-      size="icon"
-      type="button"
-      onClick={() =>
-        setOpenMRIndex(openMRIndex === index ? null : index)
-      }
-    >
-      <Eye className="w-4 h-4" />
-    </Button>
-  </div>
+                          >
+                            <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">
+                              Previous Purchase
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              type="button"
+                              onClick={() =>
+                                setOpenMRIndex(openMRIndex === index ? null : index)
+                              }
+                            >
+                              <Eye className="w-4 h-4" />
+                            </Button>
+                          </div>
 
-  {openMRIndex === index && (() => {
-    // 👇 get current SKU code from form
-    const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
-    // 👇 find numeric skuid from lookup
-    const currentSkuId = skuLookup[currentSku]?.id;
+                          {openMRIndex === index &&
+                            (() => {
+                              // 👇 get current SKU code from form
+                              const currentSku = form.watch(
+                                `sku_bifurcation.${index}.sku`,
+                              );
+                              // 👇 find numeric skuid from lookup
+                              const currentSkuId = skuLookup[currentSku]?.id;
 
-    if (!currentSkuId) {
-      return (
-        <p className="mt-3 text-sm text-gray-400">
-          No SKU ID found for this row.
-        </p>
-      );
-    }
+                              if (!currentSkuId) {
+                                return (
+                                  <p className="mt-3 text-sm text-gray-400">
+                                    No SKU ID found for this row.
+                                  </p>
+                                );
+                              }
 
-   return (
-      <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
-        <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
-          {loadingMrMap[currentSkuId] ? (
-            <p className="p-9 text-sm text-gray-400">Loading MR data...</p>
-          ) : mrDataMap[currentSkuId]?.length > 0 ? (
-            mrDataMap[currentSkuId].map((mr, idx) => (
-              <div
-                key={idx}
-                className="flex justify-between items-center px-3 py-2 text-sm"
-              >
+                              return (
+                                <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
+                                  <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
+                                    {loadingMrMap[currentSkuId] ? (
+                                      <p className="p-9 text-sm text-gray-400">
+                                        Loading MR data...
+                                      </p>
+                                    ) : mrDataMap[currentSkuId]?.length > 0 ? (
+                                      mrDataMap[currentSkuId].map((mr, idx) => (
+                                        <div
+                                          key={idx}
+                                          className="flex justify-between items-center px-3 py-2 text-sm"
+                                        >
+                                          <div className="grid grid-cols-7 gap-20 w-full">
+                                            <span>
+                                              <b>POID:</b> {mr.id}
+                                            </span>
+                                            <span>
+                                              <b>Vendor:</b>{" "}
+                                              {mr.vendor_name ??
+                                                `ID: ${mr.vendor_code}`}
+                                            </span>
 
-                <div className="grid grid-cols-7 gap-20 w-full">
-                  <span><b>POID:</b> {mr.id}</span>
-                 <span>
-  <b>Vendor:</b> {mr.vendor_name ?? `ID: ${mr.vendor_code}`}
-
-</span>
-
-
-                  <span><b>Rate:</b> {mr.rate}</span>
-                  <span><b>Quantity:</b> {mr.qty}</span>
-                  <span><b>Date:</b> {mr.date}</span>
-                  <span><Button
-                  variant="ghost"
-                  size="icon"
-                  type="button"
-                  
-                  onClick={() => window.open(`/procurement/mrs/${mr.id}`, "_blank")}
-                >
-                  <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
-                </Button></span>
-                </div>
-                
-                
-              </div>
-            ))
-          ) : (
-            <p className="p-3 text-sm text-gray-400">No MR data available</p>
-          )}
-        </div>
-      </div>
-      
-    );
-  })()}
-</div>
-
-
+                                            <span>
+                                              <b>Rate:</b> {mr.rate}
+                                            </span>
+                                            <span>
+                                              <b>Quantity:</b> {mr.qty}
+                                            </span>
+                                            <span>
+                                              <b>Date:</b> {mr.date}
+                                            </span>
+                                            <span>
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                type="button"
+                                                onClick={() =>
+                                                  window.open(
+                                                    `/procurement/mrs/${mr.id}`,
+                                                    "_blank",
+                                                  )
+                                                }
+                                              >
+                                                <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                                              </Button>
+                                            </span>
+                                          </div>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <p className="p-3 text-sm text-gray-400">
+                                        No MR data available
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                        </div>
                       </div>
                     );
                   })()}
               </div>
 
+              {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+                <div className="col-span-full mt-4">
+                  <h3 className="text-lg font-medium">Service Details</h3>
 
-            {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+                  {fieldsExtraCharges.map((field, index) => (
+                    <div
+                      key={field.id}
+                      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+                    >
+                      {/* Extra Charges Remarks */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Service Category</FormLabel>
+                              <Combobox
+                                options={[
+                                  {
+                                    label: "Design & Develoment Charges",
+                                    value: "Design & Develoment Charges",
+                                  },
+                                  {
+                                    label: "Discount / Commission on Sales",
+                                    value: "Discount / Commission on Sales",
+                                  },
+                                  {
+                                    label: "Freight Charges-Inward",
+                                    value: "Freight Charges-Inward",
+                                  },
+                                  {
+                                    label: "Raw Material Processing Charges",
+                                    value: "Raw Material Processing Charges",
+                                  },
+                                  {
+                                    label: "Sample/ Raw Material Consumable",
+                                    value: "Sample/ Raw Material Consumable",
+                                  },
+                                  {
+                                    label: "Advertising Expenses",
+                                    value: "Advertising Expenses",
+                                  },
+                                  {
+                                    label: "Commision Expenss",
+                                    value: "Commision Expeeness",
+                                  },
+                                  {
+                                    label: "Courier Charges",
+                                    value: "Courier Charges",
+                                  },
+                                  {
+                                    label: "Data Entry Charges",
+                                    value: "Data Entry Charges",
+                                  },
+                                  {
+                                    label: "Freight Charges-Outward",
+                                    value: "Freight Charges-Outward",
+                                  },
+                                  {
+                                    label: "HR Recruitment and Training Expenses",
+                                    value: "HR Recruitment and Training Expenses",
+                                  },
+                                  {
+                                    label: "INTERNET EXPENSE",
+                                    value: "INTERNET EXPENSE",
+                                  },
+                                  {
+                                    label: "it maintenance",
+                                    value: "it maintenance",
+                                  },
+                                  {
+                                    label: "Marketing Expenses",
+                                    value: "Marketing Expenses",
+                                  },
+                                  {
+                                    label: "Office Expenses",
+                                    value: "Office Expenses",
+                                  },
+                                  {
+                                    label: "Packing & Forwarding Expenses",
+                                    value: "Packing & Forwarding Expenses",
+                                  },
+                                  {
+                                    label: "Printing & Stationary",
+                                    value: "Printing & Stationary",
+                                  },
+                                  {
+                                    label: "Professional Fee",
+                                    value: "Professional Fee",
+                                  },
+                                  { label: "Rent", value: "Rent" },
+                                  {
+                                    label: "Rent for exhibition",
+                                    value: "Rent for exhibition",
+                                  },
+                                  {
+                                    label: "Repair & Maintenance",
+                                    value: "Repair & Maintenance",
+                                  },
+                                  {
+                                    label: "Retainership Charger",
+                                    value: "Retainership Charger",
+                                  },
+                                  {
+                                    label: "Staff Welfare",
+                                    value: "Staff Welfare",
+                                  },
+                                  {
+                                    label: "Traveling Expenses",
+                                    value: "Traveling Expenses",
+                                  },
+                                  {
+                                    label: "Web Maintenance",
+                                    value: "Web Maintenance",
+                                  },
+                                ]}
+                                value={String(field.value)}
+                                disabled={!isEditable}
+                                onChange={(e) => field.onChange(e)}
+                                placeholder="Select Othere Services Remarks"
+                              />
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      {/* Extra Charges */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Charges</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Extra Charges"
+                                  type="number"
+                                  {...field}
+                                  disabled={!isEditable}
+                                  onChange={(e) => {
+                                    field.onChange(e);
+                                    calculateExtraChargesAmount(index);
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-              <div className="col-span-full mt-4">
-                <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
-            
-                {fieldsExtraCharges.map((field, index) => (
-                  <div
-                    key={field.id}
-                    className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-
-                  >
-                    {/* Extra Charges */}
-                    <div className="w-full">
-
-                      <FormField
-                        control={form.control}
-                        name={`extra_charges_bifurcation.${index}.extra_charges`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Extra Charges</FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Enter Extra Charges"
-                                type="number"
-                                {...field}
+                      {/* Tax on Extra Charges */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.tax`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Tax %</FormLabel>
+                              <Combobox
+                                options={[
+                                  { label: "0%", value: "0" },
+                                  { label: "3%", value: "3" },
+                                  { label: "5%", value: "5" },
+                                  { label: "12%", value: "12" },
+                                  { label: "18%", value: "18" },
+                                  { label: "28%", value: "28" },
+                                ]}
+                                value={String(field.value)}
                                 disabled={!isEditable}
                                 onChange={(e) => {
-                                        field.onChange(e);
-                                        calculateExtraChargesAmount(index);
-                                      }}
+                                  field.onChange(e);
+                                  calculateExtraChargesAmount(index);
+                                }}
+                                placeholder="Select Tax on Extra Charges"
                               />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-                    </div>
-            
-                    {/* Extra Charges Remarks */}
-                    <div className="w-full">
+                      {/* Extra Charges Amount */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel> Amount</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Extra Charges Amount"
+                                  type="number"
+                                  readOnly
+                                  disabled={!isEditable}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-                      <FormField
-                        control={form.control}
-                        name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Extra Charges Remarks</FormLabel>
-                            <Combobox
-                              options={[
-                                { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
-                                { label: "Discount / Commission on Sales", value: "Discount / Commission on Sales" },
-                                { label: "Freight Charges-Inward", value: "Freight Charges-Inward" },
-                                { label: "Raw Material Processing Charges", value: "Raw Material Processing Charges" },
-                                { label: "Sample/ Raw Material Consumable", value: "Sample/ Raw Material Consumable" },
-                                { label: "Advertising Expenses", value: "Advertising Expenses" },
-                                { label: "Commision Expenss", value: "Commision Expeeness" },
-                                { label: "Courier Charges", value: "Courier Charges" },
-                                { label: "Data Entry Charges", value: "Data Entry Charges" },
-                                { label: "Freight Charges-Outward", value: "Freight Charges-Outward" },
-                                { label: "HR Recruitment and Training Expenses", value: "HR Recruitment and Training Expenses" },
-                                { label: "INTERNET EXPENSE", value: "INTERNET EXPENSE" },
-                                { label: "it maintenance", value: "it maintenance" },
-                                { label: "Marketing Expenses", value: "Marketing Expenses" },
-                                { label: "Office Expenses", value: "Office Expenses" },
-                                { label: "Packing & Forwarding Expenses", value: "Packing & Forwarding Expenses" },
-                                { label: "Printing & Stationary", value: "Printing & Stationary" },
-                                { label: "Professional Fee", value: "Professional Fee" },
-                                { label: "Rent", value: "Rent" },
-                                { label: "Rent for exhibition", value: "Rent for exhibition" },
-                                { label: "Repair & Maintenance", value: "Repair & Maintenance" },
-                                { label: "Retainership Charger", value: "Retainership Charger" },
-                                { label: "Staff Welfare", value: "Staff Welfare" },
-                                { label: "Traveling Expenses", value: "Traveling Expenses" },
-                                { label: "Web Maintenance", value: "Web Maintenance" },
-                                
-                              ]}
-                              value={String(field.value)}
-                              disabled={!isEditable}
-                              onChange={(e) => field.onChange(e)}
-                              placeholder="Select Othere Services Remarks"
-                            />
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </div>
-
-            
-                    {/* Tax on Extra Charges */}
-                    <div className="w-full">
-
-                      <FormField
-                        control={form.control}
-                        name={`extra_charges_bifurcation.${index}.tax`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Tax</FormLabel>
-                            <Combobox
-                              options={[
-                                { label: "0%", value: "0" },
-                                { label: "3%", value: "3" },
-                                { label: "5%", value: "5" },
-                                { label: "12%", value: "12" },
-                                { label: "18%", value: "18" },
-                                { label: "28%", value: "28" },
-                              ]}
-                              value={String(field.value)}
-                              disabled={!isEditable}
-                              onChange={(e) => {
-                                      field.onChange(e);
-                                      calculateExtraChargesAmount(index);
-                                    }}
-                              placeholder="Select Tax on Extra Charges"
-                            />
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                    </div>
-            
-                    {/* Extra Charges Amount */}
-                    <div className="w-full">
-
-                      <FormField
-                        control={form.control}
-                        name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Extra Charges Amount</FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Extra Charges Amount"
-                                type="number"
-                                readOnly
-                                disabled={!isEditable}
-                                {...field}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </div>
-
-            
-                    {/* Action Buttons */}
-                    <div className="flex gap-2">
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => insertExtraCharges(index + 1, defaultExtraChargeItem)}
-                        className="flex items-center justify-center p-2"
-                        disabled={!isEditable}
-                      >
-                        <Plus className="h-4 w-4" />
-                      </Button>
-                      {fieldsExtraCharges.length > 1 && (
+                      {/* Action Buttons */}
+                      <div className="flex gap-2">
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => removeExtraCharges(index)}
+                          onClick={() =>
+                            insertExtraCharges(index + 1, defaultExtraChargeItem)
+                          }
                           className="flex items-center justify-center p-2"
                           disabled={!isEditable}
                         >
-                          <Minus className="h-4 w-4" />
+                          <Plus className="h-4 w-4" />
                         </Button>
-                      )}
+                        {fieldsExtraCharges.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => removeExtraCharges(index)}
+                            className="flex items-center justify-center p-2"
+                            disabled={!isEditable}
+                          >
+                            <Minus className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
 
-            )}
-                 
+              {showOtherJobWork && (
+                <div className="col-span-full mt-4">
+                  <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
+                  {fieldsOtherJobWork.map((field, index) => (
+                    <div
+                      key={field.id}
+                      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+                    >
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          disabled={!isEditable}
+                          name={`other_job_work.${index}.vendor_code`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Vendor Name</FormLabel>
+                              <FormControl>
+                                <OptimizedCombobox
+                                  options={
+                                    vendorOptions.length > 0
+                                      ? vendorOptions
+                                      : [
+                                          {
+                                            label: "No vendors available",
+                                            value: "",
+                                          },
+                                        ]
+                                  }
+                                  value={field.value}
+                                  disabled={!isEditable}
+                                  onChange={field.onChange}
+                                  placeholder="Type at least 3 characters to search Vendor Name"
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.skuid`}
+                          disabled={!isEditable}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Sku Code</FormLabel>
+                              <FormControl>
+                                <OptimizedCombobox
+                                  options={
+                                    skuOptions.length > 0
+                                      ? skuOptions
+                                      : [
+                                          {
+                                            label: "No Sku Codes available",
+                                            value: "",
+                                          },
+                                        ]
+                                  }
+                                  value={field.value}
+                                  disabled={!isEditable}
+                                  onChange={async (selectedValue: string) => {
+                                    field.onChange(selectedValue);
 
-                 
-                 {showOtherJobWork && (
-                   <div className="col-span-full mt-4">
-                     <h3 className="text-lg font-medium">Other Job Work Bifurcation</h3>
-                     {fieldsOtherJobWork.map((field,index)=>(
-                 
-                       
-                       
-                   
-                       <div
-                         key={field.id}
-                         className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-                       >
-                         <div className="w-full">
-                           <FormField
-                             control={form.control}
-                             disabled={!isEditable}
-                             name={`other_job_work.${index}.vendor_code`}
-                             render={({ field }) => (
-                               <FormItem>
-                                 <FormLabel >Vendor Name</FormLabel>
-                                 <FormControl>
-                                   <OptimizedCombobox
-                   options={vendorOptions.length > 0 ? vendorOptions : [{ label: "No vendors available", value: "" }]}
-                   value={field.value}
-                   disabled={!isEditable}
-                   onChange={field.onChange}
-                   placeholder="Type at least 3 characters to search Vendor Name"
-                 />
-                 </FormControl>
-                                 <FormMessage />
-                               </FormItem>
-                             )}
-                           />
-                         </div>
-                 
-                         <div className="w-full">
-                           <FormField
-                             control={form.control}
-                             name={`other_job_work.${index}.skuid`}
-                             disabled={!isEditable}
-                             render={({ field }) => (
-                               <FormItem>
-                                 <FormLabel  >Sku Code</FormLabel>
-                                 <FormControl>
-                                   <OptimizedCombobox
-  options={skuOptions.length > 0 ? skuOptions : [{ label: "No Sku Codes available", value: "" }]}
-  value={field.value}
-  disabled={!isEditable}
-  onChange={async (selectedValue: string) => {
-    field.onChange(selectedValue);
+                                    const selectedSku = skuLookup[selectedValue];
 
-    const selectedSku = skuLookup[selectedValue];
+                                    if (selectedSku?.id) {
+                                      await fetchBomData(
+                                        Number(selectedSku.id),
+                                        index,
+                                      );
+                                    }
+                                  }}
+                                  placeholder="Type at least 3 characters to search Sku Code"
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.qty`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Qty</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Qty"
+                                  type="number"
+                                  disabled={!isEditable}
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
 
-    if (selectedSku?.id) {
-      await fetchBomData(Number(selectedSku.id), index);
-    }
-  }}
-  placeholder="Type at least 3 characters to search Sku Code"
-/>
-
-                 </FormControl>
-                                 <FormMessage />
-                               </FormItem>
-                             )}
-                           />
-                           </div>
-                           <div className="w-full">
-                 
-                             <FormField
-                                   control={form.control}
-                                   name={`other_job_work.${index}.qty`}
-                                   
-                                   render={({ field }) => (
-                                     <FormItem>
-                                       <FormLabel >Qty</FormLabel>
-                                       <FormControl>
-                                         <Input
-                                           placeholder="Enter Qty"
-                                           type="number"
-                                           disabled={!isEditable}
-                                           {...field}
-                                           // Calculate Amount Before Tax
-                                           onChange={(e) => {
-                                             field.onChange(Number(e.target.value));
-                                           }}
-                                         />
-                                       </FormControl>
-                                       <FormMessage />
-                                     </FormItem>
-                                   )}
-                                 />
-                 
-                             </div>
-                 
-                             <div className="w-full">
-                 
-                             <FormField
-                                   control={form.control}
-                                   name={`other_job_work.${index}.cop_in_house`}
-                                   disabled={!isEditable}
-                                   render={({ field }) => (
-                                     <FormItem>
-                                       <FormLabel >Cop In House</FormLabel>
-                                       <FormControl>
-                                         <Input
-                                           placeholder="Enter Cost of Production In House"
-                                           type="number"
-                                           {...field}
-                                           // Calculate Amount Before Tax
-                                           onChange={(e) => {
-                                             field.onChange(Number(e.target.value));
-                                           }}
-                                         />
-                                       </FormControl>
-                                       <FormMessage />
-                                     </FormItem>
-                                   )}
-                                 />
-                             </div>
-                             <div className="w-full">
-                 
-                             <FormField
-                                   control={form.control}
-                                   name={`other_job_work.${index}.cop_in_job`}
-                                   disabled={!isEditable}
-                                   render={({ field }) => (
-                                     <FormItem>
-                                       <FormLabel >Cop In Job</FormLabel>
-                                       <FormControl>
-                                         <Input
-                                           placeholder="Enter Cost of Production In Job"
-                                           type="number"
-                                           {...field}
-                                           // Calculate Amount Before Tax
-                                           onChange={(e) => {
-                                             field.onChange(Number(e.target.value));
-                                           }}
-                                         />
-                                       </FormControl>
-                                       <FormMessage />
-                                     </FormItem>
-                                   )}
-                                 />
-                             </div>
-                                       <div className="w-full">
-                 
-                             <FormField
-                                   control={form.control}
-                                   name={`other_job_work.${index}.vendor_rate`}
-                                   disabled={!isEditable}
-                                   render={({ field }) => (
-                                     <FormItem>
-                                       <FormLabel >Vendor rate</FormLabel>
-                                       <FormControl>
-                                         <Input
-                                           placeholder="Enter Cost of Vendor Rate"
-                                           type="number"
-                                           {...field}
-                                           // Calculate Amount Before Tax
-                                           onChange={(e) => {
-                                             field.onChange(Number(e.target.value));
-                                           }}
-                                         />
-                                       </FormControl>
-                                       <FormMessage />
-                                     </FormItem>
-                                   )}
-                                 />
-                             </div>
-                             <div className="w-full ">
-                                 <FormField
-                                   control={form.control}
-                                   name={`other_job_work.${index}.remarks`}
-                                   disabled={!isEditable}
-                                   render={({ field }) => (
-                                     <FormItem >
-                                       <FormLabel >Remarks</FormLabel>
-                                       <FormControl>
-                                         <Textarea
-                             placeholder="Enter Remarks"
-                             className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto 
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.cop_in_house`}
+                          disabled={!isEditable}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Cop In House</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Cost of Production In House"
+                                  type="number"
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.cop_in_job`}
+                          disabled={!isEditable}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Cop In Job</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Cost of Production In Job"
+                                  type="number"
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.vendor_rate`}
+                          disabled={!isEditable}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Vendor rate</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder="Enter Cost of Vendor Rate"
+                                  type="number"
+                                  {...field}
+                                  // Calculate Amount Before Tax
+                                  onChange={(e) => {
+                                    field.onChange(Number(e.target.value));
+                                  }}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      <div className="w-full ">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.remarks`}
+                          disabled={!isEditable}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Remarks</FormLabel>
+                              <FormControl>
+                                <Textarea
+                                  placeholder="Enter Remarks"
+                                  className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto
                              overflow-x-auto"
-                             {...field}
-                           />
-                                       </FormControl>
-                                       <FormMessage />
-                                     </FormItem>
-                                   )}
-                                 />
-                               </div>
-                               {fieldsOtherJobWork.map((field, index) => {
-  const bomForRow = form.getValues(`other_job_work.${index}.bom_data`) || [];
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      {fieldsOtherJobWork.map((field, index) => {
+                        const bomForRow =
+                          form.getValues(`other_job_work.${index}.bom_data`) || [];
 
-  return (
-    <div key={field.id}>
-      {bomForRow.length > 0 ? (
-        <div className="mt-4">
-          <h4 className="font-semibold">Selected BOM SKUs</h4>
-          <table className="w-full table-auto border">
-            <thead>
-              <tr>
-                <th className="border px-2 py-1">SKU</th>
-                <th className="border px-2 py-1">Unit of Measure</th>
-                <th className="border px-2 py-1">Quantity</th>
-                <th className="border px-2 py-1">Image</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bomForRow.map((bomItem, i) => (
-                <tr key={i}>
-                  <td className="border px-2 py-1">{bomItem.sku}</td>
-                  <td className="border px-2 py-1">{bomItem.unit_of_measure}</td>
-                  <td className="border px-2 py-1">{bomItem.quantity}</td>
-                  <td className="border px-2 py-1">
-                    {bomItem.image_url ? (
-                      <img
-                        src={bomItem.image_url}
-                        alt={bomItem.sku}
-                        className="w-12 h-12 object-cover"
-                      />
-                    ) : (
-                      <span className="text-gray-500">N/A</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className="text-gray-500">N/A</p>
-      )}
-    </div>
-  );
-})}
+                        return (
+                          <div key={field.id}>
+                            {bomForRow.length > 0 ? (
+                              <div className="mt-4">
+                                <h4 className="font-semibold">Selected BOM SKUs</h4>
+                                <table className="w-full table-auto border">
+                                  <thead>
+                                    <tr>
+                                      <th className="border px-2 py-1">SKU</th>
+                                      <th className="border px-2 py-1">
+                                        Unit of Measure
+                                      </th>
+                                      <th className="border px-2 py-1">Quantity</th>
+                                      <th className="border px-2 py-1">Image</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {bomForRow.map((bomItem, i) => (
+                                      <tr key={i}>
+                                        <td className="border px-2 py-1">
+                                          {bomItem.sku}
+                                        </td>
+                                        <td className="border px-2 py-1">
+                                          {bomItem.unit_of_measure}
+                                        </td>
+                                        <td className="border px-2 py-1">
+                                          {bomItem.quantity}
+                                        </td>
+                                        <td className="border px-2 py-1">
+                                          {bomItem.image_url ? (
+                                            <img
+                                              src={bomItem.image_url}
+                                              alt={bomItem.sku}
+                                              className="w-12 h-12 object-cover"
+                                            />
+                                          ) : (
+                                            <span className="text-gray-500">
+                                              No Image{" "}
+                                            </span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <p className="text-gray-500">Not Bom Selected</p>
+                            )}
+                          </div>
+                        );
+                      })}
 
-
-                 
-                                 {/* Action Buttons */}
-                         <div className="flex gap-2">
-                           <Button
-                             type="button"
-                             variant="outline"
-                             size="sm"
-                             onClick={() => insertOtherJobWork(index + 1, OtherJobWorkItem)}
-                             className="flex items-center justify-center p-2"
-                             disabled={!isEditable}
-                           >
-                             <Plus className="h-4 w-4" />
-                           </Button>
-                           {fieldsOtherJobWork.length > 1 && (
-                             <Button
-                               type="button"
-                               variant="outline"
-                               size="sm"
-                               onClick={() => removeOtherJobWork(index)}
-                               className="flex items-center justify-center p-2"
-                               disabled={!isEditable}
-                             >
-                               <Minus className="h-4 w-4" />
-                             </Button>
-                           )}
-                         </div>
-                 
-                 </div>
-                 
-                     ))}
-                 
-                   </div>
-                 )}
-            
-
-            
-                        </div>
-                      ))}
+                      {/* Action Buttons */}
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            insertOtherJobWork(index + 1, OtherJobWorkItem)
+                          }
+                          className="flex items-center justify-center p-2"
+                          disabled={!isEditable}
+                        >
+                          <Plus className="h-4 w-4" />
+                        </Button>
+                        {fieldsOtherJobWork.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => removeOtherJobWork(index)}
+                            className="flex items-center justify-center p-2"
+                            disabled={!isEditable}
+                          >
+                            <Minus className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
 
         {/* MR Actions Input */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">
@@ -1609,12 +1662,7 @@ const [carouselImages, setCarouselImages] = useState<string[]>([]);
               </Button>
             )}
         </div>
-        
       </form>
-
-      
     </Form>
-
-    
   );
 }

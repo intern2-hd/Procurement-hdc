@@ -6,11 +6,18 @@ from core.models.product.hsn import hsnCode
 from core.models.product.product import Product, ProductTag
 from core.models.product.size import Size
 from core.models.product.tag import Tag
+from core.models.user.user import User
 
 from core.models.product.bombing import ProductBombing
 
 
+class VendorSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = User
+        load_instance = True
 
+    id = ma.auto_field()
+    name = ma.auto_field()
 
 
 class ProductSchema(ma.SQLAlchemySchema):
@@ -35,6 +42,8 @@ class ProductSchema(ma.SQLAlchemySchema):
 
     fabrics = ma.auto_field()
     tags = ma.auto_field()
+    preferred_vendors = ma.Nested(VendorSchema, many=True)
+
     color = ma.auto_field()
     size = ma.auto_field()
     hsn = ma.auto_field()
@@ -57,6 +66,14 @@ class ProductSchema(ma.SQLAlchemySchema):
     status = ma.auto_field()
     type = ma.auto_field()
     priority = ma.auto_field()
+
+    value = ma.auto_field()
+    utilization = ma.auto_field()
+    min_stock = ma.auto_field()
+    max_stock = ma.auto_field()
+    available_stock = ma.auto_field()
+    daily_run_rate = ma.auto_field()
+    stock_updated_at = ma.auto_field()
 
     created_by = ma.auto_field()
     updated_by = ma.auto_field()
@@ -198,6 +215,3 @@ product_bombing_schema = ProductBombingSchema(many=False)
 
 # Schema for a list of objects
 product_bombings_schema = ProductBombingSchema(many=True)
-
-
-

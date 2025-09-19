@@ -2,6 +2,10 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+export type Vendor = {
+  id: number;
+  name: string;
+};
 export type Product = {
   /**
    * The unique identifier for the product.
@@ -91,4 +95,12 @@ export type Product = {
   status: string;
   created_by?: number;
   updated_by?: number;
+  value?: string | null;
+  utilization?: string | null;
+  min_stock?: number | null;
+  max_stock?: number | null;
+  available_stock?: number | null;
+  daily_run_rate?: number | null;
+  stock_updated_at?: string | null;
+  preferred_vendors?: Vendor[] | null;
 };
