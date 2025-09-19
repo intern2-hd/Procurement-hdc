@@ -4,8 +4,10 @@ from sqlalchemy import text
 from core import db
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
+
 from core.models.product.product import Product
 from datetime import datetime
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -94,6 +96,7 @@ def bulk_update_stock_levels():
                     template=None,
                     page_size=len(update_tuples),
                 )
+
                 skus = update_df["sku"].tolist()
                 products = (
                     db.session.query(Product.id, Product.sku)
@@ -138,6 +141,7 @@ def bulk_update_stock_levels():
 
         logger.info(
             f"Successfully updated stock for {len(update_tuples)} products and created historical records."
+
         )
         return APIResponse.respond(
             {
