@@ -1,5 +1,6 @@
 // UploadFileDialog.tsx
 "use client";
+"use client";
 
 import React, { useState } from "react";
 import {
@@ -16,16 +17,19 @@ import { toast } from "sonner";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 export type UploadType = "create" | "stock";
+
 interface UploadFileDialogProps {
   onUpload: (file: File, uploadType: UploadType) => void;
   open: boolean;
   setOpen: (value: boolean) => void;
+  showUploadOptions?: boolean;
 }
 
 export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
   onUpload,
   open,
   setOpen,
+  showUploadOptions = false,
 }) => {
   const [file, setFile] = React.useState<File | null>(null);
   const [uploadType, setUploadType] = useState<UploadType>("create");
@@ -57,26 +61,27 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
           <DialogTitle>Bulk Upload File</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-6 py-4">
-          {/* START: Add Radio Group to select upload type */}
-          <div className="space-y-3">
-            <Label>Select Upload Type</Label>
-            <RadioGroup
-              defaultValue="create"
-              value={uploadType}
-              onValueChange={(value: UploadType) => setUploadType(value)}
-            >
-              <div className="flex items-center space-x-2">
-                <RadioGroupItem value="create" id="create" />
-                <Label htmlFor="create">Upload New Products</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <RadioGroupItem value="stock" id="stock" />
-                <Label htmlFor="stock">Update Stock Levels</Label>
-              </div>
-            </RadioGroup>
-          </div>
-          {/* END: Add Radio Group */}
-
+          {showUploadOptions && (
+            // START: Add Radio Group
+            <div className="space-y-3">
+              <Label>Select Upload Type</Label>
+              <RadioGroup
+                defaultValue="create"
+                value={uploadType}
+                onValueChange={(value: UploadType) => setUploadType(value)}
+              >
+                <div className="flex items-center space-x-2">
+                  <RadioGroupItem value="create" id="create" />
+                  <Label htmlFor="create">Upload New</Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <RadioGroupItem value="stock" id="stock" />
+                  <Label htmlFor="stock">Update Stock Levels</Label>
+                </div>
+              </RadioGroup>
+            </div>
+            // END: Add Radio Group
+          )}
           <div className="space-y-3">
             <Label htmlFor="file">Choose a file</Label>
             <Input

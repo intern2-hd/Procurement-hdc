@@ -701,6 +701,7 @@ export default function ProductsPage() {
               onUpload={handleFileUpload}
               open={UploadDialogOpen}
               setOpen={setUploadDialogOpen}
+              showUploadOptions={true}
             />
             {/*Dialog to create new products*/}
             <ProductFormDialog

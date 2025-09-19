@@ -4,7 +4,7 @@ from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.libs.api import require_api_key
-from core.models.product.product import Product, ProductFabric, ProductTag
+from core.models.product.product import Product, ProductFabric, ProductTag, TypeEnum
 from core.models.product.tag import Tag
 from flask import Blueprint, request, url_for
 
@@ -357,5 +357,17 @@ def get_products_by_ids(user_id, user_role):
             return APIResponse.respond({"message": "No products in database"}, 204)
 
         return APIResponse.respond(products_schema.dump(sorted_products), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@product_resources.route("/types", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_product_types(user_id, user_role):
+    """Gets a list of all available product types from the enum."""
+    try:
+        # Create a list from the names of the enum members (e.g., 'finished_goods')
+        type_list = [t.name for t in TypeEnum]
+        return APIResponse.respond(type_list, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)

@@ -6,7 +6,7 @@ from core.libs.user_helper import role_required
 from core.models.product.product import Product, ProductTag
 from core.models.product.tag import Tag
 from flask import Blueprint, request
-from sqlalchemy import update
+from sqlalchemy import update, distinct
 from sqlalchemy.orm import joinedload
 
 from .schemas import tag_schema, tags_schema
@@ -84,6 +84,25 @@ def delete(user_id, user_role):
         HDCoError.server_error(rollback_db=True, error=e)
 
 
+@product_tag_resources.route("/owners", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_all_owners(user_id, user_role):
+    """Gets a unique list of all owners from the tags table."""
+    try:
+        # Query for distinct owner names, filtering out any that are null or empty
+        owners_query = (
+            db.session.query(Tag.owners)
+            .filter(Tag.owners.isnot(None), Tag.owners != "")
+            .distinct()
+        )
+        owners = owners_query.all()
+        # Flatten the list of tuples (e.g., [('John',), ('Preksha',)]) into a simple list
+        owner_list = [owner[0] for owner in owners]
+        return APIResponse.respond(owner_list, 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
 @product_tag_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 def list_tag(user_id, user_role):
@@ -96,6 +115,26 @@ def list_tag(user_id, user_role):
             {"id": tag.id, "name": tag.name, "owners": tag.owners} for tag in tags
         ]
         return APIResponse.respond({"tags": tags_data}, 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@product_tag_resources.route("/by_owner", methods=["GET"])
+@check_jwt
+def get_collections_by_owner(user_id, user_role):
+    """Gets all collections for a specific owner."""
+    owner_name = request.args.get("owner_name", type=str)
+    if not owner_name:
+        return APIResponse.respond({"message": "owner_name parameter is required"}, 400)
+
+    try:
+        # Assuming you have a simple tags_schema for serialization
+        from .schemas import tags_schema
+
+        collections = Tag.query.filter(Tag.owners == owner_name).all()
+        if not collections:
+            return APIResponse.respond([], 204)  # Return empty list if none found
+        return APIResponse.respond(tags_schema.dump(collections), 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
 
