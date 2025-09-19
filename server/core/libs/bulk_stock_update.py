@@ -4,6 +4,10 @@ from sqlalchemy import text
 from core import db
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
+
+from core.models.product.product import Product
+from datetime import datetime
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -93,8 +97,51 @@ def bulk_update_stock_levels():
                     page_size=len(update_tuples),
                 )
 
+                skus = update_df["sku"].tolist()
+                products = (
+                    db.session.query(Product.id, Product.sku)
+                    .filter(Product.sku.in_(skus))
+                    .all()
+                )
+                sku_to_id_map = {sku: id for id, sku in products}
+
+                # Prepare tuples for the INSERT
+                today = datetime.utcnow().date()
+                historical_data = []
+                for _, row in update_df.iterrows():
+                    product_id = sku_to_id_map.get(row["sku"])
+                    if product_id:
+                        historical_data.append(
+                            (
+                                product_id,
+                                today,
+                                row["available_stock"],
+                                row["min_stock"],
+                                row["max_stock"],
+                                row["daily_run_rate"],
+                            )
+                        )
+
+                # --- NEW STEP: INSERT INTO product_daily_metrics ---
+                if historical_data:
+                    sql_insert = text(
+                        """
+                        INSERT INTO product_daily_metrics (product_id, date, available_stock, min_stock, max_stock, sales_rate)
+                        VALUES %s
+                        ON CONFLICT (product_id, date) DO UPDATE SET
+                            available_stock = EXCLUDED.available_stock,
+                            min_stock = EXCLUDED.min_stock,
+                            max_stock = EXCLUDED.max_stock,
+                            sales_rate = EXCLUDED.sales_rate;
+                    """
+                    )
+                    execute_values(
+                        connection.connection.cursor(), sql_insert.text, historical_data
+                    )
+
         logger.info(
-            f"Successfully updated stock levels for {len(update_tuples)} products."
+            f"Successfully updated stock for {len(update_tuples)} products and created historical records."
+
         )
         return APIResponse.respond(
             {
