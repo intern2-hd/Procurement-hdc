@@ -5,6 +5,7 @@ from core import db
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 
+
 from core.models.product.product import Product
 from datetime import datetime
 
@@ -141,7 +142,6 @@ def bulk_update_stock_levels():
 
         logger.info(
             f"Successfully updated stock for {len(update_tuples)} products and created historical records."
-
         )
         return APIResponse.respond(
             {
