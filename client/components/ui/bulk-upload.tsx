@@ -1,6 +1,5 @@
 // UploadFileDialog.tsx
 "use client";
-"use client";
 
 import React, { useState } from "react";
 import {
@@ -17,11 +16,11 @@ import { toast } from "sonner";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 export type UploadType = "create" | "stock";
-
 interface UploadFileDialogProps {
   onUpload: (file: File, uploadType: UploadType) => void;
   open: boolean;
   setOpen: (value: boolean) => void;
+
   showUploadOptions?: boolean;
 }
 
@@ -29,6 +28,7 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
   onUpload,
   open,
   setOpen,
+
   showUploadOptions = false,
 }) => {
   const [file, setFile] = React.useState<File | null>(null);
@@ -82,6 +82,7 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
             </div>
             // END: Add Radio Group
           )}
+
           <div className="space-y-3">
             <Label htmlFor="file">Choose a file</Label>
             <Input
