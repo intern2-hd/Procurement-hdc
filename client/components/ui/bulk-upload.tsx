@@ -1,6 +1,22 @@
 // UploadFileDialog.tsx
 "use client";
+"use client";
 
+import React, { useState } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+
+export type UploadType = "create" | "stock";
 import React, { useState } from "react";
 import {
   Dialog,
@@ -32,6 +48,7 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
   const [file, setFile] = React.useState<File | null>(null);
   const [uploadType, setUploadType] = useState<UploadType>("create");
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0];
     const selectedFile = e.target.files?.[0];
     if (selectedFile && !/\.(csv|xls|xlsx)$/i.test(selectedFile.name)) {
       toast.error("Only CSV or Excel files are allowed.");
