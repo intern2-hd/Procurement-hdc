@@ -27,3 +27,4 @@ export { ProductsImageService } from "./services/product-master/ProductsImageSer
 export { ProductFabricsService } from "./services/product-master/ProductFabricsService";
 export { ProductClassificationsService } from "./services/product-master/ProductClassificationService";
 export { ProductTagsService } from "./services/product-master/ProductTagsService";
+export * from "./services/dashboard/dashboardService";

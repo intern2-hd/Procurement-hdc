@@ -47,6 +47,7 @@ from core.apis.procurement.open_purchase_order import open_purchase_order_resour
 from core.apis.backup import backup_resources
 
 from core.apis.procurement.job_work import jobWork_resources
+from core.apis.dashboard.inventory import inventory_dashboard_bp
 
 ALL_API_ROUTES = [
     (user_resources, "/user"),
@@ -78,11 +79,8 @@ ALL_API_ROUTES = [
     (product_bombing_resource, "/product/bombing"),
     (pr_resources, "/procurement/pr"),
     (sku_pr_bifurcation_resources, "/procurement/sku-pr-bifurcation"),
-
-
     (open_purchase_order_resources, "/procurement/opr"),
     (backup_resources, "/api/backup"),
-
     (jobWork_resources, "/procurement/job-work"),  # new api for job work
-
+    (inventory_dashboard_bp, "/api/dashboard"),
 ]

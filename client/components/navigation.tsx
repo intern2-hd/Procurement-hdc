@@ -41,8 +41,9 @@ export function Navigation() {
     }
   };
 
-  const isProductPage = pathname.startsWith("/product-master");
-  const isProcurementPage = pathname.startsWith("/procurement");
+  // const isProductPage = pathname.startsWith("/product-master");
+  // const isProcurementPage = pathname.startsWith("/procurement");
+  // const isDashboardPage = pathname.startsWith("/dashboard");
 
   const productNavbarData = {
     name: ["Products", "Categories", "Users", "Brands", "Fabrics", "Sizes", "HSN"],
@@ -56,6 +57,11 @@ export function Navigation() {
       "/product-master/hsn",
     ],
     access: [10, 10, 20, 2, 2, 2, 2, 2, 10],
+  };
+  const dashboardNavbarData = {
+    name: ["Overview", "Inventory"],
+    url: ["/dashboard", "/dashboard/inventory"],
+    access: [2, 2],
   };
 
   const procurementNavbarData = {
@@ -78,6 +84,14 @@ export function Navigation() {
     access: [],
   };
 
+  let currentNavbarData = homeNavbarData;
+  if (pathname.startsWith("/procurement")) {
+    currentNavbarData = procurementNavbarData;
+  } else if (pathname.startsWith("/product-master")) {
+    currentNavbarData = productNavbarData;
+  } else if (pathname.startsWith("/dashboard")) {
+    currentNavbarData = dashboardNavbarData;
+  }
   const renderFullNavbar = (navbarData: {
     name: Array<string>;
     url: Array<string>;
@@ -171,19 +185,11 @@ export function Navigation() {
           <>
             {/* Desktop Navbar */}
             <div className="hidden md:flex">
-              {isProcurementPage
-                ? renderFullNavbar(procurementNavbarData)
-                : isProductPage
-                  ? renderFullNavbar(productNavbarData)
-                  : renderFullNavbar(homeNavbarData)}
+              {renderFullNavbar(currentNavbarData)}
             </div>
 
             {/* Mobile Navbar */}
-            {isProcurementPage
-              ? renderMobileNavbar(procurementNavbarData)
-              : isProductPage
-                ? renderMobileNavbar(productNavbarData)
-                : renderMobileNavbar(homeNavbarData)}
+            {renderMobileNavbar(currentNavbarData)}
 
             <div className="flex flex-1 items-center justify-between space-x-2 md:justify-end">
               <div className="w-full flex-1 md:w-auto md:flex-none">
