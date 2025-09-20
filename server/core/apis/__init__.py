@@ -84,11 +84,8 @@ ALL_API_ROUTES = [
     (open_purchase_order_resources, "/procurement/opr"),
     (backup_resources, "/api/backup"),
 
-
-    (jobWork_resources, "/procurement/job-work"), 
-     
-    (po_processing_invoice_resources, "/procurement/po_processing_invoice") 
-
+    (jobWork_resources, "/procurement/job-work"),
+    (po_processing_invoice_resources, "/procurement/po_processing_invoice"),
   
     (inventory_dashboard_bp, "/api/dashboard"),
 
