@@ -183,6 +183,7 @@ class Product(db.Model):
         default=helpers.get_ist_now,
         nullable=True,
     )
+    
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 

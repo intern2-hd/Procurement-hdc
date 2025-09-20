@@ -62,18 +62,17 @@ const OtherJobWorkSchema = z.object({
   cop_in_job: z.number().optional(),
   vendor_rate: z.number().optional(),
   remarks: z.string().optional(),
-  bom_data: z
-    .array(
-      z.object({
-        SelectedSkus: z.array(z.string()).optional(),
-        unit_of_measure: z.string().optional(),
-        quantity: z.number().optional(),
-        image_url: z.string().optional(),
-        remarks: z.string().optional(),
-      }),
-    )
-    .optional(),
+
+  bom_data: z.array(z.object({
+    SelectedSkus: z.array(z.string()).optional(), 
+    unit_of_measure: z.string().optional(),
+    quantity: z.number().optional(),
+    image_url: z.string().optional(),
+    remarks: z.string().optional(),
+  })).optional(),
 });
+
+
 
 const prFormSchema = z.object({
   remarks: z.string().optional(),
@@ -128,7 +127,10 @@ const prFormSchema = z.object({
       }),
   ),
 
-  other_job_work: z.array(OtherJobWorkSchema).optional(),
+
+    other_job_work: z.array(OtherJobWorkSchema).optional(),
+
+
 
   mr_data: z
     .array(
@@ -152,6 +154,10 @@ interface EditPRProps {
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
   jobWork: Array<JobWork>;
 
+
+  
+
+
   MR: MR;
 }
 
@@ -168,6 +174,7 @@ export default function EditPRForm({
   allInventory,
   jobWork,
 
+
   extraChargesBifurcation,
 }: EditPRProps) {
   // States
@@ -176,8 +183,15 @@ export default function EditPRForm({
   const [isEditable, setIsEditable] = useState(false);
   const [updatePrData, setUpdatedPrData] = useState(prData);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
-    useState<Array<SkuPRBifurcation>>(skuBifurcation);
+
+  const [updateSkuBifurcation, setUpdatedSkuBifurcation] =useState<Array<SkuPRBifurcation>>(skuBifurcation);
+
+  
+
+
+  
+
+
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -200,78 +214,86 @@ export default function EditPRForm({
     extra_charges_amount: 0,
   };
 
+
+
   const OtherJobWorkItem = {
-    vendor_code: "",
-    skuid: "",
-    qty: 0,
-    cop_in_house: 0,
-    cop_in_job: 0,
-    vendor_rate: 0,
+  vendor_code: "",
+  skuid: "",
+  qty: 0,
+  cop_in_house: 0,
+  cop_in_job: 0,
+  vendor_rate: 0,
+  remarks: "",
+  bom_data: [{
+    sku: [""], 
+    unit_of_measure: "",
+    quantity: 0,
+    image_url: "",
     remarks: "",
-    bom_data: [
-      {
-        sku: [""],
-        unit_of_measure: "",
-        quantity: 0,
-        image_url: "",
-        remarks: "",
-      },
-    ],
+  }]
+};
+
+
+  // Default Form State
+  // Default Form State
+const initialDefaultFormState = useMemo(() => {
+  const state: any = {
+    remarks: "",
+    sku_bifurcation: updateSkuBifurcation?.map(item => ({
+      ...defaultSkuItem,
+      ...item,
+      rfqid: item.rfqid || 0,
+      delivery_date: item.delivery_date ? new Date(item.delivery_date) : undefined,
+    })) || [],
+    extra_charges_bifurcation: extraChargesBifurcation?.length
+      ? extraChargesBifurcation.map(c => ({
+          extra_charges: c.amount,
+          tax: c.tax,
+          extra_charges_remarks: c.remarks || "",
+          extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
+        }))
+      : [defaultExtraChargeItem],
+    other_job_work: jobWork?.length
+      ? jobWork.map(j => ({
+          skuid: String(j.skuid || j.id || ""),
+          qty: j.qty,
+          cop_in_house: j.cop_in_house,
+          cop_in_job: j.cop_in_job,
+          vendor_code: j.vendor_code,
+          vendor_rate: j.Vendor_rate ?? 0,
+          remarks: j.remarks,
+          bom_data: j.bom_data?.map(b=>({
+            sku: b.sku || "",
+            quantity: b.quantity || 0,
+            unit_of_measure: b.unit_of_measure || "",
+            image_url: b.image_url || "", // if you have image URL
+            
+
+          }))
+        }))
+      : [], // <-- always an array, even if empty
   };
 
-  // Default Form State
-  // Default Form State
-  const initialDefaultFormState = useMemo(() => {
-    const state: any = {
-      remarks: "",
-      sku_bifurcation:
-        updateSkuBifurcation?.map((item) => ({
-          ...defaultSkuItem,
-          ...item,
-          rfqid: item.rfqid || 0,
-          delivery_date: item.delivery_date
-            ? new Date(item.delivery_date)
-            : undefined,
-        })) || [],
-      extra_charges_bifurcation: extraChargesBifurcation?.length
-        ? extraChargesBifurcation.map((c) => ({
-            extra_charges: c.amount,
-            tax: c.tax,
-            extra_charges_remarks: c.remarks || "",
-            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-          }))
-        : [defaultExtraChargeItem],
-      other_job_work: jobWork?.length
-        ? jobWork.map((j) => ({
-            skuid: String(j.skuid || j.id || ""),
-            qty: j.qty,
-            cop_in_house: j.cop_in_house,
-            cop_in_job: j.cop_in_job,
-            vendor_code: j.vendor_code,
-            vendor_rate: j.Vendor_rate ?? 0,
-            remarks: j.remarks,
-            bom_data: j.bom_data?.map((b) => ({
-              sku: b.sku || "",
-              quantity: b.quantity || 0,
-              unit_of_measure: b.unit_of_measure || "",
-              image_url: b.image_url || "", // if you have image URL
-            })),
-          }))
-        : [], // <-- always an array, even if empty
-    };
+  return state;
+}, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
+console.log("Initial Default Form State: ", initialDefaultFormState.other_job_work);
 
-    return state;
-  }, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
-  console.log(
-    "Initial Default Form State: ",
-    initialDefaultFormState.other_job_work,
-  );
+
+
+
+
+  
+  
 
   // Form Definition
   const form = useForm<prForm>({
-    resolver: zodResolver(prFormSchema),
-    defaultValues: initialDefaultFormState,
-  });
+  resolver: zodResolver(prFormSchema),
+  defaultValues: initialDefaultFormState,
+});
+
+  console.log("Form State After Reset", form.getValues());
+
+
 
   console.log("Form State After Reset", form.getValues());
 
@@ -302,12 +324,20 @@ export default function EditPRForm({
     name: "other_job_work",
   });
 
-  useEffect(() => {
-    form.reset(initialDefaultFormState);
-  }, [initialDefaultFormState, form]);
 
-  const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
-  const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
+ useEffect(() => {
+  form.reset(initialDefaultFormState);
+}, [initialDefaultFormState, form]);
+
+
+
+
+
+const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
+const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
+
+
+
 
   const fetchBomData = async (skuId: number, rowIndex: number) => {
     try {
@@ -375,16 +405,20 @@ export default function EditPRForm({
       })),
     };
 
-    const otherJobWorkDataToSend = values.other_job_work?.map((job) => ({
-      skuid: Number(job.skuid),
-      qty: Number(job.qty),
-      cop_in_house: Number(job.cop_in_house),
-      cop_in_job: Number(job.cop_in_job),
-      vendor_code: Number(job.vendor_code),
-      vendor_rate: Number(job.vendor_rate),
-      remarks: job.remarks || "",
-    }));
-    console.log("otherJobWorkDataToSend", otherJobWorkDataToSend);
+
+  const otherJobWorkDataToSend = values.other_job_work?.map((job)=>({
+  skuid: Number(job.skuid),
+  qty: Number(job.qty),
+  cop_in_house: Number(job.cop_in_house),
+  cop_in_job: Number(job.cop_in_job),
+  vendor_code: Number(job.vendor_code),
+  vendor_rate: Number(job.vendor_rate),
+  remarks: job.remarks || "",
+  }))
+  console.log("otherJobWorkDataToSend",otherJobWorkDataToSend)
+
+  
+
 
     const hasHdc = values.sku_bifurcation.some(
       (sku) => sku.sku?.toLowerCase() === "hdc",
@@ -425,6 +459,10 @@ export default function EditPRForm({
       setIsSubmitting(false);
       setIsEditable(false);
     }
+
+
+    
+
   }
 
   // Handle form errors and show toasts
@@ -462,33 +500,44 @@ export default function EditPRForm({
       toast.error("Failed to delete PR");
       console.error("PR Delete error: ", error);
     }
+
+
+    
   }
 
-  const [showOtherJobWork, setShowOtherJobWork] = useState(false);
 
-  useEffect(() => {
-    if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
-      // If the section should be visible but there are no items, add one
-      insertOtherJobWork(OtherJobWorkItem);
-    } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
-      // If the section should be hidden but has items, remove them all
-      removeOtherJobWork();
-    }
-  }, [
-    showOtherJobWork,
-    fieldsOtherJobWork,
-    insertOtherJobWork,
-    removeOtherJobWork,
-  ]);
+const [showOtherJobWork, setShowOtherJobWork] = useState(false);
 
-  const extraCharges = form.watch("extra_charges_bifurcation");
 
-  useEffect(() => {
-    const shouldShow = extraCharges.some(
-      (item) => item.extra_charges_remarks === "Raw Material Processing Charges",
-    );
-    setShowOtherJobWork(shouldShow);
-  }, [extraCharges]);
+
+useEffect(() => {
+        if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
+            // If the section should be visible but there are no items, add one
+           insertOtherJobWork(OtherJobWorkItem);
+        } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
+            // If the section should be hidden but has items, remove them all
+            removeOtherJobWork();
+        }
+    }, [showOtherJobWork, fieldsOtherJobWork, insertOtherJobWork, removeOtherJobWork]);
+
+
+
+    const extraCharges = form.watch("extra_charges_bifurcation");
+
+useEffect(() => {
+  const shouldShow = extraCharges.some(
+    (item) => item.extra_charges_remarks === "Raw Material Processing Charges"
+  );
+  setShowOtherJobWork(shouldShow);
+}, [extraCharges]);
+
+
+
+
+    
+
+
+
 
   // PR Approve Function
   async function onPRApprove() {
@@ -503,21 +552,24 @@ export default function EditPRForm({
 
   // Sku Options
   const skuOptions = useMemo(() => {
-    return allSkus
-      .filter((sku: any) => sku.sku) // Ensure sku.sku is present
-      .map((sku: any) => ({
-        label: sku.sku, // Display label
-        value: String(sku.id || sku.skuid), // Set value as the SKU id
-      }));
-  }, [allSkus]);
 
-  const skuOption = useMemo(
+  return allSkus
+    .filter((sku: any) => sku.sku) // Ensure sku.sku is present
+    .map((sku: any) => ({
+      label: sku.sku,       // Display label
+      value: String(sku.id || sku.skuid), // Set value as the SKU id
+    }));
+}, [allSkus]);
+
+
+const skuOption = useMemo(
+
     () =>
       allSkus.map((sku: any) => ({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus],
+    [allSkus]
   );
 
   // Sku Lookup for fast access
@@ -538,16 +590,24 @@ export default function EditPRForm({
         return acc;
       }, {}),
     [allInventory],
+
+    
   );
+
+
+  
+
 
   const vendorOptions = useMemo(() => {
     return allVendors
-      .filter((vendor) => vendor.name) // This line prevents the 'trim' error
-      .map((vendor) => ({
+      .filter(vendor => vendor.name) // This line prevents the 'trim' error
+      .map(vendor => ({
+
         label: vendor.name,
         value: vendor.id,
       }));
   }, [allVendors]);
+
 
   const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
 
@@ -669,10 +729,11 @@ export default function EditPRForm({
           {/* PR Owner */}
           <div className="w-full">PR Owner: {updatePrData?.owner || "Unknown"}</div>
 
+
+
           {/* RFQ Date */}
-          <div className="w-full">
-            PR Created: {updatePrData?.date || "Unknown"}
-          </div>
+          <div className="w-full">PR Created: {updatePrData?.date || "Unknown"}</div>
+
         </div>
 
         {/* SKU Bifurcation Section */}
@@ -712,7 +773,11 @@ export default function EditPRForm({
                                 `sku_bifurcation.${index}.uom`,
                                 selectedSku.unit_of_measure,
                               );
-                            } else {
+
+                              
+                            } 
+                            
+                            else {
                               form.setValue(`sku_bifurcation.${index}.uom`, "");
                             }
                           }}
@@ -1235,6 +1300,7 @@ export default function EditPRForm({
                         />
                       </div>
 
+
                       {/* Tax on Extra Charges */}
                       <div className="w-full">
                         <FormField
@@ -1253,6 +1319,7 @@ export default function EditPRForm({
                                   { label: "28%", value: "28" },
                                 ]}
                                 value={String(field.value)}
+
                                 disabled={!isEditable}
                                 onChange={(e) => {
                                   field.onChange(e);
@@ -1289,8 +1356,10 @@ export default function EditPRForm({
                         />
                       </div>
 
+
                       {/* Action Buttons */}
                       <div className="flex gap-2">
+
                         <Button
                           type="button"
                           variant="outline"
@@ -1320,6 +1389,7 @@ export default function EditPRForm({
                   ))}
                 </div>
               )}
+
 
               {showOtherJobWork && (
                 <div className="col-span-full mt-4">
@@ -1360,6 +1430,7 @@ export default function EditPRForm({
                           )}
                         />
                       </div>
+
 
                       <div className="w-full">
                         <FormField
@@ -1662,6 +1733,7 @@ export default function EditPRForm({
               </Button>
             )}
         </div>
+        
       </form>
     </Form>
   );

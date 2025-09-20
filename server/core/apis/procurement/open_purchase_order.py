@@ -8,6 +8,7 @@ from core.models.procurement.open_purchase_order import (
     OpenPurchaseOrder,
     PurchaseOrderRemarks,
 )
+from core.models.procurement.mr import MR
 from sqlalchemy import text, tuple_, func
 from .schemas import OpenPurchaseOrderSchema, PurchaseOrderRemarksCreateSchema
 import pandas as pd
@@ -24,6 +25,8 @@ import gc
 import re
 
 from sqlalchemy import or_
+
+from collections import defaultdict
 
 
 open_purchase_order_resources = Blueprint("open_purchase_order_resources", __name__)
@@ -866,3 +869,51 @@ def process_tally_data(user_id, user_role):
         # Log the full error for easier debugging
         print(f"An error occurred during Tally data processing: {e}")
         return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@open_purchase_order_resources.route("/processing/<path:order_number>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2,])
+def get_invoice_po(user_id, user_role, order_number):
+
+    try:
+        if not order_number:
+            return APIResponse.respond({"message": "Order number is required"}, 400)
+        
+        mr_data = MR.query.filter_by(po_number=order_number).first()
+
+        if not mr_data:
+            return APIResponse.respond({"message": "MR not found"}, 404)
+        
+        po_items = OpenPurchaseOrder.query.filter_by(order_number=order_number).all()
+        if not po_items:
+            return APIResponse.respond({"message": "PO not found"}, 404)
+        
+        po_list = []
+
+        for item in po_items:
+            po_list.append(
+                {"item_name": item.item_name,
+                "date": item.date.strftime("%Y-%m-%d"),
+                "party_name": item.party_name,
+                "ordered_quantity": item.ordered_quantity,
+                "balance_quantity": item.balance_quantity,
+                "rate": item.rate,
+                "value": item.value,
+                "due_on": item.due_on.strftime("%Y-%m-%d") if item.due_on else None,
+                "overdue": item.overdue,
+                "is_open": item.is_open}
+            )
+
+            response = {
+                "mr_id":mr_data.id,
+                "po_items": po_list
+
+            }
+
+        return APIResponse.respond(response, 200)
+        
+        
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)

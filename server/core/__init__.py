@@ -12,6 +12,7 @@ from flask_marshmallow import Marshmallow
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
 
+
 # Load environment variables from .env file
 load_dotenv(override=True)
 
@@ -69,6 +70,7 @@ elif db_variant == "postgres":
         "pool_timeout": 30,
         "pool_pre_ping": True,
     }
+
 
 
 else:

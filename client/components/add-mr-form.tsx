@@ -62,7 +62,9 @@ const mrFormSchema = z
     }),
     purchase_state: z.string().min(1, "Purchase State is required").max(100),
     payment_terms: z.string().min(1, "Payment Terms is required").max(200),
+
     grn: z.boolean().optional(),
+
     sku_bifurcation: z
       .array(
         z.object({
@@ -613,6 +615,7 @@ export default function AddMRForm({
                           } else {
                             form.setValue(`sku_bifurcation.${index}.uom`, "");
                           }
+
                           const currentSkuBifurcation =
                             form.getValues("sku_bifurcation");
                           const newSkuValues = currentSkuBifurcation.map(
@@ -623,6 +626,7 @@ export default function AddMRForm({
                             newSkuValues.includes("hdc") ||
                             selectedValue.toLowerCase() === "hdc";
                           form.setValue("grn", !containsHdc);
+
                         }}
                       />
                       {(() => {
@@ -1294,6 +1298,7 @@ export default function AddMRForm({
         </div>
         <div className="w-full">
           <div className="w-full">
+
             <FormField
               control={form.control}
               name="grn"
@@ -1309,6 +1314,7 @@ export default function AddMRForm({
               )}
             />
           </div>
+
         </div>
 
         {/* Submit Button */}
