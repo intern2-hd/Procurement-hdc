@@ -82,4 +82,38 @@ export class ProductTagsService {
       },
     });
   }
+
+  public static getProductTypes(): CancelablePromise<string[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/types", // You will need to create this simple backend endpoint
+    });
+  }
+  // Add this method to get all unique owners
+  public static getAllOwners(): CancelablePromise<string[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/tag/owners",
+      errors: {
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
+  // Add this method to get collections filtered by an owner
+  public static getCollectionsByOwner(
+    ownerName: string,
+  ): CancelablePromise<ProductTag[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/tag/by_owner",
+      query: {
+        owner_name: ownerName,
+      },
+      errors: {
+        400: `owner_name parameter is required`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
 }
