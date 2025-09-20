@@ -4,6 +4,7 @@ from core.libs import helpers
 from core.models.product.hsn import hsnCode
 from core.models.user.user import User
 from sqlalchemy.ext.associationproxy import association_proxy
+from sqlalchemy import text
 
 from .brand import Brand
 from .category.category import productCategory
@@ -31,6 +32,16 @@ class TypeEnum(enum.Enum):
     raw_material = "Raw Material"
     packaging = "Packaging"
     in_house = "In-house"
+
+
+class ProductValueEnum(str, enum.Enum):
+    HIGH = "HIGH"
+    LOW = "LOW"
+
+
+class ProductUtilizationEnum(str, enum.Enum):
+    HIGH = "HIGH"
+    LOW = "LOW"
 
 
 class ProductFabric(db.Model):
@@ -71,6 +82,19 @@ class ProductTag(db.Model):
         return cls.query.filter(cls.tag_id == tag_id).all()
 
 
+class ProductPreferredVendor(db.Model):
+    __tablename__ = "product_preferred_vendors"
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"))
+    vendor_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="CASCADE")
+    )  # Assuming vendors are in the 'users' table
+    added_on = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+
+    product = db.relationship("Product", back_populates="preferred_vendor_links")
+    vendor = db.relationship("User", back_populates="preferred_product_links")
+
+
 class Product(db.Model):
     __tablename__ = "products"
 
@@ -109,9 +133,10 @@ class Product(db.Model):
         "ProductTag", back_populates="product", cascade="all, delete-orphan"
     )
     tags = association_proxy("tag_links", "tag")
-
-    
-    
+    preferred_vendor_links = db.relationship(
+        "ProductPreferredVendor", back_populates="product", cascade="all, delete-orphan"
+    )
+    preferred_vendors = association_proxy("preferred_vendor_links", "vendor")
 
     color = db.Column(db.String(100), nullable=True)
     size = db.Column(db.Integer, db.ForeignKey(Size.id), nullable=True)
@@ -137,17 +162,30 @@ class Product(db.Model):
     priority = db.Column(
         db.Enum(PriorityEnum), nullable=True
     )  # In frontend it's name is Class
+    value = db.Column(
+        db.Enum(ProductValueEnum),
+        nullable=True,
+        server_default=ProductValueEnum.LOW.name,
+    )
+    utilization = db.Column(
+        db.Enum(ProductUtilizationEnum),
+        nullable=True,
+        server_default=ProductUtilizationEnum.LOW.name,
+    )
+    min_stock = db.Column(db.Integer, nullable=True, server_default=text("5"))
+    max_stock = db.Column(db.Integer, nullable=True, server_default=text("10"))
+    available_stock = db.Column(db.Integer, nullable=True, server_default=text("0"))
+    daily_run_rate = db.Column(db.Float, nullable=True, server_default=text("0.0"))
+    stock_updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
         nullable=True,
     )
+    
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
-
-
-
 
     @classmethod
     def get_by_id(cls, _id):

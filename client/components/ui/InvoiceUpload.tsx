@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { toast } from 'sonner'
 
 interface InvoiceUploadProps{
-    onUpload: (file: File) => void
+    onUpload: (files: File) => void
     open: boolean
     setOpen: (value:boolean) => void
 }
@@ -20,7 +20,7 @@ export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
 
 })=>{
 
-    const[file,setFile] = React.useState<File | null>(null)
+    const[files,setFiles] = React.useState<File | null>(null)
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>)=>{
         const selectedFile = e.target.files?.[0]
@@ -29,18 +29,18 @@ export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
             toast.error('Only PDF, JPG, JPEG, PNG, or GIF files are allowed.')
             return
         }
-        setFile(selectedFile || null)
+        setFiles(selectedFile || null)
     }
 
     const handleUpload = () => {
-    if (!file) {
+    if (!files) {
       toast.error('Please select a file first.')
       return
     }
 
-    onUpload(file)
-    toast.success(`Invoice "${file.name}" uploaded successfully.`)
-    setFile(null)
+    onUpload(files)
+    toast.success(`Invoice "${files.name}" uploaded successfully.`)
+    setFiles(null)
     setOpen(false)
   }
 
@@ -57,18 +57,18 @@ export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
             type="file"
             accept=".pdf, .jpg, .jpeg, .png, .gif"
             onChange={handleFileChange}
-          />{file && (
+          />{files && (
             <p className="text-sm text-muted-foreground">
-              Selected: {file.name}
+              Selected: {files.name}
             </p>
           )}
 
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setFile(null)}>
+          <Button variant="outline" onClick={() => setFiles(null)}>
             Clear
           </Button>
-          <Button onClick={handleUpload} disabled={!file}>
+          <Button onClick={handleUpload} disabled={!files}>
             Upload Invoice
           </Button>
         </DialogFooter>

@@ -2,6 +2,7 @@
 
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import Link from "next/link";
 import {
   Form,
   FormControl,
@@ -248,9 +249,7 @@ export default function EditMRForm({
     po_number: "",
     remarks: "",
   };
-  
 
-  
   // Form Definition
   const form = useForm<mrForm>({
     resolver: zodResolver(mrFormSchema),
@@ -717,6 +716,25 @@ export default function EditMRForm({
                           }
                         }}
                       />
+                      {(() => {
+                        const currentSkuValue = form.watch(
+                          `sku_bifurcation.${index}.sku`,
+                        );
+                        const selectedSku = skuLookup[currentSkuValue];
+                        if (selectedSku && selectedSku.id) {
+                          return (
+                            <Link
+                              href={`/product-master/products/${selectedSku.id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sm text-blue-600 hover:underline mt-1 inline-block"
+                            >
+                              View Product Details
+                            </Link>
+                          );
+                        }
+                        return null;
+                      })()}
                       <FormMessage />
                     </FormItem>
                   )}

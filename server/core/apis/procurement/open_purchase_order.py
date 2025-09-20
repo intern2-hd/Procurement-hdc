@@ -26,6 +26,8 @@ import re
 
 from sqlalchemy import or_
 
+from collections import defaultdict
+
 
 open_purchase_order_resources = Blueprint("open_purchase_order_resources", __name__)
 

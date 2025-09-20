@@ -48,6 +48,8 @@ from core.apis.backup import backup_resources
 
 from core.apis.procurement.job_work import jobWork_resources
 
+from core.apis.procurement.po_processing_invoice import po_processing_invoice_resources
+
 ALL_API_ROUTES = [
     (user_resources, "/user"),
     (user_role_resources, "/user/role"),
@@ -83,6 +85,8 @@ ALL_API_ROUTES = [
     (open_purchase_order_resources, "/procurement/opr"),
     (backup_resources, "/api/backup"),
 
-    (jobWork_resources, "/procurement/job-work"),  # new api for job work
+    (jobWork_resources, "/procurement/job-work"), 
+     
+    (po_processing_invoice_resources, "/procurement/po_processing_invoice") 
 
 ]

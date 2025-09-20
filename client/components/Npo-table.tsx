@@ -272,6 +272,24 @@ const getColumns = (
   { accessorKey: "due_on", header: sortHeader("Due On") },
 
   { accessorKey: "overdue", header: "Overdue" },
+  {
+  accessorKey: "Invoice_status",
+  header: "Invoice Status",
+  cell: ({ row }) => row.original.Invoice_status,
+},
+{
+  accessorKey: "Grn_status",
+  header: "GRN Status",
+  cell: ({ row }) => row.original.Grn_status,
+},
+{
+  accessorKey: "Purchase_booking_status",
+  header: "Purchase Booking Status",
+  cell: ({ row }) => row.original.Purchase_booking_status,
+},
+
+
+
 
   {
     accessorKey: "remarks",
@@ -284,6 +302,7 @@ const getColumns = (
     ),
   },
 ];
+
 
 export function OprTable({
   data,
