@@ -1,0 +1,70 @@
+import { ProcurementPoProcessingInvoice } from "@/middleware/models/procurement/po_processing_invoice_service";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+import type { CancelablePromise } from "../../core/CancelablePromise";
+
+export class ProcurementPoProcessingInvoiceService {
+  public static uploadPoProcessingInvoice(
+    order_number: string,
+    file: File
+  ): CancelablePromise<ProcurementPoProcessingInvoice> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/po_processing_invoice/upload/${order_number}`,
+      formData: {
+        files: file, // 👈 same key name as Flask `request.files.get("files")`
+      },
+      errors: {
+        500: "Internal Server Error",
+        404: "Details not found for this order number",
+        400: "Bad Request",
+      },
+    });
+  }
+
+  public static getPoInvoice(order_number: string): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: `/procurement/po_processing_invoice/get/${order_number}`,
+    errors: {
+      404: "Invoice not found",
+    },
+  });
+}
+
+public static updatePoInvoice(invoice_id: number, payload: any): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: `/procurement/po_processing_invoice/update/${invoice_id}`,
+    body: payload,
+    mediaType: "application/json",
+    errors: {
+      404: "Invoice not found",
+    },
+  });
+}
+
+public static deletePoInvoice(invoice_id: number): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: `/procurement/po_processing_invoice/delete/${invoice_id}`,
+    errors: {
+      404: "Invoice not found",
+    },
+  });
+}
+
+public static apporvedPoInvoice(order_number: number): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: `/procurement/po_processing_invoice/approved/${order_number}`,
+    errors: {
+      404: "Invoice not found",
+    },
+  });
+
+
+}
+
+
+}

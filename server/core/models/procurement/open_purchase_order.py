@@ -31,6 +31,9 @@ class OpenPurchaseOrder(db.Model):
         cascade="all, delete-orphan",
     )
 
+    
+
+
     def __repr__(self):
         return f"<OpenPurchaseOrder(order={self.order_number}, item={self.item_name})>"
 
