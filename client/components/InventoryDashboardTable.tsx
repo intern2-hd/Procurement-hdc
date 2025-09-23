@@ -17,6 +17,11 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -30,6 +35,7 @@ import { format } from "date-fns";
 interface DashboardData {
   id: number;
   sku: string;
+  image_url?: string;
   value: string;
   utilization: string;
   average_run_rate: string;
@@ -42,6 +48,7 @@ interface DashboardData {
     max_stock: number;
     sales_rate: string;
   }[];
+  highest_daily_run_rate?: string;
 }
 
 interface InventoryDashboardTableProps {
@@ -71,6 +78,9 @@ export const InventoryDashboardTable = ({
   const dateColumns = getLast30Days(endDate);
 
   const getStatusIcon = (metric: DashboardData["daily_metrics"][0]) => {
+    if (metric.available_stock === 0) {
+      return <XCircle className="h-5 w-5 text-muted-foreground" />;
+    }
     if (metric.available_stock < metric.min_stock) {
       return <XCircle className="h-5 w-5 text-destructive" />;
     }
@@ -82,7 +92,35 @@ export const InventoryDashboardTable = ({
 
   // Define all possible columns
   const columnConfigs = [
-    { key: "sku", label: "SKU" },
+    {
+      key: "sku",
+      label: "SKU",
+      render: (product: DashboardData) => (
+        <HoverCard>
+          <HoverCardTrigger asChild>
+            <span className="cursor-pointer font-medium">{product.sku}</span>
+          </HoverCardTrigger>
+          <HoverCardContent className="w-68">
+            {product.image_url ? (
+              <img
+                src={product.image_url}
+                alt={product.sku}
+                className="h-60 w-60 object-cover rounded-md"
+                // Optional: Add a fallback for broken image links
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src =
+                    "https://placehold.co/160x160/27272a/71717a?text=No+Image";
+                }}
+              />
+            ) : (
+              <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md">
+                <p className="text-sm text-muted-foreground">No Image</p>
+              </div>
+            )}
+          </HoverCardContent>
+        </HoverCard>
+      ),
+    },
     { key: "owner_name", label: "Owner" },
     { key: "collection_name", label: "Collection" },
     {
@@ -94,6 +132,31 @@ export const InventoryDashboardTable = ({
         return value !== null && value !== undefined
           ? Number(value).toFixed(2)
           : "N/A";
+      },
+    },
+    {
+      key: "highest_daily_run_rate",
+      label: "Highest DRR",
+      alignRight: true,
+      render: (product: DashboardData) => {
+        const value = product.highest_daily_run_rate;
+        const date = product.highest_daily_run_rate_date;
+        return (
+          <TooltipProvider delayDuration={100}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="cursor-pointer">
+                  {value !== null && value !== undefined
+                    ? Number(value).toFixed(2)
+                    : "N/A"}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {date && <p>on {format(new Date(date), "MMM d, yyyy")}</p>}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        );
       },
     },
     { key: "value", label: "Value" },
@@ -134,6 +197,7 @@ export const InventoryDashboardTable = ({
     "owner_name",
     "collection_name",
     "average_run_rate",
+    "highest_daily_run_rate",
     "value",
     "utilization",
     ...dateColumns.slice(0, 30),
