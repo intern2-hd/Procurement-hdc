@@ -23,7 +23,9 @@ from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 
 
+
 from datetime import datetime, timedelta , timezone
+
 
 
 
@@ -256,8 +258,10 @@ def get_approved_po_invoice(user_id, user_role, order_number):
 
 
 
+
         if not result:
             result[order_number] = []    
+
 
 
 
@@ -265,6 +269,7 @@ def get_approved_po_invoice(user_id, user_role, order_number):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
 
     
 
@@ -305,4 +310,5 @@ def cron_po_processing():
         
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
 

@@ -67,6 +67,8 @@ elif db_variant == "postgres":
         "max_overflow": 2,
         # Refreshes connections older than 30 minutes (1800s) for stability
         "pool_recycle": 1800,
+        "pool_timeout": 30,
+        "pool_pre_ping": True,
     }
 
 

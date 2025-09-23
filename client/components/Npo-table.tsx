@@ -132,6 +132,7 @@ const getColumns = (
   cell: ({ row }) => {
     const parentRow = row.getParentRow();
 
+
     if (
       parentRow &&
       row.original.order_number === parentRow.original.order_number
@@ -145,6 +146,7 @@ const getColumns = (
       ) : (
         row.original.order_number
       );
+
 
       const orderNumber = row.original.order_number.replace(/,/g, '/');
 
@@ -275,6 +277,7 @@ const getColumns = (
   { accessorKey: "due_on", header: sortHeader("Due On") },
 
   { accessorKey: "overdue", header: "Overdue" },
+
   
 
 
@@ -340,6 +343,7 @@ const getColumns = (
 },
 
 
+
   {
   accessorKey: "Invoice_status",
   header: "Invoice Status",
@@ -355,6 +359,7 @@ const getColumns = (
   header: "Purchase Booking Status",
   cell: ({ row }) => row.original.Purchase_booking_status,
 },
+
 
 
   {
