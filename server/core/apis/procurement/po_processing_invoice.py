@@ -24,6 +24,12 @@ from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 
 
 
+from datetime import datetime, timedelta , timezone
+
+
+
+
+
 po_processing_invoice_resources = Blueprint(
     "po_processing_invoice_resources", __name__
 )
@@ -224,6 +230,7 @@ from sqlalchemy import case
 @role_required([1, 2])
 def get_approved_po_invoice(user_id, user_role, order_number):
     try:
+
         invoices = (
     db.session.query(
         PoInvoice.order_number,
@@ -234,6 +241,7 @@ def get_approved_po_invoice(user_id, user_role, order_number):
         case((PoInvoice.purchase_booking_number.isnot(None), True), else_=False).label("purchase_booking_approved"),
     )
     .join(OpenPurchaseOrder, PoInvoice.order_number == OpenPurchaseOrder.order_number)
+
     .all()
 )
 
@@ -249,8 +257,58 @@ def get_approved_po_invoice(user_id, user_role, order_number):
             result.setdefault(order_number, []).append(inv_dict)
 
 
+
+
+        if not result:
+            result[order_number] = []    
+
+
+
+
         return APIResponse.respond(result, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
     
+
+
+
+
+@po_processing_invoice_resources.route("/cron_po_processing", methods=["GET"], strict_slashes=False)
+def cron_po_processing():
+    """
+    Return invoices that have been generated in the last `days` days.
+    Usage: GET /procurement/po_processing_invoice/cron_po_processing?days=3
+    """
+    try:
+        days = request.args.get("days",default=1,type=int)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(days=days)
+
+        invoice = (db.session.query(PoInvoice.id.label("invoice_id"),
+                                    
+                                    PoInvoice.order_number,
+                                    PoInvoice.file_name,
+                                    PoInvoice.download_url,
+                                    PoInvoice.created_at
+                                    
+                                    ).filter(PoInvoice.created_at >= cutoff_time)
+                                    .all()
+                                    
+                                    )
+        
+        if not invoice:
+            return APIResponse.respond({"message": "No Invoice in Database"}, 204)
+        
+        result = [dict(inv._asdict()) for inv in invoice]
+
+        return APIResponse.respond(result, 200)
+        
+    
+        
+        
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+

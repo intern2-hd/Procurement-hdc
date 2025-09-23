@@ -29,6 +29,13 @@ from sqlalchemy import or_
 from collections import defaultdict
 
 
+
+from datetime import datetime
+
+
+
+
+
 open_purchase_order_resources = Blueprint("open_purchase_order_resources", __name__)
 
 
@@ -916,4 +923,128 @@ def get_invoice_po(user_id, user_role, order_number):
         
 
     except Exception as e:
+
+
         return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+
+
+
+# Actionable  dates routes
+
+
+
+
+@open_purchase_order_resources.route("/actionable_dates/<path:order_number>", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def post_actionable_date(user_id, user_role, order_number):
+    try:
+        if not order_number:
+            return APIResponse.respond({"message": "Order number is required"}, 400)
+
+        data = request.get_json(force=True)
+        if not isinstance(data, dict):
+            return APIResponse.respond({"message": "Invalid JSON body"}, 400)
+
+        actionable_date_str = data.get("actionable_date")
+        item_name = data.get("item_name")
+        if not actionable_date_str:
+            return APIResponse.respond({"message": "actionable_date is required"}, 400)
+
+        # Parse ISO string
+        try:
+            actionable_date = datetime.fromisoformat(actionable_date_str.replace("Z", "+00:00")).date()
+        except ValueError:
+            return APIResponse.respond({"message": "Invalid date format. Use ISO format"}, 400)
+
+        query = OpenPurchaseOrder.query.filter(OpenPurchaseOrder.order_number == order_number)
+        if item_name:
+            query = query.filter(OpenPurchaseOrder.item_name == item_name)
+        po = query.first()
+
+        if not po:
+            return APIResponse.respond({"message": "OpenPurchaseOrder not found"}, 404)
+
+        po.actionable_date = actionable_date
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Actionable date updated successfully"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+    
+
+
+
+@open_purchase_order_resources.route("/update/actionable_dates/<path:order_number>", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2])
+def update_actionable_dates(user_id, user_role, order_number):
+    """
+    Update actionable_date for one or multiple OpenPurchaseOrder records.
+    If payload is a single object -> update that record.
+    If payload is a list of objects -> batch update.
+    """
+    try:
+        data = request.get_json(force=True)
+
+        # Normalize to list for easier processing
+        if isinstance(data, dict):
+            data = [data]
+        elif not isinstance(data, list):
+            return APIResponse.respond({"message": "Invalid JSON body"}, 400)
+
+        updated_orders = []
+        errors = []
+
+        for item in data:
+            item_order_number = item.get("order_number") or order_number
+            item_name = item.get("item_name")
+            actionable_date_str = item.get("actionable_date")
+
+            if not item_order_number or not actionable_date_str:
+                errors.append({"order_number": item_order_number, "error": "Missing order_number or actionable_date"})
+                continue
+
+            # Parse ISO date safely
+            try:
+                actionable_date = datetime.fromisoformat(actionable_date_str.replace("Z", "+00:00")).date()
+            except ValueError:
+                errors.append({"order_number": item_order_number, "error": "Invalid date format"})
+                continue
+
+            query = OpenPurchaseOrder.query.filter(OpenPurchaseOrder.order_number == item_order_number)
+            if item_name:
+                query = query.filter(OpenPurchaseOrder.item_name == item_name)
+
+            po = query.first()
+            if not po:
+                errors.append({"order_number": item_order_number, "error": "OpenPurchaseOrder not found"})
+                continue
+
+            # Update actionable_date
+            po.actionable_date = actionable_date
+            updated_orders.append(item_order_number)
+
+        if not updated_orders and errors:
+            return APIResponse.respond({"message": "No updates applied", "errors": errors}, 400)
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Updated {len(updated_orders)} order(s) successfully",
+                "updated_orders": updated_orders,
+                "errors": errors,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
