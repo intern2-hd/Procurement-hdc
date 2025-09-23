@@ -15,12 +15,15 @@ import { Menu, Search, LogOut } from "lucide-react";
 import useSearchStore from "@/stores/searchStore";
 import useStore from "@/stores/authStore";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
+import { set } from "date-fns";
 
 export function Navigation() {
+  const searchTerm = useSearchStore((state) => state.searchTerm);
   const setSearchTerm = useSearchStore((state) => state.setSearchTerm);
+  const [inputValue, setInputValue] = useState(searchTerm);
 
   const logout = useStore((state) => state.logout);
   const token = useStore((state) => state.token);
@@ -31,6 +34,37 @@ export function Navigation() {
 
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
 
+  useEffect(() => {
+    // We check if searchTerm is not already empty to avoid unnecessary state updates.
+    if (searchTerm) {
+      setSearchTerm("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+
+  useEffect(() => {
+    setInputValue(searchTerm);
+  }, [searchTerm]);
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const newValue = e.target.value;
+    setInputValue(newValue); // Update the local state for the input field
+
+    // If the user has cleared the input, reset the search immediately.
+    if (newValue === "") {
+      setSearchTerm("");
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      // Only set the search term if the input is not empty
+      if (inputValue) {
+        setSearchTerm(inputValue);
+      }
+    }
+  };
   const handleLogout = async () => {
     const success = await logout();
     setLogoutDialogOpen(false);
@@ -198,7 +232,9 @@ export function Navigation() {
                   <Input
                     placeholder="Search..."
                     className="pl-8 md:w-[300px] lg:w-[400px]"
-                    onChange={(e) => setSearchTerm(e.target.value)}
+                    value={inputValue}
+                    onChange={handleInputChange}
+                    onKeyDown={handleKeyDown}
                   />
                 </div>
               </div>
