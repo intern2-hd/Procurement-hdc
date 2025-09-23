@@ -325,9 +325,15 @@ console.log("Initial Default Form State: ", initialDefaultFormState.other_job_wo
   });
 
 
- useEffect(() => {
-  form.reset(initialDefaultFormState);
-}, [initialDefaultFormState, form]);
+
+useEffect(() => {
+  form.reset({
+    ...form.getValues(), // preserve current values
+    ...initialDefaultFormState, // overwrite only known fields
+  });
+}, [initialDefaultFormState]);
+
+
 
 
 
@@ -1593,8 +1599,10 @@ const skuOption = useMemo(
                         />
                       </div>
                       {fieldsOtherJobWork.map((field, index) => {
-                        const bomForRow =
-                          form.getValues(`other_job_work.${index}.bom_data`) || [];
+                        const bomForRow = field.bom_data || [];
+
+                        console.log("Row", index, "BOM:", form.watch(`other_job_work.${index}.bom_data`));
+
 
                         return (
                           <div key={field.id}>

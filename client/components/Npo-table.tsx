@@ -17,13 +17,15 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { RemarksCell } from "./RemarksCell";
 import { GroupedOpr } from "../app/procurement/add-new-purchse-order/page";
 import { number } from "zod";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PoVendorDetails } from "@/middleware/services/procurement/OpenPurchaseOrderService";
+import { DatePicker } from "./ui/date-picker";
+import { toast } from "sonner";
 
 type OprTableProps = {
   data: GroupedOpr[];
@@ -31,6 +33,7 @@ type OprTableProps = {
   detailsCache: Record<string, PoVendorDetails>;
   loadingPo: string | null;
   onFetchDetails: (orderNumber: string) => void;
+  
 };
 
 // Function to sort columns
@@ -272,6 +275,71 @@ const getColumns = (
   { accessorKey: "due_on", header: sortHeader("Due On") },
 
   { accessorKey: "overdue", header: "Overdue" },
+  
+
+
+
+
+  {
+  accessorKey: "actionable_date",
+  header: "Actionable Date",
+  cell: ({ row }) => {
+    const po = row.original;
+
+    // Use actionable_date if exists, otherwise fallback to due_on
+    const initialDate =
+      po.actionable_date
+        ? new Date(po.actionable_date)
+        : po.due_on
+        ? new Date(po.due_on)
+        : undefined;
+
+    const [date, setDate] = React.useState<Date | undefined>(initialDate);
+    const [loading, setLoading] = React.useState(false);
+
+    const handleDateChange = async (selectedDate: Date | undefined) => {
+      setDate(selectedDate);
+      if (!selectedDate) return;
+
+      setLoading(true);
+
+      try {
+        const payload = {
+          actionable_date: selectedDate.toISOString().split("T")[0], // "YYYY-MM-DD"
+          item_name: po.item_name, // required for composite PK
+        };
+
+        if (po.actionable_date) {
+          // Already has actionable_date → update
+          await OpenPurchaseOrderService.update_actionable_date(po.order_number, payload);
+          toast.success("Actionable Date updated successfully!");
+        } else {
+          // No actionable_date yet → create
+          await OpenPurchaseOrderService.post_actionable_date(po.order_number, payload);
+          toast.success("Actionable Date created successfully!");
+        }
+      } catch (err) {
+        console.error(err);
+        toast.error("Error saving actionable date");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    return (
+      <div className="w-40">
+        <DatePicker
+          value={date}
+          onChange={handleDateChange}
+          placeholder="Select date"
+          disabled={loading}
+        />
+      </div>
+    );
+  },
+},
+
+
   {
   accessorKey: "Invoice_status",
   header: "Invoice Status",
@@ -287,8 +355,6 @@ const getColumns = (
   header: "Purchase Booking Status",
   cell: ({ row }) => row.original.Purchase_booking_status,
 },
-
-
 
 
   {

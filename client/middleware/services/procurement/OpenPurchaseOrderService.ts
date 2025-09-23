@@ -140,4 +140,33 @@ export class OpenPurchaseOrderService {
         404:"Details not found for this order number",
     }})
   }
+
+
+  public static post_actionable_date(order_number: string, data: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/opr/actionable_dates/${order_number}`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        500: "Internal Server Error",
+        404: "Details not found for this order number",
+      },
+    });
+  }
+
+  public static update_actionable_date(order_number: string, data: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/opr/update/actionable_dates/${order_number}`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        500: "Internal Server Error",
+        404: "Details not found for this order number",
+      },
+    });
+  }
+
+
 }
