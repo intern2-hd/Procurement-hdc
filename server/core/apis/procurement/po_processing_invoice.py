@@ -22,7 +22,9 @@ from core.models.procurement.po_invoice import PoInvoice
 
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 
+
 from datetime import datetime, timedelta , timezone
+
 
 
 
@@ -227,10 +229,6 @@ from sqlalchemy import case
 def get_approved_po_invoice(user_id, user_role, order_number):
     try:
 
-
-        
-        
-
         invoices = (
     db.session.query(
         PoInvoice.order_number,
@@ -241,7 +239,7 @@ def get_approved_po_invoice(user_id, user_role, order_number):
         case((PoInvoice.purchase_booking_number.isnot(None), True), else_=False).label("purchase_booking_approved"),
     )
     .join(OpenPurchaseOrder, PoInvoice.order_number == OpenPurchaseOrder.order_number)
-    
+
     .all()
 )
 
@@ -257,14 +255,17 @@ def get_approved_po_invoice(user_id, user_role, order_number):
             result.setdefault(order_number, []).append(inv_dict)
 
 
+
         if not result:
             result[order_number] = []    
+
 
 
         return APIResponse.respond(result, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
     
 
 
@@ -304,3 +305,4 @@ def cron_po_processing():
         
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
