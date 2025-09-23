@@ -20,29 +20,33 @@ interface Scorecard {
   total_metrics: number;
 }
 
-interface PaginatedInventoryResponse {
-  data: any[]; // You can replace 'any' with a more specific type if you have one
+interface InventoryItemsResponse {
+  data: any[]; // You can replace 'any' with a more specific Item type later
   pagination: Pagination;
-  scorecard: Scorecard;
+}
+
+interface InventoryScorecardResponse {
+  one_day_scorecard: Scorecard;
+  seven_day_scorecard: Scorecard;
+  thirty_day_scorecard: Scorecard;
 }
 
 export class DashboardService {
-  public static getInventoryData(filters: {
+  public static getInventoryItems(filters: {
     page?: number;
     per_page?: number;
-    end_date?: string; // Add end_date
+    end_date?: string;
     product_type?: string;
     value?: string;
     utilization?: string;
     owner_name?: string;
     collection_id?: number;
-  }): CancelablePromise<PaginatedInventoryResponse> {
-    // Update the return type
+    search_term?: string; // Added search term
+  }): CancelablePromise<InventoryItemsResponse> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/api/dashboard/inventory",
+      url: "/api/dashboard/inventory/items", // <-- UPDATED URL
       query: {
-        // Pass all parameters to the backend
         page: filters.page,
         per_page: filters.per_page,
         end_date: filters.end_date,
@@ -51,6 +55,36 @@ export class DashboardService {
         utilization: filters.utilization || undefined,
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
+      },
+    });
+  }
+
+  /**
+   * Fetches only the calculated scorecard data.
+   * @returns InventoryScorecardResponse
+   */
+  public static getInventoryScorecard(filters: {
+    end_date?: string;
+    product_type?: string;
+    value?: string;
+    utilization?: string;
+    owner_name?: string;
+    collection_id?: number;
+    search_term?: string; // Added search term
+  }): CancelablePromise<InventoryScorecardResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/inventory/scorecard", // <-- NEW URL
+      query: {
+        // Note: No page or per_page for the scorecard
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
       },
     });
   }
