@@ -17,13 +17,15 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { RemarksCell } from "./RemarksCell";
 import { GroupedOpr } from "../app/procurement/add-new-purchse-order/page";
 import { number } from "zod";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PoVendorDetails } from "@/middleware/services/procurement/OpenPurchaseOrderService";
+import { DatePicker } from "./ui/date-picker";
+import { toast } from "sonner";
 
 type OprTableProps = {
   data: GroupedOpr[];
@@ -31,6 +33,7 @@ type OprTableProps = {
   detailsCache: Record<string, PoVendorDetails>;
   loadingPo: string | null;
   onFetchDetails: (orderNumber: string) => void;
+  
 };
 
 // Function to sort columns
@@ -124,30 +127,48 @@ const getColumns = (
     },
   },
   {
-    accessorKey: "order_number",
-    header: sortHeader("Order Number"),
-    cell: ({ row }) => {
-      // Get the parent row using the correct function
-      const parentRow = row.getParentRow();
+  accessorKey: "order_number",
+  header: sortHeader("Order Number"),
+  cell: ({ row }) => {
+    const parentRow = row.getParentRow();
 
-      // If the parent row exists and its order number is the same, show nothing.
-      if (
-        parentRow &&
-        row.original.order_number === parentRow.original.order_number
-      ) {
-        return "";
-      }
 
-      // For the order numbers that ARE displayed:
-      // If it's a sub-group (like an order under a party), make it bold.
-      if (row.depth === 1) {
-        return <span className="font-semibold">{row.original.order_number}</span>;
-      }
+    if (
+      parentRow &&
+      row.original.order_number === parentRow.original.order_number
+    ) {
+      return "";
+    }
 
-      // Otherwise (for top-level rows at depth 0), just display it normally.
-      return row.original.order_number;
-    },
+    const displayOrderNumber =
+      row.depth === 1 ? (
+        <span className="font-semibold">{row.original.order_number}</span>
+      ) : (
+        row.original.order_number
+      );
+
+
+      const orderNumber = row.original.order_number.replace(/,/g, '/');
+
+      
+
+
+    // Make it a Link that goes to the detail page
+    return (
+      <Button
+  variant="link"
+  onClick={() => {
+    window.open(`/procurement/po-processing/${orderNumber}`, "_blank");
+  }}
+  className="text-primary hover:underline"
+>
+  {displayOrderNumber}
+</Button>
+    );
   },
+},
+
+  
   { accessorKey: "item_name", header: sortHeader("Item Name") },
 
   {
@@ -257,6 +278,90 @@ const getColumns = (
 
   { accessorKey: "overdue", header: "Overdue" },
 
+  
+
+
+
+
+  {
+  accessorKey: "actionable_date",
+  header: "Actionable Date",
+  cell: ({ row }) => {
+    const po = row.original;
+
+    // Use actionable_date if exists, otherwise fallback to due_on
+    const initialDate =
+      po.actionable_date
+        ? new Date(po.actionable_date)
+        : po.due_on
+        ? new Date(po.due_on)
+        : undefined;
+
+    const [date, setDate] = React.useState<Date | undefined>(initialDate);
+    const [loading, setLoading] = React.useState(false);
+
+    const handleDateChange = async (selectedDate: Date | undefined) => {
+      setDate(selectedDate);
+      if (!selectedDate) return;
+
+      setLoading(true);
+
+      try {
+        const payload = {
+          actionable_date: selectedDate.toISOString().split("T")[0], // "YYYY-MM-DD"
+          item_name: po.item_name, // required for composite PK
+        };
+
+        if (po.actionable_date) {
+          // Already has actionable_date → update
+          await OpenPurchaseOrderService.update_actionable_date(po.order_number, payload);
+          toast.success("Actionable Date updated successfully!");
+        } else {
+          // No actionable_date yet → create
+          await OpenPurchaseOrderService.post_actionable_date(po.order_number, payload);
+          toast.success("Actionable Date created successfully!");
+        }
+      } catch (err) {
+        console.error(err);
+        toast.error("Error saving actionable date");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    return (
+      <div className="w-40">
+        <DatePicker
+          value={date}
+          onChange={handleDateChange}
+          placeholder="Select date"
+          disabled={loading}
+        />
+      </div>
+    );
+  },
+},
+
+
+
+  {
+  accessorKey: "Invoice_status",
+  header: "Invoice Status",
+  cell: ({ row }) => row.original.Invoice_status,
+},
+{
+  accessorKey: "Grn_status",
+  header: "GRN Status",
+  cell: ({ row }) => row.original.Grn_status,
+},
+{
+  accessorKey: "Purchase_booking_status",
+  header: "Purchase Booking Status",
+  cell: ({ row }) => row.original.Purchase_booking_status,
+},
+
+
+
   {
     accessorKey: "remarks",
     header: "Remarks",
@@ -268,6 +373,7 @@ const getColumns = (
     ),
   },
 ];
+
 
 export function OprTable({
   data,

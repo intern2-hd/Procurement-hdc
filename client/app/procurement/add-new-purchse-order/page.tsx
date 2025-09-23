@@ -31,6 +31,8 @@ import { Opr, PurchaseOrderRemark } from "@/middleware/models/procurement/Opr";
 import { OprTable } from "@/components/Npo-table";
 
 import { PODetail } from "@/components/poDeatils";
+import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
+import { InvoiceStatus } from "@/middleware/models/procurement/InvoiceStatus";
 
 export type GroupedOpr = Opr & {
   isGroupHeader?: boolean;
@@ -39,6 +41,15 @@ export type GroupedOpr = Opr & {
   _raw_date?: string;
   _raw_due_on?: string;
   groupLevel?: 0 | 1 | 2;
+
+
+  actionable_date?: Date;
+
+
+  Invoice_status?: string;
+  Grn_status?: string;
+  Purchase_booking_status?: string;
+  invoice_id?: number;
 };
 
 export default function OpenPurchaseOrderPage() {
@@ -89,15 +100,38 @@ export default function OpenPurchaseOrderPage() {
         Pos.map((v) => [v.order_number, v.item_name]),
       );
 
-      const updatedPos = mrRes.map((Po) => ({
+      
+      const allStatuses = await ProcurementPoProcessingInvoiceService.apporvedPoInvoice();
+
+      const updatedPos = await Promise.all(
+    mrRes.map(async (Po) => {
+      const res = allStatuses[Po.order_number] || [];
+      try {
+        
+        console.log("API response for apporved pr yyyyyyy uuuuu iiimm kk", Po.order_number, res);
+      } catch (err) {
+        console.error(`Error fetching status for PO ${Po.order_number}`, err);
+      }
+      const hasInvoice = res.length > 0;
+      const allGrnsApproved = hasInvoice && res.every((r: any) => r.grn_approved);
+      const allPurchaseBookingsApproved =
+        hasInvoice && res.every((r: any) => r.purchase_booking_approved);
+
+      return {
         ...Po,
         id: `${Po.order_number}-${Po.item_name}`,
-
         _raw_date: Po.date,
         _raw_due_on: Po.due_on,
         date: Po.date ? convertDateFormat(Po.date) : "",
         due_on: Po.due_on ? convertDateFormat(Po.due_on) : "",
-      }));
+        Invoice_status: hasInvoice ? "✅" : "❌",
+        Grn_status: allGrnsApproved ? "✅" : "❌",
+        Purchase_booking_status: allPurchaseBookingsApproved
+          ? "✅"
+          : "❌",
+      };
+    })
+  );
 
       // Update States
       setAllPos(updatedPos);
@@ -112,6 +146,12 @@ export default function OpenPurchaseOrderPage() {
   useEffect(() => {
     loadAllData();
   }, [activeTab]);
+
+  
+
+
+
+
 
   const handleFetchPoDetails = async (orderNumber: string) => {
     if (poDetailsCache[orderNumber]) {
@@ -130,7 +170,7 @@ export default function OpenPurchaseOrderPage() {
       // Add an error state to the cache to prevent refetching
       setPoDetailsCache((prevCache) => ({
         ...prevCache,
-        [orderNumber]: { vendor_name: "Error", vendor_number: "Could not load" },
+        [orderNumber]:{ vendor_name: "Error", vendor_number: "Could not load" },
       }));
     } finally {
       setLoadingPo(null);

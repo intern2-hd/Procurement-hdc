@@ -55,3 +55,6 @@ class Invoice(db.Model):
     def get_by_status(cls, status: StatusEnum):
         """Retrieves all Invoices with the given status."""
         return cls.query.filter(cls.status == status).all()
+    
+
+    

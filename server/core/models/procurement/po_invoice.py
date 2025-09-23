@@ -1,0 +1,38 @@
+from core import db
+from core.libs import helpers
+
+
+
+class PoInvoice(db.Model):
+    __tablename__ = "po_invoice"
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True,nullable=False)
+    order_number = db.Column(db.String(100), nullable=False)
+
+    file_name = db.Column(db.String(1000), nullable=False)        # Original uploaded name
+    file_url = db.Column(db.Text, nullable=False)                # Public/view link
+    download_url = db.Column(db.Text, nullable=False)            # Direct download link
+
+    grn_number = db.Column(db.String(200), nullable=True)        # Manual GRN Number
+    grn_date = db.Column(db.Date, nullable=True)                 # GRN Created Date
+
+    purchase_booking_number = db.Column(db.String(200), nullable=True)
+    purchase_booking_date = db.Column(db.Date, nullable=True)
+
+    remarks = db.Column(db.Text, nullable=True)
+
+    created_at = db.Column(db.DateTime(timezone=True),default=helpers.get_ist_now, nullable=False)
+    updated_at = db.Column(
+        db.DateTime(timezone=True), default=helpers.get_ist_now, onupdate=helpers.get_ist_now
+    )
+
+    # Relationship back to PO (if you already have OpenPurchaseOrder model)
+    
+
+    @classmethod
+    def get_by_order_number(cls, order_number):
+        return cls.query.filter_by(order_number=order_number).all()
+    
+    @classmethod
+    def get_by_id(cls, id):
+        return cls.query.filter_by(id=id).first()
+    

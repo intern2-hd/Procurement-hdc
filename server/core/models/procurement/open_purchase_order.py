@@ -21,6 +21,8 @@ class OpenPurchaseOrder(db.Model):
     overdue = db.Column(db.String(50), nullable=True)
     is_open = db.Column(db.Boolean, default=True, nullable=False)
 
+    actionable_date = db.Column(db.Date, nullable=True)
+
     remarks = db.relationship(
         "PurchaseOrderRemarks",
         backref="open_purchase_order",
@@ -30,6 +32,9 @@ class OpenPurchaseOrder(db.Model):
         foreign_keys="[PurchaseOrderRemarks.order_number, PurchaseOrderRemarks.item_name]",
         cascade="all, delete-orphan",
     )
+
+    
+
 
     def __repr__(self):
         return f"<OpenPurchaseOrder(order={self.order_number}, item={self.item_name})>"
