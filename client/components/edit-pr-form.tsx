@@ -278,10 +278,6 @@ const initialDefaultFormState = useMemo(() => {
 }, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
 console.log("Initial Default Form State: ", initialDefaultFormState.other_job_work);
 
-
-
-
-
   
   
 
@@ -323,6 +319,7 @@ console.log("Initial Default Form State: ", initialDefaultFormState.other_job_wo
     control: form.control,
     name: "other_job_work",
   });
+
 
 
 

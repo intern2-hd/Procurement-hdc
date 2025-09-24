@@ -13,25 +13,19 @@ from core.models.product.tag import Tag
 from core.models.product.daily_metrics import ProductDailyMetrics
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
-from .schemas import inventory_dashboard_list_schema
+from .schemas import inventory_dashboard_list_schema, inventory_scorecard_schema
 import datetime
 
 inventory_dashboard_bp = Blueprint("inventory_dashboard_bp", __name__)
 
 
-@inventory_dashboard_bp.route("/inventory", methods=["GET"])
-@check_jwt
-def get_inventory_dashboard_data(user_id, user_role):
+def _get_filtered_product_ids_subquery():
     """
     Endpoint for fetching paginated and filtered inventory dashboard data,
     including a daily stock performance scorecard.
     """
     # --- Get Date and Pagination Parameters ---
     end_date_str = request.args.get("end_date")
-    page = request.args.get("page", 1, type=int)
-    per_page = request.args.get("per_page", 30, type=int)
-
-    # Calculate date range (defaults to the last 30 days)
     if end_date_str:
         end_date = datetime.datetime.strptime(end_date_str, "%Y-%m-%d").date()
     else:
@@ -56,7 +50,12 @@ def get_inventory_dashboard_data(user_id, user_role):
     utilization = request.args.get("utilization", type=str)
     search_term = request.args.get("search_term", type=str)
 
-    # --- Build the base query for products based on filters ---
+    # Apply all filters
+    if search_term:
+        search_pattern = f"%{search_term}%"
+        base_product_query = base_product_query.filter(
+            or_(Product.name.ilike(search_pattern), Product.sku.ilike(search_pattern))
+        )
     if product_type:
         base_product_query = base_product_query.filter(Product.type == product_type)
     if value:
@@ -73,28 +72,26 @@ def get_inventory_dashboard_data(user_id, user_role):
             base_product_query = base_product_query.filter(Tag.id == collection_id)
         if owner_name:
             base_product_query = base_product_query.filter(Tag.owners == owner_name)
-    if search_term:
-        # This will perform a case-insensitive search for the term in the product's name or SKU
-        search_pattern = f"%{search_term}%"
-        base_product_query = base_product_query.filter(
-            or_(Product.name.ilike(search_pattern), Product.sku.ilike(search_pattern))
-        )
 
-    # Create a subquery of just the IDs. This is very efficient.
-    filtered_product_ids_subquery = base_product_query.with_entities(
-        Product.id
-    ).subquery()
+    return base_product_query.with_entities(Product.id).subquery(), start_date, end_date
 
-    # --- 3. OPTIMIZED Scorecard Calculation ---
-    # This one query does all the counting and summing directly in the database.
+
+def _calculate_scorecard(filtered_product_ids_subquery, start_date, end_date):
+    """
+    Helper function to calculate the scorecard data.
+    """
     scorecard_results = (
         db.session.query(
             func.count(ProductDailyMetrics.id).label("total_metrics"),
             func.sum(
                 case(
                     (
-                        ProductDailyMetrics.available_stock
-                        < ProductDailyMetrics.min_stock,
+                        and_(
+                            ProductDailyMetrics.available_stock
+                            < ProductDailyMetrics.min_stock,
+                            ProductDailyMetrics.available_stock
+                            > 0,  # Exclude zero stock
+                        ),
                         1,
                     ),
                     else_=0,
@@ -124,6 +121,40 @@ def get_inventory_dashboard_data(user_id, user_role):
                     else_=0,
                 )
             ).label("ticks"),
+            func.sum(  # Add this section to count zeros
+                case(
+                    (ProductDailyMetrics.available_stock == 0, 1),
+                    else_=0,
+                )
+            ).label("zeros"),
+            func.sum(
+                case(
+                    (
+                        ProductDailyMetrics.available_stock
+                        < ProductDailyMetrics.min_stock,
+                        func.greatest(
+                            0,
+                            cast(ProductDailyMetrics.available_stock, Float)
+                            / cast(ProductDailyMetrics.min_stock, Float),
+                        ),
+                    ),
+                    else_=0,
+                )
+            ).label("crosses_score"),
+            func.sum(
+                case(
+                    (
+                        ProductDailyMetrics.available_stock
+                        > ProductDailyMetrics.max_stock,
+                        func.greatest(
+                            0,
+                            cast(ProductDailyMetrics.max_stock, Float)
+                            / cast(ProductDailyMetrics.available_stock, Float),
+                        ),
+                    ),
+                    else_=0,
+                )
+            ).label("exclamations_score"),
         )
         .filter(
             ProductDailyMetrics.product_id.in_(filtered_product_ids_subquery),
@@ -132,41 +163,111 @@ def get_inventory_dashboard_data(user_id, user_role):
         .first()
     )
 
-    # Process the scorecard results
     ticks = scorecard_results.ticks or 0
     exclamations = scorecard_results.exclamations or 0
     crosses = scorecard_results.crosses or 0
+    zeros = scorecard_results.zeros or 0
+    crosses_score = scorecard_results.crosses_score or 0
+    exclamations_score = scorecard_results.exclamations_score or 0
     total_metrics_evaluated = scorecard_results.total_metrics or 0
-
-    achieved_score = (ticks * 1.0) + (exclamations * 0.25)
+    tick_score = ticks * 1
+    zero_score = zeros * 0
+    achieved_score = tick_score + zero_score + crosses_score + exclamations_score
     total_possible_score = total_metrics_evaluated * 1.0
     score_percentage = (
         (achieved_score / total_possible_score * 100) if total_possible_score > 0 else 0
     )
 
-    # --- PAGINATION & DATA FETCHING ---
-    # Subquery for average run rate within the selected date range
+    scorecard_data = {
+        "score_percentage": round(score_percentage, 2),
+        "ticks": ticks,
+        "exclamations": exclamations,
+        "crosses": crosses,
+        "zeros": zeros,
+        "total_metrics": total_metrics_evaluated,
+    }
+    return scorecard_data
+
+
+@inventory_dashboard_bp.route("/inventory/scorecard", methods=["GET"])
+@check_jwt
+def get_inventory_scorecard(user_id, user_role):
+    """
+    Endpoint for fetching ONLY the inventory scorecard data.
+    """
+    filtered_product_ids_subquery, start_date, end_date = (
+        _get_filtered_product_ids_subquery()
+    )
+
+    # Calculate scorecards for different time periods
+    today = datetime.date.today()
+    one_day_start = today - datetime.timedelta(days=0)  # Today
+    seven_day_start = today - datetime.timedelta(days=6)  # Last 7 days
+    thirty_day_start = today - datetime.timedelta(days=29)  # Last 30 days
+
+    one_day_scorecard = _calculate_scorecard(
+        filtered_product_ids_subquery, one_day_start, today
+    )
+    seven_day_scorecard = _calculate_scorecard(
+        filtered_product_ids_subquery, seven_day_start, today
+    )
+    thirty_day_scorecard = _calculate_scorecard(
+        filtered_product_ids_subquery, thirty_day_start, today
+    )
+
+    response_data = {
+        "one_day_scorecard": one_day_scorecard,
+        "seven_day_scorecard": seven_day_scorecard,
+        "thirty_day_scorecard": thirty_day_scorecard,
+    }
+
+    return APIResponse.respond(
+        # inventory_scorecard_schema.dump({"scorecard": scorecard_data}), 200 #old line
+        response_data,
+        200,
+    )
+
+
+# --- ENDPOINT 2: PAGINATED ITEMS ---
+@inventory_dashboard_bp.route("/inventory/items", methods=["GET"])
+@check_jwt
+def get_inventory_items(user_id, user_role):
+    """
+    Endpoint for fetching ONLY the paginated list of inventory items.
+    """
+    page = request.args.get("page", 1, type=int)
+    per_page = request.args.get("per_page", 30, type=int)
+
+    filtered_product_ids_subquery, start_date, end_date = (
+        _get_filtered_product_ids_subquery()
+    )
+
     avg_rate_subquery = (
         db.session.query(
             ProductDailyMetrics.product_id,
             func.avg(cast(ProductDailyMetrics.sales_rate, Float)).label(
                 "average_run_rate"
             ),
+            func.max(cast(ProductDailyMetrics.sales_rate, Float)).label(
+                "highest_run_rate"
+            ),
+            func.min(ProductDailyMetrics.date).label("highest_run_rate_date"),
         )
         .filter(ProductDailyMetrics.date.between(start_date, end_date))
         .group_by(ProductDailyMetrics.product_id)
         .subquery()
     )
 
-    # Rebuild the main query for pagination, joining with the subquery
     paginated_query = (
-        db.session.query(Product, avg_rate_subquery.c.average_run_rate)
+        db.session.query(
+            Product,
+            avg_rate_subquery.c.average_run_rate,
+            avg_rate_subquery.c.highest_run_rate,
+            avg_rate_subquery.c.highest_run_rate_date,
+        )
         .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
         .filter(Product.id.in_(filtered_product_ids_subquery))
-        .options(
-            # This tells SQLAlchemy to fetch all the tags for the page efficiently
-            subqueryload(Product.tag_links).joinedload(ProductTag.tag)
-        )
+        .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
     )
 
     paginated_query = paginated_query.order_by(
@@ -188,8 +289,7 @@ def get_inventory_dashboard_data(user_id, user_role):
     )
     results = paginated_results.items
 
-    # --- Prepare response for the current page ---
-    product_ids_on_page = [p.id for p, _ in results]
+    product_ids_on_page = [p.id for p, _, _, _ in results]
     metrics_by_product = {}
     if product_ids_on_page:
         metrics = (
@@ -206,15 +306,19 @@ def get_inventory_dashboard_data(user_id, user_role):
             metrics_by_product[metric.product_id].append(metric)
 
     data_for_schema = []
-    for product, avg_rate in results:
+    for product, avg_rate, highest_run_rate, highest_run_rate_date in results:
         tag = product.tag_links[0].tag if product.tag_links else None
         product_metrics = sorted(
             metrics_by_product.get(product.id, []), key=lambda m: m.date, reverse=True
         )
+        highest_daily_run_rate_date_formatted = None
+        if highest_run_rate_date:
+            highest_daily_run_rate_date_formatted = highest_run_rate_date.isoformat()
         data_for_schema.append(
             {
                 "id": product.id,
                 "sku": product.sku,
+                "image_url": product.image_url,
                 "value": product.value.value if product.value else None,
                 "utilization": (
                     product.utilization.value if product.utilization else None
@@ -222,12 +326,14 @@ def get_inventory_dashboard_data(user_id, user_role):
                 "owner_name": tag.owners if tag else "N/A",
                 "collection_name": tag.name if tag else "N/A",
                 "average_run_rate": float(avg_rate) if avg_rate is not None else 0.0,
-                # Pass the raw metric objects; the schema will handle serialization
                 "daily_metrics": product_metrics,
+                "highest_daily_run_rate": (
+                    str(highest_run_rate) if highest_run_rate is not None else None
+                ),
+                "highest_daily_run_rate_date": highest_daily_run_rate_date_formatted,
             }
         )
 
-    # --- Structure the Final Response ---
     final_response = {
         "data": inventory_dashboard_list_schema.dump(data_for_schema),
         "pagination": {
@@ -237,13 +343,6 @@ def get_inventory_dashboard_data(user_id, user_role):
             "per_page": per_page,
             "has_next": paginated_results.has_next,
             "has_prev": paginated_results.has_prev,
-        },
-        "scorecard": {
-            "score_percentage": round(score_percentage, 2),
-            "ticks": ticks,
-            "exclamations": exclamations,
-            "crosses": crosses,
-            "total_metrics": total_metrics_evaluated,
         },
     }
     return APIResponse.respond(final_response, 200)

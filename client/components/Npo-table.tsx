@@ -132,6 +132,7 @@ const getColumns = (
   cell: ({ row }) => {
     const parentRow = row.getParentRow();
 
+
     if (
       parentRow &&
       row.original.order_number === parentRow.original.order_number
@@ -145,6 +146,7 @@ const getColumns = (
       ) : (
         row.original.order_number
       );
+
 
       const orderNumber = row.original.order_number.replace(/,/g, '/');
 
@@ -275,6 +277,7 @@ const getColumns = (
   { accessorKey: "due_on", header: sortHeader("Due On") },
 
   { accessorKey: "overdue", header: "Overdue" },
+
   
 
 
@@ -282,6 +285,7 @@ const getColumns = (
 
   {
   accessorKey: "actionable_date",
+
   header: "Next Follow Up Date",
   cell: ({ row }) => {
     const po = row.original;
@@ -305,7 +309,9 @@ const getColumns = (
 
       try {
         const payload = {
+
           actionable_date: selectedDate.toLocaleDateString("en-CA"), // "YYYY-MM-DD"
+
           item_name: po.item_name, // required for composite PK
         };
 
@@ -340,6 +346,7 @@ const getColumns = (
 },
 
 
+
   {
   accessorKey: "Invoice_status",
   header: "Invoice Status",
@@ -355,6 +362,7 @@ const getColumns = (
   header: "Purchase Booking Status",
   cell: ({ row }) => row.original.Purchase_booking_status,
 },
+
 
 
   {
