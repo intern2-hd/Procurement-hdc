@@ -14,10 +14,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Calendar } from "@/components/ui/calendar"; // Using existing calendar component
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
+import { format } from "date-fns";
+import { CalendarIcon } from "lucide-react";
 
 export type UploadType = "create" | "stock";
 interface UploadFileDialogProps {
-  onUpload: (file: File, uploadType: UploadType) => void;
+  onUpload: (file: File, uploadType: UploadType, updateDate?: Date) => void;
   open: boolean;
   setOpen: (value: boolean) => void;
 
@@ -33,6 +38,8 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
 }) => {
   const [file, setFile] = React.useState<File | null>(null);
   const [uploadType, setUploadType] = useState<UploadType>("create");
+  const [date, setDate] = React.useState<Date>(new Date());
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile && !/\.(csv|xls|xlsx)$/i.test(selectedFile.name)) {
@@ -47,10 +54,16 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
       toast.error("Please select a file first.");
       return;
     }
-    onUpload(file, uploadType);
+    if (uploadType === "stock") {
+      onUpload(file, uploadType, date);
+    } else {
+      onUpload(file, uploadType, undefined);
+    }
+    onUpload(file, uploadType, date);
     toast.success(`File "${file.name}" uploaded.`);
     setFile(null);
     setUploadType("create");
+    setDate(new Date());
     setOpen(false);
   };
 
@@ -72,7 +85,7 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
               >
                 <div className="flex items-center space-x-2">
                   <RadioGroupItem value="create" id="create" />
-                  <Label htmlFor="create">Upload New</Label>
+                  <Label htmlFor="create">Upload Products</Label>
                 </div>
                 <div className="flex items-center space-x-2">
                   <RadioGroupItem value="stock" id="stock" />
@@ -81,6 +94,34 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
               </RadioGroup>
             </div>
             // END: Add Radio Group
+          )}
+          {uploadType === "stock" && (
+            <div className="space-y-2">
+              <Label>Select Update Date</Label>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant={"outline"}
+                    className={cn(
+                      "w-[240px] justify-start text-left font-normal",
+                      !date && "text-muted-foreground",
+                    )}
+                  >
+                    <CalendarIcon className="mr-2 h-4 w-4" />
+                    {date ? format(date, "PPP") : <span>Pick a date</span>}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={date}
+                    onSelect={setDate}
+                    disabled={undefined}
+                    initialFocus
+                  />
+                </PopoverContent>
+              </Popover>
+            </div>
           )}
 
           <div className="space-y-3">
@@ -104,6 +145,7 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
               // Also clear the file input visually
               const input = document.getElementById("file") as HTMLInputElement;
               if (input) input.value = "";
+              setDate(new Date());
             }}
           >
             Clear
