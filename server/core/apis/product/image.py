@@ -39,7 +39,9 @@ def upload_product_images(user_id, user_role, skuid):
 
     try:
         token = get_token()
-        sku = product_schema.dump(Product.get_by_id(skuid))["sku"]
+        sku_raw = product_schema.dump(Product.get_by_id(skuid))["sku"]
+        # FIX: Strip any leading or trailing spaces from the SKU
+        sku = sku_raw.strip()
 
         # Ensure /product_images/{sku} folder exists and get folder ID
         sku_folder_id = ensure_nested_folder(token, "product_images", sku)
