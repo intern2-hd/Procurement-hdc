@@ -7,7 +7,7 @@ from core.libs.exceptions import HDCoError
 
 
 from core.models.product.product import Product
-from datetime import datetime
+from datetime import datetime, date
 
 import logging
 
@@ -22,7 +22,16 @@ def bulk_update_stock_levels():
         return APIResponse.respond({"message": "No file was uploaded"}, 400)
 
     file = request.files["file"]
+    update_date_str = request.form.get("update_date")
+    if not update_date_str:
+        return APIResponse.respond({"message": "Missing update_date in request"}, 400)
 
+    try:
+        update_date = datetime.strptime(update_date_str, "%Y-%m-%d").date()
+    except ValueError:
+        return APIResponse.respond(
+            {"message": "Invalid date format. Use YYYY-MM-DD"}, 400
+        )
     try:
         # 1. Read the uploaded file with pandas
         df = pd.read_csv(file)
@@ -107,7 +116,7 @@ def bulk_update_stock_levels():
                 sku_to_id_map = {sku: id for id, sku in products}
 
                 # Prepare tuples for the INSERT
-                today = datetime.utcnow().date()
+                today = update_date
                 historical_data = []
                 for _, row in update_df.iterrows():
                     product_id = sku_to_id_map.get(row["sku"])

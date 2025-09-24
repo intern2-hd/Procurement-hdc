@@ -544,55 +544,61 @@ export default function ProductViewPage(
     setIsCarouselOpen(true);
   };
 
-  // web cameara images 
+  // web cameara images
   const [showCamera, setShowCamera] = useState(false);
-const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
-useEffect(() => {
-  if (showCamera) {
-    navigator.mediaDevices.getUserMedia({ video: true })
-      .then(stream => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      })
-      .catch(err => {
-        console.error("Error accessing webcam:", err);
-        toast.error("Unable to access webcam");
-        setShowCamera(false);
-      });
-  } else {
-    stopCamera();
-  }
-}, [showCamera]);
+  useEffect(() => {
+    if (showCamera) {
+      navigator.mediaDevices
+        .getUserMedia({ video: true })
+        .then((stream) => {
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+          }
+        })
+        .catch((err) => {
+          console.error("Error accessing webcam:", err);
+          toast.error("Unable to access webcam");
+          setShowCamera(false);
+        });
+    } else {
+      stopCamera();
+    }
+  }, [showCamera]);
 
-const stopCamera = () => {
-  if (videoRef.current && videoRef.current.srcObject) {
-    const stream = videoRef.current.srcObject as MediaStream;
-    stream.getTracks().forEach(track => track.stop());
-    videoRef.current.srcObject = null;
-  }
-  setShowCamera(false);
-};
+  const stopCamera = () => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((track) => track.stop());
+      videoRef.current.srcObject = null;
+    }
+    setShowCamera(false);
+  };
 
-const capturePhoto = () => {
-  if (!videoRef.current) return;
-  const canvas = document.createElement("canvas");
-  canvas.width = videoRef.current.videoWidth;
-  canvas.height = videoRef.current.videoHeight;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.drawImage(videoRef.current, 0, 0);
-    canvas.toBlob(blob => {
-      if (blob) {
-        const file = new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" });
-        handleFileSelect({ target: { files: [file] } } as any); // reuse existing handler
-        stopCamera();
-      }
-    }, "image/jpeg", 0.95);
-  }
-};
-
+  const capturePhoto = () => {
+    if (!videoRef.current) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = videoRef.current.videoWidth;
+    canvas.height = videoRef.current.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(videoRef.current, 0, 0);
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            const file = new File([blob], `photo-${Date.now()}.jpg`, {
+              type: "image/jpeg",
+            });
+            handleFileSelect({ target: { files: [file] } } as any); // reuse existing handler
+            stopCamera();
+          }
+        },
+        "image/jpeg",
+        0.95,
+      );
+    }
+  };
 
   // Image management functions using your existing ProductsImageService
   const loadProductImages = async () => {
@@ -1442,7 +1448,7 @@ const capturePhoto = () => {
           <div className="w-full lg:w-[400px] space-y-4">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label className="font-semibold">Product Images kkkkk ll:</Label>
+                <Label className="font-semibold">Product Images:</Label>
                 {isEditing && (
                   <div className="flex gap-2">
                     <Button
@@ -1493,38 +1499,39 @@ const capturePhoto = () => {
 
                     {/* File Upload */}
                     {/* File Upload */}
-<div className="space-y-2">
-  <Label className="text-sm font-medium">Add New Images kkkkk:</Label>
+                    <div className="space-y-2">
+                      <Label className="text-sm font-medium">
+                        Add New Images kkkkk:
+                      </Label>
 
-  {/* Standard input (mobile devices will open camera if capture is supported) */}
-  <input
-    id="image-upload"
-    type="file"
-    multiple
-    accept="image/jpeg,image/jpg,image/png,image/webp"
-    capture="environment"
-    onChange={handleFileSelect}
-    className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
-    disabled={imageUrls.length >= 5}
-  />
+                      {/* Standard input (mobile devices will open camera if capture is supported) */}
+                      <input
+                        id="image-upload"
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        capture="environment"
+                        onChange={handleFileSelect}
+                        className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
+                        disabled={imageUrls.length >= 5}
+                      />
 
-  {/* Webcam capture button for desktop */}
-  <Button
-    type="button"
-    variant="outline"
-    size="sm"
-    onClick={() => setShowCamera(true)}
-    disabled={imageUrls.length >= 5}
-  >
-    <Camera className="w-4 h-4 mr-1" />
-    Take Photo
-  </Button>
+                      {/* Webcam capture button for desktop */}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowCamera(true)}
+                        disabled={imageUrls.length >= 5}
+                      >
+                        <Camera className="w-4 h-4 mr-1" />
+                        Take Photo
+                      </Button>
 
-  <p className="text-xs text-muted-foreground">
-    Supported formats: JPG, JPEG, PNG, WEBP (max 5MB each)
-  </p>
-</div>
-
+                      <p className="text-xs text-muted-foreground">
+                        Supported formats: JPG, JPEG, PNG, WEBP (max 5MB each)
+                      </p>
+                    </div>
 
                     {/* Image Previews for Selected Files */}
                     {selectedFiles.length > 0 && (
@@ -1700,31 +1707,29 @@ const capturePhoto = () => {
       </Card>
 
       {showCamera && (
-  <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
-    <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
-      <h4 className="font-semibold">Take a Photo</h4>
+        <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
+          <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
+            <h4 className="font-semibold">Take a Photo</h4>
 
-      {/* Webcam preview */}
-      <video
-  ref={videoRef}
-  autoPlay
-  playsInline
-  className="w-full h-64 bg-black rounded-md object-cover"
-/>
+            {/* Webcam preview */}
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              className="w-full h-64 bg-black rounded-md object-cover"
+            />
 
-
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={() => stopCamera()}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={() => capturePhoto()}>
-          Capture
-        </Button>
-      </div>
-    </div>
-  </div>
-)}
-
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => stopCamera()}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={() => capturePhoto()}>
+                Capture
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* New BOM Data Table Section */}
       <Card className="mt-6">

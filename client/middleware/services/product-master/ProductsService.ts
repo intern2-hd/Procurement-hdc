@@ -336,13 +336,28 @@ export class ProductsService {
     });
   }
 
-  public static postProductBulkUpdateStock(file: File): CancelablePromise<any> {
+  public static postProductBulkUpdateStock(
+    file: File,
+    updateDate?: Date,
+  ): CancelablePromise<any> {
+    // Construct a plain object for the formData property
+    const formDataPayload: { file: File; update_date?: string } = {
+      file: file,
+    };
+
+    if (updateDate) {
+      // Manually build the date string to avoid timezone conversion
+      const year = updateDate.getFullYear();
+      const month = String(updateDate.getMonth() + 1).padStart(2, "0"); // Months are 0-indexed, so add 1
+      const day = String(updateDate.getDate()).padStart(2, "0");
+
+      formDataPayload.update_date = `${year}-${month}-${day}`;
+    }
+
     return __request(OpenAPI, {
       method: "POST",
       url: "/product/bulk-update-stock",
-      formData: {
-        file: file,
-      },
+      formData: formDataPayload, // Pass the plain object here
       mediaType: "multipart/form-data",
       errors: {
         400: `Bad Request: The file may be missing or have incorrect columns.`,
