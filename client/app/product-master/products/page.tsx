@@ -448,11 +448,18 @@ export default function ProductsPage() {
     }
   };
 
-  const handleFileUpload = async (file: File, uploadType: "create" | "stock") => {
+  const handleFileUpload = async (
+    file: File,
+    uploadType: "create" | "stock",
+    updateDate?: Date,
+  ) => {
     try {
       if (uploadType === "stock") {
         // Call the new stock update service
-        const res = await ProductsService.postProductBulkUpdateStock(file);
+        const res = await ProductsService.postProductBulkUpdateStock(
+          file,
+          updateDate,
+        );
         toast.success(res.message || "Stock levels updated successfully.");
       } else {
         // This is the original 'create' new products logic
