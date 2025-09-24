@@ -285,7 +285,8 @@ const getColumns = (
 
   {
   accessorKey: "actionable_date",
-  header: "Actionable Date",
+
+  header: "Next Follow Up Date",
   cell: ({ row }) => {
     const po = row.original;
 
@@ -308,7 +309,9 @@ const getColumns = (
 
       try {
         const payload = {
-          actionable_date: selectedDate.toISOString().split("T")[0], // "YYYY-MM-DD"
+
+          actionable_date: selectedDate.toLocaleDateString("en-CA"), // "YYYY-MM-DD"
+
           item_name: po.item_name, // required for composite PK
         };
 
