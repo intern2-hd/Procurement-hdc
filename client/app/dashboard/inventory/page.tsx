@@ -16,6 +16,7 @@ import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { InventoryDashboardTable } from "@/components/InventoryDashboardTable";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -132,6 +133,7 @@ const InventoryDashboardPage = () => {
     useState<ScorecardData | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingFilters, setIsLoadingFilters] = useState(true);
   const [isOneDayScorecardLoading, setOneDayScorecardIsLoading] = useState(true);
@@ -293,7 +295,7 @@ const InventoryDashboardPage = () => {
 
   // Prefetching effect remains the same
   useEffect(() => {
-    const prefetchNextPage = async () => {
+    const prefetchAdjacentPages = async () => {
       if (pagination?.has_next && !cachedPages[currentPage + 1]) {
         const queryParams = {
           ...appliedFilters,
@@ -314,10 +316,56 @@ const InventoryDashboardPage = () => {
           console.error(`Failed to prefetch page ${currentPage + 1}:`, error);
         }
       }
+      if (
+        pagination?.has_prev &&
+        currentPage > 1 &&
+        !cachedPages[currentPage - 1]
+      ) {
+        const queryParams = {
+          ...appliedFilters,
+          search_term: searchTerm,
+          per_page: PER_PAGE,
+          page: currentPage - 1, // Fetch the previous page
+          collection_id: appliedFilters.collection_id
+            ? Number(appliedFilters.collection_id)
+            : undefined,
+        };
+        try {
+          const result = await DashboardService.getInventoryItems(queryParams);
+          setCachedPages((prev) => ({
+            ...prev,
+            [currentPage - 1]: { data: result.data, pagination: result.pagination },
+          }));
+        } catch (error) {
+          console.error(`Failed to prefetch page ${currentPage - 1}:`, error);
+        }
+      }
     };
-    prefetchNextPage();
+
+    prefetchAdjacentPages();
+
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
+  useEffect(() => {
+    setPageInput(currentPage.toString());
+  }, [currentPage]);
+  const handleGoToPage = (e: FormEvent) => {
+    e.preventDefault(); // Prevent full page reload on form submission
+    const pageNum = parseInt(pageInput, 10);
+
+    // Validate the input
+    if (
+      pagination &&
+      !isNaN(pageNum) &&
+      pageNum >= 1 &&
+      pageNum <= pagination.total_pages
+    ) {
+      setCurrentPage(pageNum);
+    } else {
+      // If input is invalid, reset it to the current page
+      setPageInput(currentPage.toString());
+    }
+  };
 
   const currentData = cachedPages[currentPage]?.data || [];
 
@@ -529,9 +577,23 @@ const InventoryDashboardPage = () => {
                 >
                   Previous
                 </Button>
-                <span>
-                  Page {pagination.current_page} of {pagination.total_pages}
-                </span>
+                <form
+                  onSubmit={handleGoToPage}
+                  className="flex items-center space-x-1"
+                >
+                  <span className="text-sm">Page</span>
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    value={pageInput}
+                    onChange={(e) => setPageInput(e.target.value)}
+                    onBlur={handleGoToPage} // Also trigger on losing focus
+                    className="h-6 w-12 text-center"
+                  />
+                  <span className="text-sm text-muted-foreground">
+                    of {pagination.total_pages}
+                  </span>
+                </form>
                 <Button
                   variant="outline"
                   onClick={() => setCurrentPage((prev) => prev + 1)}
