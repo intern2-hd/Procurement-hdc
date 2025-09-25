@@ -200,21 +200,22 @@ def get_inventory_scorecard(user_id, user_role):
         _get_filtered_product_ids_subquery()
     )
 
-    # Calculate scorecards for different time periods
-    today = datetime.date.today()
-    one_day_start = today - datetime.timedelta(days=0)  # Today
-    seven_day_start = today - datetime.timedelta(days=6)  # Last 7 days
-    thirty_day_start = today - datetime.timedelta(days=29)  # Last 30 days
+    # --- FIX STARTS HERE ---
+    # Calculate scorecards using the 'end_date' from the filter
+    one_day_start = end_date - datetime.timedelta(days=0)
+    seven_day_start = end_date - datetime.timedelta(days=6)
+    thirty_day_start = end_date - datetime.timedelta(days=29)
 
     one_day_scorecard = _calculate_scorecard(
-        filtered_product_ids_subquery, one_day_start, today
+        filtered_product_ids_subquery, one_day_start, end_date
     )
     seven_day_scorecard = _calculate_scorecard(
-        filtered_product_ids_subquery, seven_day_start, today
+        filtered_product_ids_subquery, seven_day_start, end_date
     )
     thirty_day_scorecard = _calculate_scorecard(
-        filtered_product_ids_subquery, thirty_day_start, today
+        filtered_product_ids_subquery, thirty_day_start, end_date
     )
+    # --- FIX ENDS HERE ---
 
     response_data = {
         "one_day_scorecard": one_day_scorecard,
@@ -223,7 +224,6 @@ def get_inventory_scorecard(user_id, user_role):
     }
 
     return APIResponse.respond(
-        # inventory_scorecard_schema.dump({"scorecard": scorecard_data}), 200 #old line
         response_data,
         200,
     )
