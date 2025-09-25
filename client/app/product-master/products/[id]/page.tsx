@@ -72,6 +72,8 @@ import { id } from "date-fns/locale";
 import { FaSpinner } from "react-icons/fa";
 import BOMForm from "@/components/product-creation-boming";
 
+import imageCompression from "browser-image-compression";
+
 type MessageState = {
   type: "success" | "error";
   text: string;
@@ -633,40 +635,17 @@ export default function ProductViewPage(
   };
 
 
-  const convertToJpeg = (file: File): Promise<File> => {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
+  const processImage = async (file: File): Promise<File> => {
+  const options = {
+    maxWidthOrHeight: 1600,
+    maxSizeMB: 1,
+    useWebWorker: true,
+    fileType: "image/jpeg",
+  };
 
-        // Optional: resize large camera images (e.g., max 1600px width)
-        const maxWidth = 1600;
-        const scale = Math.min(1, maxWidth / img.width);
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-
-        const ctx = canvas.getContext("2d");
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-        canvas.toBlob(
-          (blob) => {
-            if (blob) {
-              resolve(
-                new File([blob], file.name.replace(/\.\w+$/, ".jpg"), {
-                  type: "image/jpeg",
-                })
-              );
-            }
-          },
-          "image/jpeg",
-          0.85 // lower quality = smaller file, removes most EXIF automatically
-        );
-      };
-      img.src = e.target?.result as string;
-    };
-    reader.readAsDataURL(file);
+  const compressedFile = await imageCompression(file, options);
+  return new File([compressedFile], file.name.replace(/\.\w+$/, ".jpg"), {
+    type: "image/jpeg",
   });
 };
 
@@ -674,6 +653,7 @@ export default function ProductViewPage(
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
+
 
   const currentImageCount = productImages.length;
   if (currentImageCount + files.length > 5) {
@@ -687,21 +667,14 @@ export default function ProductViewPage(
     return;
   }
 
-  const processedFiles = await Promise.all(
-    files.map((file) => {
-      const needsConversion =
-        ["image/heic", "image/heif", "image/webp"].includes(file.type) ||
-        file.name.toLowerCase().endsWith(".heic") ||
-        file.name.toLowerCase().endsWith(".heif") ||
-        file.name.toLowerCase().endsWith(".webp");
 
-      return needsConversion ? convertToJpeg(file) : Promise.resolve(file);
-    })
-  );
+  const processedFiles = await Promise.all(files.map(processImage));
+
 
   setSelectedFiles(processedFiles);
   setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
 };
+
 
 
 
