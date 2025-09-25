@@ -654,6 +654,8 @@ export default function ProductViewPage(
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
 
+
+
   const currentImageCount = productImages.length;
   if (currentImageCount + files.length > 5) {
     toast.error("You can upload up to 5 images per product");
@@ -666,11 +668,14 @@ export default function ProductViewPage(
     return;
   }
 
+
   const processedFiles = await Promise.all(files.map(processImage));
+
 
   setSelectedFiles(processedFiles);
   setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
 };
+
 
 
 
