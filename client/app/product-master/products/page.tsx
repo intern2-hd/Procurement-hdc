@@ -522,6 +522,8 @@ export default function ProductsPage() {
 
         const uploadedImageUrls = imageUploadResponse.image_urls.join(",");
 
+        console.log("Image upload response:", imageUploadResponse);
+
         await ProductsService.patchProductEdit({
           id: productIdRef.current,
           image_url: uploadedImageUrls,
