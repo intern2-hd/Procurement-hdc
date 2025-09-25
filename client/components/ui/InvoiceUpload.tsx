@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from 'sonner'
+import imageCompression from 'browser-image-compression'
 
 interface InvoiceUploadProps {
   onUpload: (files: File) => void
@@ -22,14 +23,39 @@ export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
   const [showCamera, setShowCamera] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0]
+  // Compression helper
+  const compressFile = async (file: File): Promise<File> => {
+    if (file.type === 'application/pdf') return file // skip PDFs
 
-    if (selectedFile && !/\.(pdf|jpg|jpeg|png|gif)$/i.test(selectedFile.name)) {
+    const options = {
+      maxSizeMB: 1,
+      maxWidthOrHeight: 1600,
+      useWebWorker: true,
+      fileType: 'image/jpeg',
+    }
+
+    try {
+      const compressed = await imageCompression(file, options)
+      return new File([compressed], file.name.replace(/\.\w+$/, '.jpg'), {
+        type: 'image/jpeg',
+      })
+    } catch (err) {
+      console.error('Compression failed for', file.name, err)
+      return file // fallback
+    }
+  }
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0]
+    if (!selectedFile) return
+
+    if (!/\.(pdf|jpg|jpeg|png|gif)$/i.test(selectedFile.name)) {
       toast.error('Only PDF, JPG, JPEG, PNG, or GIF files are allowed.')
       return
     }
-    setFiles(selectedFile || null)
+
+    const finalFile = await compressFile(selectedFile)
+    setFiles(finalFile)
   }
 
   const handleUpload = () => {
@@ -80,10 +106,11 @@ export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
     const ctx = canvas.getContext('2d')
     if (ctx) {
       ctx.drawImage(videoRef.current, 0, 0)
-      canvas.toBlob(blob => {
+      canvas.toBlob(async blob => {
         if (blob) {
-          const file = new File([blob], `invoice-${Date.now()}.jpg`, { type: 'image/jpeg' })
-          setFiles(file)
+          const rawFile = new File([blob], `invoice-${Date.now()}.jpg`, { type: 'image/jpeg' })
+          const compressedFile = await compressFile(rawFile)
+          setFiles(compressedFile)
           stopCamera()
         }
       }, 'image/jpeg', 0.95)
