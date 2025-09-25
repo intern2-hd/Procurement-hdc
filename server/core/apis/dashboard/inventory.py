@@ -32,15 +32,16 @@ def _get_filtered_product_ids_subquery():
         end_date = datetime.date.today()
     start_date = end_date - datetime.timedelta(days=29)
 
-    active_product_ids_subquery = (
-        db.session.query(ProductDailyMetrics.product_id)
-        .filter(ProductDailyMetrics.date.between(start_date, end_date))
-        .distinct()
-        .subquery()
-    )
-    base_product_query = Product.query.filter(
-        Product.id.in_(active_product_ids_subquery)
-    )
+    # active_product_ids_subquery = (
+    #     db.session.query(ProductDailyMetrics.product_id)
+    #     .filter(ProductDailyMetrics.date.between(start_date, end_date))
+    #     .distinct()
+    #     .subquery()
+    # )
+    # base_product_query = Product.query.filter(
+    #     Product.id.in_(active_product_ids_subquery)
+    # )
+    base_product_query = Product.query
 
     # Get other filter parameters
     owner_name = request.args.get("owner_name", type=str)
