@@ -13,12 +13,35 @@ class DailyMetricSchema(ma.Schema):
 class InventoryDashboardSchema(ma.Schema):
     id = fields.Int()
     sku = fields.Str()
+    image_url = fields.String(allow_none=True)
     value = fields.Str()
     utilization = fields.Str()
     owner_name = fields.Str()
     collection_name = fields.Str()
     average_run_rate = fields.Float()  # The calculated 30-day average
     daily_metrics = fields.Nested(DailyMetricSchema, many=True)
+    highest_daily_run_rate = fields.Float(allow_none=True)
+    highest_daily_run_rate_date = fields.Str(allow_none=True)
 
 
 inventory_dashboard_list_schema = InventoryDashboardSchema(many=True)
+
+
+class ScorecardSchema(ma.Schema):
+    score_percentage = fields.Float()
+    ticks = fields.Int()
+    exclamations = fields.Int()
+    crosses = fields.Int()
+    zeros = fields.Int()
+    total_metrics = fields.Int()
+
+
+# This is the main schema for the entire scorecard API response
+class InventoryScorecardResponseSchema(ma.Schema):
+    one_day_scorecard = fields.Nested(ScorecardSchema)
+    seven_day_scorecard = fields.Nested(ScorecardSchema)
+    thirty_day_scorecard = fields.Nested(ScorecardSchema)
+
+
+# We create an instance of the new schema to use in our view
+inventory_scorecard_schema = InventoryScorecardResponseSchema()

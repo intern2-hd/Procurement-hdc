@@ -153,7 +153,7 @@ type ProductForm = z.infer<typeof productSchema>;
 type bomingForm = z.infer<typeof bomingSchema>;
 
 export default function ProductViewPage(
-  productBomingEditing: productBomingEditing,
+  productBomingEditing: productBomingEditing
 ) {
   const router = useRouter();
   const params = useParams();
@@ -336,7 +336,7 @@ export default function ProductViewPage(
     // The fix: Use the logical OR operator (||) to provide a default empty array
     // if bombingFormState.bombingData is undefined.
     const newBombingData = (bomingFormState.bombingData || []).filter((item) =>
-      currentSelectedSkus.includes(item.sku),
+      currentSelectedSkus.includes(item.sku)
     );
 
     // Add any new SKUs that were just selected
@@ -368,7 +368,7 @@ export default function ProductViewPage(
   // New handler to update the quantity for a specific SKU in the table
   const handleQuantityChange = (skuToUpdate: any, newQuantity: any) => {
     const updatedBombingData = bombingFormState.bombingData.map((item) =>
-      item.sku === skuToUpdate ? { ...item, quantity: Number(newQuantity) } : item,
+      item.sku === skuToUpdate ? { ...item, quantity: Number(newQuantity) } : item
     );
     handleBombingFormChange("bombingData", updatedBombingData);
   };
@@ -450,23 +450,23 @@ export default function ProductViewPage(
   }, []);
 
   const selectedCategory: any = categories.find(
-    (cat: any) => cat.id === product?.category,
+    (cat: any) => cat.id === product?.category
   );
   const selectedSubcategory: any = subCategories.find(
-    (sub: any) => sub.id === product?.sub_category,
+    (sub: any) => sub.id === product?.sub_category
   );
   const selectedBrand: any = brands.find((b: any) => b.id === product?.brand);
   const selectedSize: any = sizes.find((s: any) => s.id === product?.size);
   const selectedHsn: any = hsnCodes.find((h: any) => h.id === product?.hsn);
   const selectedClassification: any = classifications.find(
-    (c: any) => c.id === product?.classification,
+    (c: any) => c.id === product?.classification
   );
   const selectedStatus: any = statusOptions.find(
-    (s: any) => s.id == product?.status,
+    (s: any) => s.id == product?.status
   );
   const selectedType: any = typeOptions.find((t: any) => t.id == product?.type);
   const selectedPriority: any = priorityOptions.find(
-    (p: any) => p.id == product?.priority,
+    (p: any) => p.id == product?.priority
   );
 
   // as we have shopify urls and not local endpoints
@@ -544,55 +544,61 @@ export default function ProductViewPage(
     setIsCarouselOpen(true);
   };
 
-  // web cameara images 
+  // web cameara images
   const [showCamera, setShowCamera] = useState(false);
-const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
-useEffect(() => {
-  if (showCamera) {
-    navigator.mediaDevices.getUserMedia({ video: true })
-      .then(stream => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      })
-      .catch(err => {
-        console.error("Error accessing webcam:", err);
-        toast.error("Unable to access webcam");
-        setShowCamera(false);
-      });
-  } else {
-    stopCamera();
-  }
-}, [showCamera]);
+  useEffect(() => {
+    if (showCamera) {
+      navigator.mediaDevices
+        .getUserMedia({ video: true })
+        .then((stream) => {
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+          }
+        })
+        .catch((err) => {
+          console.error("Error accessing webcam:", err);
+          toast.error("Unable to access webcam");
+          setShowCamera(false);
+        });
+    } else {
+      stopCamera();
+    }
+  }, [showCamera]);
 
-const stopCamera = () => {
-  if (videoRef.current && videoRef.current.srcObject) {
-    const stream = videoRef.current.srcObject as MediaStream;
-    stream.getTracks().forEach(track => track.stop());
-    videoRef.current.srcObject = null;
-  }
-  setShowCamera(false);
-};
+  const stopCamera = () => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((track) => track.stop());
+      videoRef.current.srcObject = null;
+    }
+    setShowCamera(false);
+  };
 
-const capturePhoto = () => {
-  if (!videoRef.current) return;
-  const canvas = document.createElement("canvas");
-  canvas.width = videoRef.current.videoWidth;
-  canvas.height = videoRef.current.videoHeight;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.drawImage(videoRef.current, 0, 0);
-    canvas.toBlob(blob => {
-      if (blob) {
-        const file = new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" });
-        handleFileSelect({ target: { files: [file] } } as any); // reuse existing handler
-        stopCamera();
-      }
-    }, "image/jpeg", 0.95);
-  }
-};
-
+  const capturePhoto = () => {
+    if (!videoRef.current) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = videoRef.current.videoWidth;
+    canvas.height = videoRef.current.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(videoRef.current, 0, 0);
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            const file = new File([blob], `photo-${Date.now()}.jpg`, {
+              type: "image/jpeg",
+            });
+            handleFileSelect({ target: { files: [file] } } as any); // reuse existing handler
+            stopCamera();
+          }
+        },
+        "image/jpeg",
+        0.95
+      );
+    }
+  };
 
   // Image management functions using your existing ProductsImageService
   const loadProductImages = async () => {
@@ -601,8 +607,11 @@ const capturePhoto = () => {
     setIsLoadingImages(true);
     try {
       const response = await ProductsImageService.getProductImageImages(id);
+      console.log("API raw response:", response);
+
       if (response && response.image_urls) {
         setProductImages(response.image_urls);
+        console.log(response.image_urls,"image response ,,,, jjj");
       } else {
         setProductImages([]);
       }
@@ -621,42 +630,78 @@ const capturePhoto = () => {
     }
   };
 
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || []);
-    if (files.length === 0) return;
 
-    // Get current image count
-    const currentImageCount = productImages.length;
+  const convertToJpeg = (file: File): Promise<File> => {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
 
-    // Validate file count (max 5 images total)
-    const totalImages = currentImageCount + files.length;
-    if (totalImages > 5) {
-      toast.error("You can upload up to 5 images per product");
-      return;
-    }
+        // Optional: resize large camera images (e.g., max 1600px width)
+        const maxWidth = 1600;
+        const scale = Math.min(1, maxWidth / img.width);
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
 
-    // Validate file types
-    const validTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-    const invalidFiles = files.filter((file) => !validTypes.includes(file.type));
-    if (invalidFiles.length > 0) {
-      toast.error("Please select only JPG, JPEG, PNG, or WEBP files");
-      return;
-    }
+        const ctx = canvas.getContext("2d");
+        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-    // Validate file sizes (5MB per file)
-    const maxSize = 5 * 1024 * 1024;
-    const oversizedFiles = files.filter((file) => file.size > maxSize);
-    if (oversizedFiles.length > 0) {
-      toast.error("Each file must be smaller than 5MB");
-      return;
-    }
+        canvas.toBlob(
+          (blob) => {
+            if (blob) {
+              resolve(
+                new File([blob], file.name.replace(/\.\w+$/, ".jpg"), {
+                  type: "image/jpeg",
+                })
+              );
+            }
+          },
+          "image/jpeg",
+          0.85 // lower quality = smaller file, removes most EXIF automatically
+        );
+      };
+      img.src = e.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+};
 
-    setSelectedFiles(files);
 
-    // Create preview URLs
-    const previewUrls = files.map((file) => URL.createObjectURL(file));
-    setImagePreviewUrls(previewUrls);
-  };
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const files = Array.from(event.target.files || []);
+  if (files.length === 0) return;
+
+  const currentImageCount = productImages.length;
+  if (currentImageCount + files.length > 5) {
+    toast.error("You can upload up to 5 images per product");
+    return;
+  }
+
+  const maxSize = 5 * 1024 * 1024;
+  if (files.some((file) => file.size > maxSize)) {
+    toast.error("Each file must be smaller than 5MB");
+    return;
+  }
+
+  const processedFiles = await Promise.all(
+    files.map((file) => {
+      const needsConversion =
+        ["image/heic", "image/heif", "image/webp"].includes(file.type) ||
+        file.name.toLowerCase().endsWith(".heic") ||
+        file.name.toLowerCase().endsWith(".heif") ||
+        file.name.toLowerCase().endsWith(".webp");
+
+      return needsConversion ? convertToJpeg(file) : Promise.resolve(file);
+    })
+  );
+
+  setSelectedFiles(processedFiles);
+  setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
+};
+
+
 
   const uploadImages = async () => {
     if (selectedFiles.length === 0) return;
@@ -686,7 +731,7 @@ const capturePhoto = () => {
 
         // Clear the file input
         const fileInput = document.getElementById(
-          "image-upload",
+          "image-upload"
         ) as HTMLInputElement;
         if (fileInput) fileInput.value = "";
       }
@@ -807,7 +852,7 @@ const capturePhoto = () => {
           Array.isArray(productData.preferred_vendors)
         ) {
           const vendorIds = productData.preferred_vendors.map(
-            (vendor: any) => vendor.id,
+            (vendor: any) => vendor.id
           );
           setFormState((prevState: any) => ({
             ...prevState,
@@ -823,7 +868,7 @@ const capturePhoto = () => {
         await loadDropdowns();
         if (productData.category) {
           const subs = await ProductSubCategoriesService.postProductSubCategories(
-            productData.category,
+            productData.category
           );
           setSubCategories(subs || []);
         }
@@ -846,7 +891,7 @@ const capturePhoto = () => {
   useEffect(() => {
     if (!formState?.category) return;
     ProductSubCategoriesService.postProductSubCategories(formState.category).then(
-      (subs: any) => setSubCategories(subs || []),
+      (subs: any) => setSubCategories(subs || [])
     );
   }, [formState?.category]);
 
@@ -1081,7 +1126,7 @@ const capturePhoto = () => {
                         field.name as keyof ProductForm,
                         field.type === "number"
                           ? Number(e.target.value)
-                          : e.target.value,
+                          : e.target.value
                       )
                     }
                   />
@@ -1246,7 +1291,7 @@ const capturePhoto = () => {
                   <MultiSelect
                     options={fabricOptions}
                     selected={fabricOptions.filter((opt) =>
-                      selectedFabrics.includes(Number(opt.value)),
+                      selectedFabrics.includes(Number(opt.value))
                     )}
                     onChange={(selected) => {
                       const fabricIds = selected.map((item) => Number(item.value));
@@ -1283,7 +1328,7 @@ const capturePhoto = () => {
                     onChange={(selected) =>
                       handleChange(
                         "preferred_vendor_ids",
-                        selected.map((s) => Number(s.value)),
+                        selected.map((s) => Number(s.value))
                       )
                     }
                     placeholder="Select preferred vendors..."
@@ -1442,7 +1487,7 @@ const capturePhoto = () => {
           <div className="w-full lg:w-[400px] space-y-4">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label className="font-semibold">Product Images kkkkk ll:</Label>
+                <Label className="font-semibold">Product Images:</Label>
                 {isEditing && (
                   <div className="flex gap-2">
                     <Button
@@ -1493,38 +1538,40 @@ const capturePhoto = () => {
 
                     {/* File Upload */}
                     {/* File Upload */}
-<div className="space-y-2">
-  <Label className="text-sm font-medium">Add New Images kkkkk:</Label>
+                    <div className="space-y-2">
+                      <Label className="text-sm font-medium">
+                        Add New Images:
+                      </Label>
 
-  {/* Standard input (mobile devices will open camera if capture is supported) */}
-  <input
-    id="image-upload"
-    type="file"
-    multiple
-    accept="image/jpeg,image/jpg,image/png,image/webp"
-    capture="environment"
-    onChange={handleFileSelect}
-    className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
-    disabled={imageUrls.length >= 5}
-  />
+                      {/* Standard input (mobile devices will open camera if capture is supported) */}
+                      <input
+                        id="image-upload"
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif"
 
-  {/* Webcam capture button for desktop */}
-  <Button
-    type="button"
-    variant="outline"
-    size="sm"
-    onClick={() => setShowCamera(true)}
-    disabled={imageUrls.length >= 5}
-  >
-    <Camera className="w-4 h-4 mr-1" />
-    Take Photo
-  </Button>
+                        // capture="environment"
+                        onChange={handleFileSelect}
+                        className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
+                        disabled={imageUrls.length >= 5}
+                      />
 
-  <p className="text-xs text-muted-foreground">
-    Supported formats: JPG, JPEG, PNG, WEBP (max 5MB each)
-  </p>
-</div>
+                      {/* Webcam capture button for desktop */}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowCamera(true)}
+                        disabled={imageUrls.length >= 5}
+                      >
+                        <Camera className="w-4 h-4 mr-1" />
+                        Take Photo
+                      </Button>
 
+                      <p className="text-xs text-muted-foreground">
+                        Supported formats: JPG, JPEG, PNG, WEBP (max 5MB each)
+                      </p>
+                    </div>
 
                     {/* Image Previews for Selected Files */}
                     {selectedFiles.length > 0 && (
@@ -1700,31 +1747,29 @@ const capturePhoto = () => {
       </Card>
 
       {showCamera && (
-  <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
-    <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
-      <h4 className="font-semibold">Take a Photo</h4>
+        <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
+          <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
+            <h4 className="font-semibold">Take a Photo</h4>
 
-      {/* Webcam preview */}
-      <video
-  ref={videoRef}
-  autoPlay
-  playsInline
-  className="w-full h-64 bg-black rounded-md object-cover"
-/>
+            {/* Webcam preview */}
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              className="w-full h-64 bg-black rounded-md object-cover"
+            />
 
-
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={() => stopCamera()}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={() => capturePhoto()}>
-          Capture
-        </Button>
-      </div>
-    </div>
-  </div>
-)}
-
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => stopCamera()}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={() => capturePhoto()}>
+                Capture
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* New BOM Data Table Section */}
       <Card className="mt-6">

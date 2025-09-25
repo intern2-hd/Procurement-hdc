@@ -278,10 +278,6 @@ const initialDefaultFormState = useMemo(() => {
 }, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
 console.log("Initial Default Form State: ", initialDefaultFormState.other_job_work);
 
-
-
-
-
   
   
 
@@ -326,12 +322,14 @@ console.log("Initial Default Form State: ", initialDefaultFormState.other_job_wo
 
 
 
+
 useEffect(() => {
   form.reset({
     ...form.getValues(), // preserve current values
     ...initialDefaultFormState, // overwrite only known fields
   });
 }, [initialDefaultFormState]);
+
 
 
 

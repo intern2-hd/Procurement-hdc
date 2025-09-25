@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState, useCallback } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { format } from "date-fns";
 import {
   Calendar as CalendarIcon,
@@ -11,12 +11,11 @@ import {
   ThumbsUp,
   Activity,
 } from "lucide-react";
-
-// Import all necessary services, types, and UI components
 import { DashboardService, ProductTagsService } from "@/middleware";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { InventoryDashboardTable } from "@/components/InventoryDashboardTable";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -28,9 +27,10 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
-import { Input } from "@/components/ui/input";
 
-// --- Type Definitions for API Response ---
+import useSearchStore from "@/stores/searchStore"; // Import the Zustand store
+
+// --- Type Definitions ---
 interface Pagination {
   total_items: number;
   total_pages: number;
@@ -45,16 +45,23 @@ interface ScorecardData {
   ticks: number;
   exclamations: number;
   crosses: number;
+  zeros: number;
   total_metrics: number;
 }
 
-// --- Hardcoded dropdown options ---
+// --- Hardcoded options ---
 const productValues = ["HIGH", "LOW"];
 const productUtilizations = ["HIGH", "LOW"];
-const PER_PAGE = 30; // Items per page
+const PER_PAGE = 30;
 
-// --- Scorecard Display Component ---
-const ScorecardDisplay = ({ scorecard }: { scorecard: ScorecardData }) => {
+// --- Scorecard Component ---
+const ScorecardDisplay = ({
+  scorecard,
+  title,
+}: {
+  scorecard: ScorecardData;
+  title: string;
+}) => {
   const getScorecardEmoji = () => {
     if (scorecard.score_percentage >= 95)
       return <TrendingUp className="h-8 w-8 text-green-500" />;
@@ -63,138 +70,118 @@ const ScorecardDisplay = ({ scorecard }: { scorecard: ScorecardData }) => {
     return <Activity className="h-8 w-8 text-yellow-500" />;
   };
 
+  const [isFlipped, setIsFlipped] = useState(false);
+
+  const handleClick = () => {
+    setIsFlipped(!isFlipped);
+  };
+
   return (
-    <div className="mb-4 p-4 border rounded-lg bg-card flex items-center justify-between flex-wrap gap-4">
-      <div className="flex items-center space-x-4">
-        {getScorecardEmoji()}
-        <div>
-          <p className="text-xl font-bold">{scorecard.score_percentage}%</p>
-          <p className="text-sm text-muted-foreground">Stock Health Score</p>
+    <div className="flip-card w-64 h-48 border rounded-md bg-card">
+      <div
+        className={`flip-card-inner ${isFlipped ? "flipped" : ""}`}
+        onClick={handleClick}
+      >
+        <div className="flip-card-front bg-card rounded-lg flex flex-col justify-center items-center p-4">
+          <p className="text-xl font-bold">{title}</p>
+          <div className="flex items-center mt-2">
+            {getScorecardEmoji()}
+            <div className="ml-2">
+              <p className="text-2xl font-bold">{scorecard.score_percentage}%</p>
+              <p className="text-sm text-muted-foreground">Stock Health Score</p>
+            </div>
+          </div>
         </div>
-      </div>
-      <div className="flex space-x-6 text-sm">
-        <div className="flex items-center space-x-2">
-          <CheckCircle2 className="h-4 w-4 text-green-500" />
-          <span>{scorecard.ticks} In Stock</span>
-        </div>
-        <div className="flex items-center space-x-2">
-          <AlertCircle className="h-4 w-4 text-yellow-500" />
-          <span>{scorecard.exclamations} Overstock</span>
-        </div>
-        <div className="flex items-center space-x-2">
-          <XCircle className="h-4 w-4 text-destructive" />
-          <span>{scorecard.crosses} Understock</span>
+        <div className="flip-card-back bg-card rounded-lg flex flex-col justify-center items-center p-4">
+          <div className="flex flex-col space-y-2 text-sm">
+            <div className="flex items-center space-x-2">
+              <CheckCircle2 className="h-4 w-4 text-green-500" />
+              <span>{scorecard.ticks} In Stock</span>
+            </div>
+            <div className="flex items-center space-x-2">
+              <AlertCircle className="h-4 w-4 text-yellow-500" />
+              <span>{scorecard.exclamations} Overstock</span>
+            </div>
+            <div className="flex items-center space-x-2">
+              <XCircle className="h-4 w-4 text-destructive" />
+              <span>{scorecard.crosses} Understock</span>
+            </div>
+            <div className="flex items-center space-x-2">
+              <XCircle className="h-4 w-4 text-muted-foreground" />
+              <span>{scorecard.zeros} Zero Stock</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   );
 };
-
-// --- Main Page Component ---
+// --- Main Dashboard Component ---
 const InventoryDashboardPage = () => {
-  // --- Component State ---
   const [cachedPages, setCachedPages] = useState<{
     [page: number]: { data: any[]; pagination: Pagination };
   }>({});
-  const [searchTerm, setSearchTerm] = useState("");
-  const [scorecard, setScorecard] = useState<ScorecardData | null>(null);
+  const searchTerm = useSearchStore((state) => state.searchTerm);
+  const [oneDayScorecard, setOneDayScorecard] = useState<ScorecardData | null>(
+    null,
+  );
+  const [sevenDayScorecard, setSevenDayScorecard] = useState<ScorecardData | null>(
+    null,
+  );
+  const [thirtyDayScorecard, setThirtyDayScorecard] =
+    useState<ScorecardData | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingFilters, setIsLoadingFilters] = useState(true);
-
-  // Filter States
-  const [endDate, setEndDate] = useState<Date>(new Date());
-  const [filters, setFilters] = useState({
+  const [isOneDayScorecardLoading, setOneDayScorecardIsLoading] = useState(true);
+  const [isSevenDayScorecardLoading, setSevenDayScorecardIsLoading] =
+    useState(true);
+  const [isThirtyDayScorecardLoading, setThirtyDayScorecardIsLoading] =
+    useState(true);
+  const [selectedEndDate, setSelectedEndDate] = useState<Date>(new Date());
+  const [filterSelections, setFilterSelections] = useState({
     product_type: "finished_goods",
-    value: "",
-    utilization: "",
+    value: "HIGH",
+    utilization: "HIGH",
     owner_name: "",
     collection_id: "",
   });
-
-  // Dropdown Options States
+  const [appliedFilters, setAppliedFilters] = useState({
+    ...filterSelections,
+    end_date: format(selectedEndDate, "yyyy-MM-dd"),
+  });
   const [productTypes, setProductTypes] = useState<string[]>([]);
   const [owners, setOwners] = useState<string[]>([]);
   const [collections, setCollections] = useState<ProductTag[]>([]);
 
-  // --- Handlers ---
-  const handleFilterChange = (field: keyof typeof filters, value: string) => {
+  const handleFilterChange = (
+    field: keyof typeof filterSelections,
+    value: string,
+  ) => {
     const finalValue = value === "all" ? "" : value;
-    setFilters((prev) => {
-      const newFilters = { ...prev, [field]: finalValue };
+    setFilterSelections((prev) => {
+      const newSelections = { ...prev, [field]: finalValue };
       if (field === "owner_name") {
-        newFilters.collection_id = "";
+        newSelections.collection_id = "";
       }
-      return newFilters;
+      return newSelections;
     });
   };
 
-  // --- Data Fetching Logic ---
-  const fetchData = useCallback(
-    async (pageToFetch: number, isPrefetch = false) => {
-      // First, check the cache.
-      if (cachedPages[pageToFetch]) {
-        // If it's an active navigation to a page we already have,
-        // just update the main pagination state from the cache and we're done.
-        if (!isPrefetch) {
-          setPagination(cachedPages[pageToFetch].pagination);
-        }
-        return; // Exit the function.
-      }
-
-      // If not cached, proceed to fetch from the API.
-      if (!isPrefetch) {
-        setIsLoading(true);
-      }
-
-      try {
-        const result = await DashboardService.getInventoryData({
-          ...filters,
-          page: pageToFetch,
-          search_term: searchTerm,
-          per_page: PER_PAGE,
-          end_date: format(endDate, "yyyy-MM-dd"),
-          collection_id: filters.collection_id
-            ? Number(filters.collection_id)
-            : undefined,
-        });
-
-        // Store the entire result (data and pagination) in our new cache.
-        setCachedPages((prev) => ({
-          ...prev,
-          [pageToFetch]: { data: result.data, pagination: result.pagination },
-        }));
-
-        // Update the main UI state if it's an active fetch.
-        if (!isPrefetch) {
-          setPagination(result.pagination);
-          if (pageToFetch === 1) {
-            setScorecard(result.scorecard);
-          }
-        }
-      } catch (error) {
-        console.error(`Failed to fetch data for page ${pageToFetch}:`, error);
-      } finally {
-        if (!isPrefetch) {
-          setIsLoading(false);
-        }
-      }
-    },
-    [cachedPages, filters, endDate, searchTerm],
-  ); // Update dependencies
-
   const handleApplyFilters = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setCachedPages({});
+    const newAppliedFilters = {
+      ...filterSelections,
+      end_date: format(selectedEndDate, "yyyy-MM-dd"),
+    };
+    setAppliedFilters(newAppliedFilters);
     if (currentPage !== 1) {
       setCurrentPage(1);
-    } else {
-      fetchData(1);
     }
+    setCachedPages({});
   };
 
-  // --- useEffect Hooks ---
   useEffect(() => {
     const fetchDropdownData = async () => {
       try {
@@ -219,9 +206,9 @@ const InventoryDashboardPage = () => {
     if (isLoadingFilters) return;
     const fetchCollectionsForOwner = async () => {
       try {
-        if (filters.owner_name) {
+        if (filterSelections.owner_name) {
           const collectionList = await ProductTagsService.getCollectionsByOwner(
-            filters.owner_name,
+            filterSelections.owner_name,
           );
           setCollections(collectionList);
         } else {
@@ -234,33 +221,114 @@ const InventoryDashboardPage = () => {
       }
     };
     fetchCollectionsForOwner();
-  }, [filters.owner_name, isLoadingFilters]);
+  }, [filterSelections.owner_name, isLoadingFilters]);
 
+  // --- Main Data Fetching Effect (with Independent Fetches) ---
   useEffect(() => {
-    if (!isLoadingFilters) {
-      fetchData(currentPage);
-    }
-  }, [currentPage, isLoadingFilters, fetchData]);
+    if (isLoadingFilters) return;
 
+    const queryParams = {
+      ...appliedFilters,
+      search_term: searchTerm,
+      per_page: PER_PAGE,
+      page: currentPage,
+      collection_id: appliedFilters.collection_id
+        ? Number(appliedFilters.collection_id)
+        : undefined,
+    };
+
+    if (currentPage === 1) {
+      setOneDayScorecardIsLoading(true);
+      setSevenDayScorecardIsLoading(true);
+      setThirtyDayScorecardIsLoading(true);
+      setIsLoading(true);
+
+      // Fetch Scorecard independently
+      DashboardService.getInventoryScorecard(queryParams)
+        .then((result) => {
+          setOneDayScorecard(result.one_day_scorecard);
+          setSevenDayScorecard(result.seven_day_scorecard);
+          setThirtyDayScorecard(result.thirty_day_scorecard);
+        })
+        .catch((error) => console.error("Failed to fetch scorecard:", error))
+        .finally(() => {
+          setOneDayScorecardIsLoading(false);
+          setSevenDayScorecardIsLoading(false);
+          setThirtyDayScorecardIsLoading(false);
+        });
+
+      // Fetch Table Data independently
+      DashboardService.getInventoryItems(queryParams)
+        .then((result) => {
+          setCachedPages({
+            1: { data: result.data, pagination: result.pagination },
+          });
+          setPagination(result.pagination);
+        })
+        .catch((error) => console.error("Failed to fetch items:", error))
+        .finally(() => setIsLoading(false));
+    } else {
+      // For pagination, only fetch items
+      if (cachedPages[currentPage]) {
+        setPagination(cachedPages[currentPage].pagination);
+        return;
+      }
+
+      setIsLoading(true);
+      DashboardService.getInventoryItems(queryParams)
+        .then((result) => {
+          setCachedPages((prev) => ({
+            ...prev,
+            [currentPage]: { data: result.data, pagination: result.pagination },
+          }));
+          setPagination(result.pagination);
+        })
+        .catch((error) =>
+          console.error(`Failed to fetch items for page ${currentPage}:`, error),
+        )
+        .finally(() => setIsLoading(false));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedFilters, currentPage, isLoadingFilters, searchTerm]);
+
+  // Prefetching effect remains the same
   useEffect(() => {
-    if (pagination?.has_next) {
-      fetchData(currentPage + 1, true); // Prefetch next page
-    }
-  }, [currentPage, pagination, fetchData]); // Add pagination and fetchData
+    const prefetchNextPage = async () => {
+      if (pagination?.has_next && !cachedPages[currentPage + 1]) {
+        const queryParams = {
+          ...appliedFilters,
+          search_term: searchTerm,
+          per_page: PER_PAGE,
+          page: currentPage + 1,
+          collection_id: appliedFilters.collection_id
+            ? Number(appliedFilters.collection_id)
+            : undefined,
+        };
+        try {
+          const result = await DashboardService.getInventoryItems(queryParams);
+          setCachedPages((prev) => ({
+            ...prev,
+            [currentPage + 1]: { data: result.data, pagination: result.pagination },
+          }));
+        } catch (error) {
+          console.error(`Failed to prefetch page ${currentPage + 1}:`, error);
+        }
+      }
+    };
+    prefetchNextPage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
 
-  // --- ADD ---: A new variable to hold the data for the currently viewed page.
   const currentData = cachedPages[currentPage]?.data || [];
 
   return (
     <div>
       <h1 className="text-2xl font-bold mb-4">Inventory Dashboard</h1>
-
-      {scorecard && <ScorecardDisplay scorecard={scorecard} />}
-
       <form
         onSubmit={handleApplyFilters}
         className="flex items-end flex-wrap gap-4 mb-4 p-4 border rounded-lg bg-card"
       >
+        {/* Date Picker */}
         <div className="flex flex-col space-y-2">
           <Label>End Date</Label>
           <Popover>
@@ -269,12 +337,12 @@ const InventoryDashboardPage = () => {
                 variant={"outline"}
                 className={cn(
                   "w-[180px] justify-start text-left font-normal",
-                  !endDate && "text-muted-foreground",
+                  !selectedEndDate && "text-muted-foreground",
                 )}
               >
                 <CalendarIcon className="mr-2 h-4 w-4" />
-                {endDate ? (
-                  format(endDate, "MMM d, yyyy")
+                {selectedEndDate ? (
+                  format(selectedEndDate, "MMM d, yyyy")
                 ) : (
                   <span>Pick a date</span>
                 )}
@@ -283,19 +351,20 @@ const InventoryDashboardPage = () => {
             <PopoverContent className="w-auto p-0">
               <Calendar
                 mode="single"
-                selected={endDate}
+                selected={selectedEndDate}
                 disabled={{ after: new Date() }}
-                onSelect={(date) => setEndDate(date || new Date())}
+                onSelect={(date) => setSelectedEndDate(date || new Date())}
                 initialFocus
               />
             </PopoverContent>
           </Popover>
         </div>
+        {/* Product Type */}
         <div className="flex flex-col space-y-2">
           <Label>Product Type</Label>
           <Select
             onValueChange={(value) => handleFilterChange("product_type", value)}
-            value={filters.product_type || "all"}
+            value={filterSelections.product_type || "all"}
           >
             <SelectTrigger className="w-[180px]">
               <SelectValue placeholder="All Types" />
@@ -310,11 +379,12 @@ const InventoryDashboardPage = () => {
             </SelectContent>
           </Select>
         </div>
+        {/* Value */}
         <div className="flex flex-col space-y-2">
           <Label>Value</Label>
           <Select
             onValueChange={(value) => handleFilterChange("value", value)}
-            value={filters.value || "all"}
+            value={filterSelections.value || "all"}
           >
             <SelectTrigger className="w-[180px]">
               <SelectValue placeholder="All Values" />
@@ -329,11 +399,12 @@ const InventoryDashboardPage = () => {
             </SelectContent>
           </Select>
         </div>
+        {/* Utilization */}
         <div className="flex flex-col space-y-2">
           <Label>Utilization</Label>
           <Select
             onValueChange={(value) => handleFilterChange("utilization", value)}
-            value={filters.utilization || "all"}
+            value={filterSelections.utilization || "all"}
           >
             <SelectTrigger className="w-[180px]">
               <SelectValue placeholder="All Utilizations" />
@@ -348,11 +419,12 @@ const InventoryDashboardPage = () => {
             </SelectContent>
           </Select>
         </div>
+        {/* Owner */}
         <div className="flex flex-col space-y-2">
           <Label>Owner</Label>
           <Select
             onValueChange={(value) => handleFilterChange("owner_name", value)}
-            value={filters.owner_name || "all"}
+            value={filterSelections.owner_name || "all"}
           >
             <SelectTrigger className="w-[180px]">
               <SelectValue placeholder="All Owners" />
@@ -367,16 +439,17 @@ const InventoryDashboardPage = () => {
             </SelectContent>
           </Select>
         </div>
+        {/* Collection */}
         <div className="flex flex-col space-y-2">
           <Label>Collection</Label>
           <Select
             onValueChange={(value) => handleFilterChange("collection_id", value)}
-            value={filters.collection_id || "all"}
+            value={filterSelections.collection_id || "all"}
           >
             <SelectTrigger className="w-[180px]">
               <SelectValue placeholder="All Collections" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="max-h-[250px]">
               <SelectItem value="all">All Collections</SelectItem>
               {collections.map((col) => (
                 <SelectItem key={col.id} value={String(col.id)}>
@@ -386,16 +459,58 @@ const InventoryDashboardPage = () => {
             </SelectContent>
           </Select>
         </div>
-        <Button type="submit" disabled={isLoading}>
+        <Button
+          type="submit"
+          disabled={
+            isLoading ||
+            isOneDayScorecardLoading ||
+            isSevenDayScorecardLoading ||
+            isThirtyDayScorecardLoading
+          }
+        >
           Apply Filters
         </Button>
       </form>
 
-      {isLoading ? (
-        <p className="flex justify-center items-center h-64">Loading...</p>
-      ) : currentData && currentData.length > 0 ? (
+      {/* Scorecard Display */}
+      {isOneDayScorecardLoading ||
+      isSevenDayScorecardLoading ||
+      isThirtyDayScorecardLoading ? (
+        <div className="mb-4 p-4 border rounded-lg bg-card flex items-center justify-between flex-wrap gap-4">
+          <div className="flex items-center space-x-4">
+            <Skeleton className="h-8 w-8 rounded-full" />
+            <div>
+              <Skeleton className="h-7 w-20 rounded" />
+              <Skeleton className="h-4 w-32 rounded mt-1" />
+            </div>
+          </div>
+          <div className="flex space-x-6 text-sm">
+            <Skeleton className="h-5 w-24 rounded" />
+            <Skeleton className="h-5 w-24 rounded" />
+            <Skeleton className="h-5 w-24 rounded" />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-row gap-4">
+          {oneDayScorecard && (
+            <ScorecardDisplay scorecard={oneDayScorecard} title="Today's" />
+          )}
+          {sevenDayScorecard && (
+            <ScorecardDisplay scorecard={sevenDayScorecard} title="Last 7 Days" />
+          )}
+          {thirtyDayScorecard && (
+            <ScorecardDisplay scorecard={thirtyDayScorecard} title="Last 30 Days" />
+          )}
+        </div>
+      )}
+      {/* Table and Pagination */}
+      {isLoading && currentData.length === 0 ? (
+        <div className="flex justify-center items-center h-64">
+          <p>Loading...</p>
+        </div>
+      ) : currentData.length > 0 ? (
         <>
-          <InventoryDashboardTable data={currentData} endDate={endDate} />
+          <InventoryDashboardTable data={currentData} endDate={selectedEndDate} />
           {pagination && (
             <div className="flex items-center justify-between mt-4">
               <p className="text-sm text-muted-foreground">
