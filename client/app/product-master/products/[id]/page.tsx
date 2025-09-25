@@ -595,7 +595,9 @@ export default function ProductViewPage(
           }
         },
         "image/jpeg",
+
         0.95
+
       );
     }
   };
@@ -1540,7 +1542,9 @@ export default function ProductViewPage(
                     {/* File Upload */}
                     <div className="space-y-2">
                       <Label className="text-sm font-medium">
+
                         Add New Images:
+
                       </Label>
 
                       {/* Standard input (mobile devices will open camera if capture is supported) */}
@@ -1548,9 +1552,11 @@ export default function ProductViewPage(
                         id="image-upload"
                         type="file"
                         multiple
+
                         accept="image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif"
 
-                        // capture="environment"
+                        capture="environment"
+
                         onChange={handleFileSelect}
                         className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
                         disabled={imageUrls.length >= 5}

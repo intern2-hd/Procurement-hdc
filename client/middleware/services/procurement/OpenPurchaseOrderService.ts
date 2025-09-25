@@ -142,7 +142,6 @@ export class OpenPurchaseOrderService {
   }
 
 
-
   public static post_actionable_date(order_number: string, data: any): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -168,5 +167,6 @@ export class OpenPurchaseOrderService {
       },
     });
   }
+
 
 }

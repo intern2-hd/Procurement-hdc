@@ -336,7 +336,6 @@ useEffect(() => {
 
 
 
-
 const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
 const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
 

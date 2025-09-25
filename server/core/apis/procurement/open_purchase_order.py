@@ -924,7 +924,6 @@ def get_invoice_po(user_id, user_role, order_number):
 
     except Exception as e:
 
-
         return HDCoError.server_error(rollback_db=True, error=e)
     
 
