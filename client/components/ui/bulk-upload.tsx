@@ -14,12 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Calendar } from "@/components/ui/calendar"; // Using existing calendar component
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
-import { format } from "date-fns";
-import { CalendarIcon } from "lucide-react";
-
+import { DatePicker } from "@/components/ui/date-picker";
 export type UploadType = "create" | "stock";
 interface UploadFileDialogProps {
   onUpload: (file: File, uploadType: UploadType, updateDate?: Date) => void;
@@ -98,32 +93,13 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
           {uploadType === "stock" && (
             <div className="space-y-2">
               <Label>Select Update Date</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant={"outline"}
-                    className={cn(
-                      "w-[240px] justify-start text-left font-normal",
-                      !date && "text-muted-foreground",
-                    )}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {date ? format(date, "PPP") : <span>Pick a date</span>}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={date}
-                    onSelect={setDate}
-                    disabled={undefined}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
+              <DatePicker
+                placeholder="Select a date"
+                value={date}
+                onChange={(date) => setDate(date || new Date())}
+              />
             </div>
           )}
-
           <div className="space-y-3">
             <Label htmlFor="file">Choose a file</Label>
             <Input

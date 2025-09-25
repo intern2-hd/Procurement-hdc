@@ -287,6 +287,7 @@ const getColumns = (
   accessorKey: "actionable_date",
 
   header: "Next Follow Up Date",
+
   cell: ({ row }) => {
     const po = row.original;
 

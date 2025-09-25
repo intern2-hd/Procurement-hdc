@@ -52,6 +52,8 @@ import {
 
 import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog";
 
+import imageCompression from "browser-image-compression";
+
 // Schema
 const ProductSchema = z.object({
   sku: z.string().min(1, "SKU is required"),
@@ -522,6 +524,8 @@ export default function ProductsPage() {
 
         const uploadedImageUrls = imageUploadResponse.image_urls.join(",");
 
+        console.log("Image upload response:", imageUploadResponse);
+
         await ProductsService.patchProductEdit({
           id: productIdRef.current,
           image_url: uploadedImageUrls,
@@ -612,16 +616,43 @@ export default function ProductsPage() {
     }));
   };
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files) {
-      const newImages: File[] = Array.from(files).slice(0, 5); // Limit to 5 files
-      selectedImages.current = newImages; // Update useRef
-      // Generate previews
-      const previews = newImages.map((file) => URL.createObjectURL(file));
-      setImagePreviews(previews);
-    }
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const files = e.target.files;
+  if (!files) return;
+
+  // Limit to 5 files
+  const newImages: File[] = Array.from(files).slice(0, 5);
+
+  // Compression options
+  const options = {
+    maxSizeMB: 1,             // target max size per file
+    maxWidthOrHeight: 1600,   // resize if very large
+    useWebWorker: true,
+    fileType: "image/jpeg",   // force JPEG output
   };
+
+  // Process each file
+  const compressedFiles = await Promise.all(
+    newImages.map(async (file) => {
+      try {
+        const compressed = await imageCompression(file, options);
+        return new File([compressed], file.name.replace(/\.\w+$/, ".jpg"), {
+          type: "image/jpeg",
+        });
+      } catch (err) {
+        console.error("Compression failed for", file.name, err);
+        return file; // fallback to original file
+      }
+    })
+  );
+
+  // Save compressed files into your ref
+  selectedImages.current = compressedFiles;
+
+  // Generate previews
+  const previews = compressedFiles.map((file) => URL.createObjectURL(file));
+  setImagePreviews(previews);
+};
 
   // Loading indicator component
   const LoadingIndicator = () => (

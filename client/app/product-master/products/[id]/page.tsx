@@ -72,6 +72,8 @@ import { id } from "date-fns/locale";
 import { FaSpinner } from "react-icons/fa";
 import BOMForm from "@/components/product-creation-boming";
 
+import imageCompression from "browser-image-compression";
+
 type MessageState = {
   type: "success" | "error";
   text: string;
@@ -153,7 +155,7 @@ type ProductForm = z.infer<typeof productSchema>;
 type bomingForm = z.infer<typeof bomingSchema>;
 
 export default function ProductViewPage(
-  productBomingEditing: productBomingEditing,
+  productBomingEditing: productBomingEditing
 ) {
   const router = useRouter();
   const params = useParams();
@@ -336,7 +338,7 @@ export default function ProductViewPage(
     // The fix: Use the logical OR operator (||) to provide a default empty array
     // if bombingFormState.bombingData is undefined.
     const newBombingData = (bomingFormState.bombingData || []).filter((item) =>
-      currentSelectedSkus.includes(item.sku),
+      currentSelectedSkus.includes(item.sku)
     );
 
     // Add any new SKUs that were just selected
@@ -368,7 +370,7 @@ export default function ProductViewPage(
   // New handler to update the quantity for a specific SKU in the table
   const handleQuantityChange = (skuToUpdate: any, newQuantity: any) => {
     const updatedBombingData = bombingFormState.bombingData.map((item) =>
-      item.sku === skuToUpdate ? { ...item, quantity: Number(newQuantity) } : item,
+      item.sku === skuToUpdate ? { ...item, quantity: Number(newQuantity) } : item
     );
     handleBombingFormChange("bombingData", updatedBombingData);
   };
@@ -450,23 +452,23 @@ export default function ProductViewPage(
   }, []);
 
   const selectedCategory: any = categories.find(
-    (cat: any) => cat.id === product?.category,
+    (cat: any) => cat.id === product?.category
   );
   const selectedSubcategory: any = subCategories.find(
-    (sub: any) => sub.id === product?.sub_category,
+    (sub: any) => sub.id === product?.sub_category
   );
   const selectedBrand: any = brands.find((b: any) => b.id === product?.brand);
   const selectedSize: any = sizes.find((s: any) => s.id === product?.size);
   const selectedHsn: any = hsnCodes.find((h: any) => h.id === product?.hsn);
   const selectedClassification: any = classifications.find(
-    (c: any) => c.id === product?.classification,
+    (c: any) => c.id === product?.classification
   );
   const selectedStatus: any = statusOptions.find(
-    (s: any) => s.id == product?.status,
+    (s: any) => s.id == product?.status
   );
   const selectedType: any = typeOptions.find((t: any) => t.id == product?.type);
   const selectedPriority: any = priorityOptions.find(
-    (p: any) => p.id == product?.priority,
+    (p: any) => p.id == product?.priority
   );
 
   // as we have shopify urls and not local endpoints
@@ -595,7 +597,9 @@ export default function ProductViewPage(
           }
         },
         "image/jpeg",
-        0.95,
+
+        0.95
+
       );
     }
   };
@@ -607,8 +611,11 @@ export default function ProductViewPage(
     setIsLoadingImages(true);
     try {
       const response = await ProductsImageService.getProductImageImages(id);
+      console.log("API raw response:", response);
+
       if (response && response.image_urls) {
         setProductImages(response.image_urls);
+        console.log(response.image_urls,"image response ,,,, jjj");
       } else {
         setProductImages([]);
       }
@@ -627,42 +634,49 @@ export default function ProductViewPage(
     }
   };
 
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || []);
-    if (files.length === 0) return;
 
-    // Get current image count
-    const currentImageCount = productImages.length;
-
-    // Validate file count (max 5 images total)
-    const totalImages = currentImageCount + files.length;
-    if (totalImages > 5) {
-      toast.error("You can upload up to 5 images per product");
-      return;
-    }
-
-    // Validate file types
-    const validTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-    const invalidFiles = files.filter((file) => !validTypes.includes(file.type));
-    if (invalidFiles.length > 0) {
-      toast.error("Please select only JPG, JPEG, PNG, or WEBP files");
-      return;
-    }
-
-    // Validate file sizes (5MB per file)
-    const maxSize = 5 * 1024 * 1024;
-    const oversizedFiles = files.filter((file) => file.size > maxSize);
-    if (oversizedFiles.length > 0) {
-      toast.error("Each file must be smaller than 5MB");
-      return;
-    }
-
-    setSelectedFiles(files);
-
-    // Create preview URLs
-    const previewUrls = files.map((file) => URL.createObjectURL(file));
-    setImagePreviewUrls(previewUrls);
+  const processImage = async (file: File): Promise<File> => {
+  const options = {
+    maxWidthOrHeight: 1600,
+    maxSizeMB: 1,
+    useWebWorker: true,
+    fileType: "image/jpeg",
   };
+
+  const compressedFile = await imageCompression(file, options);
+  return new File([compressedFile], file.name.replace(/\.\w+$/, ".jpg"), {
+    type: "image/jpeg",
+  });
+};
+
+
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const files = Array.from(event.target.files || []);
+  if (files.length === 0) return;
+
+
+  const currentImageCount = productImages.length;
+  if (currentImageCount + files.length > 5) {
+    toast.error("You can upload up to 5 images per product");
+    return;
+  }
+
+  const maxSize = 5 * 1024 * 1024;
+  if (files.some((file) => file.size > maxSize)) {
+    toast.error("Each file must be smaller than 5MB");
+    return;
+  }
+
+
+  const processedFiles = await Promise.all(files.map(processImage));
+
+
+  setSelectedFiles(processedFiles);
+  setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
+};
+
+
+
 
   const uploadImages = async () => {
     if (selectedFiles.length === 0) return;
@@ -692,7 +706,7 @@ export default function ProductViewPage(
 
         // Clear the file input
         const fileInput = document.getElementById(
-          "image-upload",
+          "image-upload"
         ) as HTMLInputElement;
         if (fileInput) fileInput.value = "";
       }
@@ -813,7 +827,7 @@ export default function ProductViewPage(
           Array.isArray(productData.preferred_vendors)
         ) {
           const vendorIds = productData.preferred_vendors.map(
-            (vendor: any) => vendor.id,
+            (vendor: any) => vendor.id
           );
           setFormState((prevState: any) => ({
             ...prevState,
@@ -829,7 +843,7 @@ export default function ProductViewPage(
         await loadDropdowns();
         if (productData.category) {
           const subs = await ProductSubCategoriesService.postProductSubCategories(
-            productData.category,
+            productData.category
           );
           setSubCategories(subs || []);
         }
@@ -852,7 +866,7 @@ export default function ProductViewPage(
   useEffect(() => {
     if (!formState?.category) return;
     ProductSubCategoriesService.postProductSubCategories(formState.category).then(
-      (subs: any) => setSubCategories(subs || []),
+      (subs: any) => setSubCategories(subs || [])
     );
   }, [formState?.category]);
 
@@ -1087,7 +1101,7 @@ export default function ProductViewPage(
                         field.name as keyof ProductForm,
                         field.type === "number"
                           ? Number(e.target.value)
-                          : e.target.value,
+                          : e.target.value
                       )
                     }
                   />
@@ -1252,7 +1266,7 @@ export default function ProductViewPage(
                   <MultiSelect
                     options={fabricOptions}
                     selected={fabricOptions.filter((opt) =>
-                      selectedFabrics.includes(Number(opt.value)),
+                      selectedFabrics.includes(Number(opt.value))
                     )}
                     onChange={(selected) => {
                       const fabricIds = selected.map((item) => Number(item.value));
@@ -1289,7 +1303,7 @@ export default function ProductViewPage(
                     onChange={(selected) =>
                       handleChange(
                         "preferred_vendor_ids",
-                        selected.map((s) => Number(s.value)),
+                        selected.map((s) => Number(s.value))
                       )
                     }
                     placeholder="Select preferred vendors..."
@@ -1501,7 +1515,9 @@ export default function ProductViewPage(
                     {/* File Upload */}
                     <div className="space-y-2">
                       <Label className="text-sm font-medium">
-                        Add New Images kkkkk:
+
+                        Add New Images:
+
                       </Label>
 
                       {/* Standard input (mobile devices will open camera if capture is supported) */}
@@ -1509,8 +1525,11 @@ export default function ProductViewPage(
                         id="image-upload"
                         type="file"
                         multiple
-                        accept="image/jpeg,image/jpg,image/png,image/webp"
+
+                        accept="image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif"
+
                         capture="environment"
+
                         onChange={handleFileSelect}
                         className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
                         disabled={imageUrls.length >= 5}
