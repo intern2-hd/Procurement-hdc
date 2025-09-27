@@ -154,16 +154,12 @@ def create(user_id, user_role):
             date=get_today_date(),
             created_by=user_id,
             updated_by=user_id,
-            grn =grn
+            grn=grn,
         )
         db.session.add(mr)
         db.session.flush()
 
-
-
         print(mr)
-
-
 
         mrid = mr.id
 
@@ -530,92 +526,79 @@ def po_approve(user_id, user_role, mrid):
 @check_jwt
 @role_required([1, 2])
 def po_upload(user_id, user_role, mrid):
-    """Upload PO of an Existing MR."""
+    """Upload PO of an Existing MR and send the PDF directly to the vendor."""
     files = request.files
     if "file" not in files:
         return APIResponse.respond({"message": "No file was uploaded"}, 400)
 
     file = files["file"]
-    filename = file.filename.lower()
-    mr = MR.get_by_id(mrid)
-    if not filename.endswith(".pdf"):
+    if not file.filename.lower().endswith(".pdf"):
         return APIResponse.respond({"message": "Unsupported File Format"}, 400)
 
+    mr = MR.get_by_id(mrid)
     if not mr:
         return APIResponse.respond(
             {"message": f"MR with ID {mrid} does not exist."}, 204
         )
 
-    # Make upload folder for file
-    os.makedirs("upload", exist_ok=True)
-    ext = file.filename.rsplit(".", 1)[1].lower()
-    unique_name = f"{uuid4().hex}.{ext}"
-    filepath = os.path.join("upload", unique_name)
-    file.save(filepath)
+    # Get vendor data to use for WhatsApp and email
+    vendor_data = User.get_by_id(mr.vendor_code)
+    vendor_name = vendor_data.name
+    vendor_phone_number = int(vendor_data.phone_number)
 
-    session["file_path"] = filepath
+    # Create a unique, temporary local file path
+    os.makedirs("upload", exist_ok=True)
+    unique_name = f"{uuid4().hex}.pdf"
+    filepath = os.path.join("upload", unique_name)
 
     try:
-        # Get token and Folder id
+        # Save the uploaded file to the temporary path
+        file.save(filepath)
+
+        # 1. Upload File to OneDrive
         token = get_token()
         purchase_orders_folder_id = os.getenv("ONEDRIVE_PURCHASE_ORDERS_FOLDER_ID")
-        if not purchase_orders_folder_id:
-            purchase_orders_folder_id = ensure_nested_folder(token, "purchase_orders")
+        item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=purchase_orders_folder_id,
+            file_path=filepath,
+            file_name=unique_name,
+        )
+        public_url = get_public_link(token, item_id)["link"]["webUrl"] + "?download=1"
 
-        # Upload File to one drive
-        with open(filepath, "rb") as f:
-            item_id = upload_file_by_id(
-                access_token=token,
-                folder_id=purchase_orders_folder_id,
-                file_path=filepath,
-                file_name=unique_name,
-            )
-            public_url = (
-                get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
-                + "?download=1"
-            )
-
-    except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=e)
-
-    # Now the file is no longer in use, safe to delete
-    for file1 in os.listdir("upload"):
-        try:
-            os.remove(os.path.join("upload", file1))
-        except Exception as e:
-            print(f"Error deleting {file1}: {e}")
-
-    # Update Drive ID in Database
-    po_drive_id = public_url.split("/")[-1].split("?")[0]
-    try:
-        po_upload_update = (
+        # 2. Update your Database
+        po_drive_id = public_url.split("/")[-1].split("?")[0]
+        db.session.execute(
             update(MR)
             .where(MR.id == mrid)
             .values({"po_drive_id": po_drive_id, "updated_by": user_id})
         )
-        db.session.execute(po_upload_update)
 
-        # Trigger PO Release Mail
+        # 3. Trigger PO Release Mail (as a backup)
         po_release_mail(
-            mrid,
-            mr.po_number,
-            User.get_by_id(mr.owner).email,
-            User.get_by_id(mr.vendor_code).name,
-            public_url,
+            mrid, mr.po_number, User.get_by_id(mr.owner).email, vendor_name, public_url
         )
 
-        # Sending SMS to the Vendor
-        mrdata = MR.get_by_id(mrid)
-        vendor_data = User.get_by_id(mrdata.vendor_code)
-        vendor_name = vendor_data.name
-        vendor_phone_number = int(vendor_data.phone_number)
-        po_release_sms(vendor_name, vendor_phone_number, public_url, mrid)
+        # 4. Send the WhatsApp message using the public URL
+        po_release_sms(
+            name=vendor_name,
+            phone_number=vendor_phone_number,
+            public_url=public_url,
+            mrid=mrid,
+        )
 
         db.session.commit()
+        return APIResponse.respond(mr_schema.dump(mr), 200)
 
-        return APIResponse.respond(mr_schema.dump(mrdata), 200)
     except Exception as e:
-        return HDCoError.server_error(rollback_db=True, error=e)
+        # If any error occurs in the 'try' block, roll back the database changes
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+    finally:
+        # 5. Clean up: This block ALWAYS runs, ensuring the temp file is deleted
+        if os.path.exists(filepath):
+            os.remove(filepath)
 
 
 @mr_resources.route("/delete/<int:mrid>", methods=["DELETE"], strict_slashes=False)
