@@ -3,6 +3,8 @@ import os
 from uuid import uuid4
 import requests
 
+from core.models.user.user import User
+
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.one_drive import (
@@ -26,10 +28,11 @@ from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from datetime import datetime, timedelta , timezone
 
 
-
+from sqlalchemy.orm import aliased 
 
 from datetime import datetime, timedelta , timezone
 
+from core.libs.helpers import send_email_on_invoice_creation,send_email_on_Grn_creation
 
 
 
@@ -53,9 +56,7 @@ def allowed_file(filename):
 def upload_po_invoice(user_id, user_role, order_number):
     """upload invoice file and images for po Processing"""
 
-    print("Headers >>>", request.headers)
-    print("Form >>>", request.form)
-    print("Files >>>", request.files)
+    
 
     files = request.files.get("files")
     print(files)
@@ -93,22 +94,36 @@ def upload_po_invoice(user_id, user_role, order_number):
             order_number=order_number,
             file_name=files.filename,
             file_url=view_url,
-            download_url=download_url
+            download_url=download_url,
+            invoice_uploaded_by=user_id
+            
         )
         print(">>> Saving Invoice Data:")
         print("Order Number:", invoice.order_number)
         print("File Name:", invoice.file_name)
         print("File URL:", invoice.file_url)
         print("Download URL:", invoice.download_url)
+        print("invoice_uploaded_by:", user_id)
 
         db.session.add(invoice)
         db.session.commit()
+
+        send_email_on_invoice_creation(
+            subject="New PO Invoice Uploaded",
+            recipients=["warehouse.ahmd@hairdramacompany.com"],
+            invoice_data={
+                "file_name": invoice.file_name,
+                "invoice_id": invoice.id,
+                "po_number": invoice.order_number,
+                "invoice_uploaded_by_email": user_id
+            })
 
         return APIResponse.respond({
             "invoice_id": invoice.id,
             "file_name": invoice.file_name,
             "file_url": invoice.file_url,
             "download_url": invoice.download_url
+            
         }, 201)
 
     except Exception as e:
@@ -116,40 +131,61 @@ def upload_po_invoice(user_id, user_role, order_number):
 
 
 
+
 @po_processing_invoice_resources.route("/get/<path:order_number>", methods=["GET"], strict_slashes=False)
 def get_po_invoice(order_number):
     try:
         print("🔍 Looking for invoice with order_number:", order_number)
+        
+        # Create aliases for the User model for each join
+        InvoiceUser = aliased(User, name="InvoiceUser")
+        GRNUser = aliased(User, name="GRNUser")
+        PBUser = aliased(User, name="PBUser")
 
-        invoices = PoInvoice.get_by_order_number(order_number)
+        # Now, join on all three user ID fields
+        invoices = (
+            db.session.query(PoInvoice, InvoiceUser, GRNUser, PBUser)
+            .outerjoin(InvoiceUser, PoInvoice.invoice_uploaded_by == InvoiceUser.id)
+            .outerjoin(GRNUser, PoInvoice.grn_uploaded_by == GRNUser.id)
+            .outerjoin(PBUser, PoInvoice.purchase_booking_uploaded_by == PBUser.id)
+            .filter(PoInvoice.order_number == order_number)
+            .all()
+        )
 
         if not invoices:
             return APIResponse.respond({"message": "No Invoice in Database"}, 204)
 
-        # If your method returns a list, map it to JSON
         result = [
             {
-                "invoice_id": inv.id,
-                "file_name": inv.file_name,
-                "file_url": inv.file_url,
-                "download_url": inv.download_url,
-                "created_at": inv.created_at,
-                "grn_number": inv.grn_number,
-                "grn_date": inv.grn_date,
-                "purchase_booking_number": inv.purchase_booking_number,
-                "purchase_booking_date": inv.purchase_booking_date,
-                "remarks": inv.remarks
-
-                
+                "invoice_id": inv.PoInvoice.id,
+                "file_name": inv.PoInvoice.file_name,
+                "file_url": inv.PoInvoice.file_url,
+                "download_url": inv.PoInvoice.download_url,
+                "created_at": inv.PoInvoice.created_at,
+                "grn_number": inv.PoInvoice.grn_number,
+                "grn_date": inv.PoInvoice.grn_date,
+                "purchase_booking_number": inv.PoInvoice.purchase_booking_number,
+                "purchase_booking_date": inv.PoInvoice.purchase_booking_date,
+                "remarks": inv.PoInvoice.remarks,
+                # Get the name from the aliased User objects
+                "invoice_uploaded_by_name": inv.InvoiceUser.name if inv.InvoiceUser else None,
+                "invoice_uploaded_by_email": inv.InvoiceUser.email if inv.InvoiceUser else None,
+                "invoice_uploaded_by_id": inv.PoInvoice.invoice_uploaded_by,
+                "grn_uploaded_by_email": inv.GRNUser.email if inv.GRNUser else None,
+                "grn_uploaded_by_id": inv.PoInvoice.grn_uploaded_by,
+                "purchase_booking_uploaded_by_email": inv.PBUser.email if inv.PBUser else None,
+                "purchase_booking_uploaded_by_id": inv.PoInvoice.purchase_booking_uploaded_by
             }
             for inv in invoices
         ]
 
         print("✅ Found invoices:", len(result))
+        print("✅ Invoice Data:", result)
         return APIResponse.respond(result, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+    
 
 
 @po_processing_invoice_resources.route("/update/<int:invoice_id>", methods=["PUT"], strict_slashes=False)
@@ -172,6 +208,21 @@ def update_po_invoice(user_id, user_role, invoice_id):
             if not invoice.grn_date:
                 from datetime import datetime
                 invoice.grn_date = datetime.utcnow()
+                invoice.grn_uploaded_by = user_id
+
+
+
+            send_email_on_Grn_creation(
+                    subject="New GRN Uploaded",
+                    recipients=["inder@hairdramacompany.com"],
+                    invoice_data={
+                        "file_name": invoice.file_name,
+                        "invoice_id": invoice.id,
+                        "po_number": invoice.order_number,
+                        "grn_number": invoice.grn_number,
+                        
+                    }
+                )    
 
         # === Purchase Booking Number & Date ===
         new_pb_number = data.get("purchase_booking_number")
@@ -180,6 +231,7 @@ def update_po_invoice(user_id, user_role, invoice_id):
             if not invoice.purchase_booking_date:
                 from datetime import datetime
                 invoice.purchase_booking_date = datetime.utcnow()
+                invoice.purchase_booking_uploaded_by = user_id
 
         # === Remarks ===
         new_remarks = data.get("remarks")

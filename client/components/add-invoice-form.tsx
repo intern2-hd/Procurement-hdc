@@ -162,6 +162,11 @@ useEffect(() => {
           <span className="text-sm text-gray-600">
             Uploaded At: {inv.created_at}
           </span>
+          <br />
+          <span className="text-sm text-gray-600">
+            Uploaded By: {inv.invoice_uploaded_by_email}
+
+          </span>
           <div className="mt-2">
             <a
               href={inv.download_url}
@@ -196,10 +201,17 @@ useEffect(() => {
                 }
               />
               {inv.grn_date && (
-                <span className="text-xs text-gray-500">
-                  Added on {inv.grn_date}
+                <span className="text-xs text-gray-500 mt-1 block">
+                  Added on:  {inv.grn_date}
                 </span>
               )}
+              {
+                inv.grn_uploaded_by_email && (
+                  <span className="text-xs text-gray-500 mt-1 block">
+                    Uploaded by:{inv.grn_uploaded_by_email}
+                  </span>
+                )
+              }
             </div>
 
             {/* Purchase Booking Number */}
@@ -224,10 +236,17 @@ useEffect(() => {
                 }
               />
               {inv.purchase_booking_date && (
-                <span className="text-xs text-gray-500">
-                  Added on {inv.purchase_booking_date}
+                <span className="text-xs text-gray-500 mt-1 block">
+                  Added on: {inv.purchase_booking_date}
                 </span>
               )}
+              {
+                inv.purchase_booking_uploaded_by_email && (
+                  <span className="text-xs text-gray-500 mt-1 block">
+                    Uploaded by: {inv.purchase_booking_uploaded_by_email}
+                  </span>
+                )
+              }
             </div>
 
             {/* Remarks */}

@@ -178,7 +178,7 @@ Please review it.
 HDC Team
 """
         recipients = [premail, "vivek.pawar@hairdramacompany.com"]
-        send_email(subject, recipients, body=body)
+        # send_email(subject, recipients, body=body)
 
         return APIResponse.respond(pr_schema.dump(pr), 200)
 
