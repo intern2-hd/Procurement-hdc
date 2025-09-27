@@ -1,5 +1,6 @@
 from core import db
 from core.libs import helpers
+from core.models.user.user import User
 
 
 
@@ -8,7 +9,7 @@ class PoInvoice(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True,nullable=False)
     order_number = db.Column(db.String(100), nullable=False)
 
-    file_name = db.Column(db.String(1000), nullable=False)        # Original uploaded name
+    file_name = db.Column(db.String(1000), nullable=False)       # Original uploaded name
     file_url = db.Column(db.Text, nullable=False)                # Public/view link
     download_url = db.Column(db.Text, nullable=False)            # Direct download link
 
@@ -24,6 +25,30 @@ class PoInvoice(db.Model):
     updated_at = db.Column(
         db.DateTime(timezone=True), default=helpers.get_ist_now, onupdate=helpers.get_ist_now
     )
+
+
+    invoice_uploaded_by = db.Column(
+        db.Integer, db.ForeignKey('users.id'), nullable=True
+    )
+    grn_uploaded_by = db.Column(
+        db.Integer, db.ForeignKey('users.id'), nullable=True
+    )
+    purchase_booking_uploaded_by = db.Column(
+        db.Integer, db.ForeignKey('users.id'), nullable=True
+    )
+
+    # new  back Refernce to the Users table 
+
+    invoice_uploader = db.relationship("User",foreign_keys=[invoice_uploaded_by],backref="invoices_uploaded")
+
+    grn_uploader = db.relationship(
+        'User', foreign_keys=[grn_uploaded_by], backref='grns_uploaded'
+    )
+    purchase_booking_uploader = db.relationship(
+        'User', foreign_keys=[purchase_booking_uploaded_by], backref='purchase_bookings_uploaded'
+    )
+    
+
 
     # Relationship back to PO (if you already have OpenPurchaseOrder model)
     

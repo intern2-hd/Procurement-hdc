@@ -635,6 +635,7 @@ export default function ProductViewPage(
   };
 
 
+
   const processImage = async (file: File): Promise<File> => {
   const options = {
     maxWidthOrHeight: 1600,
@@ -653,6 +654,7 @@ export default function ProductViewPage(
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
+
 
 
   const currentImageCount = productImages.length;
