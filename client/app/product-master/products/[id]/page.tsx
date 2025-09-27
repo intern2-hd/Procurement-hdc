@@ -656,10 +656,7 @@ export default function ProductViewPage(
   if (files.length === 0) return;
 
 
-<<<<<<< HEAD
 
-=======
->>>>>>> 35666116a5d535c90b82b6bb79b4f63b2024c9ca
   const currentImageCount = productImages.length;
   if (currentImageCount + files.length > 5) {
     toast.error("You can upload up to 5 images per product");
