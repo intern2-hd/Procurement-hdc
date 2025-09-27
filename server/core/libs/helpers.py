@@ -114,6 +114,76 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
     except Exception as e:
         print(f"Email sending failed: {e}")
         return False
+    
+
+
+
+
+
+def send_email_on_invoice_creation(subject, recipients, invoice_data):
+    """
+    Sends an email notification when a new PO Invoice is created.
+    """
+    try:
+        mail = setup_mail()
+        permanent = os.getenv("MAIL_PERMANENT_RECIPIENT")
+        
+        msg = Message(
+            subject=subject,
+            recipients=recipients,
+            permanent=permanent,
+            sender=os.getenv("MAIL_SENDER") or None
+        )
+        msg.body = (
+            f"A new PO Invoice has been uploaded.\n\n"
+            f"File Name: {invoice_data.get('file_name')}\n"
+            f"Invoice ID: {invoice_data.get('invoice_id')}\n"
+            f"PO Number: {invoice_data.get('po_number')}\n"
+            f"Uploaded by: {invoice_data.get('invoice_uploaded_by_email')}"
+
+            f"Thanks for your support. Tech Team - HDC.\n\n"
+        )
+        with mail.connect() as conn:
+            conn.send(msg)
+        print("✅ Invoice creation email sent successfully.")
+        return True
+    except Exception as e:
+        print(f"Email sending failed on invoice creation: {e}")
+        return False
+    
+def send_email_on_Grn_creation(subject, recipients, invoice_data):
+    """
+    Sends an email notification when a new PO Invoice is created.
+    """
+    try:
+        mail = setup_mail()
+        
+        
+        msg = Message(
+            subject=subject,
+            recipients=recipients,
+            
+            sender=os.getenv("MAIL_SENDER") or None
+        )
+        msg.body = (
+            f"A new PO Invoice GRN has been uploaded.\n\n"
+            f"File Name: {invoice_data.get('file_name')}\n"
+            f"Invoice ID: {invoice_data.get('invoice_id')}\n"
+            f"PO Number: {invoice_data.get('po_number')}\n"
+            
+
+            f"GRN Number: {invoice_data.get('grn_number')}\n"
+
+            f"Thanks for your support. Tech Team - HDC.\n\n"
+        )
+        with mail.connect() as conn:
+            conn.send(msg)
+        print("✅ Invoice creation email sent successfully.")
+        return True
+    except Exception as e:
+        print(f"Email sending failed on invoice creation: {e}")
+        return False
+
 
 
 # def _read_file_to_dataframe(file):

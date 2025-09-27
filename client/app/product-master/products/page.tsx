@@ -625,7 +625,9 @@ export default function ProductsPage() {
 
   // Compression options
   const options = {
-    maxSizeMB: 1,             // target max size per file
+
+    maxSizeMB: 0.95,             // target max size per file
+
     maxWidthOrHeight: 1600,   // resize if very large
     useWebWorker: true,
     fileType: "image/jpeg",   // force JPEG output

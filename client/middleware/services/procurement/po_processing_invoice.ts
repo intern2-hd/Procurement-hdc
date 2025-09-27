@@ -1,6 +1,6 @@
 import { ProcurementPoProcessingInvoice } from "@/middleware/models/procurement/po_processing_invoice_service";
 import { OpenAPI } from "../../core/OpenAPI";
-import { request as __request } from "../../core/request";
+import { request as __request, request_auth } from "../../core/request";
 import type { CancelablePromise } from "../../core/CancelablePromise";
 
 export class ProcurementPoProcessingInvoiceService {
@@ -33,7 +33,10 @@ export class ProcurementPoProcessingInvoiceService {
 }
 
 public static updatePoInvoice(invoice_id: number, payload: any): CancelablePromise<any> {
-  return __request(OpenAPI, {
+
+  const token = localStorage.getItem('jwt_token');
+    console.log("Token found in localStorage:", !!token);
+  return request_auth(OpenAPI, {
     method: "PUT",
     url: `/procurement/po_processing_invoice/update/${invoice_id}`,
     body: payload,
