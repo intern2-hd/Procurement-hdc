@@ -295,7 +295,23 @@ def process_chunk(chunk, batch_size):
 
     for start_idx in range(0, len(chunk), batch_size):
         end_idx = min(start_idx + batch_size, len(chunk))
-        batch = chunk.iloc[start_idx:end_idx]
+        batch = chunk.iloc[start_idx:end_idx].copy() # Use .copy() for safety
+
+        # ⭐️ ADD THIS DEDUPLICATION STEP ⭐️
+        
+        # 1. Prepare key columns for deduplication
+        batch["__key__"] = (
+            batch["order number"].astype(str).str.strip().str.upper()
+            + "||"
+            + batch["item name"].astype(str).str.strip().str.upper()
+        )
+        
+        # 2. Drop duplicates, keeping the last occurrence (most recent in the file)
+        batch = batch.drop_duplicates(subset=["__key__"], keep="last").drop(columns=["__key__"])
+        
+        # 3. Check for empty batch after deduplication
+        if batch.empty:
+            continue
 
         try:
             # 🔹 Collect batch keys
