@@ -635,42 +635,44 @@ export default function ProductViewPage(
       setIsLoadingImages(false);
     }
   };
+const processImage = async (file: File): Promise<File> => {
+    const options = {
+      maxWidthOrHeight: 1600,
+      maxSizeMB: 1,
+      useWebWorker: true,
+      fileType: "image/jpeg",
+    };
 
-  const processImage = async (file: File): Promise<File> => {
-    const options = {
-      maxWidthOrHeight: 1600,
-      maxSizeMB: 1,
-      useWebWorker: true,
-      fileType: "image/jpeg",
-    };
+    const compressedFile = await imageCompression(file, options);
+    return new File([compressedFile], file.name.replace(/\.\w+$/, ".jpg"), {
+      type: "image/jpeg",
+    });
+  };
 
-    const compressedFile = await imageCompression(file, options);
-    return new File([compressedFile], file.name.replace(/\.\w+$/, ".jpg"), {
-      type: "image/jpeg",
-    });
-  };
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
 
-  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || []);
-    if (files.length === 0) return;
+    // 1. Check max image count (Logic kept from both branches)
+    const currentImageCount = productImages.length;
+    if (currentImageCount + files.length > 5) {
+      toast.error("You can upload up to 5 images per product");
+      return;
+    }
 
-    const currentImageCount = productImages.length;
-    if (currentImageCount + files.length > 5) {
-      toast.error("You can upload up to 5 images per product");
-      return;
-    }
+    // 2. Check max file size (Logic merged from both branches)
+    const maxSize = 5 * 1024 * 1024; // 5MB limit
+    if (files.some((file) => file.size > maxSize)) {
+      toast.error("Each file must be smaller than 5MB");
+      return;
+    }
 
-    const maxSize = 5 * 1024 * 1024;
-    if (files.some((file) => file.size > maxSize)) {
-      toast.error("Each file must be smaller than 5MB");
-      return;
-    }
+    // 3. Process and update state
+    const processedFiles = await Promise.all(files.map(processImage));
 
-    const processedFiles = await Promise.all(files.map(processImage));
-
-    setSelectedFiles(processedFiles);
-    setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
-  };
+    setSelectedFiles(processedFiles);
+    setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
+  };
 
   const uploadImages = async () => {
     if (selectedFiles.length === 0) return;

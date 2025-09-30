@@ -1,0 +1,37 @@
+import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+
+export class TicketServices{
+
+
+
+    public static createTicket(body:TicketBifurcation ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/project/ticket/ticket-creation',
+            body: body,
+            errors: {
+                403: `Ticket already exists.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
+    // Required structural change in your TicketServices class:
+
+public static getTickets(): CancelablePromise<any> {
+    
+    return __request(OpenAPI, {
+        method: 'GET',
+        url: '/project/ticket/all',
+        
+        errors: {
+            403: `Forbidden: Token missing or invalid.`,
+            500: `Internal server error.`,
+        },
+    });
+}
+}
