@@ -625,9 +625,12 @@ export default function ProductsPage() {
     // Limit to 5 files
     const newImages: File[] = Array.from(files).slice(0, 5);
 
+
+
     // Compression options
     const options = {
       maxSizeMB: 0.95, // target max size per file
+
 
       maxWidthOrHeight: 1600, // resize if very large
       useWebWorker: true,
@@ -655,6 +658,7 @@ export default function ProductsPage() {
     // Generate previews
     const previews = compressedFiles.map((file) => URL.createObjectURL(file));
     setImagePreviews(previews);
+
   };
 
   // Loading indicator component
