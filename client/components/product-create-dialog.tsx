@@ -166,7 +166,7 @@ const MessageAlert = ({ message }) => {
   );
 };
 
-const REQUIRED_FIELDS_NAMES = ["sku", "name", "mrp", "cop"];
+const REQUIRED_FIELDS_NAMES = ["sku", "name", "mrp", "cop", "asp"];
 
 export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   open,
@@ -254,57 +254,61 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   const [carouselImages, setCarouselImages] = useState<string[]>([]);
   const [initialImageIndex, setInitialImageIndex] = useState(0);
 
-
-
-
   const [showCamera, setShowCamera] = useState(false);
-const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
-useEffect(() => {
-  if (showCamera) {
-    navigator.mediaDevices.getUserMedia({ video: true })
-      .then(stream => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      })
-      .catch(err => {
-        console.error("Webcam error:", err);
-        alert("Could not access webcam. Please allow camera permission.");
-        setShowCamera(false);
-      });
-  } else {
-    stopCamera();
-  }
-}, [showCamera]);
+  useEffect(() => {
+    if (showCamera) {
+      navigator.mediaDevices
+        .getUserMedia({ video: true })
+        .then((stream) => {
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+          }
+        })
+        .catch((err) => {
+          console.error("Webcam error:", err);
+          alert("Could not access webcam. Please allow camera permission.");
+          setShowCamera(false);
+        });
+    } else {
+      stopCamera();
+    }
+  }, [showCamera]);
 
-const stopCamera = () => {
-  if (videoRef.current && videoRef.current.srcObject) {
-    const stream = videoRef.current.srcObject as MediaStream;
-    stream.getTracks().forEach(track => track.stop());
-    videoRef.current.srcObject = null;
-  }
-  setShowCamera(false);
-};
+  const stopCamera = () => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((track) => track.stop());
+      videoRef.current.srcObject = null;
+    }
+    setShowCamera(false);
+  };
 
-const capturePhoto = () => {
-  if (!videoRef.current) return;
-  const canvas = document.createElement("canvas");
-  canvas.width = videoRef.current.videoWidth;
-  canvas.height = videoRef.current.videoHeight;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.drawImage(videoRef.current, 0, 0);
-    canvas.toBlob(blob => {
-      if (blob) {
-        const file = new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" });
-        // Reuse your existing handler
-        handleImageChange({ target: { files: [file] } } as any);
-        stopCamera();
-      }
-    }, "image/jpeg", 0.95);
-  }
-};
+  const capturePhoto = () => {
+    if (!videoRef.current) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = videoRef.current.videoWidth;
+    canvas.height = videoRef.current.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(videoRef.current, 0, 0);
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            const file = new File([blob], `photo-${Date.now()}.jpg`, {
+              type: "image/jpeg",
+            });
+            // Reuse your existing handler
+            handleImageChange({ target: { files: [file] } } as any);
+            stopCamera();
+          }
+        },
+        "image/jpeg",
+        0.95,
+      );
+    }
+  };
 
   // const handleOpenCarousel = (imageUrlsString: string) => {
   //   // 1. Split the string by the comma to get an array of URL strings.
@@ -427,6 +431,7 @@ const capturePhoto = () => {
                         "description",
                         "remark",
                         "preferred_vendor_ids",
+                        "asp",
                       ].includes(field.name),
                   )
                   .map((fieldConfig) => (
@@ -509,13 +514,13 @@ const capturePhoto = () => {
                     <span>Upload Images</span>
                   </label>
                   <button
-    type="button"
-    onClick={() => setShowCamera(true)}
-    className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-gray-700 hover:bg-gray-700 h-10 px-4 py-2"
-  >
-    <Camera size={16} />
-    <span>Take Photo</span>
-  </button>
+                    type="button"
+                    onClick={() => setShowCamera(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-gray-700 hover:bg-gray-700 h-10 px-4 py-2"
+                  >
+                    <Camera size={16} />
+                    <span>Take Photo</span>
+                  </button>
                 </div>
               </div>
               <div className="space-y-2">
@@ -651,32 +656,33 @@ const capturePhoto = () => {
               ))}
             </div>
             {showCamera && (
-  <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
-    <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
-      <h4 className="font-semibold">Take a Photo</h4>
+              <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
+                <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
+                  <h4 className="font-semibold">Take a Photo</h4>
 
-      {/* Webcam preview */}
-      <video
-  ref={videoRef}
-  autoPlay
-  playsInline
-  className="w-full h-64 bg-black rounded-md object-cover"
-/>
+                  {/* Webcam preview */}
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    className="w-full h-64 bg-black rounded-md object-cover"
+                  />
 
-
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={() => stopCamera()}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={() => capturePhoto()}>
-          Capture
-        </Button>
-      </div>
-    </div>
-  </div>
-)}
-
-
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => stopCamera()}
+                    >
+                      Cancel
+                    </Button>
+                    <Button size="sm" onClick={() => capturePhoto()}>
+                      Capture
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
         <BOMForm

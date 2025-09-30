@@ -60,6 +60,7 @@ def _export_with_single_query():
             p.max_stock,
             p.available_stock,
             p.daily_run_rate,
+            p.asp,
             -- Get related data via JOINs
             b.name as brand,
             c.name as classification,
@@ -121,6 +122,7 @@ def _export_with_single_query():
         p.max_stock,
         p.available_stock,
         p.daily_run_rate,
+        p.asp,
         b.name,
         c.name,
         cat.code,
@@ -186,6 +188,7 @@ def _export_with_single_query():
         "max_stock",
         "available_stock",
         "daily_run_rate",
+        "asp",
     ]
     writer.writerow(headers)
 
@@ -238,6 +241,7 @@ def _export_with_single_query():
                 row.max_stock or "",
                 row.available_stock or "",
                 row.daily_run_rate or "",
+                row.asp or "",
             ]
         )
         row_count += 1
