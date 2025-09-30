@@ -93,6 +93,7 @@ export type Product = {
   moq: number;
   type: string;
   status: string;
+  asp?: number;
   created_by?: number;
   updated_by?: number;
   value?: string | null;
