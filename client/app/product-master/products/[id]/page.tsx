@@ -635,23 +635,7 @@ export default function ProductViewPage(
       setIsLoadingImages(false);
     }
   };
-const processImage = async (file: File): Promise<File> => {
-    const options = {
-      maxWidthOrHeight: 1600,
-      maxSizeMB: 1,
-      useWebWorker: true,
-      fileType: "image/jpeg",
-    };
 
-    const compressedFile = await imageCompression(file, options);
-    return new File([compressedFile], file.name.replace(/\.\w+$/, ".jpg"), {
-      type: "image/jpeg",
-    });
-  };
-
-  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || []);
-    if (files.length === 0) return;
 
   const processImage = async (file: File): Promise<File> => {
     const options = {
@@ -689,12 +673,6 @@ const processImage = async (file: File): Promise<File> => {
     setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
   };
 
-    // 3. Process and update state
-    const processedFiles = await Promise.all(files.map(processImage));
-
-    setSelectedFiles(processedFiles);
-    setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
-  };
 
   const uploadImages = async () => {
     if (selectedFiles.length === 0) return;
