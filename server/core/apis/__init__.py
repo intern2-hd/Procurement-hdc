@@ -53,7 +53,9 @@ from core.apis.procurement.po_processing_invoice import po_processing_invoice_re
 from core.apis.dashboard.profitability import profitability_dashboard_bp
 
 
+
 from core.apis.project.Ticket import ticket_resources
+
 
 ALL_API_ROUTES = [
     (user_resources, "/user"),
@@ -91,9 +93,11 @@ ALL_API_ROUTES = [
     (po_processing_invoice_resources, "/procurement/po_processing_invoice"),
     (inventory_dashboard_bp, "/api/dashboard"),
 
+
     (ticket_resources, "/project/ticket"),
 
 
     (profitability_dashboard_bp, "/api/dashboard"),
+
 
 ]
