@@ -159,6 +159,7 @@ export class ProductsService {
     cogs?: number;
     description?: string;
     remark?: string;
+    asp?: number;
   }): CancelablePromise<{
     id?: number;
     name?: string;
@@ -287,6 +288,7 @@ export class ProductsService {
     cogs?: number;
     description?: string;
     remark?: string;
+    asp?: number;
   }): CancelablePromise<{
     message?: string;
   }> {

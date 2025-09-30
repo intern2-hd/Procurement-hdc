@@ -90,6 +90,7 @@ const LazyProductCard = ({
           Name: {product.name}
         </p>
         <p className="text-sm md:text-base font-bold">₹ {product.mrp}</p>
+        <p className="text-sm md:text-base font-bold">ASP: ₹ {product.asp}</p>
       </CardContent>
     </Card>
   );

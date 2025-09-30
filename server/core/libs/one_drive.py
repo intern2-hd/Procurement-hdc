@@ -251,7 +251,6 @@ def upload_file_by_id(access_token, folder_id, file_path, file_name):
     return response.get("id")
 
 
-
 def upload_large_file_by_id(access_token, folder_id, file_path, file_name):
     """Upload large file using resumable upload session."""
     # Create upload session
