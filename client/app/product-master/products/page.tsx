@@ -626,9 +626,11 @@ export default function ProductsPage() {
     const newImages: File[] = Array.from(files).slice(0, 5);
 
 
+
     // Compression options
     const options = {
       maxSizeMB: 0.95, // target max size per file
+
 
       maxWidthOrHeight: 1600, // resize if very large
       useWebWorker: true,
