@@ -32,6 +32,7 @@ def create(user_id, user_role):
     name = payload.get("name")
     image_url = payload.get("image_url", "")
     mrp = payload.get("mrp")
+    asp = payload.get("asp")
     print(
         f"sku: {sku}, barcode: {barcode}, name:{name}, image_url:{image_url}, mrp:{mrp}"
     )

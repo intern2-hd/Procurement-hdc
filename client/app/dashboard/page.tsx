@@ -1,4 +1,4 @@
-"use client"; // <-- THIS IS THE FIX
+"use client";
 
 import { useEffect, useState } from "react";
 import { DashboardQuadrantCard } from "@/components/ui/DashboardQuadrantCard";
@@ -6,60 +6,108 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Package, DollarSign, Truck, Users } from "lucide-react";
 import { DashboardService } from "@/middleware";
 
-interface ScorecardData {
+// --- Type Definitions ---
+interface InventoryScorecardData {
   score_percentage: number;
   ticks: number;
   exclamations: number;
+  crosses: number;
+  zeros: number;
+  total_metrics: number;
+}
+
+// NEW: Type for the profitability scorecard
+interface ProfitabilityScorecardData {
+  score_percentage: number;
+  ticks: number;
   crosses: number;
   total_metrics: number;
 }
 
 export default function DashboardOverviewPage() {
-  const [inventoryData, setInventoryData] = useState<ScorecardData | null>(null);
+  const [inventoryData, setInventoryData] = useState<InventoryScorecardData | null>(
+    null,
+  );
+  // NEW: State for profitability data
+  const [profitabilityData, setProfitabilityData] =
+    useState<ProfitabilityScorecardData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // MODIFIED: useEffect to fetch all data at once for efficiency
   useEffect(() => {
-    const fetchInventorySummary = async () => {
+    const fetchDashboardSummaries = async () => {
       setIsLoading(true);
       try {
-        const result = await DashboardService.getInventoryScorecard({});
-        setInventoryData(result.thirty_day_scorecard);
+        // Fetch both inventory and profitability data in parallel
+        const [inventoryResult, profitabilityResult] = await Promise.all([
+          DashboardService.getInventoryScorecard({}),
+          DashboardService.getProfitabilityScorecard({ x_factor: 4 }), // Using default x-factor of 4
+        ]);
+
+        setInventoryData(inventoryResult.thirty_day_scorecard);
+        setProfitabilityData(profitabilityResult as any); // Using 'as any' to match the direct response
       } catch (error) {
-        console.error("Failed to fetch inventory summary:", error);
+        console.error("Failed to fetch dashboard summary data:", error);
       } finally {
         setIsLoading(false);
       }
     };
-    fetchInventorySummary();
+    fetchDashboardSummaries();
   }, []);
 
   const renderInventoryCard = () => {
     if (isLoading || !inventoryData) {
       return <Skeleton className="h-full w-full min-h-[220px]" />;
     }
-
     const metrics = [
       { label: "In Stock", value: inventoryData.ticks },
       { label: "Overstock", value: inventoryData.exclamations },
       { label: "Understock", value: inventoryData.crosses },
     ];
-
     const chartData = [
       { name: "In Stock", value: inventoryData.ticks },
       { name: "Overstock", value: inventoryData.exclamations },
       { name: "Understock", value: inventoryData.crosses },
     ];
-
-    const chartColors = ["#22c55e", "#f59e0b", "#ef4444"]; // Green, Amber, Red
+    const chartColors = ["#22c55e", "#f59e0b", "#ef4444"];
 
     return (
       <DashboardQuadrantCard
-        title="Inventory Health"
+        title="Inventory Availability"
         kpi={`${inventoryData.score_percentage}%`}
         kpiLabel="Stock Health Score"
         metrics={metrics}
         linkHref="/dashboard/inventory"
         Icon={Package}
+        chartData={chartData}
+        chartColors={chartColors}
+      />
+    );
+  };
+
+  // NEW: Render function for the profitability card
+  const renderProfitabilityCard = () => {
+    if (isLoading || !profitabilityData) {
+      return <Skeleton className="h-full w-full min-h-[220px]" />;
+    }
+    const metrics = [
+      { label: "Products Pass", value: profitabilityData.ticks },
+      { label: "Products Fail", value: profitabilityData.crosses },
+    ];
+    const chartData = [
+      { name: "Pass", value: profitabilityData.ticks },
+      { name: "Fail", value: profitabilityData.crosses },
+    ];
+    const chartColors = ["#3b82f6", "#ef4444"]; // Blue, Red
+
+    return (
+      <DashboardQuadrantCard
+        title="Profitability"
+        kpi={`${profitabilityData.score_percentage}%`}
+        kpiLabel="Passing X-Factor (4)"
+        metrics={metrics}
+        linkHref="/dashboard/profitability"
+        Icon={DollarSign}
         chartData={chartData}
         chartColors={chartColors}
       />
@@ -73,25 +121,10 @@ export default function DashboardOverviewPage() {
         {/* Quadrant 1: Live Inventory Data */}
         {renderInventoryCard()}
 
-        {/* Quadrant 2: Sales (Dummy Data with Chart) */}
-        <DashboardQuadrantCard
-          title="Sales Performance"
-          kpi="$15,230"
-          kpiLabel="Revenue Today"
-          metrics={[
-            { label: "Online", value: "$12k" },
-            { label: "In-Store", value: "$3.2k" },
-          ]}
-          linkHref="/sales"
-          Icon={DollarSign}
-          chartData={[
-            { name: "Online", value: 12000 },
-            { name: "In-Store", value: 3200 },
-          ]}
-          chartColors={["#3b82f6", "#8b5cf6"]} // Blue, Purple
-        />
+        {/* MODIFIED: Replaced dummy sales card with the new live one */}
+        {renderProfitabilityCard()}
 
-        {/* Quadrant 3: Fulfillment (Dummy Data with Chart) */}
+        {/* Quadrant 3: Fulfillment (Dummy Data) */}
         <DashboardQuadrantCard
           title="Order Fulfillment"
           kpi="98.2%"
@@ -106,10 +139,10 @@ export default function DashboardOverviewPage() {
             { name: "Shipped", value: 1024 },
             { name: "Pending", value: 45 },
           ]}
-          chartColors={["#14b8a6", "#f97316"]} // Teal, Orange
+          chartColors={["#14b8a6", "#f97316"]}
         />
 
-        {/* Quadrant 4: Customers (Dummy Data with Chart) */}
+        {/* Quadrant 4: Customers (Dummy Data) */}
         <DashboardQuadrantCard
           title="Customer Satisfaction"
           kpi="4.8/5"
@@ -124,7 +157,7 @@ export default function DashboardOverviewPage() {
             { name: "Positive", value: 450 },
             { name: "Negative", value: 12 },
           ]}
-          chartColors={["#10b981", "#f43f5e"]} // Emerald, Rose
+          chartColors={["#10b981", "#f43f5e"]}
         />
       </div>
     </div>

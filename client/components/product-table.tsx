@@ -159,6 +159,12 @@ export const ProductTable = ({
       alignRight: true,
       render: (product) => (product.cogs ? `₹${product.cogs}` : "N/A"),
     },
+    {
+      key: "asp",
+      label: "ASP",
+      alignRight: true,
+      render: (product) => (product.asp ? `₹${product.asp}` : "N/A"),
+    },
     { key: "description", label: "Description" },
     { key: "remark", label: "Remark" },
     { key: "created_by", label: "Created By" },
@@ -171,6 +177,7 @@ export const ProductTable = ({
     "category",
     "brand",
     "mrp",
+    "asp",
   ];
 
   const loadSavedColumns = (): (keyof Product)[] => {
@@ -206,7 +213,7 @@ export const ProductTable = ({
           onLoadMore();
         }
       },
-      { threshold: 0.5 }
+      { threshold: 0.5 },
     );
     observer.observe(tableEndRef.current);
     return () => {
@@ -234,7 +241,7 @@ export const ProductTable = ({
                   setVisibleColumns((prev) =>
                     checked
                       ? [...prev, col.key]
-                      : prev.filter((key) => key !== col.key)
+                      : prev.filter((key) => key !== col.key),
                   )
                 }
                 onSelect={(e) => e.preventDefault()}
@@ -293,7 +300,7 @@ export const ProductTable = ({
                         onCheckedChange={(checked) =>
                           onToggleProductSelection(
                             product.id ?? 0,
-                            Boolean(checked)
+                            Boolean(checked),
                           )
                         }
                         onClick={(e) => e.stopPropagation()}

@@ -706,6 +706,17 @@ def _prepare_product_data(
                     import_id,
                 )
                 continue
+        elif field == "asp":  # Add ASP field
+            try:
+                d[field] = float(val)
+            except (ValueError, TypeError):
+                logger.debug(
+                    "Invalid ASP '%s' for SKU %s skipped [Import: %s]",
+                    val,
+                    sku,
+                    import_id,
+                )
+                continue
 
         elif field in {"barcode", "myntra_style_id"}:
             d[field] = clean_barcode(val)
