@@ -12,8 +12,10 @@ from core.models.product.product import (
     ProductTag,
     ProductValueEnum,
     ProductUtilizationEnum,
+    ProductPreferredVendor,
 )
 from core.models.product.tag import Tag
+from core.models.user.user import User
 from core.models.product.daily_metrics import ProductDailyMetrics
 import datetime
 
@@ -27,6 +29,13 @@ class ProfitabilityScorecardSchema(ma.Schema):
     ticks = fields.Int()
     crosses = fields.Int()
     total_metrics = fields.Int()
+
+
+# class ReliabilityScorecardSchema(ma.Schema):
+#     score_percentage = fields.Float()
+#     ticks = fields.Int()
+#     crosses = fields.Int()
+#     total_products = fields.Int()
 
 
 # MODIFIED: Removed Highest DRR fields
@@ -43,10 +52,14 @@ class ProfitabilityDashboardSchema(ma.Schema):
     asp = fields.Float()
     x_factor_status = fields.Boolean()
     x_factor_value = fields.Float(allow_none=True)
+    # vendor_count = fields.Int()
+    # vendor_names = fields.Str(allow_none=True)
+    # reliability_status = fields.Boolean()
 
 
 profitability_dashboard_list_schema = ProfitabilityDashboardSchema(many=True)
 profitability_scorecard_schema = ProfitabilityScorecardSchema()
+# reliability_scorecard_schema = ReliabilityScorecardSchema()
 
 
 # --- Reusable Helper for Filtering (Unchanged) ---
@@ -111,6 +124,36 @@ def get_profitability_scorecard(user_id, user_role):
     return APIResponse.respond(profitability_scorecard_schema.dump(scorecard_data), 200)
 
 
+# @profitability_dashboard_bp.route("/reliability/scorecard", methods=["GET"])
+# @check_jwt
+# def get_reliability_scorecard(user_id, user_role):
+#     filtered_query, _ = _get_filtered_profitability_products()
+
+#     vendor_count_subquery = db.session.query(
+#         ProductPreferredVendor.product_id,
+#         func.count(ProductPreferredVendor.vendor_id).label("vendor_count")
+#     ).group_by(ProductPreferredVendor.product_id).subquery()
+
+#     query = filtered_query.outerjoin(
+#         vendor_count_subquery, Product.id == vendor_count_subquery.c.product_id
+#     ).with_entities(func.coalesce(vendor_count_subquery.c.vendor_count, 0).label("vendor_count"))
+
+#     results = db.session.query(
+#         func.count().label("total_products"),
+#         func.sum(case((query.subquery().c.vendor_count == 3, 1), else_=0)).label("ticks")
+#     ).first()
+
+#     total_products = results.total_products or 0
+#     ticks = results.ticks or 0
+#     crosses = total_products - ticks
+#     score_percentage = (ticks / total_products * 100) if total_products > 0 else 0
+
+#     return APIResponse.respond(reliability_scorecard_schema.dump({
+#         "score_percentage": round(score_percentage, 2),
+#         "ticks": ticks, "crosses": crosses, "total_products": total_products
+#     }),200)
+
+
 @profitability_dashboard_bp.route("/profitability/items", methods=["GET"])
 @check_jwt
 def get_profitability_items(user_id, user_role):
@@ -139,13 +182,20 @@ def get_profitability_items(user_id, user_role):
         .group_by(ProductDailyMetrics.product_id)
         .subquery()
     )
+    # vendor_info_subquery = db.session.query(
+    #     ProductPreferredVendor.product_id,
+    #     func.count(ProductPreferredVendor.vendor_id).label("vendor_count"),
+    #     func.string_agg(User.name, ', ').label("vendor_names")
+    # ).join(User, User.id == ProductPreferredVendor.vendor_id).group_by(ProductPreferredVendor.product_id).subquery()
 
     paginated_query = (
         filtered_query.outerjoin(
             avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id
         )
-        .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
-        .with_entities(
+        # .outerjoin(vendor_info_subquery, Product.id == vendor_info_subquery.c.product_id)
+        .options(
+            subqueryload(Product.tag_links).joinedload(ProductTag.tag)
+        ).with_entities(
             Product,
             avg_rate_subquery.c.average_run_rate,
             # Removed highest_run_rate and its date
@@ -170,6 +220,9 @@ def get_profitability_items(user_id, user_role):
                 ),
                 else_=False,
             ).label("x_factor_status"),
+            # func.coalesce(vendor_info_subquery.c.vendor_count, 0).label("vendor_count"),
+            # vendor_info_subquery.c.vendor_names,
+            # case((func.coalesce(vendor_info_subquery.c.vendor_count, 0) == 3, True), else_=False).label("reliability_status"),
         )
     )
 
@@ -216,6 +269,9 @@ def get_profitability_items(user_id, user_role):
                 "x_factor_value": (
                     float(x_factor_value) if x_factor_value is not None else None
                 ),
+                # "vendor_count": vendor_count,
+                # "vendor_names": vendor_names,
+                # "reliability_status": reliability_status
             }
         )
 

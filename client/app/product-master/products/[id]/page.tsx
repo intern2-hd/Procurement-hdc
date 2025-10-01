@@ -636,8 +636,6 @@ export default function ProductViewPage(
     }
   };
 
-
-
   const processImage = async (file: File): Promise<File> => {
     const options = {
       maxWidthOrHeight: 1600,
@@ -673,8 +671,6 @@ export default function ProductViewPage(
     setSelectedFiles(processedFiles);
     setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
   };
-
-
 
   const uploadImages = async () => {
     if (selectedFiles.length === 0) return;
