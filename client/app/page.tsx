@@ -126,7 +126,7 @@ export default function HomePage() {
               </Card>
             </Link>
 
-            {/* Production-hosue Card */}
+            {/* Project-hosue Card */}
 
     <Link href="/project-house/Tickets" className="group block">
   <Card className="border hover:shadow-lg transition-all duration-300 hover:border-foreground/20 bg-card hover:bg-accent/5">
