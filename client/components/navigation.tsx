@@ -95,16 +95,18 @@ export function Navigation() {
 
   const projectNavbarData = {
     name: ["Project-Section"],
-    url: [
-      "/project-house/Tickets"
-    ],
-    access: [2,2],
-
-  }
+    url: ["/project-house/Tickets"],
+    access: [2, 2],
+  };
   const dashboardNavbarData = {
-    name: ["Overview", "Availability", "Profitability"],
-    url: ["/dashboard", "/dashboard/inventory", "/dashboard/profitability"],
-    access: [2, 2, 2],
+    name: ["Overview", "Availability", "Profitability", "Reliability"],
+    url: [
+      "/dashboard",
+      "/dashboard/inventory",
+      "/dashboard/profitability",
+      "/dashboard/reliability",
+    ],
+    access: [2, 2, 2, 2],
   };
 
   const procurementNavbarData = {
@@ -130,9 +132,9 @@ export function Navigation() {
   let currentNavbarData = homeNavbarData;
   if (pathname.startsWith("/procurement")) {
     currentNavbarData = procurementNavbarData;
-  }else if(pathname.startsWith("/project-house")){
-    currentNavbarData = projectNavbarData
-  }else if (pathname.startsWith("/product-master")) {
+  } else if (pathname.startsWith("/project-house")) {
+    currentNavbarData = projectNavbarData;
+  } else if (pathname.startsWith("/product-master")) {
     currentNavbarData = productNavbarData;
   } else if (pathname.startsWith("/dashboard")) {
     currentNavbarData = dashboardNavbarData;
