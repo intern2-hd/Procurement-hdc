@@ -93,9 +93,14 @@ export function Navigation() {
     access: [10, 10, 20, 2, 2, 2, 2, 2, 10],
   };
   const dashboardNavbarData = {
-    name: ["Overview", "Availability", "Profitability"],
-    url: ["/dashboard", "/dashboard/inventory", "/dashboard/profitability"],
-    access: [2, 2, 2],
+    name: ["Overview", "Availability", "Profitability", "Reliability"],
+    url: [
+      "/dashboard",
+      "/dashboard/inventory",
+      "/dashboard/profitability",
+      "/dashboard/reliability",
+    ],
+    access: [2, 2, 2, 2],
   };
 
   const procurementNavbarData = {

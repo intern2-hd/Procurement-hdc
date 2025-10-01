@@ -51,6 +51,7 @@ from core.apis.dashboard.inventory import inventory_dashboard_bp
 
 from core.apis.procurement.po_processing_invoice import po_processing_invoice_resources
 from core.apis.dashboard.profitability import profitability_dashboard_bp
+from core.apis.dashboard.reliability import reliability_dashboard_bp
 
 ALL_API_ROUTES = [
     (user_resources, "/user"),
@@ -88,4 +89,5 @@ ALL_API_ROUTES = [
     (po_processing_invoice_resources, "/procurement/po_processing_invoice"),
     (inventory_dashboard_bp, "/api/dashboard"),
     (profitability_dashboard_bp, "/api/dashboard"),
+    (reliability_dashboard_bp, "/api/dashboard"),
 ]

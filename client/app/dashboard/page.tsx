@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { DashboardQuadrantCard } from "@/components/ui/DashboardQuadrantCard";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Package, DollarSign, Truck, Users } from "lucide-react";
+import { Package, DollarSign, ShieldCheck, Users } from "lucide-react";
 import { DashboardService } from "@/middleware";
 
 // --- Type Definitions ---
@@ -23,6 +23,12 @@ interface ProfitabilityScorecardData {
   crosses: number;
   total_metrics: number;
 }
+interface ReliabilityScorecardData {
+  score_percentage: number;
+  ticks: number;
+  crosses: number;
+  total_products: number;
+}
 
 export default function DashboardOverviewPage() {
   const [inventoryData, setInventoryData] = useState<InventoryScorecardData | null>(
@@ -31,21 +37,34 @@ export default function DashboardOverviewPage() {
   // NEW: State for profitability data
   const [profitabilityData, setProfitabilityData] =
     useState<ProfitabilityScorecardData | null>(null);
+  const [reliabilityData, setReliabilityData] =
+    useState<ReliabilityScorecardData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // MODIFIED: useEffect to fetch all data at once for efficiency
   useEffect(() => {
     const fetchDashboardSummaries = async () => {
       setIsLoading(true);
+      const desiredFilters = {
+        product_type: "finished_goods",
+        value: "HIGH",
+        utilization: "HIGH",
+      };
       try {
         // Fetch both inventory and profitability data in parallel
-        const [inventoryResult, profitabilityResult] = await Promise.all([
-          DashboardService.getInventoryScorecard({}),
-          DashboardService.getProfitabilityScorecard({ x_factor: 4 }), // Using default x-factor of 4
-        ]);
+        const [inventoryResult, profitabilityResult, reliabilityResult] =
+          await Promise.all([
+            DashboardService.getInventoryScorecard(desiredFilters),
+            DashboardService.getProfitabilityScorecard({
+              ...desiredFilters,
+              x_factor: 4,
+            }), // Using default x-factor of 4
+            DashboardService.getReliabilityScorecard(desiredFilters),
+          ]);
 
         setInventoryData(inventoryResult.thirty_day_scorecard);
         setProfitabilityData(profitabilityResult as any); // Using 'as any' to match the direct response
+        setReliabilityData(reliabilityResult);
       } catch (error) {
         console.error("Failed to fetch dashboard summary data:", error);
       } finally {
@@ -73,7 +92,7 @@ export default function DashboardOverviewPage() {
 
     return (
       <DashboardQuadrantCard
-        title="Inventory Availability"
+        title="Product Availability"
         kpi={`${inventoryData.score_percentage}%`}
         kpiLabel="Stock Health Score"
         metrics={metrics}
@@ -102,7 +121,7 @@ export default function DashboardOverviewPage() {
 
     return (
       <DashboardQuadrantCard
-        title="Profitability"
+        title="Product Profitability"
         kpi={`${profitabilityData.score_percentage}%`}
         kpiLabel="Passing X-Factor (4)"
         metrics={metrics}
@@ -110,6 +129,30 @@ export default function DashboardOverviewPage() {
         Icon={DollarSign}
         chartData={chartData}
         chartColors={chartColors}
+      />
+    );
+  };
+  const renderReliabilityCard = () => {
+    if (isLoading || !reliabilityData) {
+      return <Skeleton className="h-full w-full min-h-[220px]" />;
+    }
+    const metrics = [
+      { label: "Reliable (3 Vendors)", value: reliabilityData.ticks },
+      { label: "Needs Vendors", value: reliabilityData.crosses },
+    ];
+    return (
+      <DashboardQuadrantCard
+        title="Product Reliability"
+        kpi={`${reliabilityData.score_percentage}%`}
+        kpiLabel="Products with 3 Vendors"
+        metrics={metrics}
+        linkHref="/dashboard/reliability"
+        Icon={ShieldCheck} // New Icon
+        chartData={[
+          { name: "Reliable", value: reliabilityData.ticks },
+          { name: "Needs Vendors", value: reliabilityData.crosses },
+        ]}
+        chartColors={["#14b8a6", "#f97316"]}
       />
     );
   };
@@ -121,31 +164,9 @@ export default function DashboardOverviewPage() {
         {/* Quadrant 1: Live Inventory Data */}
         {renderInventoryCard()}
 
-        {/* MODIFIED: Replaced dummy sales card with the new live one */}
-        {renderProfitabilityCard()}
-
-        {/* Quadrant 3: Fulfillment (Dummy Data) */}
         <DashboardQuadrantCard
-          title="Order Fulfillment"
-          kpi="98.2%"
-          kpiLabel="On-Time Shipping"
-          metrics={[
-            { label: "Shipped", value: 1024 },
-            { label: "Pending", value: 45 },
-          ]}
-          linkHref="/orders"
-          Icon={Truck}
-          chartData={[
-            { name: "Shipped", value: 1024 },
-            { name: "Pending", value: 45 },
-          ]}
-          chartColors={["#14b8a6", "#f97316"]}
-        />
-
-        {/* Quadrant 4: Customers (Dummy Data) */}
-        <DashboardQuadrantCard
-          title="Customer Satisfaction"
-          kpi="4.8/5"
+          title="Product Convertability"
+          kpi="60%"
           kpiLabel="Average Rating"
           metrics={[
             { label: "Positive", value: 450 },
@@ -159,6 +180,11 @@ export default function DashboardOverviewPage() {
           ]}
           chartColors={["#10b981", "#f43f5e"]}
         />
+
+        {/* MODIFIED: Replaced dummy sales card with the new live one */}
+        {renderProfitabilityCard()}
+
+        {renderReliabilityCard()}
       </div>
     </div>
   );
