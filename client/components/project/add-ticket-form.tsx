@@ -1,0 +1,263 @@
+
+"use client";
+
+import { useMemo, useState } from "react";
+import { useForm, useFieldArray, Controller } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import * as z from "zod";
+import { User } from "@/middleware/models/User";
+import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { toast } from "sonner";
+
+// Props
+export type TicketFormProps = {
+  allUsers: User[];
+};
+
+// Schema
+const ticketFormSchema = z.object({
+  tickets: z
+    .array(
+      z.object({
+        owner_id: z.coerce.number().min(1, "Owner is required"),
+        project_name: z.string().optional(),
+
+        deadline_date: z.string().optional(),
+        remarks: z.string().optional(),
+      })
+    )
+    .min(1, "At least one ticket is required"),
+});
+
+type TicketFormType = z.infer<typeof ticketFormSchema>;
+
+export default function TicketForm({ allUsers }: TicketFormProps) {
+  const form = useForm<TicketFormType>({
+    resolver: zodResolver(ticketFormSchema),
+    defaultValues: {
+      tickets: [
+        {
+          owner_id: 0,
+          project_name: "",
+          deadline_date: "",
+          remarks: "",
+        },
+      ],
+    },
+  });
+
+  const { fields, append, remove } = useFieldArray({
+    control: form.control,
+    name: "tickets",
+  });
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Owner dropdown options
+  const ownerOptions = useMemo(
+    () =>
+      allUsers
+        .filter((u) => u.name || u.email)
+        .map((u) => ({
+          label: u.name || u.email,
+          value: u.id,
+        })),
+    [allUsers]
+  );
+
+  // Add new row
+  const handleAdd = () => {
+    append({ owner_id: 0, deadline_date: "", remarks: "" });
+  };
+
+  // Submit form
+  const handleFormSubmit = async (data: TicketFormType) => {
+    console.log("Submitting tickets:", data); // Debug log
+    setIsSubmitting(true);
+    try {
+      // Backend usually expects { tickets: [...] }
+      const dataToSend = data.tickets; 
+await TicketServices.createTicket(dataToSend); // ✅ send array directly
+
+
+      toast.success("Ticket(s) created successfully!");
+
+      // Redirect after success
+      window.location.href = "/project-house/Tickets";
+    } catch (error) {
+      console.error("Ticket creation failed:", error);
+      toast.error("Failed to create ticket. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+
+
+  return (
+    <form onSubmit={form.handleSubmit(handleFormSubmit)} className="p-4">
+      <div className="border border-gray-700 p-6 rounded-lg bg-gray-900 shadow-xl">
+        <h2 className="text-xl font-semibold mb-6 text-white">
+          Project Bifurcation
+        </h2>
+
+        {/* Dynamic Fields */}
+        {fields.map((field, index) => (
+          <div key={field.id} className="border-b border-gray-700 pb-4 mb-4">
+            <div className="grid grid-cols-4 gap-4 items-start">
+              {/* Owner */}
+              <div>
+                <label className="block text-sm font-medium text-white">
+                  Owner *
+                </label>
+                <Controller
+                  name={`tickets.${index}.owner_id`}
+                  control={form.control}
+                  render={({ field }) => (
+                    <select
+                      {...field}
+                      className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value={0}>Select Owner</option>
+                      {ownerOptions.map((owner) => (
+                        <option key={owner.value} value={owner.value}>
+                          {owner.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                />
+                {form.formState.errors.tickets?.[index]?.owner_id && (
+                  <p className="text-red-500 text-xs mt-1">
+                    {form.formState.errors.tickets[index].owner_id?.message}
+                  </p>
+                )}
+              </div>
+
+              {/* project name */}
+              <div>
+                <label className="block text-sm font-medium text-white">
+                  Project Name *
+                </label>
+                <Controller
+                name={`tickets.${index}.project_name`}
+                control={form.control}
+                render={({ field }) => (
+                  <input
+                    {...field}
+                    type="text"
+                    className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white focus:ring-blue-500 focus:border-blue-500"
+                  />
+                )}
+                />
+
+
+              </div>
+
+              {/* Deadline */}
+              <div>
+                <label className="block text-sm font-medium text-white">
+                  Deadline
+                </label>
+                <Controller
+                  name={`tickets.${index}.deadline_date`}
+                  control={form.control}
+                  render={({ field }) => (
+                    <input
+                      {...field}
+                      type="date"
+                      className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  )}
+                />
+              </div>
+
+              {/* Remarks */}
+              <div className="col-span-1 md:col-span-2">
+                <label className="block text-sm font-medium text-white">
+                  Remarks
+                </label>
+                <Controller
+                  name={`tickets.${index}.remarks`}
+                  control={form.control}
+                  render={({ field }) => (
+                    <textarea
+                      {...field}
+                      rows={2}
+                      placeholder="Enter Remarks"
+                      className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white placeholder-gray-500 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  )}
+                />
+              </div>
+            </div>
+
+            {/* Add/Remove Buttons */}
+            <div className="flex justify-end mt-4">
+              {index === fields.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={handleAdd}
+                  className="bg-green-600 text-white px-3 py-1 rounded-md text-sm hover:bg-green-700 transition-colors duration-200"
+                >
+                  Add Ticket +
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => remove(index)}
+                  className="bg-red-600 text-white px-3 py-1 rounded-md text-sm hover:bg-red-700 transition-colors duration-200"
+                >
+                  Remove Ticket -
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {/* Submit Button */}
+        <div className="mt-8 flex justify-center">
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className={`font-semibold px-8 py-3 rounded-md transition-colors duration-200 flex items-center justify-center ${
+              isSubmitting
+                ? "bg-blue-800 cursor-not-allowed text-gray-400"
+                : "bg-blue-600 text-white hover:bg-blue-700"
+            }`}
+          >
+            {isSubmitting ? (
+              <>
+                <svg
+                  className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
+                  xmlns="http://www.w3.org/2000/svg"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  />
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 
+                    3.042 1.135 5.824 3 7.938l3-2.647z"
+                  />
+                </svg>
+                Submitting...
+              </>
+            ) : (
+              "Submit All Tickets"
+            )}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+

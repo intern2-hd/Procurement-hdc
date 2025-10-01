@@ -34,30 +34,54 @@ def print_barcode(user, role):
         quantity = data["quantity"]
 
         filename = "labels.pdf"
-        width_mm, height_mm = 60, 30
+        width_mm, height_mm = 80, 30  # Label size in mm
+        margin_mm = 5                 # Margin in mm
+        margin_x = mm_to_points(margin_mm)
+        margin_y = mm_to_points(margin_mm)
+
+        # Total label size in points
         width = mm_to_points(width_mm)
         height = mm_to_points(height_mm)
 
         c = canvas.Canvas(filename, pagesize=(width, height))
 
-        for i in range(0, len(sku)):
+        for i in range(len(sku)):
             if barcodetype[i] == "general":
                 draw_general_label(
                     c,
                     width,
                     height,
-                    price[i],
-                    sku[i],
-                    barcode[i],
-                    category[i],
-                    quantity[i],
+                    mrp=price[i],
+                    sku=sku[i],
+                    barcode_data=barcode[i],
+                    category=category[i],
+                    copies=quantity[i],
+                    x_offset=margin_x,
+                    y_offset=margin_y,
                 )
             elif barcodetype[i] == "amazon":
                 draw_amazon_label(
-                    c, width, height, productName[i], sku[i], barcode[i], quantity[i]
+                    c,
+                    width,
+                    height,
+                    product=productName[i],
+                    sku=sku[i],
+                    barcode_data=barcode[i],
+                    copies=quantity[i],
+                    x_offset=margin_x,
+                    y_offset=margin_y,
                 )
             elif barcodetype[i] == "inventory":
-                draw_inventory_label(c, width, height, sku[i], barcode[i], quantity[i])
+                draw_inventory_label(
+                    c,
+                    width,
+                    height,
+                    sku=sku[i],
+                    barcode_data=barcode[i],
+                    copies=quantity[i],
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
 
         c.save()
 
