@@ -292,6 +292,18 @@ export default function ProductsPage() {
       type: "text",
       initialValue: null,
     },
+    {
+      name: "value",
+      label: "Value",
+      type: "text",
+      initialValue: "LOW", // Set initial value here
+    },
+    {
+      name: "utilization",
+      label: "Utilization",
+      type: "text",
+      initialValue: "LOW", // And here
+    },
   ];
 
   // Initialize formState based on the formFieldConfigs
