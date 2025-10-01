@@ -573,7 +573,7 @@ const InventoryDashboardPage = () => {
                 <Button
                   variant="outline"
                   onClick={() => setCurrentPage((prev) => prev - 1)}
-                  disabled={!pagination.has_prev}
+                  disabled={currentPage === 1 || !pagination?.has_prev}
                 >
                   Previous
                 </Button>

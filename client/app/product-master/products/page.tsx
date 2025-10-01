@@ -60,6 +60,7 @@ const ProductSchema = z.object({
   name: z.string().min(1, "Name is required"),
   mrp: z.number().min(0, "MRP is required"),
   cop: z.number().min(0, "COP is required"),
+  asp: z.number().min(0, "ASP is required"),
 
   // Optional fields
   fnsku: z.string().optional().nullable(),
@@ -209,6 +210,7 @@ export default function ProductsPage() {
       initialValue: 0,
     },
     { name: "cogs", label: "COGS", type: "number", initialValue: 0 },
+    { name: "asp", label: "ASP", type: "number", initialValue: 0 },
     {
       name: "unit_of_measure",
       label: "Unit of Measure",
@@ -617,44 +619,47 @@ export default function ProductsPage() {
   };
 
   const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-  const files = e.target.files;
-  if (!files) return;
+    const files = e.target.files;
+    if (!files) return;
 
-  // Limit to 5 files
-  const newImages: File[] = Array.from(files).slice(0, 5);
+    // Limit to 5 files
+    const newImages: File[] = Array.from(files).slice(0, 5);
 
-  // Compression options
-  const options = {
 
-    maxSizeMB: 0.95,             // target max size per file
 
-    maxWidthOrHeight: 1600,   // resize if very large
-    useWebWorker: true,
-    fileType: "image/jpeg",   // force JPEG output
+    // Compression options
+    const options = {
+      maxSizeMB: 0.95, // target max size per file
+
+
+      maxWidthOrHeight: 1600, // resize if very large
+      useWebWorker: true,
+      fileType: "image/jpeg", // force JPEG output
+    };
+
+    // Process each file
+    const compressedFiles = await Promise.all(
+      newImages.map(async (file) => {
+        try {
+          const compressed = await imageCompression(file, options);
+          return new File([compressed], file.name.replace(/\.\w+$/, ".jpg"), {
+            type: "image/jpeg",
+          });
+        } catch (err) {
+          console.error("Compression failed for", file.name, err);
+          return file; // fallback to original file
+        }
+      }),
+    );
+
+    // Save compressed files into your ref
+    selectedImages.current = compressedFiles;
+
+    // Generate previews
+    const previews = compressedFiles.map((file) => URL.createObjectURL(file));
+    setImagePreviews(previews);
+
   };
-
-  // Process each file
-  const compressedFiles = await Promise.all(
-    newImages.map(async (file) => {
-      try {
-        const compressed = await imageCompression(file, options);
-        return new File([compressed], file.name.replace(/\.\w+$/, ".jpg"), {
-          type: "image/jpeg",
-        });
-      } catch (err) {
-        console.error("Compression failed for", file.name, err);
-        return file; // fallback to original file
-      }
-    })
-  );
-
-  // Save compressed files into your ref
-  selectedImages.current = compressedFiles;
-
-  // Generate previews
-  const previews = compressedFiles.map((file) => URL.createObjectURL(file));
-  setImagePreviews(previews);
-};
 
   // Loading indicator component
   const LoadingIndicator = () => (

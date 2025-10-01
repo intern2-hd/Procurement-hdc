@@ -88,6 +88,7 @@ const productSchema = z.object({
   name: z.string().min(1, "Name is required"),
   mrp: z.number().min(0, "MRP is required"),
   cop: z.number().min(0, "COP is required"),
+  asp: z.number().min(0, "ASP is required"),
 
   // Nullable optional fields based on selectedX logic
   brand: z.number().nullable().optional(),
@@ -200,6 +201,7 @@ export default function ProductViewPage(
     mrp: 0,
     landing_price: 0,
     cogs: 0,
+    asp: 0,
     description: "",
     remark: "",
     vendor_lead_time: 0,
@@ -395,6 +397,7 @@ export default function ProductViewPage(
     { name: "cop", label: "COP", type: "number" },
     { name: "landing_price", label: "Langing Price", type: "number" },
     { name: "cogs", label: "Cogs", type: "number" },
+    { name: "asp", label: "ASP", type: "number" },
     { name: "unit_of_measure", label: "Unit of Measure", type: "text" },
     { name: "material", label: "Material", type: "text" },
     { name: "weight", label: "Weight", type: "number" },

@@ -40,10 +40,12 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         "pass": password,
         "sender": sender,
         "phone": phone_number,
-        "text": "po_release_template_1",
+        "text": "po_release_with_pdf_to_vendor",
         "priority": priority,
         "stype": stype,
-        "Params": f"{name},{public_url}",
+        "params": name,
+        "htype": "document",
+        "url": public_url,
     }
 
     try:

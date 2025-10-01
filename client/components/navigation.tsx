@@ -92,10 +92,19 @@ export function Navigation() {
     ],
     access: [10, 10, 20, 2, 2, 2, 2, 2, 10],
   };
+
+  const projectNavbarData = {
+    name: ["Project-Section"],
+    url: [
+      "/project-house/Tickets"
+    ],
+    access: [2,2],
+
+  }
   const dashboardNavbarData = {
-    name: ["Overview", "Inventory"],
-    url: ["/dashboard", "/dashboard/inventory"],
-    access: [2, 2],
+    name: ["Overview", "Availability", "Profitability"],
+    url: ["/dashboard", "/dashboard/inventory", "/dashboard/profitability"],
+    access: [2, 2, 2],
   };
 
   const procurementNavbarData = {
@@ -121,7 +130,9 @@ export function Navigation() {
   let currentNavbarData = homeNavbarData;
   if (pathname.startsWith("/procurement")) {
     currentNavbarData = procurementNavbarData;
-  } else if (pathname.startsWith("/product-master")) {
+  }else if(pathname.startsWith("/project-house")){
+    currentNavbarData = projectNavbarData
+  }else if (pathname.startsWith("/product-master")) {
     currentNavbarData = productNavbarData;
   } else if (pathname.startsWith("/dashboard")) {
     currentNavbarData = dashboardNavbarData;
@@ -244,7 +255,15 @@ export function Navigation() {
                     variant="ghost"
                     className="h-auto px-3 py-2 text-sm font-medium"
                   >
-                    {user?.email || "User"}
+                    <span
+                      className="md:hidden relative w-8 h-8 inline-flex items-center justify-center rounded-full bg-secondary text-secondary-foreground mr-1"
+                      title={user?.email || "User"}
+                    >
+                      {user?.email?.charAt(0)?.toUpperCase() || "U"}
+                    </span>
+                    <span className="hidden md:inline">
+                      {user?.email || "User"}
+                    </span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent

@@ -1,8 +1,10 @@
+// File: client/middleware/services/DashboardService.ts
+
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 import type { CancelablePromise } from "../../core/CancelablePromise";
 
-// --- NEW: Define the structure of the API response for type safety ---
+// --- Type Definitions ---
 interface Pagination {
   total_items: number;
   total_pages: number;
@@ -12,40 +14,77 @@ interface Pagination {
   has_prev: boolean;
 }
 
-interface Scorecard {
+// --- Inventory Types ---
+interface InventoryScorecard {
   score_percentage: number;
   ticks: number;
   exclamations: number;
   crosses: number;
+  zeros: number;
   total_metrics: number;
 }
 
 interface InventoryItemsResponse {
-  data: any[]; // You can replace 'any' with a more specific Item type later
+  data: any[];
   pagination: Pagination;
 }
 
 interface InventoryScorecardResponse {
-  one_day_scorecard: Scorecard;
-  seven_day_scorecard: Scorecard;
-  thirty_day_scorecard: Scorecard;
+  one_day_scorecard: InventoryScorecard;
+  seven_day_scorecard: InventoryScorecard;
+  thirty_day_scorecard: InventoryScorecard;
+}
+
+// --- NEW: Profitability Types ---
+interface ProfitabilityScorecard {
+  score_percentage: number;
+  ticks: number;
+  crosses: number;
+  total_metrics: number;
+}
+
+interface ProfitabilityItemsResponse {
+  data: any[]; // Define a specific type for profitability items later
+  pagination: Pagination;
+}
+
+interface ProfitabilityScorecardResponse {
+  scorecard: ProfitabilityScorecard;
+}
+
+// --- Filter Types ---
+interface BaseFilters {
+  end_date?: string;
+  product_type?: string;
+  value?: string;
+  utilization?: string;
+  owner_name?: string;
+  collection_id?: number;
+  search_term?: string;
+}
+
+interface PaginationFilters extends BaseFilters {
+  page?: number;
+  per_page?: number;
+}
+
+// NEW: Add x_factor to filters
+interface ProfitabilityFilters extends BaseFilters {
+  x_factor?: number;
+}
+interface ProfitabilityPaginationFilters extends ProfitabilityFilters {
+  page?: number;
+  per_page?: number;
 }
 
 export class DashboardService {
-  public static getInventoryItems(filters: {
-    page?: number;
-    per_page?: number;
-    end_date?: string;
-    product_type?: string;
-    value?: string;
-    utilization?: string;
-    owner_name?: string;
-    collection_id?: number;
-    search_term?: string; // Added search term
-  }): CancelablePromise<InventoryItemsResponse> {
+  // --- Inventory Methods ---
+  public static getInventoryItems(
+    filters: PaginationFilters,
+  ): CancelablePromise<InventoryItemsResponse> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/api/dashboard/inventory/items", // <-- UPDATED URL
+      url: "/api/dashboard/inventory/items",
       query: {
         page: filters.page,
         per_page: filters.per_page,
@@ -60,24 +99,13 @@ export class DashboardService {
     });
   }
 
-  /**
-   * Fetches only the calculated scorecard data.
-   * @returns InventoryScorecardResponse
-   */
-  public static getInventoryScorecard(filters: {
-    end_date?: string;
-    product_type?: string;
-    value?: string;
-    utilization?: string;
-    owner_name?: string;
-    collection_id?: number;
-    search_term?: string; // Added search term
-  }): CancelablePromise<InventoryScorecardResponse> {
+  public static getInventoryScorecard(
+    filters: BaseFilters,
+  ): CancelablePromise<InventoryScorecardResponse> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/api/dashboard/inventory/scorecard", // <-- NEW URL
+      url: "/api/dashboard/inventory/scorecard",
       query: {
-        // Note: No page or per_page for the scorecard
         end_date: filters.end_date,
         product_type: filters.product_type || undefined,
         value: filters.value || undefined,
@@ -85,6 +113,47 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+      },
+    });
+  }
+
+  // --- NEW: Profitability Methods ---
+  public static getProfitabilityItems(
+    filters: ProfitabilityPaginationFilters,
+  ): CancelablePromise<ProfitabilityItemsResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/profitability/items",
+      query: {
+        page: filters.page,
+        per_page: filters.per_page,
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
+        x_factor: filters.x_factor || undefined,
+      },
+    });
+  }
+
+  public static getProfitabilityScorecard(
+    filters: ProfitabilityFilters,
+  ): CancelablePromise<ProfitabilityScorecardResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/profitability/scorecard",
+      query: {
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
+        x_factor: filters.x_factor || undefined,
       },
     });
   }

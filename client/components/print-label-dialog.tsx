@@ -135,24 +135,24 @@ export function PrintLabelDialog({
 
   return (
     <>
-      <DialogHeader className="m-4">
-        <DialogTitle>Print Labels</DialogTitle>
-        <DialogDescription></DialogDescription>
-      </DialogHeader>
+      <DialogHeader className="px-6 pt-6">
+      <DialogTitle>Print Labels</DialogTitle>
+      <DialogDescription></DialogDescription>
+    </DialogHeader>
 
-      <div className="mt-4">
-        <Table>
-          <TableHeader className="m-4">
-            <TableRow>
-              <TableHead className="font-bold text-m">SKU</TableHead>
-              <TableHead className="font-bold text-m">Price</TableHead>
-              <TableHead className="font-bold text-m">Product Name</TableHead>
-              <TableHead className="font-bold text-m">Category</TableHead>
-              <TableHead className="font-bold text-m">Barcode Type</TableHead>
-              <TableHead className="font-bold text-m">Barcode</TableHead>
-              <TableHead className="font-bold text-m">Quantity</TableHead>
-            </TableRow>
-          </TableHeader>
+      <div className="px-6 py-4">
+        <Table className="w-full border border-gray-200 rounded-lg">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="font-bold text-m">SKU</TableHead>
+            <TableHead className="font-bold text-m">Price</TableHead>
+            <TableHead className="font-bold text-m">Product Name</TableHead>
+            <TableHead className="font-bold text-m">Category</TableHead>
+            <TableHead className="font-bold text-m">Barcode Type</TableHead>
+            <TableHead className="font-bold text-m">Barcode</TableHead>
+            <TableHead className="font-bold text-m">Quantity</TableHead>
+          </TableRow>
+        </TableHeader>
           <TableBody className="m-4">
             {isLoading ? (
               // Render skeleton loader when loading
@@ -253,9 +253,9 @@ export function PrintLabelDialog({
         </Table>
       </div>
 
-      <DialogFooter className="m-4">
-        <Button onClick={handleGenerateLabel}>Submit</Button>
-      </DialogFooter>
+      <DialogFooter className="px-6 pb-6">
+      <Button onClick={handleGenerateLabel}>Submit</Button>
+    </DialogFooter>
     </>
   );
 }
