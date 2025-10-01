@@ -52,6 +52,17 @@ interface ProfitabilityScorecardResponse {
   scorecard: ProfitabilityScorecard;
 }
 
+interface ReliabilityScorecardResponse {
+  score_percentage: number;
+  ticks: number;
+  crosses: number;
+  total_products: number;
+}
+interface ReliabilityItemsResponse {
+  data: any[];
+  pagination: Pagination;
+}
+
 // --- Filter Types ---
 interface BaseFilters {
   end_date?: string;
@@ -154,6 +165,42 @@ export class DashboardService {
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
         x_factor: filters.x_factor || undefined,
+      },
+    });
+  }
+  public static getReliabilityScorecard(
+    filters: BaseFilters,
+  ): CancelablePromise<ReliabilityScorecardResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/reliability/scorecard",
+      query: {
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
+      },
+    });
+  }
+  public static getReliabilityItems(
+    filters: PaginationFilters,
+  ): CancelablePromise<ReliabilityItemsResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/reliability/items", // Note the new URL
+      query: {
+        page: filters.page,
+        per_page: filters.per_page,
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
       },
     });
   }

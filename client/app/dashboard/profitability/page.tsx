@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   XCircle,
   TrendingUp,
+  ShieldCheck,
 } from "lucide-react";
 import { DashboardService, ProductTagsService } from "@/middleware";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
@@ -39,13 +40,18 @@ interface Pagination {
   has_prev: boolean;
 }
 
-interface ScorecardData {
+interface ProfitabilityScorecardData {
   score_percentage: number;
   ticks: number;
   crosses: number;
   total_metrics: number;
 }
-
+// interface ReliabilityScorecardData {
+//   score_percentage: number;
+//   ticks: number;
+//   crosses: number;
+//   total_products: number;
+// }
 // --- Hardcoded options ---
 const productValues = ["HIGH", "LOW"];
 const productUtilizations = ["HIGH", "LOW"];
@@ -53,7 +59,11 @@ const xFactorValues = [6, 5, 4, 3, 2, 1];
 const PER_PAGE = 30;
 
 // --- Scorecard Component ---
-const ScorecardDisplay = ({ scorecard }: { scorecard: ScorecardData }) => {
+const ProfitabilityScorecardDisplay = ({
+  scorecard,
+}: {
+  scorecard: ProfitabilityScorecardData;
+}) => {
   const [isFlipped, setIsFlipped] = useState(false);
   const handleClick = () => setIsFlipped(!isFlipped);
 
@@ -89,6 +99,38 @@ const ScorecardDisplay = ({ scorecard }: { scorecard: ScorecardData }) => {
     </div>
   );
 };
+// const ReliabilityScorecardDisplay = ({ scorecard }: { scorecard: ReliabilityScorecardData }) => {
+//   const [isFlipped, setIsFlipped] = useState(false);
+//   const handleClick = () => setIsFlipped(!isFlipped);
+//   return (
+//     <div className="flip-card w-64 h-48 border rounded-md bg-card">
+//       <div className={`flip-card-inner ${isFlipped ? "flipped" : ""}`} onClick={handleClick}>
+//         <div className="flip-card-front bg-card rounded-lg flex flex-col justify-center items-center p-4">
+//           <p className="text-xl font-bold">Vendor Reliability</p>
+//           <div className="flex items-center mt-2">
+//             <ShieldCheck className="h-8 w-8 text-teal-500" />
+//             <div className="ml-2">
+//               <p className="text-2xl font-bold">{scorecard.score_percentage}%</p>
+//               <p className="text-sm text-muted-foreground">Products are Reliable</p>
+//             </div>
+//           </div>
+//         </div>
+//         <div className="flip-card-back bg-card rounded-lg flex flex-col justify-center items-center p-4">
+//           <div className="flex flex-col space-y-2 text-sm">
+//             <div className="flex items-center space-x-2">
+//               <CheckCircle2 className="h-4 w-4 text-green-500" />
+//               <span>{scorecard.ticks} Reliable (3 Vendors)</span>
+//             </div>
+//             <div className="flex items-center space-x-2">
+//               <XCircle className="h-4 w-4 text-destructive" />
+//               <span>{scorecard.crosses} Need Vendors</span>
+//             </div>
+//           </div>
+//         </div>
+//       </div>
+//     </div>
+//   );
+// };
 
 // --- Main Dashboard Component ---
 const ProfitabilityDashboardPage = () => {
@@ -96,7 +138,9 @@ const ProfitabilityDashboardPage = () => {
     [page: number]: { data: any[]; pagination: Pagination };
   }>({});
   const searchTerm = useSearchStore((state) => state.searchTerm);
-  const [scorecard, setScorecard] = useState<ScorecardData | null>(null);
+  const [profitabilityScorecard, setProfitabilityScorecard] =
+    useState<ProfitabilityScorecardData | null>(null);
+  //   const [reliabilityScorecard, setReliabilityScorecard] = useState<ReliabilityScorecardData | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
@@ -219,10 +263,20 @@ const ProfitabilityDashboardPage = () => {
     // Step 3: Fetch scorecard ONLY if it's the first page.
     if (currentPage === 1) {
       setIsScorecardLoading(true);
-      DashboardService.getProfitabilityScorecard(queryParams)
-        .then((result: any) => setScorecard(result))
-        .catch((error) => console.error("Failed to fetch scorecard:", error))
-        .finally(() => setIsScorecardLoading(false));
+      Promise.all([
+        DashboardService.getProfitabilityScorecard(queryParams),
+        // DashboardService.getReliabilityScorecard(queryParams), // NEW API call
+      ])
+        .then(([profitabilityResult]) => {
+          setProfitabilityScorecard(profitabilityResult as any);
+          // setReliabilityScorecard(reliabilityResult);
+        })
+        .catch((error) => {
+          console.error("Failed to fetch one or more scorecards:", error);
+        })
+        .finally(() => {
+          setIsScorecardLoading(false);
+        });
     }
   }, [appliedFilters, currentPage, isLoadingFilters, searchTerm]);
 
@@ -437,12 +491,19 @@ const ProfitabilityDashboardPage = () => {
           Apply Filters
         </Button>
       </form>
-      <div className="mb-4">
+      <div className="flex flex-wrap gap-4 mb-4">
         {isScorecardLoading ? (
-          <Skeleton className="w-64 h-48 rounded-lg" />
-        ) : scorecard ? (
-          <ScorecardDisplay scorecard={scorecard} />
-        ) : null}
+          <>
+            <Skeleton className="w-64 h-48 rounded-lg" />
+          </>
+        ) : (
+          <>
+            {profitabilityScorecard && (
+              <ProfitabilityScorecardDisplay scorecard={profitabilityScorecard} />
+            )}
+            {/* {reliabilityScorecard && <ReliabilityScorecardDisplay scorecard={reliabilityScorecard} />} */}
+          </>
+        )}
       </div>
       {isLoading && currentData.length === 0 ? (
         <div className="flex justify-center items-center h-64">
