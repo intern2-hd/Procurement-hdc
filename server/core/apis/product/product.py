@@ -3,7 +3,7 @@ from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
-from core.libs.api import require_api_key
+from core.libs.api import require_api_key, require_stock_upload_api_key
 from core.models.product.product import Product, ProductFabric, ProductTag, TypeEnum
 from core.models.product.tag import Tag
 from flask import Blueprint, request, url_for
@@ -330,6 +330,12 @@ def bulk_export(user_id, user_roles):
 @role_required([1])  # Or whichever roles should have access
 def update_stock(user_id, user_role):
     """Bulk update stock levels from a CSV file."""
+    return bulk_update_stock_levels()
+
+
+@product_resources.route("/direct-stock-upload", methods=["POST"], strict_slashes=False)
+@require_stock_upload_api_key
+def update_stock_via_api():
     return bulk_update_stock_levels()
 
 
