@@ -29,11 +29,7 @@ from sqlalchemy import or_
 from collections import defaultdict
 
 
-
 from datetime import datetime
-
-
-
 
 
 open_purchase_order_resources = Blueprint("open_purchase_order_resources", __name__)
@@ -75,7 +71,7 @@ def format_date(value):
 
 @open_purchase_order_resources.route("/bulk", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def bulk_upload(user_id, user_role):
     "Memory Optimized bulk upload of Open Purchase Orders"
 
@@ -295,20 +291,22 @@ def process_chunk(chunk, batch_size):
 
     for start_idx in range(0, len(chunk), batch_size):
         end_idx = min(start_idx + batch_size, len(chunk))
-        batch = chunk.iloc[start_idx:end_idx].copy() # Use .copy() for safety
+        batch = chunk.iloc[start_idx:end_idx].copy()  # Use .copy() for safety
 
         # ⭐️ ADD THIS DEDUPLICATION STEP ⭐️
-        
+
         # 1. Prepare key columns for deduplication
         batch["__key__"] = (
             batch["order number"].astype(str).str.strip().str.upper()
             + "||"
             + batch["item name"].astype(str).str.strip().str.upper()
         )
-        
+
         # 2. Drop duplicates, keeping the last occurrence (most recent in the file)
-        batch = batch.drop_duplicates(subset=["__key__"], keep="last").drop(columns=["__key__"])
-        
+        batch = batch.drop_duplicates(subset=["__key__"], keep="last").drop(
+            columns=["__key__"]
+        )
+
         # 3. Check for empty batch after deduplication
         if batch.empty:
             continue
@@ -582,7 +580,7 @@ def process_data_from_dataframe(df, chunk_size=200, batch_size=200):
 
 @open_purchase_order_resources.route("All", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_all_order(user_id, user_role):
     "get all open purchase orders"
 
@@ -600,7 +598,7 @@ def get_all_order(user_id, user_role):
 
 @open_purchase_order_resources.route("/remarks", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def add_remarks(user_id, user_role):
     "Add remarks to an open purchase order"
     data = request.get_json()
@@ -636,7 +634,7 @@ def add_remarks(user_id, user_role):
     "/from_tally", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_open_pos_from_tally(user_id, user_role):
     """
     This API's ONLY job is to query the raw Tally data and return a
@@ -727,7 +725,7 @@ def get_open_pos_from_tally(user_id, user_role):
 
 @open_purchase_order_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_new_orders(user_id, user_role):
     """Get all newly added open purchase orders"""
 
@@ -760,7 +758,7 @@ def get_new_orders(user_id, user_role):
     strict_slashes=False,
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_order_request(user_id, user_role):
     order_number = request.view_args["order_number"]
     item_name = request.view_args["item_name"]
@@ -836,7 +834,7 @@ def get_po_vendor_details(user_id, user_role, order_number):
 
 @open_purchase_order_resources.route("/remarks", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_remarks(user, role):
     "Fetch remarks for a given open purchase order"
     order_numbers = request.args.getlist("order_number")
@@ -844,16 +842,23 @@ def get_remarks(user, role):
 
     # The lists must have the same length and not be empty
     if not order_numbers or not item_names or len(order_numbers) != len(item_names):
-        return APIResponse.respond({"message": "Invalid or missing parameters. Please provide matching lists of order_number and item_name."}, 400)
-    
+        return APIResponse.respond(
+            {
+                "message": "Invalid or missing parameters. Please provide matching lists of order_number and item_name."
+            },
+            400,
+        )
+
     # Create a list of conditions to filter the query
     conditions = []
     for i in range(len(order_numbers)):
         conditions.append(
-            (PurchaseOrderRemarks.order_number == order_numbers[i]) &
-            (PurchaseOrderRemarks.item_name == item_names[i])
+            (PurchaseOrderRemarks.order_number == order_numbers[i])
+            & (PurchaseOrderRemarks.item_name == item_names[i])
         )
-        print(f"Added condition for order_number: {order_numbers[i]}, item_name: {item_names[i]},length of conditions: {len(order_numbers)}")
+        print(
+            f"Added condition for order_number: {order_numbers[i]}, item_name: {item_names[i]},length of conditions: {len(order_numbers)}"
+        )
 
     # Use a single query with an `or_` clause to fetch all remarks
     remarks = PurchaseOrderRemarks.query.filter(or_(*conditions)).all()
@@ -868,7 +873,7 @@ def get_remarks(user, role):
     "/process_tally_data", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def process_tally_data(user_id, user_role):
     """
     Receives a JSON list of open POs and processes it using the existing
@@ -894,66 +899,61 @@ def process_tally_data(user_id, user_role):
         return HDCoError.server_error(error=e, rollback_db=True)
 
 
-@open_purchase_order_resources.route("/processing/<path:order_number>", methods=["GET"], strict_slashes=False)
+@open_purchase_order_resources.route(
+    "/processing/<path:order_number>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2,])
+@role_required([1, 2, 7])
 def get_invoice_po(user_id, user_role, order_number):
 
     try:
         if not order_number:
             return APIResponse.respond({"message": "Order number is required"}, 400)
-        
+
         mr_data = MR.query.filter_by(po_number=order_number).first()
 
         if not mr_data:
             return APIResponse.respond({"message": "MR not found"}, 404)
-        
+
         po_items = OpenPurchaseOrder.query.filter_by(order_number=order_number).all()
         if not po_items:
             return APIResponse.respond({"message": "PO not found"}, 404)
-        
+
         po_list = []
 
         for item in po_items:
             po_list.append(
-                {"item_name": item.item_name,
-                "date": item.date.strftime("%Y-%m-%d"),
-                "party_name": item.party_name,
-                "ordered_quantity": item.ordered_quantity,
-                "balance_quantity": item.balance_quantity,
-                "rate": item.rate,
-                "value": item.value,
-                "due_on": item.due_on.strftime("%Y-%m-%d") if item.due_on else None,
-                "overdue": item.overdue,
-                "is_open": item.is_open}
+                {
+                    "item_name": item.item_name,
+                    "date": item.date.strftime("%Y-%m-%d"),
+                    "party_name": item.party_name,
+                    "ordered_quantity": item.ordered_quantity,
+                    "balance_quantity": item.balance_quantity,
+                    "rate": item.rate,
+                    "value": item.value,
+                    "due_on": item.due_on.strftime("%Y-%m-%d") if item.due_on else None,
+                    "overdue": item.overdue,
+                    "is_open": item.is_open,
+                }
             )
 
-            response = {
-                "mr_id":mr_data.id,
-                "po_items": po_list
-
-            }
+            response = {"mr_id": mr_data.id, "po_items": po_list}
 
         return APIResponse.respond(response, 200)
-        
-        
 
     except Exception as e:
 
         return HDCoError.server_error(rollback_db=True, error=e)
-    
-
-
 
 
 # Actionable  dates routes
 
 
-
-
-@open_purchase_order_resources.route("/actionable_dates/<path:order_number>", methods=["POST"], strict_slashes=False)
+@open_purchase_order_resources.route(
+    "/actionable_dates/<path:order_number>", methods=["POST"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def post_actionable_date(user_id, user_role, order_number):
     try:
         if not order_number:
@@ -970,11 +970,17 @@ def post_actionable_date(user_id, user_role, order_number):
 
         # Parse ISO string
         try:
-            actionable_date = datetime.fromisoformat(actionable_date_str.replace("Z", "+00:00")).date()
+            actionable_date = datetime.fromisoformat(
+                actionable_date_str.replace("Z", "+00:00")
+            ).date()
         except ValueError:
-            return APIResponse.respond({"message": "Invalid date format. Use ISO format"}, 400)
+            return APIResponse.respond(
+                {"message": "Invalid date format. Use ISO format"}, 400
+            )
 
-        query = OpenPurchaseOrder.query.filter(OpenPurchaseOrder.order_number == order_number)
+        query = OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.order_number == order_number
+        )
         if item_name:
             query = query.filter(OpenPurchaseOrder.item_name == item_name)
         po = query.first()
@@ -985,18 +991,22 @@ def post_actionable_date(user_id, user_role, order_number):
         po.actionable_date = actionable_date
         db.session.commit()
 
-        return APIResponse.respond({"message": "Actionable date updated successfully"}, 200)
+        return APIResponse.respond(
+            {"message": "Actionable date updated successfully"}, 200
+        )
 
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"message": str(e)}, 500)
-    
 
 
-
-@open_purchase_order_resources.route("/update/actionable_dates/<path:order_number>", methods=["PATCH"], strict_slashes=False)
+@open_purchase_order_resources.route(
+    "/update/actionable_dates/<path:order_number>",
+    methods=["PATCH"],
+    strict_slashes=False,
+)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def update_actionable_dates(user_id, user_role, order_number):
     """
     Update actionable_date for one or multiple OpenPurchaseOrder records.
@@ -1021,23 +1031,39 @@ def update_actionable_dates(user_id, user_role, order_number):
             actionable_date_str = item.get("actionable_date")
 
             if not item_order_number or not actionable_date_str:
-                errors.append({"order_number": item_order_number, "error": "Missing order_number or actionable_date"})
+                errors.append(
+                    {
+                        "order_number": item_order_number,
+                        "error": "Missing order_number or actionable_date",
+                    }
+                )
                 continue
 
             # Parse ISO date safely
             try:
-                actionable_date = datetime.fromisoformat(actionable_date_str.replace("Z", "+00:00")).date()
+                actionable_date = datetime.fromisoformat(
+                    actionable_date_str.replace("Z", "+00:00")
+                ).date()
             except ValueError:
-                errors.append({"order_number": item_order_number, "error": "Invalid date format"})
+                errors.append(
+                    {"order_number": item_order_number, "error": "Invalid date format"}
+                )
                 continue
 
-            query = OpenPurchaseOrder.query.filter(OpenPurchaseOrder.order_number == item_order_number)
+            query = OpenPurchaseOrder.query.filter(
+                OpenPurchaseOrder.order_number == item_order_number
+            )
             if item_name:
                 query = query.filter(OpenPurchaseOrder.item_name == item_name)
 
             po = query.first()
             if not po:
-                errors.append({"order_number": item_order_number, "error": "OpenPurchaseOrder not found"})
+                errors.append(
+                    {
+                        "order_number": item_order_number,
+                        "error": "OpenPurchaseOrder not found",
+                    }
+                )
                 continue
 
             # Update actionable_date
@@ -1045,7 +1071,9 @@ def update_actionable_dates(user_id, user_role, order_number):
             updated_orders.append(item_order_number)
 
         if not updated_orders and errors:
-            return APIResponse.respond({"message": "No updates applied", "errors": errors}, 400)
+            return APIResponse.respond(
+                {"message": "No updates applied", "errors": errors}, 400
+            )
 
         db.session.commit()
 
@@ -1061,5 +1089,3 @@ def update_actionable_dates(user_id, user_role, order_number):
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"message": str(e)}, 500)
-
-

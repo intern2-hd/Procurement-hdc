@@ -13,7 +13,7 @@ hsn_resources = Blueprint("hsn_resources", __name__)
 
 @hsn_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def create(user_id, user_role):
     """Create a new HSN code."""
     payload = request.get_json()
@@ -36,7 +36,7 @@ def create(user_id, user_role):
 
 @hsn_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete(user_id, user_role):
     """Delete an HSN code by ID."""
     payload = request.get_json()

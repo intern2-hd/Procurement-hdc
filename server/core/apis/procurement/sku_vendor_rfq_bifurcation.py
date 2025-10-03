@@ -19,7 +19,7 @@ sku_vendor_rfq_bifurcation_resources = Blueprint("sku_vendor_rfq_bifurcation", _
     "/list/<int:rfqid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2, 6, 7])
 def list_by_rfqid(user_id, user_role, rfqid):
     """List all SKU Vendor RFQ Bifurcation using RFQ Id."""
     try:
@@ -42,7 +42,7 @@ def list_by_rfqid(user_id, user_role, rfqid):
     "/<int:rfqid>/<int:vendor_id>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2, 6, 7])
 def list_by_rfqid_vendorid(user_id, user_role, rfqid, vendor_id):
     """List all Sku Vendor RFQ Bifurcation using RFQ and Vendor Id."""
     try:
@@ -67,7 +67,7 @@ def list_by_rfqid_vendorid(user_id, user_role, rfqid, vendor_id):
     "/edit", methods=["PATCH"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2, 6, 7])
 def edit(user_id, user_role):
     """Edit Sku Vendor RFQ Bifurcation using RFQ and Vendor Id."""
     data = request.get_json()

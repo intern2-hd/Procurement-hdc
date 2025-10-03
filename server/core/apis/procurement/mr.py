@@ -33,6 +33,7 @@ from core.models.user.user import User
 from flask import Blueprint, make_response, request, send_file, session
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from sqlalchemy import update
+from sqlalchemy.sql import text
 
 from .schemas import mr_schema, mrs_schema
 
@@ -41,7 +42,7 @@ mr_resources = Blueprint("mr_resources", __name__)
 
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_all_mrs(user_id, user_role):
     """List all MRs."""
     try:
@@ -55,7 +56,7 @@ def list_all_mrs(user_id, user_role):
 
 @mr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_new_mrs(user_id, user_role):
     """List New MRs which are not yet approved."""
     try:
@@ -69,7 +70,7 @@ def list_new_mrs(user_id, user_role):
 
 @mr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_mr(user_id, user_role, id):
     """Get a MR with its id."""
     try:
@@ -85,7 +86,7 @@ def get_mr(user_id, user_role, id):
 
 @mr_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def create(user_id, user_role):
     """Create a new MR."""
     data = request.get_json()
@@ -226,6 +227,18 @@ def create(user_id, user_role):
                 comparative_statement=comparative_statement,
             )
             db.session.add(sku_bifurcation)
+            if skuid and vendor_code_db.id:
+                preferred_vendor_query = text(
+                    """
+                  INSERT INTO product_preferred_vendors (product_id, vendor_id)
+                  VALUES (:product_id, :vendor_id)
+                  ON CONFLICT (product_id, vendor_id) DO NOTHING
+              """
+                )
+                db.session.execute(
+                    preferred_vendor_query,
+                    {"product_id": skuid, "vendor_id": vendor_code_db.id},
+                )
 
         # Adding entry to Extra Charges Bifurcation Table
         extra_charges_bifurcation_data = data["extra_charges_bifurcation"]
@@ -307,7 +320,7 @@ def create(user_id, user_role):
 
 @mr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def edit(user_id, user_role):
     """Edit an existing MR."""
     data = request.get_json()
@@ -375,7 +388,7 @@ def edit(user_id, user_role):
 
 @mr_resources.route("/mr-review/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def mr_review(user_id, user_role, mrid):
     """Review the give MR."""
     if not MR.get_by_id(mrid):
@@ -404,7 +417,7 @@ def mr_review(user_id, user_role, mrid):
 
 @mr_resources.route("/po-create/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def po_create(user_id, user_role, mrid):
     """Create a PO of an existing MR."""
     data = request.get_json()
@@ -443,7 +456,7 @@ def po_create(user_id, user_role, mrid):
 
 @mr_resources.route("/po-review/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def po_review(user_id, user_role, mrid):
     """Review the PO of the existing MR."""
     mr_db = MR.get_by_id(mrid)
@@ -478,7 +491,7 @@ def po_review(user_id, user_role, mrid):
 
 @mr_resources.route("/po-approve/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def po_approve(user_id, user_role, mrid):
     """Approve the PO of an existing MR."""
     data = request.get_json()
@@ -524,7 +537,7 @@ def po_approve(user_id, user_role, mrid):
 
 @mr_resources.route("/po-upload/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def po_upload(user_id, user_role, mrid):
     """Upload PO of an Existing MR and send the PDF directly to the vendor."""
     files = request.files
@@ -603,7 +616,7 @@ def po_upload(user_id, user_role, mrid):
 
 @mr_resources.route("/delete/<int:mrid>", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete(user_id, user_role, mrid):
     """Delete an existing MR."""
     mr = MR.get_by_id(mrid)
@@ -642,7 +655,7 @@ def delete(user_id, user_role, mrid):
 
 @mr_resources.route("/po-download/<int:mrid>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def po_download(user_id, user_role, mrid):
     """Download Released PO."""
     try:

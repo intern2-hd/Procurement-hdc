@@ -9,6 +9,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { MultiSelectTag } from "@/components/ui/tags";
 import { User } from "@/middleware/models/User";
+import { Badge } from "@/components/ui/badge";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   ProductCategoriesService,
   ProductSizesService,
@@ -1303,11 +1310,55 @@ export default function ProductViewPage(
                     placeholder="Select preferred vendors..."
                   />
                 ) : (
-                  <p className="text-muted-foreground">
-                    {product?.preferred_vendors
-                      ?.map((v: any) => v.name)
-                      .join(", ") || "N/A"}
-                  </p>
+                  // --- START: NEW DISPLAY LOGIC ---
+                  (() => {
+                    // Helper constant to keep the code clean
+                    const preferredVendors = product?.preferred_vendors || [];
+                    const VENDOR_DISPLAY_LIMIT = 3; // Show 3 vendors initially
+
+                    // Split the vendors into two groups
+                    const displayedVendors = preferredVendors.slice(
+                      0,
+                      VENDOR_DISPLAY_LIMIT,
+                    );
+                    const hiddenVendors =
+                      preferredVendors.slice(VENDOR_DISPLAY_LIMIT);
+
+                    if (preferredVendors.length === 0) {
+                      return <p className="text-muted-foreground">N/A</p>;
+                    }
+
+                    return (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {/* 1. Map over and display the visible vendors as badges */}
+                        {displayedVendors.map((vendor: any) => (
+                          <Badge key={vendor.id} variant="secondary">
+                            {vendor.name}
+                          </Badge>
+                        ))}
+
+                        {/* 2. If there are hidden vendors, show the tooltip */}
+                        {hiddenVendors.length > 0 && (
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge variant="outline" className="cursor-pointer">
+                                  +{hiddenVendors.length} more
+                                </Badge>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {/* List the remaining vendors inside the tooltip */}
+                                {hiddenVendors.map((vendor: any) => (
+                                  <p key={vendor.id}>{vendor.name}</p>
+                                ))}
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        )}
+                      </div>
+                    );
+                  })()
+                  // --- END: NEW DISPLAY LOGIC ---
                 )}
               </div>
               <div className="space-y-2">
