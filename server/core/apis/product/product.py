@@ -20,7 +20,7 @@ product_resources = Blueprint("product_resources", __name__)
 
 @product_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def create(user_id, user_role):
     """Create a new product using the request."""
     payload = request.get_json()
@@ -97,7 +97,7 @@ def create(user_id, user_role):
 
 @product_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def edit(user_id, user_role):
     """Edit an existing product, using id."""
     payload = request.get_json()
@@ -160,7 +160,7 @@ def edit(user_id, user_role):
 
 @product_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def delete(user_id, user_role):
     """Delete a product, using id."""
     product_id = request.get_json()["id"]
@@ -194,7 +194,7 @@ def get(user_id, user_role):
 
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2, 6, 7])
 def list_all_products(user_id, user_role):
     """List all products."""
     try:
@@ -307,7 +307,7 @@ def list_products(user_id, user_role):
 
 @product_resources.route("/import", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def import_bulk_import(user_id, user_role):
     return bulk_import_products(user_id, user_role)
 
@@ -320,14 +320,14 @@ def bulk_export_excel():
 
 @product_resources.route("/export-jwt", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def bulk_export(user_id, user_roles):
     return bulk_export_products()
 
 
 @product_resources.route("/bulk-update-stock", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])  # Or whichever roles should have access
+@role_required([1, 7])  # Or whichever roles should have access
 def update_stock(user_id, user_role):
     """Bulk update stock levels from a CSV file."""
     return bulk_update_stock_levels()

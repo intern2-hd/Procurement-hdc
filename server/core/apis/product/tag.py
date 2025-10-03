@@ -16,7 +16,7 @@ product_tag_resources = Blueprint("product_tag_resources", __name__)
 
 @product_tag_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def create(user_id, user_role):
     """Create a new tag."""
     payload = request.get_json()
@@ -45,7 +45,7 @@ def create(user_id, user_role):
 
 @product_tag_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def edit(user_id, user_role):
     """Edit an existing tag."""
     payload = request.get_json()
@@ -68,7 +68,7 @@ def edit(user_id, user_role):
 
 @product_tag_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def delete(user_id, user_role):
     """Delete a tag."""
     product_tag_id = request.get_json()["id"]
@@ -141,7 +141,7 @@ def get_collections_by_owner(user_id, user_role):
 
 @product_tag_resources.route("/assign-tags", methods=["POST"])
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def assign_tags(user_id, user_role):
     """Assign new tags to m2m field product-tags."""
     payload = request.get_json()

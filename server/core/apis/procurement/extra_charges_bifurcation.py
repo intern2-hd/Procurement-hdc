@@ -17,7 +17,7 @@ extra_charges_bifurcation_resources = Blueprint(
     "/list/<int:mrid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_by_mrid(user_id, user_role, mrid):
     """List all Extra Charges Bifurcation using MR Id."""
     try:
@@ -36,35 +36,37 @@ def list_by_mrid(user_id, user_role, mrid):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@extra_charges_bifurcation_resources.route("/hdc/<int:prid>", methods=["GET"], strict_slashes=False)
+@extra_charges_bifurcation_resources.route(
+    "/hdc/<int:prid>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2])
-def get_extra_charges_by_prid(user_id, user_role,prid):
+@role_required([1, 2, 7])
+def get_extra_charges_by_prid(user_id, user_role, prid):
 
     try:
         OtherCharges = ExtraChargesBifurcation.get_by_prid(prid)
         print(f"🔍 Found {len(OtherCharges)} extra charges for PRID={prid}")
 
-        
         if not OtherCharges:
             return APIResponse.respond(
-                {"message": f"No Extra Charges Bifurcation for PRID {prid} in Database"}, 204
+                {
+                    "message": f"No Extra Charges Bifurcation for PRID {prid} in Database"
+                },
+                204,
             )
-        
 
-        
-        return APIResponse.respond(extra_charges_bifurcations_schema.dump(OtherCharges), 200)
+        return APIResponse.respond(
+            extra_charges_bifurcations_schema.dump(OtherCharges), 200
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-
-
 
 
 @extra_charges_bifurcation_resources.route(
     "/edit/<int:prid>", methods=["PATCH"], strict_slashes=False
 )
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def edit_extra_charges(user_id, user_role, prid):
     """Edit Extra Charges for a PR."""
     try:
@@ -96,10 +98,11 @@ def edit_extra_charges(user_id, user_role, prid):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@extra_charges_bifurcation_resources.route("/delete/<int:prid>", methods=["DELETE"], strict_slashes=False)
+@extra_charges_bifurcation_resources.route(
+    "/delete/<int:prid>", methods=["DELETE"], strict_slashes=False
+)
 @check_jwt
-@role_required([1])
-
+@role_required([1, 7])
 def getDelete(user_id, user_role, prid):
 
     try:
@@ -114,7 +117,3 @@ def getDelete(user_id, user_role, prid):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-
-
-
-

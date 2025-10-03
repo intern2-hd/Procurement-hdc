@@ -28,7 +28,7 @@ USER_ID = os.getenv("ONEDRIVE_USER_ID")
     "/upload/<skuid>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def upload_product_images(user_id, user_role, skuid):
     """Upload images for a specific SKU to OneDrive and update DB with public links."""
     files = request.files.getlist("images")
@@ -95,7 +95,7 @@ def upload_product_images(user_id, user_role, skuid):
     "/delete/<skuid>", methods=["DELETE"], strict_slashes=False
 )
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete_product_images(user_id, user_role, skuid):
     """Delete all Product Images after Product is deleted."""
     try:

@@ -54,7 +54,7 @@ def login():
 
 @user_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def create(user_id, user_role):
     """Create a new user or vendor."""
     data = request.get_json()
@@ -89,7 +89,7 @@ def create(user_id, user_role):
 
 @user_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete(user_id, user_role):
     """Delete a user by ID."""
     user_id = request.get_json()["id"]
@@ -108,7 +108,7 @@ def delete(user_id, user_role):
 
 @user_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_all(user_id, user_role):
     """List all users."""
     users = User.get_all_users()
@@ -122,7 +122,7 @@ def list_all(user_id, user_role):
 
 @user_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def edit(user_id, user_role):
     """Edit an existing User."""
     payload = request.get_json()
@@ -232,7 +232,7 @@ def verify_otp():
 
 @user_resources.route("/vendor/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2, 6, 7])
 def list_all_vendors(user_id, user_role):
     """List all Vendors."""
     try:
@@ -246,7 +246,7 @@ def list_all_vendors(user_id, user_role):
 
 @user_resources.route("/vendor/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_vendor_by_id(user_id, user_role, id):
     """Get a vendor using its id."""
     try:
@@ -262,7 +262,7 @@ def get_vendor_by_id(user_id, user_role, id):
 
 @user_resources.route("/vendor/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def create_vendor(user_id, user_role):
     """Create a new vendor."""
     data = request.get_json()
@@ -289,7 +289,7 @@ def create_vendor(user_id, user_role):
 
 @user_resources.route("/vendor/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def edit_vendor(user_id, user_role):
     """Edit an existing vendor."""
     data = request.get_json()
@@ -330,7 +330,7 @@ def edit_vendor(user_id, user_role):
 
 @user_resources.route("/vendor/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete_vendor(user_id, user_role):
     """Delete a vendor."""
     data = request.get_json()

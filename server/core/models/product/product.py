@@ -94,6 +94,12 @@ class ProductPreferredVendor(db.Model):
     product = db.relationship("Product", back_populates="preferred_vendor_links")
     vendor = db.relationship("User", back_populates="preferred_product_links")
 
+    __table_args__ = (
+        db.UniqueConstraint(
+            "product_id", "vendor_id", name="unique_product_vendor_pair"
+        ),
+    )
+
 
 class Product(db.Model):
     __tablename__ = "products"

@@ -39,7 +39,7 @@ def list_all_invoice(user_id, user_role, mr_id):
     "/<int:mr_id>/invoices/<int:invoice_id>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def get_invoice(user_id, user_role, invoice_id):
     app.logger.info(f"Fetching invoice ID: {invoice_id}")
     try:

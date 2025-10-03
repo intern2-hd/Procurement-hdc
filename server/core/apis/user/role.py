@@ -13,7 +13,7 @@ user_role_resources = Blueprint("user_role_resources", __name__)
 
 @user_role_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def create(user_id, user_role):
     """Create a new user role."""
     created_role = request.get_json()["role"]
@@ -33,7 +33,7 @@ def create(user_id, user_role):
 
 @user_role_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete(user_id, user_role):
     """Delete a user role by ID."""
     data = request.get_json()
@@ -54,7 +54,7 @@ def delete(user_id, user_role):
 
 @user_role_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def list_all(user_id, user_role):
     """List all user roles."""
     roles = Role.get_all()

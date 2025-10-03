@@ -147,7 +147,10 @@ export function Navigation() {
     return (
       <nav className="flex items-center space-x-6 text-sm font-medium">
         {navbarData.name.map((item: string, index: number) => {
-          if (role != undefined && role <= navbarData.access[index]) {
+          if (
+            role != undefined &&
+            (role <= navbarData.access[index] || role === 7)
+          ) {
             return (
               <Link
                 href={navbarData.url[index]}

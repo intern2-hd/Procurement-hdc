@@ -7,8 +7,13 @@ from core.libs.user_helper import role_required
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from sqlalchemy import update
 
-from .schemas import  sku_pr_bifurcations_schema,sku_pr_mr_schemas,mr_schema,mrs_schema
-from core.models.procurement.sku_bifurcation import SkuBifurcation 
+from .schemas import (
+    sku_pr_bifurcations_schema,
+    sku_pr_mr_schemas,
+    mr_schema,
+    mrs_schema,
+)
+from core.models.procurement.sku_bifurcation import SkuBifurcation
 
 from core.models.procurement.mr import MR
 
@@ -19,7 +24,7 @@ sku_pr_bifurcation_resources = Blueprint("sku_pr_bifurcation_resources", __name_
     "/list/<int:prid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_by_prid(user_id, user_role, prid):
     """List all Sku PR Bifurcations using PR Id."""
     try:
@@ -33,10 +38,9 @@ def list_by_prid(user_id, user_role, prid):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-
 @sku_pr_bifurcation_resources.route("/getmr/<int:skuid>", methods=["GET"])
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_mr_for_sku(user_id, user_role, skuid):
     bifurcations = SkuBifurcation.query.filter_by(skuid=skuid).all()
     if not bifurcations:
@@ -46,11 +50,9 @@ def get_mr_for_sku(user_id, user_role, skuid):
     if not mrids:
         return APIResponse.respond([], 200)
 
-
     mrs = MR.query.filter(MR.id.in_(mrids)).limit(5).all()
     if not mrs:
         return APIResponse.respond([], 200)
-    
 
     bif_map = {b.mrid: {"rate": b.rate, "qty": b.qty} for b in bifurcations if b.mrid}
 
@@ -64,4 +66,3 @@ def get_mr_for_sku(user_id, user_role, skuid):
         response_data.append(mr_data)
 
     return APIResponse.respond(response_data, 200)
-
