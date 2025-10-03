@@ -13,7 +13,7 @@ product_size_resources = Blueprint("product_size_resources", __name__)
 
 @product_size_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def create(user_id, user_role):
     """Create a new product size."""
     size_name = request.get_json()["name"]
@@ -34,7 +34,7 @@ def create(user_id, user_role):
 
 @product_size_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete(user_id, user_role):
     """Delete a product size by ID."""
     size_id = request.get_json()["id"]

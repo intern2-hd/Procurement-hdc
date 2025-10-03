@@ -15,7 +15,7 @@ sku_bifurcation_resources = Blueprint("sku_bifurcation_resources", __name__)
     "/list/<int:mrid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_by_mrid(user_id, user_role, mrid):
     """List all SKU Bifurcations using MR Id."""
     try:

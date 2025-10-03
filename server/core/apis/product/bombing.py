@@ -14,7 +14,7 @@ product_bombing_resource = Blueprint("product_bombing_resource", __name__)
 
 @product_bombing_resource.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def create(user_id, user_role):
     """create a new Product Bombing record."""
     payload = request.get_json()
@@ -25,8 +25,13 @@ def create(user_id, user_role):
 
     image_url = payload.get("image_url")  # Optional field, default to None
 
-
-    if not all([product_id, skus, quantity,]):
+    if not all(
+        [
+            product_id,
+            skus,
+            quantity,
+        ]
+    ):
 
         print("payload", payload)
         return APIResponse.respond({"message": "missing required fields"}, 400)
@@ -49,7 +54,7 @@ def create(user_id, user_role):
     "/get/<int:product_id>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_by_product(user_id, user_role, product_id):
     """Get all products Bombing records."""
 
@@ -67,7 +72,7 @@ def get_by_product(user_id, user_role, product_id):
 
 @product_bombing_resource.route("/get_all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_all_bombing(user_id, user_role):
     """Get all product bombing records."""
     try:
@@ -81,15 +86,12 @@ def get_all_bombing(user_id, user_role):
 
 @product_bombing_resource.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def edit_bombing(user_id, user_role):
     payload = request.get_json()
     record_id = payload.get("id")
 
     product_id = payload.get("product_id")
-
-
-
 
     try:
         if record_id:
@@ -103,7 +105,7 @@ def edit_bombing(user_id, user_role):
                 skus=payload.get("skus"),
                 unit_of_measure=payload.get("unit_of_measure"),
                 quantity=payload.get("quantity", 0),
-                image_url=payload.get("image_url")
+                image_url=payload.get("image_url"),
             )
             db.session.add(record)
 
@@ -118,10 +120,9 @@ def edit_bombing(user_id, user_role):
         HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 @product_bombing_resource.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def delete(user_id, user_role):
     """Delete a ProductBombing record by ID."""
     payload = request.get_json()
@@ -143,7 +144,7 @@ def delete(user_id, user_role):
 
 @product_bombing_resource.route("/skus", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_bombing_skus(user_id, user_role):
     """
     Get all SKUs and their unit of measure for the product bombing feature.

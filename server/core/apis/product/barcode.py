@@ -19,7 +19,7 @@ product_barcode_resources = Blueprint("product_barcode_resources", __name__)
 
 @product_barcode_resources.route("/print", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 4])
+@role_required([1, 4, 7])
 def print_barcode(user, role):
     """Print Barcode label of products"""
 
@@ -35,7 +35,7 @@ def print_barcode(user, role):
 
         filename = "labels.pdf"
         width_mm, height_mm = 80, 30  # Label size in mm
-        margin_mm = 5                 # Margin in mm
+        margin_mm = 5  # Margin in mm
         margin_x = mm_to_points(margin_mm)
         margin_y = mm_to_points(margin_mm)
 
