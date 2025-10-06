@@ -75,30 +75,11 @@ def ticket_creation(user_id, user_role):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-<<<<<<< HEAD
-
-=======
->>>>>>> main
 @ticket_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
 def list_all(user_id, user_role):
     try:
-<<<<<<< HEAD
-        tickets = db.session.execute(db.select(Ticket)).scalars().all()
-
-        if not tickets:
-            return APIResponse.respond({"message": "No Tickets in the database"}, 204)
-
-        serialized_tickets = []
-        for t in tickets:
-            ticket_data = ticket_schema.dump(t)
-            try:
-                ticket_data["skus"] = json.loads(t.uom) if t.uom else []
-            except (ValueError, TypeError):
-                ticket_data["skus"] = []
-            serialized_tickets.append(ticket_data)
-=======
 
         tickets = db.session.execute(db.select(Ticket)).scalars().all()
         print(tickets)
@@ -111,13 +92,12 @@ def list_all(user_id, user_role):
         # The 'many=True' flag ensures the schema handles an array of objects.
         serialized_tickets = ticket_schema.dump(tickets, many=True)
         print(serialized_tickets, "serialized tickets")
->>>>>>> main
 
         return APIResponse.respond(serialized_tickets, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-<<<<<<< HEAD
+
 
 
 
@@ -170,5 +150,4 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
 
 
-=======
->>>>>>> main
+
