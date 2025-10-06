@@ -14,7 +14,6 @@ import pytz
 import threading
 
 
-
 def setup_mail():
     current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
     current_app.config["MAIL_PORT"] = os.getenv("MAIL_PORT")
@@ -29,14 +28,12 @@ def setup_mail():
     return mail
 
 
-
 def async_task(func):
     """Decorator to run function in background thread"""
 
     def wrapper(*args, **kwargs):
         thread = threading.Thread(target=func, args=args, kwargs=kwargs, daemon=True)
         thread.start()
-
 
     return wrapper
 
@@ -79,7 +76,6 @@ def generate_otp(length=6):
     return "".join(random.choices(string.digits, k=length))
 
 
-
 # send email system
 
 
@@ -87,14 +83,12 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
     try:
         mail = setup_mail()  # ✅ get configured Mail instance
 
-
         permanent = os.getenv("MAIL_PERMANENT_RECIPIENT")
         if permanent:
             if isinstance(recipients, list):
                 recipients.append(permanent)
             else:
                 recipients = [recipients, permanent]
-
 
         msg = Message(subject=subject, recipients=recipients, sender=sender or None)
 
@@ -106,7 +100,6 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
         print("📧 Preparing to send email...")
         with mail.connect() as conn:
 
-
             conn.send(msg)
 
         print("✅ Email sent successfully")
@@ -114,10 +107,6 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
     except Exception as e:
         print(f"Email sending failed: {e}")
         return False
-    
-
-
-
 
 
 def send_email_on_invoice_creation(subject, recipients, invoice_data):
@@ -127,12 +116,12 @@ def send_email_on_invoice_creation(subject, recipients, invoice_data):
     try:
         mail = setup_mail()
         permanent = os.getenv("MAIL_PERMANENT_RECIPIENT")
-        
+
         msg = Message(
             subject=subject,
             recipients=recipients,
             permanent=permanent,
-            sender=os.getenv("MAIL_SENDER") or None
+            sender=os.getenv("MAIL_SENDER") or None,
         )
         msg.body = (
             f"A new PO Invoice has been uploaded.\n\n"
@@ -140,7 +129,6 @@ def send_email_on_invoice_creation(subject, recipients, invoice_data):
             f"Invoice ID: {invoice_data.get('invoice_id')}\n"
             f"PO Number: {invoice_data.get('po_number')}\n"
             f"Uploaded by: {invoice_data.get('invoice_uploaded_by_email')}"
-
             f"Thanks for your support. Tech Team - HDC.\n\n"
         )
         with mail.connect() as conn:
@@ -150,30 +138,26 @@ def send_email_on_invoice_creation(subject, recipients, invoice_data):
     except Exception as e:
         print(f"Email sending failed on invoice creation: {e}")
         return False
-    
+
+
 def send_email_on_Grn_creation(subject, recipients, invoice_data):
     """
     Sends an email notification when a new PO Invoice is created.
     """
     try:
         mail = setup_mail()
-        
-        
+
         msg = Message(
             subject=subject,
             recipients=recipients,
-            
-            sender=os.getenv("MAIL_SENDER") or None
+            sender=os.getenv("MAIL_SENDER") or None,
         )
         msg.body = (
             f"A new PO Invoice GRN has been uploaded.\n\n"
             f"File Name: {invoice_data.get('file_name')}\n"
             f"Invoice ID: {invoice_data.get('invoice_id')}\n"
             f"PO Number: {invoice_data.get('po_number')}\n"
-            
-
             f"GRN Number: {invoice_data.get('grn_number')}\n"
-
             f"Thanks for your support. Tech Team - HDC.\n\n"
         )
         with mail.connect() as conn:
@@ -183,7 +167,6 @@ def send_email_on_Grn_creation(subject, recipients, invoice_data):
     except Exception as e:
         print(f"Email sending failed on invoice creation: {e}")
         return False
-
 
 
 # def _read_file_to_dataframe(file):

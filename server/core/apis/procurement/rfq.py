@@ -19,7 +19,7 @@ rfq_resources = Blueprint("rfq_resources", __name__)
 
 @rfq_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_all_rfq(user_id, user_role):
     """List all RFQs."""
     try:
@@ -33,7 +33,7 @@ def list_all_rfq(user_id, user_role):
 
 @rfq_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_new_rfq(user_id, user_role):
     """List new RFQs."""
     try:
@@ -47,7 +47,7 @@ def list_new_rfq(user_id, user_role):
 
 @rfq_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 6])
+@role_required([1, 2, 6, 7])
 def get_rfq(user_id, user_role, id):
     """Get a RFQ with its id."""
     try:
@@ -63,7 +63,7 @@ def get_rfq(user_id, user_role, id):
 
 @rfq_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def create(user_id, user_role):
     """Create a new RFQ."""
     data = request.get_json()
@@ -147,7 +147,7 @@ def create(user_id, user_role):
 
 @rfq_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def edit(user_id, user_role):
     """Edit an existing RFQ."""
     data = request.get_json()
@@ -247,7 +247,7 @@ def edit(user_id, user_role):
 
 @rfq_resources.route("/delete/<int:rfqid>", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete(user_id, user_role, rfqid):
     """Delete the RFQ using the RFQ ID."""
     try:

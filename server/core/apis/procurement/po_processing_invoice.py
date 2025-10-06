@@ -25,53 +25,51 @@ from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 
 
-from datetime import datetime, timedelta , timezone
+from datetime import datetime, timedelta, timezone
 
 
-from sqlalchemy.orm import aliased 
+from sqlalchemy.orm import aliased
 
-from datetime import datetime, timedelta , timezone
+from datetime import datetime, timedelta, timezone
 
-from core.libs.helpers import send_email_on_invoice_creation,send_email_on_Grn_creation
-
-
+from core.libs.helpers import send_email_on_invoice_creation, send_email_on_Grn_creation
 
 
-po_processing_invoice_resources = Blueprint(
-    "po_processing_invoice_resources", __name__
-)
+po_processing_invoice_resources = Blueprint("po_processing_invoice_resources", __name__)
 
 USER_ID = os.getenv("ONEDRIVE_USER_ID")
+
 
 def allowed_file(filename):
     """Check whether the uploaded file has an allowed extension."""
     allowed = current_app.config.get(
-        "ALLOWED_EXTENSIONS", {"jpg", "jpeg", "png", "webp","pdf"}
+        "ALLOWED_EXTENSIONS", {"jpg", "jpeg", "png", "webp", "pdf"}
     )
     return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed
 
-@po_processing_invoice_resources.route("/upload/<path:order_number>",methods=["POST"], strict_slashes=False)
+
+@po_processing_invoice_resources.route(
+    "/upload/<path:order_number>", methods=["POST"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def upload_po_invoice(user_id, user_role, order_number):
     """upload invoice file and images for po Processing"""
-
-    
 
     files = request.files.get("files")
     print(files)
     if not files:
         return APIResponse.respond({"message": "Error uploading file to onedrive"}, 400)
-    
-    if not allowed_file(files.filename):
-       return APIResponse.respond({"message": "Invalid file format"}, 400)
 
-    
+    if not allowed_file(files.filename):
+        return APIResponse.respond({"message": "Invalid file format"}, 400)
+
     try:
         token = get_token()
         safe_order_number = order_number.replace("/", "_")
-        folder_id = ensure_nested_folder(token, "po_processing_invoice", safe_order_number)
-
+        folder_id = ensure_nested_folder(
+            token, "po_processing_invoice", safe_order_number
+        )
 
         # Temp save
         ext = files.filename.rsplit(".", 1)[1].lower()
@@ -79,11 +77,12 @@ def upload_po_invoice(user_id, user_role, order_number):
         temp_path = os.path.join(os.getcwd(), "upload", unique_name)
         files.save(temp_path)
 
-        item_id = upload_file_by_id(access_token=token,
+        item_id = upload_file_by_id(
+            access_token=token,
             folder_id=folder_id,
             file_path=temp_path,
-            file_name=unique_name,)
-        
+            file_name=unique_name,
+        )
 
         view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
         download_url = view_url + "?download=1"
@@ -95,8 +94,7 @@ def upload_po_invoice(user_id, user_role, order_number):
             file_name=files.filename,
             file_url=view_url,
             download_url=download_url,
-            invoice_uploaded_by=user_id
-            
+            invoice_uploaded_by=user_id,
         )
         print(">>> Saving Invoice Data:")
         print("Order Number:", invoice.order_number)
@@ -115,28 +113,31 @@ def upload_po_invoice(user_id, user_role, order_number):
                 "file_name": invoice.file_name,
                 "invoice_id": invoice.id,
                 "po_number": invoice.order_number,
-                "invoice_uploaded_by_email": user_id
-            })
+                "invoice_uploaded_by_email": user_id,
+            },
+        )
 
-        return APIResponse.respond({
-            "invoice_id": invoice.id,
-            "file_name": invoice.file_name,
-            "file_url": invoice.file_url,
-            "download_url": invoice.download_url
-            
-        }, 201)
+        return APIResponse.respond(
+            {
+                "invoice_id": invoice.id,
+                "file_name": invoice.file_name,
+                "file_url": invoice.file_url,
+                "download_url": invoice.download_url,
+            },
+            201,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-
-@po_processing_invoice_resources.route("/get/<path:order_number>", methods=["GET"], strict_slashes=False)
+@po_processing_invoice_resources.route(
+    "/get/<path:order_number>", methods=["GET"], strict_slashes=False
+)
 def get_po_invoice(order_number):
     try:
         print("🔍 Looking for invoice with order_number:", order_number)
-        
+
         # Create aliases for the User model for each join
         InvoiceUser = aliased(User, name="InvoiceUser")
         GRNUser = aliased(User, name="GRNUser")
@@ -168,13 +169,19 @@ def get_po_invoice(order_number):
                 "purchase_booking_date": inv.PoInvoice.purchase_booking_date,
                 "remarks": inv.PoInvoice.remarks,
                 # Get the name from the aliased User objects
-                "invoice_uploaded_by_name": inv.InvoiceUser.name if inv.InvoiceUser else None,
-                "invoice_uploaded_by_email": inv.InvoiceUser.email if inv.InvoiceUser else None,
+                "invoice_uploaded_by_name": (
+                    inv.InvoiceUser.name if inv.InvoiceUser else None
+                ),
+                "invoice_uploaded_by_email": (
+                    inv.InvoiceUser.email if inv.InvoiceUser else None
+                ),
                 "invoice_uploaded_by_id": inv.PoInvoice.invoice_uploaded_by,
                 "grn_uploaded_by_email": inv.GRNUser.email if inv.GRNUser else None,
                 "grn_uploaded_by_id": inv.PoInvoice.grn_uploaded_by,
-                "purchase_booking_uploaded_by_email": inv.PBUser.email if inv.PBUser else None,
-                "purchase_booking_uploaded_by_id": inv.PoInvoice.purchase_booking_uploaded_by
+                "purchase_booking_uploaded_by_email": (
+                    inv.PBUser.email if inv.PBUser else None
+                ),
+                "purchase_booking_uploaded_by_id": inv.PoInvoice.purchase_booking_uploaded_by,
             }
             for inv in invoices
         ]
@@ -185,12 +192,13 @@ def get_po_invoice(order_number):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-    
 
 
-@po_processing_invoice_resources.route("/update/<int:invoice_id>", methods=["PUT"], strict_slashes=False)
+@po_processing_invoice_resources.route(
+    "/update/<int:invoice_id>", methods=["PUT"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def update_po_invoice(user_id, user_role, invoice_id):
     """Update GRN, Purchase Booking, and Remarks details for an invoice"""
     try:
@@ -207,22 +215,20 @@ def update_po_invoice(user_id, user_role, invoice_id):
             # Only set date if it wasn't set before
             if not invoice.grn_date:
                 from datetime import datetime
+
                 invoice.grn_date = datetime.utcnow()
                 invoice.grn_uploaded_by = user_id
 
-
-
             send_email_on_Grn_creation(
-                    subject="New GRN Uploaded",
-                    recipients=["inder@hairdramacompany.com"],
-                    invoice_data={
-                        "file_name": invoice.file_name,
-                        "invoice_id": invoice.id,
-                        "po_number": invoice.order_number,
-                        "grn_number": invoice.grn_number,
-                        
-                    }
-                )    
+                subject="New GRN Uploaded",
+                recipients=["inder@hairdramacompany.com"],
+                invoice_data={
+                    "file_name": invoice.file_name,
+                    "invoice_id": invoice.id,
+                    "po_number": invoice.order_number,
+                    "grn_number": invoice.grn_number,
+                },
+            )
 
         # === Purchase Booking Number & Date ===
         new_pb_number = data.get("purchase_booking_number")
@@ -230,6 +236,7 @@ def update_po_invoice(user_id, user_role, invoice_id):
             invoice.purchase_booking_number = new_pb_number
             if not invoice.purchase_booking_date:
                 from datetime import datetime
+
                 invoice.purchase_booking_date = datetime.utcnow()
                 invoice.purchase_booking_uploaded_by = user_id
 
@@ -241,29 +248,37 @@ def update_po_invoice(user_id, user_role, invoice_id):
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "invoice_id": invoice.id,
-            "order_number": invoice.order_number,
-            "file_name": invoice.file_name,
-            "file_url": invoice.file_url,
-            "download_url": invoice.download_url,
-            "grn_number": invoice.grn_number,
-            "grn_date": str(invoice.grn_date) if invoice.grn_date else None,
-            "purchase_booking_number": invoice.purchase_booking_number,
-            "purchase_booking_date": str(invoice.purchase_booking_date) if invoice.purchase_booking_date else None,
-            "remarks": invoice.remarks,
-            "created_at": str(invoice.created_at) if invoice.created_at else None,
-            "updated_at": str(invoice.updated_at) if invoice.updated_at else None,
-        }, 200)
+        return APIResponse.respond(
+            {
+                "invoice_id": invoice.id,
+                "order_number": invoice.order_number,
+                "file_name": invoice.file_name,
+                "file_url": invoice.file_url,
+                "download_url": invoice.download_url,
+                "grn_number": invoice.grn_number,
+                "grn_date": str(invoice.grn_date) if invoice.grn_date else None,
+                "purchase_booking_number": invoice.purchase_booking_number,
+                "purchase_booking_date": (
+                    str(invoice.purchase_booking_date)
+                    if invoice.purchase_booking_date
+                    else None
+                ),
+                "remarks": invoice.remarks,
+                "created_at": str(invoice.created_at) if invoice.created_at else None,
+                "updated_at": str(invoice.updated_at) if invoice.updated_at else None,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-@po_processing_invoice_resources.route("/delete/<int:invoice_id>", methods=["DELETE"], strict_slashes=False)
+@po_processing_invoice_resources.route(
+    "/delete/<int:invoice_id>", methods=["DELETE"], strict_slashes=False
+)
 @check_jwt
-@role_required([1,2])
+@role_required([1, 2, 7])
 def delete_po_invoice(user_id, user_role, invoice_id):
     try:
         invoice = PoInvoice.get_by_id(invoice_id)
@@ -278,32 +293,41 @@ def delete_po_invoice(user_id, user_role, invoice_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 from sqlalchemy import case
 
-@po_processing_invoice_resources.route("/approved/<path:order_number>", methods=["GET"], strict_slashes=False)
+
+@po_processing_invoice_resources.route(
+    "/approved/<path:order_number>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def get_approved_po_invoice(user_id, user_role, order_number):
     try:
 
         invoices = (
-    db.session.query(
-        PoInvoice.order_number,
-        PoInvoice.id.label("invoice_id"),
-        PoInvoice.grn_number,
-        PoInvoice.purchase_booking_number,
-        case((PoInvoice.grn_number.isnot(None), True), else_=False).label("grn_approved"),
-        case((PoInvoice.purchase_booking_number.isnot(None), True), else_=False).label("purchase_booking_approved"),
-    )
-    .join(OpenPurchaseOrder, PoInvoice.order_number == OpenPurchaseOrder.order_number)
-
-    .all()
-)
-
+            db.session.query(
+                PoInvoice.order_number,
+                PoInvoice.id.label("invoice_id"),
+                PoInvoice.grn_number,
+                PoInvoice.purchase_booking_number,
+                case((PoInvoice.grn_number.isnot(None), True), else_=False).label(
+                    "grn_approved"
+                ),
+                case(
+                    (PoInvoice.purchase_booking_number.isnot(None), True), else_=False
+                ).label("purchase_booking_approved"),
+            )
+            .join(
+                OpenPurchaseOrder,
+                PoInvoice.order_number == OpenPurchaseOrder.order_number,
+            )
+            .all()
+        )
 
         if not invoices:
-            return APIResponse.respond({"message": "No invoices found for this order number"}, 404)
+            return APIResponse.respond(
+                {"message": "No invoices found for this order number"}, 404
+            )
 
         # Convert SQLAlchemy Row -> dict
         result = {}
@@ -312,14 +336,8 @@ def get_approved_po_invoice(user_id, user_role, order_number):
             order_number = inv_dict.pop("order_number")
             result.setdefault(order_number, []).append(inv_dict)
 
-
-
-
         if not result:
-            result[order_number] = []    
-
-
-
+            result[order_number] = []
 
         return APIResponse.respond(result, 200)
 
@@ -327,44 +345,36 @@ def get_approved_po_invoice(user_id, user_role, order_number):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-    
-
-
-
-
-@po_processing_invoice_resources.route("/cron_po_processing", methods=["GET"], strict_slashes=False)
+@po_processing_invoice_resources.route(
+    "/cron_po_processing", methods=["GET"], strict_slashes=False
+)
 def cron_po_processing():
     """
     Return invoices that have been generated in the last `days` days.
     Usage: GET /procurement/po_processing_invoice/cron_po_processing?days=3
     """
     try:
-        days = request.args.get("days",default=1,type=int)
+        days = request.args.get("days", default=1, type=int)
         cutoff_time = datetime.now(timezone.utc) - timedelta(days=days)
 
-        invoice = (db.session.query(PoInvoice.id.label("invoice_id"),
-                                    
-                                    PoInvoice.order_number,
-                                    PoInvoice.file_name,
-                                    PoInvoice.download_url,
-                                    PoInvoice.created_at
-                                    
-                                    ).filter(PoInvoice.created_at >= cutoff_time)
-                                    .all()
-                                    
-                                    )
-        
+        invoice = (
+            db.session.query(
+                PoInvoice.id.label("invoice_id"),
+                PoInvoice.order_number,
+                PoInvoice.file_name,
+                PoInvoice.download_url,
+                PoInvoice.created_at,
+            )
+            .filter(PoInvoice.created_at >= cutoff_time)
+            .all()
+        )
+
         if not invoice:
             return APIResponse.respond({"message": "No Invoice in Database"}, 204)
-        
+
         result = [dict(inv._asdict()) for inv in invoice]
 
         return APIResponse.respond(result, 200)
-        
-    
-        
-        
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-
-

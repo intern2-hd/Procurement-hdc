@@ -10,8 +10,7 @@ import json
 from core.models.procurement.job_work import JobWork
 from core.models.product.bombing import ProductBombing
 
-from core.apis.procurement.schemas import  job_works_schema,job_work_schema
-
+from core.apis.procurement.schemas import job_works_schema, job_work_schema
 
 
 jobWork_resources = Blueprint("jobWork_resources", __name__)
@@ -19,7 +18,7 @@ jobWork_resources = Blueprint("jobWork_resources", __name__)
 
 @jobWork_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def create_job_work(user_id, user_role):
     try:
         data = request.get_json()
@@ -36,7 +35,6 @@ def create_job_work(user_id, user_role):
         remarks = data.get("remarks")
         bom_data_array = data.get("bomData", [])
 
-        
         # Create a new JobWork instance
         jobwork = JobWork(
             prid=prid,
@@ -59,34 +57,40 @@ def create_job_work(user_id, user_role):
             sku_to_check = skuid
 
             # Check if a ProductBombing record with the same SKU already exists
-            existing_bom = db.session.query(ProductBombing).filter_by(product_id=sku_to_check).first()
-            
+            existing_bom = (
+                db.session.query(ProductBombing)
+                .filter_by(product_id=sku_to_check)
+                .first()
+            )
+
             # If a BOM entry for this SKU is found, skip creating a new one
             if existing_bom:
-                print(f"BOM entry for SKU {sku_to_check} already exists. Skipping creation.")
+                print(
+                    f"BOM entry for SKU {sku_to_check} already exists. Skipping creation."
+                )
                 continue
 
             # Create a new ProductBombing entry if it doesn't exist
             product_bombing = ProductBombing(
-                
                 product_id=sku_to_check,
                 sku=bom_item.get("sku"),
                 quantity=bom_item.get("quantity"),
                 unit_of_measure=bom_item.get("unit_of_measure"),
                 image_url=bom_item.get("image_url") or "",
-                
             )
             db.session.add(product_bombing)
 
         # Commit all changes to the database in a single transaction
         db.session.commit()
 
-        return APIResponse.respond({
-            "data": job_work_schema.dump(jobwork),
-            "message": "Job Work and associated BOM data created successfully",
-            "job_work_id": jobwork.id
-        }, 201)
-
+        return APIResponse.respond(
+            {
+                "data": job_work_schema.dump(jobwork),
+                "message": "Job Work and associated BOM data created successfully",
+                "job_work_id": jobwork.id,
+            },
+            201,
+        )
 
     except Exception as e:
         # Return a proper error response to prevent the TypeError
@@ -94,36 +98,37 @@ def create_job_work(user_id, user_role):
         return HDCoError.server_error(error=e, rollback_db=False)
 
 
-
 @jobWork_resources.route("/prid/<int:prid>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
-def get_job_work(  user_id,user_role,prid):
+@role_required([1, 2, 7])
+def get_job_work(user_id, user_role, prid):
     try:
         jobWork = JobWork.get_by_prid(prid)
         if not jobWork:
-            return APIResponse.respond({
-                    "data": [],
-                    "message": "No Job Work found for the given PR ID"
-                }, 404)
+            return APIResponse.respond(
+                {"data": [], "message": "No Job Work found for the given PR ID"}, 404
+            )
         print(jobWork)
-        return APIResponse.respond({
-            "data": job_works_schema.dump(jobWork),
-            "message": "Job Work fetched successfully"
-        }, 200)
+        return APIResponse.respond(
+            {
+                "data": job_works_schema.dump(jobWork),
+                "message": "Job Work fetched successfully",
+            },
+            200,
+        )
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
 
 
 @jobWork_resources.route("edit/<int:prid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def update_job_work(user_id, user_role, prid):
     try:
         if not prid:
             return HDCoError.bad_request(message="PR ID is required")
-        
-        data = request.get_json() 
+
+        data = request.get_json()
         if not data or "other_job_work" not in data:
             return HDCoError.bad_request(message="other_job_work data is required")
 
@@ -131,7 +136,9 @@ def update_job_work(user_id, user_role, prid):
 
         # Check if the received data is a list as expected
         if not isinstance(other_job_work_list, list):
-            return HDCoError.bad_request(message="Expected 'other_job_work' to be a list of job work items.")
+            return HDCoError.bad_request(
+                message="Expected 'other_job_work' to be a list of job work items."
+            )
 
         updated_records = []
 
@@ -147,10 +154,12 @@ def update_job_work(user_id, user_role, prid):
             vendor_code = job.get("vendor_code")
             vendor_rate = job.get("vendor_rate")
             remarks = job.get("remarks", "")
-            
+
             # Fetch the existing job work record
-            editJobWork = JobWork.query.filter_by(prid=prid, skuid=skuid, vendor_code=vendor_code).first()
-            
+            editJobWork = JobWork.query.filter_by(
+                prid=prid, skuid=skuid, vendor_code=vendor_code
+            ).first()
+
             if editJobWork:
                 editJobWork.qty = qty
                 editJobWork.cop_in_house = cop_in_house
@@ -163,10 +172,13 @@ def update_job_work(user_id, user_role, prid):
         db.session.commit()
 
         # Return the list of all updated records
-        return APIResponse.respond({
-            "data": job_works_schema.dump(updated_records, many=True),
-            "message": "Job Work edited successfully",
-        }, 200)
+        return APIResponse.respond(
+            {
+                "data": job_works_schema.dump(updated_records, many=True),
+                "message": "Job Work edited successfully",
+            },
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()
@@ -174,28 +186,29 @@ def update_job_work(user_id, user_role, prid):
         if isinstance(e, TypeError):
             return HDCoError.bad_request(message=str(e))
         return HDCoError.server_error(error=e, rollback_db=False)
-    
 
 
 @jobWork_resources.route("/delete/<int:prid>", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def delete_job_work(user_id, user_role, prid):
     try:
         jobwork = JobWork.get_by_prid(prid)
         if not jobwork:
-            return APIResponse.respond({
-                "data": [],
-                "message": "No Job Work found for the given PR ID"
-            },404)
-        
+            return APIResponse.respond(
+                {"data": [], "message": "No Job Work found for the given PR ID"}, 404
+            )
+
         for bom in jobwork:
             db.session.delete(bom)
         db.session.delete(jobwork)
         db.session.commit()
-        return APIResponse.respond({
-            "data": job_works_schema.dump(jobwork),
-            "message": "Job Work deleted successfully"
-        }, 200)
+        return APIResponse.respond(
+            {
+                "data": job_works_schema.dump(jobwork),
+                "message": "Job Work deleted successfully",
+            },
+            200,
+        )
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)

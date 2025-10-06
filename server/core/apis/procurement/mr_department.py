@@ -13,7 +13,7 @@ mr_department_resources = Blueprint("mr_department_resources", __name__)
 
 @mr_department_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_all_mr_locations(user_id, user_role):
     """List all MR Locations."""
     try:
@@ -27,7 +27,7 @@ def list_all_mr_locations(user_id, user_role):
 
 @mr_department_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def create(user_id, user_role):
     """Create a new MR Department."""
     data = request.get_json()
@@ -51,7 +51,7 @@ def create(user_id, user_role):
 
 @mr_department_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def edit(user_id, user_role):
     """Edit an existing MR Department."""
     data = request.get_json()
@@ -88,7 +88,7 @@ def edit(user_id, user_role):
 
 @mr_department_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1])
+@role_required([1, 7])
 def delete(user_id, user_role):
     """Delete an existing MR Department."""
     data = request.get_json()

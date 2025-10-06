@@ -51,14 +51,10 @@ from core.apis.dashboard.inventory import inventory_dashboard_bp
 
 from core.apis.procurement.po_processing_invoice import po_processing_invoice_resources
 from core.apis.dashboard.profitability import profitability_dashboard_bp
-
-
-
+from core.apis.dashboard.reliability import reliability_dashboard_bp
 
 
 from core.apis.project.Ticket import ticket_resources
-
-
 
 
 ALL_API_ROUTES = [
@@ -96,12 +92,7 @@ ALL_API_ROUTES = [
     (jobWork_resources, "/procurement/job-work"),
     (po_processing_invoice_resources, "/procurement/po_processing_invoice"),
     (inventory_dashboard_bp, "/api/dashboard"),
-
-
     (ticket_resources, "/project/ticket"),
-
-
     (profitability_dashboard_bp, "/api/dashboard"),
-
-
+    (reliability_dashboard_bp, "/api/dashboard"),
 ]

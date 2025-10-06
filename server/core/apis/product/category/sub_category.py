@@ -14,7 +14,7 @@ product_sub_category_resources = Blueprint("product_sub_category_resources", __n
 
 @product_sub_category_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def create(user_id, user_role):
     """Create a new product sub-category."""
     payload = request.get_json()
@@ -40,7 +40,7 @@ def create(user_id, user_role):
 
 @product_sub_category_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def edit(user_id, user_role):
     """Edit a new product sub-category."""
     payload = request.get_json()
@@ -71,7 +71,7 @@ def edit(user_id, user_role):
     "/delete", methods=["DELETE"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def delete(user_id, user_role):
     """Delete a product sub-category."""
     product_sub_category_id = request.get_json()["id"]

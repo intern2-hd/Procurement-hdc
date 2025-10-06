@@ -37,6 +37,9 @@ interface ProfitabilityData {
   asp: number;
   x_factor_status: boolean;
   x_factor_value?: number;
+  //   vendor_count: number;
+  //   vendor_names?: string;
+  //   reliability_status: boolean;
 }
 
 interface ProfitabilityDashboardTableProps {
@@ -61,6 +64,7 @@ export const ProfitabilityDashboardTable = ({
             <TableHead className="text-right">COP</TableHead>
             <TableHead className="text-right">ASP</TableHead>
             <TableHead className="text-center">X-Factor</TableHead>
+            {/* <TableHead className="text-center">Reliability</TableHead> */}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -124,6 +128,25 @@ export const ProfitabilityDashboardTable = ({
                   </Tooltip>
                 </TooltipProvider>
               </TableCell>
+              {/* <TableCell className="text-center">
+                 <TooltipProvider delayDuration={100}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                       <span>
+                        {product.reliability_status ? (
+                          <CheckCircle2 className="h-5 w-5 text-green-500 mx-auto" />
+                        ) : (
+                          <XCircle className="h-5 w-5 text-destructive mx-auto" />
+                        )}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                        <p>Vendors: {product.vendor_count}</p>
+                        {product.vendor_names && <p>{product.vendor_names}</p>}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </TableCell> */}
             </TableRow>
           ))}
         </TableBody>

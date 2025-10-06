@@ -14,13 +14,15 @@ ticket_resources = Blueprint("ticket_resources", __name__)
 
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def ticket_creation(user_id, user_role):
     # Retrieve the array of tickets sent from the frontend
     tickets_data = request.get_json()
-    
+
     if not isinstance(tickets_data, list) or not tickets_data:
-        return APIResponse.respond({"message": "Invalid or no ticket data provided"}, 400)
+        return APIResponse.respond(
+            {"message": "Invalid or no ticket data provided"}, 400
+        )
 
     created_tickets = []
 
@@ -29,18 +31,19 @@ def ticket_creation(user_id, user_role):
             # 1. Extract fields from the frontend payload
             owner_id = data.get("owner_id")
             project_name = data.get("project_name")
-            
+
             # Nullable fields
             sku_id = data.get("sku_id")
             qty = data.get("qty")
-            uom = data.get("uom") 
+            uom = data.get("uom")
             deadline_date = data.get("deadline_date")
             remarks = data.get("remarks")
-            
 
             # 2. Validation Check (only owner_id is required from frontend)
             if not owner_id:
-                return APIResponse.respond({"message": "Owner is required for all tickets"}, 400)
+                return APIResponse.respond(
+                    {"message": "Owner is required for all tickets"}, 400
+                )
 
             # 3. Create Ticket Object
             ticket = Ticket(
@@ -49,7 +52,6 @@ def ticket_creation(user_id, user_role):
                 created_by=user_id,
                 updated_by=user_id,
                 project_name=project_name,
-
                 # Fields from frontend data
                 owner_id=owner_id,
                 sku_id=sku_id,
@@ -57,7 +59,6 @@ def ticket_creation(user_id, user_role):
                 uom=uom,
                 deadline_date=deadline_date,
                 remarks=remarks,
-                
             )
 
             db.session.add(ticket)
@@ -65,7 +66,7 @@ def ticket_creation(user_id, user_role):
 
         # 4. Atomic Commit
         db.session.commit()
-        
+
         # 5. Respond
         # Note: Ensure your 'ticket_schema' is capable of handling 'many=True'
         return APIResponse.respond(ticket_schema.dump(created_tickets, many=True), 200)
@@ -73,15 +74,17 @@ def ticket_creation(user_id, user_role):
     except HDCoError as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
-        
-        
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> main
 @ticket_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 7])
 def list_all(user_id, user_role):
     try:
+<<<<<<< HEAD
         tickets = db.session.execute(db.select(Ticket)).scalars().all()
 
         if not tickets:
@@ -95,11 +98,26 @@ def list_all(user_id, user_role):
             except (ValueError, TypeError):
                 ticket_data["skus"] = []
             serialized_tickets.append(ticket_data)
+=======
+
+        tickets = db.session.execute(db.select(Ticket)).scalars().all()
+        print(tickets)
+
+        if not tickets:
+            # Respond with 204 No Content if the list is empty
+            return APIResponse.respond({"message": "No Tcikets in the database"}, 204)
+
+        # Serialize the list of tickets using the schema.
+        # The 'many=True' flag ensures the schema handles an array of objects.
+        serialized_tickets = ticket_schema.dump(tickets, many=True)
+        print(serialized_tickets, "serialized tickets")
+>>>>>>> main
 
         return APIResponse.respond(serialized_tickets, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+<<<<<<< HEAD
 
 
 
@@ -152,3 +170,5 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
 
 
+=======
+>>>>>>> main

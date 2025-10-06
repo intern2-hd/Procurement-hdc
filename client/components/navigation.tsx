@@ -95,16 +95,18 @@ export function Navigation() {
 
   const projectNavbarData = {
     name: ["Project-Section"],
-    url: [
-      "/project-house/Tickets"
-    ],
-    access: [2,2],
-
-  }
+    url: ["/project-house/Tickets"],
+    access: [2, 2],
+  };
   const dashboardNavbarData = {
-    name: ["Overview", "Availability", "Profitability"],
-    url: ["/dashboard", "/dashboard/inventory", "/dashboard/profitability"],
-    access: [2, 2, 2],
+    name: ["Overview", "Availability", "Profitability", "Reliability"],
+    url: [
+      "/dashboard",
+      "/dashboard/inventory",
+      "/dashboard/profitability",
+      "/dashboard/reliability",
+    ],
+    access: [2, 2, 2, 2],
   };
 
   const procurementNavbarData = {
@@ -130,9 +132,9 @@ export function Navigation() {
   let currentNavbarData = homeNavbarData;
   if (pathname.startsWith("/procurement")) {
     currentNavbarData = procurementNavbarData;
-  }else if(pathname.startsWith("/project-house")){
-    currentNavbarData = projectNavbarData
-  }else if (pathname.startsWith("/product-master")) {
+  } else if (pathname.startsWith("/project-house")) {
+    currentNavbarData = projectNavbarData;
+  } else if (pathname.startsWith("/product-master")) {
     currentNavbarData = productNavbarData;
   } else if (pathname.startsWith("/dashboard")) {
     currentNavbarData = dashboardNavbarData;
@@ -145,7 +147,10 @@ export function Navigation() {
     return (
       <nav className="flex items-center space-x-6 text-sm font-medium">
         {navbarData.name.map((item: string, index: number) => {
-          if (role != undefined && role <= navbarData.access[index]) {
+          if (
+            role != undefined &&
+            (role <= navbarData.access[index] || role === 7)
+          ) {
             return (
               <Link
                 href={navbarData.url[index]}
