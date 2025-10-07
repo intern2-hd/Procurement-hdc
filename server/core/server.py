@@ -7,6 +7,8 @@ from core.models.procurement.po_invoice import PoInvoice
 
 from core.models.Project.Ticket import Ticket
 
+from core.models.Project.Ticket_sku import TicketSku
+
 
 
 
