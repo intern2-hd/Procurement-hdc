@@ -34,4 +34,21 @@ public static getTickets(): CancelablePromise<any> {
         },
     });
 }
+
+public static updateTicketSkus(ticketId: number, values: SkuQty[]): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "PUT",
+        url: `/project/ticket/update-skus/${ticketId}`,
+        body: {
+            skus: values, // array of { sku_id, qty, uom }
+        },
+        errors: {
+            400: `Bad request: Invalid payload.`,
+            403: `Forbidden: Token missing or invalid.`,
+            404: `Ticket not found.`,
+            500: `Internal server error.`,
+        },
+    });
+}
+
 }

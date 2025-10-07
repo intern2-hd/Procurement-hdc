@@ -20,38 +20,31 @@ const TicketsSkeleton = () => (
 export default function TicketsPageClient() {
   const [tickets, setTickets] = useState([]);
   const [users, setUsers] = useState([]);
-  // 1. New state for tracking loading status
-  const [isLoading, setIsLoading] = useState(true); 
+  const [isLoading, setIsLoading] = useState(true);
+
+  const fetchTickets = async () => {
+    setIsLoading(true);
+    try {
+      const [ticketsRes, usersRes] = await Promise.all([
+        TicketServices.getTickets(),
+        UsersService.getAllUser()
+      ]);
+      setTickets(ticketsRes.data || ticketsRes || []);
+      setUsers(usersRes.data || usersRes || []);
+    } catch (err) {
+      console.error("Failed to fetch tickets/users", err);
+      setTickets([]);
+      setUsers([]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    // 2. Start the fetch process
-    Promise.all([
-      // Assuming these services return a response object with a data property
-      TicketServices.getTickets(),
-      UsersService.getAllUser()
-    ])
-      .then(([ticketsRes, usersRes]) => {
-        // Assuming your service returns response objects that need to be checked
-        // If your services return raw data arrays, use: setTickets(ticketsRes);
-        setTickets(ticketsRes.data || ticketsRes || []); 
-        setUsers(usersRes.data || usersRes || []);
-      })
-      .catch((err) => {
-        console.error("Failed to fetch tickets/users", err);
-        setTickets([]);
-        setUsers([]);
-      })
-      .finally(() => {
-        // 3. Set loading to false once the operation completes (success or failure)
-        setIsLoading(false);
-      });
+    fetchTickets();
   }, []);
 
-  // 4. Render the skeleton loader while loading
-  if (isLoading) {
-    return <TicketsSkeleton />;
-  }
+  if (isLoading) return <TicketsSkeleton />;
 
-  // 5. Render the actual component once data is available (or empty arrays are set)
-  return <TicketPreview tickets={tickets} allUsers={users} />;
+  return <TicketPreview tickets={tickets} allUsers={users} onRefresh={fetchTickets} />;
 }

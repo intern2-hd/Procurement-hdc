@@ -1,14 +1,25 @@
 "use client";
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import useSearchStore from "@/stores/searchStore";
 import Link from 'next/link'; // Import Link for navigation
 import { TicketBifurcation } from '@/middleware/models/project-house/ticketBifurcation'; // Adjust path as needed
 import { User } from '@/middleware/models/User';
+import { Pencil } from 'lucide-react';
+
+import { Dialog, DialogContent, DialogTitle, DialogFooter } from '@/components/ui/dialog'; 
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import SkuQtyEditor from './SkuQtyEditor';
+import { Product, ProductsService } from '@/middleware';
+import { TicketServices } from '@/middleware/services/project-house/ticketServices';
 
 interface TicketPreviewProps {
   tickets: TicketBifurcation[];
   allUsers: User[];
+  onRefresh: () => void;   // ✅ add this
 }
+
 
 // Helper to format date strings
 const formatDate = (dateString: string | null | undefined): string => {
@@ -20,7 +31,10 @@ const formatDate = (dateString: string | null | undefined): string => {
   }
 };
 
-export default function TicketPreview({ tickets,allUsers }: TicketPreviewProps) {
+export default function TicketPreview({ tickets,allUsers,onRefresh}: TicketPreviewProps) {
+
+
+  
   if (!tickets || tickets.length === 0) {
     return (
       
@@ -49,10 +63,106 @@ export default function TicketPreview({ tickets,allUsers }: TicketPreviewProps) 
     );
   }
 
+  const skuLookup = (id: number) => {
+  const sku = allSkus.find(s => s.id === id);
+  return sku ? `${sku.sku} (${sku.unit_of_measure})` : `SKU#${id}`;
+};
+
+
+  
+
   const ownerLookup = (id:number,allUsers:User[]) => {
     const user = allUsers.find((u)=> u.id === id);
     return user?.name || user?.email || `User#${id}`;
   }
+
+  const searchTerm = useSearchStore((state) => state.searchTerm);
+
+  
+
+  const filteredTickets = React.useMemo(() => {
+  const normalizedSearch = searchTerm.toLowerCase();
+
+  return tickets.filter((ticket) => {
+    if (!normalizedSearch) return true;
+
+    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+
+    return (
+      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+      ticket.project_id.toString().includes(normalizedSearch) ||
+      requester.includes(normalizedSearch) ||
+      owner.includes(normalizedSearch)
+    );
+  });
+}, [tickets, allUsers, searchTerm]);
+
+
+  const [allSkus,setAllSkus] = useState<Product[]>([]);
+
+  useEffect(() => {
+      const loadData = async () => {
+        try {
+          // Fetch products and users concurrently
+          const [allSkus] = await Promise.all([
+            ProductsService.getAllProducts(),
+            
+          ]);
+  
+           // Retaining original log for context
+          console.log(allSkus,"allSkus,mmmmmmkkklll"); // Retaining original log for context
+          
+          
+          setAllSkus(allSkus);
+        } catch (error) {
+          console.error("Error loading dropdowns", error);
+          // Handle error state gracefully if needed
+        } finally {
+          
+        }
+      };
+      loadData();
+    }, []);
+  
+   const [skuDialogOpen, setSkuDialogOpen] = useState(false);
+   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
+   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
+
+const handleEditSkus = (ticket: TicketBifurcation) => {
+  setSelectedTicketId(ticket.project_id);
+
+  // ✅ Ensure it's always an array for editor
+  const skusArray = Array.isArray(ticket.sku_id)
+    ? ticket.sku_id
+    : ticket.sku_id
+      ? [{ sku_id: ticket.sku_id, qty: ticket.qty || 0 }]
+      : [];
+
+  setEditingSkus(skusArray);
+  setSkuDialogOpen(true);
+};
+
+
+const handleSaveSkus = async (values: SkuQty[]) => {
+  if (!selectedTicketId) return;
+
+  try {
+    console.log("Saving SKUs for Ticket ID:", selectedTicketId, values);
+    await TicketServices.updateTicketSkus(selectedTicketId, values);
+
+    // ✅ Refresh tickets list from backend
+    await onRefresh();
+
+    setSkuDialogOpen(false);
+  } catch (error) {
+    console.error("❌ Error updating SKUs", error);
+  }
+};
+
+
+
+
   return (
     <div className="p-4 bg-gray-900 text-white rounded-lg shadow-xl overflow-x-auto">
       
@@ -111,11 +221,12 @@ export default function TicketPreview({ tickets,allUsers }: TicketPreviewProps) 
              
             </tr>
           </thead>
+
           <tbody className="divide-y divide-gray-700">
-            {tickets.map((ticket) => (
-              <tr key={ticket.project_id} className="hover:bg-gray-700 transition-colors duration-150">
-                {/* ID */}
-                <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-blue-400">
+          {filteredTickets.length > 0 ? (
+    filteredTickets.map((ticket) => (
+      <tr key={ticket.project_id} className="hover:bg-gray-700 transition-colors duration-150">
+        <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-blue-400">
                   #{ticket.project_id}
                 </td>
                 {/* project name */}
@@ -151,19 +262,62 @@ export default function TicketPreview({ tickets,allUsers }: TicketPreviewProps) 
                   {formatDate(ticket.deadline_date)}
                 </td>
                 {/* SKU/Qty */}
-                <td className="px-4 py-4 whitespace-nowrap text-sm">
-                  {ticket.sku_id ? `SKU ${ticket.sku_id}` : 'N/A'} ({ticket.qty || 0} {ticket.uom || ''})
-                </td>
+                <td className="px-4 py-4 whitespace-nowrap text-sm align-top">
+  <div className="flex flex-col space-y-1">
+    {ticket.skus && ticket.skus.length > 0 ? (
+      ticket.skus.map((s: any, idx: number) => (
+        <div key={idx} className="flex justify-between">
+          <span>{skuLookup(s.sku_id)}</span>
+          <span>{s.qty} {s.uom || ""}</span>
+        </div>
+      ))
+    ) : (
+      <span className="text-gray-400">N/A</span>
+    )}
+
+    {/* Edit button below the list */}
+    <Button
+      size="sm"
+      variant="outline"
+      className="mt-2 self-start"
+      onClick={() => handleEditSkus(ticket)}
+    >
+      <Pencil size={14} />
+    </Button>
+  </div>
+</td>
+
+
+
+
                 {/* Remarks */}
                 <td className="px-4 py-4 text-sm max-w-xs truncate">
                   {ticket.remarks || '—'}
                 </td>
-                
-              </tr>
-            ))}
-          </tbody>
+      </tr>
+    ))
+  ) : (
+    <tr>
+      <td
+        colSpan={9} // match the number of table columns
+        className="px-4 py-4 text-center text-gray-400 italic"
+      >
+        No tickets match your search.
+      </td>
+    </tr>
+  )}
+  </tbody>
         </table>
       </div>
-    </div>
-  );
+      
+      <SkuQtyEditor
+  open={skuDialogOpen}
+  onClose={() => setSkuDialogOpen(false)}
+  allSkus={allSkus} // fetched in AddTicketPage
+  initialValues={editingSkus}
+  onSave={handleSaveSkus}
+/>
+ </div>
+ );
+  
 }
