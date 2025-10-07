@@ -4,6 +4,8 @@ from core.models.user.user import User
 from core.models.product import Product   # assuming SKU/Product model
    # assuming Project model
 
+   
+
 
 class Ticket(db.Model):
     __tablename__ = "tickets"

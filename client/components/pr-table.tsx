@@ -1,9 +1,8 @@
 import { ColumnDef, HeaderContext } from "@tanstack/react-table";
-import { ArrowUpDown } from "lucide-react";
-import { DataTable } from "./data-table";
-import { Button } from "./ui/button";
-import { Eye } from "lucide-react";
+import { ArrowUpDown, Eye } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { DataTable } from "./data-table"; // Assuming this is your TanStack Table wrapper
+import { Button } from "./ui/button";
 import { PR } from "@/middleware/models/procurement/PR";
 
 // Function to sort columns by clicking on headers
@@ -57,12 +56,10 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<PR>[] => [
     ),
   },
   {
-  accessorKey: "id",
-  header: sortHeader("PR ID"),
-  
-},
-
-
+    accessorKey: "id",
+    header: sortHeader("PR ID"),
+    // The default sorting logic is applied in the PRTable component below
+  },
   {
     accessorKey: "owner",
     header: sortHeader("PR Owner"),
@@ -84,10 +81,23 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<PR>[] => [
 export function PRTable({ data }: PRTableProps) {
   const router = useRouter();
   const columns = getColumns(router);
-  
+
+  // 1. Define the initial sorting state
+  const initialSorting = [
+    {
+      id: "id", // Use the accessorKey of the column you want to sort
+      desc: false, // false means 'asc' (ascending)
+    },
+  ];
+
   return (
     <div className="w-full pb-6">
-      <DataTable columns={columns} data={data} />
+      {/* 2. Pass the initial sorting state to your DataTable component */}
+      <DataTable 
+        columns={columns} 
+        data={data} 
+        initialState={{ sorting: initialSorting }} // Pass initialState
+      />
     </div>
   );
 }
