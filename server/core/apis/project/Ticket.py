@@ -2,7 +2,9 @@ from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket
 
+
 from core.models.Project.Ticket_sku import TicketSku
+
 from core import db
 from flask import Blueprint, request
 from core.libs.response import APIResponse
