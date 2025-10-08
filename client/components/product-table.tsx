@@ -257,7 +257,7 @@ export const ProductTable = ({
         <Table>
           <TableHeader className="sticky top-0 bg-background z-10">
             <TableRow>
-              {role !== undefined && [1, 4].includes(role) && (
+              {role !== undefined && [1, 4, 7].includes(role) && (
                 <TableHead>Select</TableHead>
               )}
               {columnConfigs
@@ -278,7 +278,7 @@ export const ProductTable = ({
               <TableRow>
                 <TableCell
                   colSpan={
-                    (role !== undefined && [1, 4].includes(role) ? 1 : 0) +
+                    (role !== undefined && [1, 4, 7].includes(role) ? 1 : 0) +
                     visibleColumns.length
                   }
                   className="text-center py-4 text-muted-foreground"
@@ -293,7 +293,7 @@ export const ProductTable = ({
                   className="cursor-pointer hover:bg-muted/50"
                   onClick={() => onViewProduct(product.id ?? 0)}
                 >
-                  {role !== undefined && [1, 4].includes(role) && (
+                  {role !== undefined && [1, 4, 7].includes(role) && (
                     <TableCell>
                       <Checkbox
                         checked={selectedProductIds.includes(product.id ?? 0)}

@@ -1,4 +1,3 @@
-
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -6,6 +5,7 @@ import { MRService } from "@/middleware/services/procurement/MRService";
 import { useRouter } from "next/navigation";
 import useSearchStore from "@/stores/searchStore";
 import useStore from "@/stores/authStore";
+import { withAuth } from "@/components/auth/withAuth";
 import {
   Table,
   TableBody,
@@ -20,9 +20,9 @@ import { Button } from "@/components/ui/button";
 import { FileX, Download, FileSpreadsheet } from "lucide-react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { MR } from "@/middleware/models/procurement/MR";
+import exp from "constants";
 
-
-export default function PurchaseOrdersPage() {
+function PurchaseOrdersPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
@@ -68,18 +68,21 @@ export default function PurchaseOrdersPage() {
 
   const handleDownload = async (driveId: string) => {
     if (!driveId) {
-      alert('No Drive ID available for this PO.');
+      alert("No Drive ID available for this PO.");
       return;
     }
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/procurement/mr/purchase-order/download/${driveId}`, {
-        method: 'GET',
-        headers: {
-          // Include authorization header if required
-          // 'Authorization': `Bearer ${yourToken}`,
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_BASE_URL}/procurement/mr/purchase-order/download/${driveId}`,
+        {
+          method: "GET",
+          headers: {
+            // Include authorization header if required
+            // 'Authorization': `Bearer ${yourToken}`,
+          },
         },
-      });
+      );
 
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -87,16 +90,16 @@ export default function PurchaseOrdersPage() {
 
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
+      const link = document.createElement("a");
       link.href = url;
-      link.download = 'purchase_order.pdf';
+      link.download = "purchase_order.pdf";
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
     } catch (error) {
-      console.error('Error downloading the purchase order:', error);
-      alert('Failed to download the Purchase Order.');
+      console.error("Error downloading the purchase order:", error);
+      alert("Failed to download the Purchase Order.");
     }
   };
 
@@ -128,8 +131,12 @@ export default function PurchaseOrdersPage() {
           <TableBody>
             {filteredPOs.map((row, index) => (
               <TableRow key={index}>
-                <TableCell className="text-center">{row.po_number || '-'}</TableCell>
-                <TableCell className="text-center">{row.po_created_date || '-'}</TableCell>
+                <TableCell className="text-center">
+                  {row.po_number || "-"}
+                </TableCell>
+                <TableCell className="text-center">
+                  {row.po_created_date || "-"}
+                </TableCell>
                 <TableCell className="text-center space-x-2">
                   <Button
                     variant="outline"
@@ -138,7 +145,7 @@ export default function PurchaseOrdersPage() {
                     className="inline-flex items-center justify-center"
                   >
                     <FileSpreadsheet className="w-4 h-4" />
-                    {!isMobile && 'Invoices'}
+                    {!isMobile && "Invoices"}
                   </Button>
                   <Button
                     variant="outline"
@@ -147,7 +154,7 @@ export default function PurchaseOrdersPage() {
                     className="inline-flex items-center justify-center"
                   >
                     <Download className="w-4 h-4" />
-                    {!isMobile && 'Download'}
+                    {!isMobile && "Download"}
                   </Button>
                 </TableCell>
               </TableRow>
@@ -196,8 +203,12 @@ export default function PurchaseOrdersPage() {
               <TableBody>
                 {filteredPOs.map((row, index) => (
                   <TableRow key={index}>
-                    <TableCell className="text-center">{row.po_number || '-'}</TableCell>
-                    <TableCell className="text-center">{row.po_created_date || '-'}</TableCell>
+                    <TableCell className="text-center">
+                      {row.po_number || "-"}
+                    </TableCell>
+                    <TableCell className="text-center">
+                      {row.po_created_date || "-"}
+                    </TableCell>
                     <TableCell className="text-center space-x-2">
                       <Button
                         variant="outline"
@@ -206,7 +217,7 @@ export default function PurchaseOrdersPage() {
                         className="inline-flex items-center justify-center"
                       >
                         <FileSpreadsheet className="w-4 h-4" />
-                        {!isMobile && 'Invoices'}
+                        {!isMobile && "Invoices"}
                       </Button>
                       <Button
                         variant="outline"
@@ -215,7 +226,7 @@ export default function PurchaseOrdersPage() {
                         className="inline-flex items-center justify-center"
                       >
                         <Download className="w-4 h-4" />
-                        {!isMobile && 'Download'}
+                        {!isMobile && "Download"}
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -228,3 +239,5 @@ export default function PurchaseOrdersPage() {
     </>
   );
 }
+
+export default withAuth(PurchaseOrdersPage, [1, 2, 4, 7]);

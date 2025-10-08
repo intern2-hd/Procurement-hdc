@@ -11,8 +11,9 @@ import useStore from "@/stores/authStore";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { withAuth } from "@/components/auth/withAuth";
 
-export default function AddRFQPage() {
+function AddRFQPage() {
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
 
@@ -110,3 +111,5 @@ export default function AddRFQPage() {
     </>
   );
 }
+
+export default withAuth(AddRFQPage, [1, 2, 7]);

@@ -45,3 +45,23 @@ class InventoryScorecardResponseSchema(ma.Schema):
 
 # We create an instance of the new schema to use in our view
 inventory_scorecard_schema = InventoryScorecardResponseSchema()
+
+
+class DailySalesMetricSchema(ma.Schema):
+    date = fields.Date()
+    total_quantity = fields.Int()
+
+
+class SalesDashboardSchema(ma.Schema):
+    id = fields.Int()
+    sku = fields.Str()
+    image_url = fields.String(allow_none=True)
+    value = fields.Str()
+    utilization = fields.Str()
+    owner_name = fields.Str()
+    collection_name = fields.Str()
+    channel = fields.Str()  # NEW
+    daily_metrics = fields.Nested(DailySalesMetricSchema, many=True)
+
+
+sales_dashboard_list_schema = SalesDashboardSchema(many=True)

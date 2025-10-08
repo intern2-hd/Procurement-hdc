@@ -28,3 +28,4 @@ export { ProductFabricsService } from "./services/product-master/ProductFabricsS
 export { ProductClassificationsService } from "./services/product-master/ProductClassificationService";
 export { ProductTagsService } from "./services/product-master/ProductTagsService";
 export * from "./services/dashboard/dashboardService";
+export * from "./services/dashboard/SalesServices";

@@ -29,6 +29,7 @@ import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { Opr, PurchaseOrderRemark } from "@/middleware/models/procurement/Opr";
 import { OprTable } from "@/components/Npo-table";
+import { withAuth } from "@/components/auth/withAuth";
 
 import { PODetail } from "@/components/poDeatils";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
@@ -50,7 +51,7 @@ export type GroupedOpr = Opr & {
   invoice_id?: number;
 };
 
-export default function OpenPurchaseOrderPage() {
+function OpenPurchaseOrderPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
@@ -464,3 +465,5 @@ export default function OpenPurchaseOrderPage() {
     </>
   );
 }
+
+export default withAuth(OpenPurchaseOrderPage, [1, 2, 4, 7]);

@@ -17,6 +17,7 @@ import { ProfitabilityDashboardTable } from "@/components/ProfitabilityDashboard
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
+import { withAuth } from "@/components/auth/withAuth";
 import {
   Select,
   SelectContent,
@@ -571,4 +572,4 @@ const ProfitabilityDashboardPage = () => {
   );
 };
 
-export default ProfitabilityDashboardPage;
+export default withAuth(ProfitabilityDashboardPage, [1, 2, 3, 7]);

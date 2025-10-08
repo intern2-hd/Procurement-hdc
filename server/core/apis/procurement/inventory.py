@@ -47,7 +47,7 @@ inventory_resources = Blueprint("inventory_resources", __name__)
 
 @inventory_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def list(user_id, user_role):
     """List all Inventory data."""
     try:
@@ -61,7 +61,7 @@ def list(user_id, user_role):
 
 @inventory_resources.route("/skus", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_by_sku(user_id, user_role):
     """Gives inventory of a list of Skus."""
     try:

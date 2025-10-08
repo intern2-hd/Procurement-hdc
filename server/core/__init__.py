@@ -86,3 +86,11 @@ migrate = Migrate(app, db)
 
 # Import models after initializing db
 import core.models
+
+from flask import send_from_directory
+
+
+@app.route("/upload/<filename>")
+def serve_upload(filename):
+    upload_folder = os.path.join(os.path.dirname(__file__), "..", "upload")
+    return send_from_directory(upload_folder, filename)

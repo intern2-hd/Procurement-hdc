@@ -18,7 +18,20 @@ import Link from "next/link";
 import { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
-import { set } from "date-fns";
+import {
+  mainNavLinks,
+  productNavLinks,
+  projectNavLinks,
+  dashboardNavLinks,
+  procurementNavLinks,
+} from "@/config/permissions";
+
+// CHANGED: Define a type for our new link structure for better code safety.
+type NavLink = {
+  name: string;
+  url: string;
+  roles: number[];
+};
 
 export function Navigation() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
@@ -35,7 +48,6 @@ export function Navigation() {
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
 
   useEffect(() => {
-    // We check if searchTerm is not already empty to avoid unnecessary state updates.
     if (searchTerm) {
       setSearchTerm("");
     }
@@ -48,9 +60,7 @@ export function Navigation() {
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newValue = e.target.value;
-    setInputValue(newValue); // Update the local state for the input field
-
-    // If the user has cleared the input, reset the search immediately.
+    setInputValue(newValue);
     if (newValue === "") {
       setSearchTerm("");
     }
@@ -59,7 +69,6 @@ export function Navigation() {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      // Only set the search term if the input is not empty
       if (inputValue) {
         setSearchTerm(inputValue);
       }
@@ -75,149 +84,59 @@ export function Navigation() {
     }
   };
 
-  // const isProductPage = pathname.startsWith("/product-master");
-  // const isProcurementPage = pathname.startsWith("/procurement");
-  // const isDashboardPage = pathname.startsWith("/dashboard");
-
-  const productNavbarData = {
-    name: ["Products", "Categories", "Users", "Brands", "Fabrics", "Sizes", "HSN"],
-    url: [
-      "/product-master/products",
-      "/product-master/categories",
-      "/users",
-      "/product-master/brands",
-      "/product-master/fabrics",
-      "/product-master/sizes",
-      "/product-master/hsn",
-    ],
-    access: [10, 10, 20, 2, 2, 2, 2, 2, 10],
-  };
-
-  const projectNavbarData = {
-    name: ["Project-Section"],
-    url: ["/project-house/Tickets"],
-    access: [2, 2],
-  };
-  const dashboardNavbarData = {
-    name: ["Overview", "Availability", "Profitability", "Reliability"],
-    url: [
-      "/dashboard",
-      "/dashboard/inventory",
-      "/dashboard/profitability",
-      "/dashboard/reliability",
-    ],
-    access: [2, 2, 2, 2],
-  };
-
-  const procurementNavbarData = {
-    name: ["PRs", "RFQs", "PO-REQs", "PO"],
-    url: [
-      "/procurement/prs",
-      "/procurement/rfqs",
-      "/procurement/mrs",
-      "/procurement/add-new-purchse-order",
-    ],
-    access: [2, 2, 2, 2],
-  };
-
-  const homeNavbarData = {
-    // name: ["Products", "Procurement"],
-    name: [],
-    // url: ["/product-master/products", "/procurement/mrs"],
-    url: [],
-    // access: [2, 2],
-    access: [],
-  };
-
-  let currentNavbarData = homeNavbarData;
+  // Determine which contextual navbar to show.
+  let contextualNavLinks: NavLink[] = []; // Default to empty
   if (pathname.startsWith("/procurement")) {
-    currentNavbarData = procurementNavbarData;
+    contextualNavLinks = procurementNavLinks;
   } else if (pathname.startsWith("/project-house")) {
-    currentNavbarData = projectNavbarData;
+    contextualNavLinks = projectNavLinks;
   } else if (pathname.startsWith("/product-master")) {
-    currentNavbarData = productNavbarData;
+    contextualNavLinks = productNavLinks;
   } else if (pathname.startsWith("/dashboard")) {
-    currentNavbarData = dashboardNavbarData;
+    contextualNavLinks = dashboardNavLinks;
   }
-  const renderFullNavbar = (navbarData: {
-    name: Array<string>;
-    url: Array<string>;
-    access: Array<number>;
-  }) => {
+
+  const renderNavbar = (links: NavLink[], isMobile: boolean = false) => {
     return (
-      <nav className="flex items-center space-x-6 text-sm font-medium">
-        {navbarData.name.map((item: string, index: number) => {
-          if (
-            role != undefined &&
-            (role <= navbarData.access[index] || role === 7)
-          ) {
+      <nav
+        className={
+          isMobile
+            ? "grid gap-6 px-2 py-9"
+            : "flex items-center space-x-6 text-sm font-medium"
+        }
+      >
+        {links.map((link) => {
+          // The new access check: is the user's role in the link's 'roles' array?
+          // We also include role 7 as a special admin role that sees everything.
+          const hasAccess = role !== undefined && link.roles.includes(role);
+
+          if (hasAccess) {
             return (
               <Link
-                href={navbarData.url[index]}
-                key={navbarData.url[index]}
+                href={link.url}
+                key={link.url}
                 className="text-foreground px-2 py-1.5 rounded-md transition-all duration-200 hover:bg-primary hover:text-primary-foreground"
               >
-                {navbarData.name[index]}
+                {link.name}
               </Link>
             );
-          } else {
-            return null;
           }
+          return null; // Don't render the link if user doesn't have access
         })}
       </nav>
-    );
-  };
-
-  const renderMobileNavbar = (navbarData: {
-    name: Array<string>;
-    url: Array<string>;
-    access: Array<number>;
-  }) => {
-    return (
-      <Sheet>
-        <SheetTrigger asChild>
-          <Button
-            variant="ghost"
-            className="mr-2 px-0 text-base hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 md:hidden"
-          >
-            <Menu className="h-6 w-6" />
-            <span className="sr-only">Toggle Menu</span>
-          </Button>
-        </SheetTrigger>
-        <SheetContent side="left" className="pr-0">
-          <DialogTitle className="sr-only">Main navigation</DialogTitle>
-          <nav className="grid gap-6 px-2 py-9">
-            {navbarData.name.map((item, index) => {
-              if (role != undefined && role <= navbarData.access[index]) {
-                return (
-                  <Link
-                    href={navbarData.url[index]}
-                    key={navbarData.url[index]}
-                    className="text-foreground px-2 py-1.5 rounded-md transition-all duration-200 hover:bg-primary hover:text-primary-foreground"
-                  >
-                    {navbarData.name[index]}
-                  </Link>
-                );
-              }
-            })}
-          </nav>
-        </SheetContent>
-      </Sheet>
     );
   };
 
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <div className="container flex h-16 items-center justify-between">
-        {/* Logo - Always visible */}
+        {/* Logo */}
         <div className="mr-4 flex">
           {role === 6 ? (
-            // If role is 6, render a non-clickable span with disabled styles
             <div className="mr-6 flex items-center space-x-2 cursor-not-allowed text-muted-foreground">
               <span className="hidden font-bold sm:inline-block">Hair Drama</span>
             </div>
           ) : (
-            // For all other roles, render the normal clickable link
             <Link
               href="/"
               className="mr-6 flex items-center space-x-2 hover:scale-105 transition-all duration-200"
@@ -226,20 +145,40 @@ export function Navigation() {
             </Link>
           )}
         </div>
+
         {!token ? (
-          // If not logged in, only ThemeToggle is shown
           <div className="w-full flex justify-end">
             <ThemeToggle />
           </div>
         ) : (
           <>
             {/* Desktop Navbar */}
-            <div className="hidden md:flex">
-              {renderFullNavbar(currentNavbarData)}
+            <div className="hidden md:flex items-center space-x-6">
+              {/* If we are in a section, show its links; otherwise, show the main links */}
+              {contextualNavLinks.length > 0
+                ? renderNavbar(contextualNavLinks)
+                : renderNavbar(mainNavLinks)}
             </div>
 
             {/* Mobile Navbar */}
-            {renderMobileNavbar(currentNavbarData)}
+            <Sheet>
+              <SheetTrigger asChild>
+                <Button
+                  variant="ghost"
+                  className="mr-2 px-0 text-base hover:bg-transparent md:hidden"
+                >
+                  <Menu className="h-6 w-6" />
+                  <span className="sr-only">Toggle Menu</span>
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="left" className="pr-0">
+                <DialogTitle className="sr-only">Main navigation</DialogTitle>
+                {/* Render both sets of links in the mobile menu */}
+                {contextualNavLinks.length > 0
+                  ? renderNavbar(contextualNavLinks, true)
+                  : renderNavbar(mainNavLinks, true)}
+              </SheetContent>
+            </Sheet>
 
             <div className="flex flex-1 items-center justify-between space-x-2 md:justify-end">
               <div className="w-full flex-1 md:w-auto md:flex-none">
@@ -291,9 +230,7 @@ export function Navigation() {
                   <DialogTitle asChild>
                     <VisuallyHidden>Logout Confirmation</VisuallyHidden>
                   </DialogTitle>
-
                   <p>Are you sure you want to logout?</p>
-
                   <div className="flex justify-end gap-2 mt-4">
                     <Button
                       variant="secondary"

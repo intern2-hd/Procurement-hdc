@@ -24,7 +24,7 @@ pr_resources = Blueprint("pr_resources", __name__)
 
 @pr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def list_all(user_id, user_role):
     """List all PRs."""
     try:
@@ -38,7 +38,7 @@ def list_all(user_id, user_role):
 
 @pr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def list_new(user_id, user_role):
     """List new PRs."""
     try:
@@ -52,7 +52,7 @@ def list_new(user_id, user_role):
 
 @pr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_pr(user_id, user_role, id):
     """Get a PR with its id."""
     try:
@@ -68,7 +68,7 @@ def get_pr(user_id, user_role, id):
 
 @pr_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def create(user_id, user_role):
     """Create a new Purchase Requisition (PR) with SKU bifurcations."""
     data = request.get_json()
@@ -182,7 +182,7 @@ HDC Team
 
 @pr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def edit(user_id, user_role):
     """Edit an existing PR."""
     data = request.get_json()
@@ -233,7 +233,7 @@ def edit(user_id, user_role):
 
 @pr_resources.route("/approve/<int:prid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def approve(user_id, user_role, prid):
     """Approve an existing PR."""
     data = request.get_json()
@@ -293,7 +293,7 @@ HDC Team
 
 @pr_resources.route("/delete/<int:prid>", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def delete(user_id, user_role, prid):
     """Delete an existing PR."""
     pr = PR.get_by_id(prid)
