@@ -1,13 +1,15 @@
 from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket
+
+from core.models.Project.Ticket_sku import TicketSku
 from core import db
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
-
+import json
 
 ticket_resources = Blueprint("ticket_resources", __name__)
 
@@ -79,21 +81,93 @@ def ticket_creation(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 7])
 def list_all(user_id, user_role):
-    """List all PRs."""
     try:
-
         tickets = db.session.execute(db.select(Ticket)).scalars().all()
-        print(tickets)
 
         if not tickets:
-            # Respond with 204 No Content if the list is empty
-            return APIResponse.respond({"message": "No Tcikets in the database"}, 204)
+            return APIResponse.respond({"message": "No Tickets in the database"}, 204)
 
-        # Serialize the list of tickets using the schema.
-        # The 'many=True' flag ensures the schema handles an array of objects.
-        serialized_tickets = ticket_schema.dump(tickets, many=True)
-        print(serialized_tickets, "serialized tickets")
+        serialized_tickets = []
+        for t in tickets:
+            serialized_tickets.append(
+                {
+                    "project_id": t.project_id,
+                    "project_name": t.project_name,
+                    "owner_id": t.owner_id,
+                    "requester_id": t.requester_id,
+                    "deadline_date": t.deadline_date,
+                    "remarks": t.remarks,
+                    "state": t.state,
+                    "status": t.status,
+                    "created_at": t.created_at,
+                    "updated_at": t.updated_at,
+                    "skus": [
+                        {"sku_id": s.sku_id, "qty": s.qty, "uom": s.uom} for s in t.skus
+                    ],
+                }
+            )
 
         return APIResponse.respond(serialized_tickets, 200)
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@ticket_resources.route(
+    "/update-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2])
+def update_ticket_skus(user_id, user_role, ticket_id):
+    """
+    Update SKUs/Qty for a given ticket using the TicketSku table.
+    """
+    try:
+        data = request.get_json()
+        print("Backend received data:", data)
+
+        skus = data.get("skus")
+        if not isinstance(skus, list) or not skus:
+            return APIResponse.respond({"message": "Invalid or empty SKUs array"}, 400)
+
+        # 1. Fetch ticket
+        ticket = db.session.get(Ticket, ticket_id)
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket {ticket_id} not found"}, 404
+            )
+
+        # 2. Delete old SKUs for this ticket
+        db.session.query(TicketSku).filter_by(ticket_id=ticket_id).delete()
+
+        # 3. Insert new SKUs
+        new_skus = []
+        for s in skus:
+            new_sku = TicketSku(
+                ticket_id=ticket_id,
+                sku_id=s.get("sku_id"),
+                qty=s.get("qty"),
+                uom=s.get("uom"),  # will be None for now, later frontend sends it
+            )
+            db.session.add(new_sku)
+            new_skus.append(new_sku)
+
+        # 4. Update audit fields
+        ticket.updated_by = user_id
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Ticket SKUs updated successfully",
+                "ticket_id": ticket.project_id,
+                "skus": [
+                    {"sku_id": ts.sku_id, "qty": ts.qty, "uom": ts.uom}
+                    for ts in new_skus
+                ],
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)

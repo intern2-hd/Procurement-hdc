@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import TicketForm from "@/components/project/add-ticket-form"
 
 import { User } from "@/middleware/models/User";
-import { ProductsService, UsersService } from "@/middleware";
+import { Product, ProductsService, UsersService } from "@/middleware";
 
 /**
  * Renders a skeleton UI that mimics the structure of the TicketForm 
@@ -70,19 +70,26 @@ export default function AddTicketPage() {
   
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const [allSkus,setAllSkus] = useState<Product[]>([]);
+
+
+
+
 
   useEffect(() => {
     const loadData = async () => {
       try {
         // Fetch products and users concurrently
-        const [skus, users] = await Promise.all([
+        const [allSkus, users] = await Promise.all([
           ProductsService.getAllProducts(),
           UsersService.getAllUser()
         ]);
 
-        // console.log(users,"kkkllllaaa"); // Retaining original log for context
+        console.log(users,"kkkllllaaa"); // Retaining original log for context
+        console.log(allSkus,"allSkus,mmmmmmkkklll"); // Retaining original log for context
         
         setAllUsers(users);
+        setAllSkus(allSkus);
       } catch (error) {
         console.error("Error loading dropdowns", error);
         // Handle error state gracefully if needed
@@ -97,5 +104,5 @@ export default function AddTicketPage() {
   if (loading) return <TicketFormSkeleton />;
 
   // Render the actual form once data is ready
-  return <TicketForm allUsers={allUsers} />;
+  return <TicketForm allUsers={allUsers} allSkus={allSkus} />;
 }

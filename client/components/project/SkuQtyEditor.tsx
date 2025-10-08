@@ -1,0 +1,175 @@
+"use client";
+
+import React, { useState } from "react";
+import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Check, ChevronsUpDown, Minus, Plus } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Product } from "@/middleware";
+
+interface SkuQty {
+  sku_id: number;
+  qty: number;
+}
+
+interface SkuQtyEditorProps {
+  open: boolean;
+  onClose: () => void;
+  allSkus: Product[];
+  initialValues?: SkuQty[];
+  onSave: (values: SkuQty[]) => void;
+}
+
+export default function SkuQtyEditor({
+  open,
+  onClose,
+  allSkus,
+  initialValues = [],
+  onSave,
+}: SkuQtyEditorProps) {
+  const [items, setItems] = useState<SkuQty[]>(initialValues);
+  const [openRow, setOpenRow] = useState<number | null>(null);
+
+  const addRow = () =>
+    setItems([...items, { sku_id: allSkus[0]?.id || 0, qty: 1 }]);
+
+  const updateRow = (index: number, field: keyof SkuQty, value: any) => {
+    const updated = [...items];
+    updated[index] = { ...updated[index], [field]: value };
+    setItems(updated);
+  };
+
+  const removeRow = (index: number) =>
+    setItems(items.filter((_, i) => i !== index));
+
+  const handleSave = () => {
+    onSave(items);
+    onClose();
+  };
+
+  const getSkuLabel = (id: number) => {
+    const sku = allSkus.find((s) => s.id === id);
+    return sku ? `${sku.sku} (${sku.unit_of_measure})` : "Unknown SKU";
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="bg-gray-900 text-white max-w-2xl">
+        <DialogTitle>Edit SKU / Qty</DialogTitle>
+
+        <div className="space-y-4">
+          {items.map((item, index) => (
+            <div key={index} className="flex items-center space-x-4">
+              {/* Searchable SKU Combobox */}
+              <Popover
+                open={openRow === index}
+                onOpenChange={(isOpen) => setOpenRow(isOpen ? index : null)}
+              >
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={openRow === index}
+                    className="w-56 justify-between bg-gray-800 text-white border-gray-700"
+                  >
+                    {getSkuLabel(item.sku_id)}
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-56 p-0 bg-gray-800 text-white border-gray-700">
+                  <Command>
+                    <CommandInput placeholder="Search SKU..." />
+                    <CommandList>
+                      <CommandEmpty>No SKU found.</CommandEmpty>
+                      <CommandGroup>
+                        {allSkus.map((sku) => (
+                          <CommandItem
+                            key={sku.id}
+                            value={sku.sku}
+                            onSelect={() => {
+                              updateRow(index, "sku_id", sku.id);
+                              setOpenRow(null);
+                            }}
+                          >
+                            <Check
+                              className={cn(
+                                "mr-2 h-4 w-4",
+                                sku.id === item.sku_id ? "opacity-100" : "opacity-0"
+                              )}
+                            />
+                            {sku.sku} ({sku.unit_of_measure})
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+
+              {/* Quantity with + / – controls */}
+              <div className="flex items-center space-x-2">
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8"
+                  onClick={() =>
+                    updateRow(index, "qty", Math.max(1, item.qty - 1))
+                  }
+                >
+                  <Minus className="h-4 w-4" />
+                </Button>
+                <Input
+                  type="number"
+                  min={1}
+                  value={item.qty}
+                  onChange={(e) =>
+                    updateRow(index, "qty", Math.max(1, Number(e.target.value)))
+                  }
+                  className="w-20 text-center"
+                />
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8"
+                  onClick={() => updateRow(index, "qty", item.qty + 1)}
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
+
+              {/* Remove Button */}
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => removeRow(index)}
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+
+          <Button onClick={addRow} variant="outline" className="w-full">
+            + Add SKU
+          </Button>
+        </div>
+
+        <DialogFooter className="mt-6">
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={handleSave}>Save</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

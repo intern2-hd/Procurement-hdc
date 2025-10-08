@@ -32,14 +32,23 @@ import { Button } from "./ui/button";
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
+  // ADDED: Accept an optional initialState prop, specifically allowing for sorting state
+  initialState?: {
+    sorting?: SortingState;
+    // Add other state properties here if you want to initialize them
+  };
 }
 
 export function DataTable<TData, TValue>({
   columns,
   data,
+  // ADDED: Destructure initialState from props
+  initialState,
 }: DataTableProps<TData, TValue>) {
-  // ✅ default sort by "id" ascending
-  const [sorting, setSorting] = useState<SortingState>([]);
+  // UPDATED: Initialize sorting state using initialState.sorting if provided, otherwise default to []
+  const [sorting, setSorting] = useState<SortingState>(
+    initialState?.sorting || []
+  );
 
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({
     purchase_booking_ref_number: false,
