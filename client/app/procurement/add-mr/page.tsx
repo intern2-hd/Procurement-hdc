@@ -19,8 +19,9 @@ import { User } from "@/middleware/models/User";
 import { Product, ProductsService, UsersService } from "@/middleware";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
+import { withAuth } from "@/components/auth/withAuth";
 
-export default function AddMRPage() {
+function AddMRPage() {
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
 
@@ -34,7 +35,7 @@ export default function AddMRPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   const {
-    globalVendors,  
+    globalVendors,
     globalSkus,
     globalMRType,
     globalMRDepartment,
@@ -159,3 +160,5 @@ export default function AddMRPage() {
     </>
   );
 }
+
+export default withAuth(AddMRPage, [1, 2, 7]);

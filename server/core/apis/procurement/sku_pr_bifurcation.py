@@ -24,7 +24,7 @@ sku_pr_bifurcation_resources = Blueprint("sku_pr_bifurcation_resources", __name_
     "/list/<int:prid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def list_by_prid(user_id, user_role, prid):
     """List all Sku PR Bifurcations using PR Id."""
     try:
@@ -40,7 +40,7 @@ def list_by_prid(user_id, user_role, prid):
 
 @sku_pr_bifurcation_resources.route("/getmr/<int:skuid>", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_mr_for_sku(user_id, user_role, skuid):
     bifurcations = SkuBifurcation.query.filter_by(skuid=skuid).all()
     if not bifurcations:

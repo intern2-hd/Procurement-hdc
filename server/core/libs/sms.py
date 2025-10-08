@@ -41,11 +41,13 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         "sender": sender,
         "phone": phone_number,
         "text": "po_release_with_pdf_to_vendor",
+        # "text": "po_release_template_1",
         "priority": priority,
         "stype": stype,
         "params": name,
         "htype": "document",
         "url": public_url,
+        # "Params": f"{name},{public_url}",
     }
 
     try:

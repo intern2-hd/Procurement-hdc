@@ -17,7 +17,9 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
-from flask import Blueprint, current_app, request,jsonify
+
+from flask import Blueprint, current_app, request, jsonify
+
 from werkzeug.utils import secure_filename
 
 from core.models.procurement.po_invoice import PoInvoice
@@ -52,7 +54,7 @@ def allowed_file(filename):
     "/upload/<path:order_number>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def upload_po_invoice(user_id, user_role, order_number):
     """upload invoice file and images for po Processing"""
 
@@ -198,7 +200,7 @@ def get_po_invoice(order_number):
     "/update/<int:invoice_id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def update_po_invoice(user_id, user_role, invoice_id):
     """Update GRN, Purchase Booking, and Remarks details for an invoice"""
     try:
@@ -278,7 +280,7 @@ def update_po_invoice(user_id, user_role, invoice_id):
     "/delete/<int:invoice_id>", methods=["DELETE"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def delete_po_invoice(user_id, user_role, invoice_id):
     try:
         invoice = PoInvoice.get_by_id(invoice_id)
@@ -300,7 +302,7 @@ from sqlalchemy import case
     "/approved/<path:order_number>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_approved_po_invoice(user_id, user_role, order_number):
     try:
 
@@ -378,7 +380,7 @@ def cron_po_processing():
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-    
+
 
 
 
@@ -400,9 +402,13 @@ def get_open_orders():
                 OpenPurchaseOrder.due_on,
                 PoInvoice.created_at,
                 PoInvoice.grn_date,
-                PoInvoice.purchase_booking_date
+
+                PoInvoice.purchase_booking_date,
             )
-            .outerjoin(PoInvoice, PoInvoice.order_number == OpenPurchaseOrder.order_number)
+            .outerjoin(
+                PoInvoice, PoInvoice.order_number == OpenPurchaseOrder.order_number
+            )
+
             .filter(OpenPurchaseOrder.is_open == True)
             .all()
         )
@@ -413,11 +419,17 @@ def get_open_orders():
                 "order_number": r.order_number,
                 "po_date": r.date.isoformat() if r.date else None,
                 "po_due_on": r.due_on.isoformat() if r.due_on else None,
-                "Invoice_created_at": r.created_at.isoformat() if r.created_at else None,
+
+                "Invoice_created_at": (
+                    r.created_at.isoformat() if r.created_at else None
+                ),
                 "grn_date": r.grn_date.isoformat() if r.grn_date else None,
-                "purchase_booking_date": r.purchase_booking_date.isoformat() if r.purchase_booking_date else None,
-                
-                
+                "purchase_booking_date": (
+                    r.purchase_booking_date.isoformat()
+                    if r.purchase_booking_date
+                    else None
+                ),
+
             }
             for r in results
         ]

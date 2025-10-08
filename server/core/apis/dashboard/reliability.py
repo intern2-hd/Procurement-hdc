@@ -18,6 +18,7 @@ from core.models.product.tag import Tag
 from core.models.user.user import User
 from core.models.product.daily_metrics import ProductDailyMetrics
 import datetime
+from core.libs.user_helper import role_required
 
 # --- Blueprint Definition ---
 reliability_dashboard_bp = Blueprint("reliability_dashboard_bp", __name__)
@@ -90,6 +91,7 @@ def _get_filtered_reliability_products():
 # --- API Endpoints ---
 @reliability_dashboard_bp.route("/reliability/scorecard", methods=["GET"])
 @check_jwt
+@role_required([1, 2, 3, 7])
 def get_reliability_scorecard(user_id, user_role):
     filtered_query = _get_filtered_reliability_products()
 
@@ -135,6 +137,7 @@ def get_reliability_scorecard(user_id, user_role):
 
 @reliability_dashboard_bp.route("/reliability/items", methods=["GET"])
 @check_jwt
+@role_required([1, 2, 3, 7])
 def get_reliability_items(user_id, user_role):
     page = request.args.get("page", 1, type=int)
     per_page = request.args.get("per_page", 30, type=int)

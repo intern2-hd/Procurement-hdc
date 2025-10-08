@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { DashboardQuadrantCard } from "@/components/ui/DashboardQuadrantCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Package, DollarSign, ShieldCheck, Users } from "lucide-react";
 import { DashboardService } from "@/middleware";
+import useStore from "@/stores/authStore";
+import { dashboardCardsConfig } from "@/config/permissions";
+import { withAuth } from "@/components/auth/withAuth";
+import { is } from "date-fns/locale";
 
 // --- Type Definitions ---
 interface InventoryScorecardData {
@@ -30,7 +34,7 @@ interface ReliabilityScorecardData {
   total_products: number;
 }
 
-export default function DashboardOverviewPage() {
+function DashboardOverviewPage() {
   const [inventoryData, setInventoryData] = useState<InventoryScorecardData | null>(
     null,
   );
@@ -39,43 +43,62 @@ export default function DashboardOverviewPage() {
     useState<ProfitabilityScorecardData | null>(null);
   const [reliabilityData, setReliabilityData] =
     useState<ReliabilityScorecardData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isInventoryLoading, setIsInventoryLoading] = useState(true);
+  const [isProfitabilityLoading, setIsProfitabilityLoading] = useState(true);
+  const [isReliabilityLoading, setIsReliabilityLoading] = useState(true);
+  const role = useStore((state) => state.user?.role);
 
-  // MODIFIED: useEffect to fetch all data at once for efficiency
+  const accessibleCards = useMemo(() => {
+    return dashboardCardsConfig.filter(
+      (card) => role !== undefined && card.roles.includes(role),
+    );
+  }, [role]);
+
+  const desiredFilters = {
+    product_type: "finished_goods",
+    value: "HIGH",
+    utilization: "HIGH",
+  };
   useEffect(() => {
-    const fetchDashboardSummaries = async () => {
-      setIsLoading(true);
-      const desiredFilters = {
-        product_type: "finished_goods",
-        value: "HIGH",
-        utilization: "HIGH",
-      };
-      try {
-        // Fetch both inventory and profitability data in parallel
-        const [inventoryResult, profitabilityResult, reliabilityResult] =
-          await Promise.all([
-            DashboardService.getInventoryScorecard(desiredFilters),
-            DashboardService.getProfitabilityScorecard({
-              ...desiredFilters,
-              x_factor: 4,
-            }), // Using default x-factor of 4
-            DashboardService.getReliabilityScorecard(desiredFilters),
-          ]);
+    // Check if the user can see this card BEFORE making the API call
+    if (accessibleCards.some((card) => card.id === "inventory")) {
+      DashboardService.getInventoryScorecard(desiredFilters)
+        .then((result) => setInventoryData(result.thirty_day_scorecard))
+        .catch((error) => console.error("Failed to fetch inventory data:", error))
+        .finally(() => setIsInventoryLoading(false));
+    } else {
+      setIsInventoryLoading(false); // If not accessible, just stop loading
+    }
+  }, [accessibleCards]); // This effect depends on the list of accessible cards
 
-        setInventoryData(inventoryResult.thirty_day_scorecard);
-        setProfitabilityData(profitabilityResult as any); // Using 'as any' to match the direct response
-        setReliabilityData(reliabilityResult);
-      } catch (error) {
-        console.error("Failed to fetch dashboard summary data:", error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchDashboardSummaries();
-  }, []);
+  // useEffect for Profitability Data
+  useEffect(() => {
+    if (accessibleCards.some((card) => card.id === "profitability")) {
+      DashboardService.getProfitabilityScorecard({ ...desiredFilters, x_factor: 4 })
+        .then((result) => setProfitabilityData(result as any))
+        .catch((error) =>
+          console.error("Failed to fetch profitability data:", error),
+        )
+        .finally(() => setIsProfitabilityLoading(false));
+    } else {
+      setIsProfitabilityLoading(false);
+    }
+  }, [accessibleCards]);
+
+  // useEffect for Reliability Data
+  useEffect(() => {
+    if (accessibleCards.some((card) => card.id === "reliability")) {
+      DashboardService.getReliabilityScorecard(desiredFilters)
+        .then((result) => setReliabilityData(result))
+        .catch((error) => console.error("Failed to fetch reliability data:", error))
+        .finally(() => setIsReliabilityLoading(false));
+    } else {
+      setIsReliabilityLoading(false);
+    }
+  }, [accessibleCards]);
 
   const renderInventoryCard = () => {
-    if (isLoading || !inventoryData) {
+    if (isInventoryLoading || !inventoryData) {
       return <Skeleton className="h-full w-full min-h-[220px]" />;
     }
     const metrics = [
@@ -106,7 +129,7 @@ export default function DashboardOverviewPage() {
 
   // NEW: Render function for the profitability card
   const renderProfitabilityCard = () => {
-    if (isLoading || !profitabilityData) {
+    if (isProfitabilityLoading || !profitabilityData) {
       return <Skeleton className="h-full w-full min-h-[220px]" />;
     }
     const metrics = [
@@ -133,7 +156,7 @@ export default function DashboardOverviewPage() {
     );
   };
   const renderReliabilityCard = () => {
-    if (isLoading || !reliabilityData) {
+    if (isReliabilityLoading || !reliabilityData) {
       return <Skeleton className="h-full w-full min-h-[220px]" />;
     }
     const metrics = [
@@ -147,7 +170,7 @@ export default function DashboardOverviewPage() {
         kpiLabel="Products with 3 Vendors"
         metrics={metrics}
         linkHref="/dashboard/reliability"
-        Icon={ShieldCheck} // New Icon
+        Icon={ShieldCheck}
         chartData={[
           { name: "Reliable", value: reliabilityData.ticks },
           { name: "Needs Vendors", value: reliabilityData.crosses },
@@ -156,36 +179,55 @@ export default function DashboardOverviewPage() {
       />
     );
   };
+  const renderConvertabilityCard = () => {
+    // This card uses static data for now
+    return (
+      <DashboardQuadrantCard
+        title="Product Convertability"
+        kpi="60%"
+        kpiLabel="Average Rating"
+        metrics={[
+          { label: "Positive", value: 450 },
+          { label: "Negative", value: 12 },
+          { label: "Neutral", value: 12 },
+        ]}
+        linkHref="/support"
+        Icon={Users}
+        chartData={[
+          { name: "Positive", value: 450 },
+          { name: "Negative", value: 12 },
+          { name: "Neutral", value: 12 },
+        ]}
+        chartColors={["#10b981", "#f59e0b", "#f43f5e"]}
+      />
+    );
+  };
+
+  const renderCardById = (id: string) => {
+    switch (id) {
+      case "inventory":
+        return renderInventoryCard();
+      case "convertability":
+        return renderConvertabilityCard();
+      case "profitability":
+        return renderProfitabilityCard();
+      case "reliability":
+        return renderReliabilityCard();
+      default:
+        return null;
+    }
+  };
 
   return (
     <div className="flex flex-col h-full">
       <h1 className="text-2xl font-bold mb-6">Dashboard Overview</h1>
       <div className="flex-grow grid grid-cols-1 md:grid-cols-2 grid-rows-1 md:grid-rows-2 gap-6">
-        {/* Quadrant 1: Live Inventory Data */}
-        {renderInventoryCard()}
-
-        <DashboardQuadrantCard
-          title="Product Convertability"
-          kpi="60%"
-          kpiLabel="Average Rating"
-          metrics={[
-            { label: "Positive", value: 450 },
-            { label: "Negative", value: 12 },
-          ]}
-          linkHref="/support"
-          Icon={Users}
-          chartData={[
-            { name: "Positive", value: 450 },
-            { name: "Negative", value: 12 },
-          ]}
-          chartColors={["#10b981", "#f43f5e"]}
-        />
-
-        {/* MODIFIED: Replaced dummy sales card with the new live one */}
-        {renderProfitabilityCard()}
-
-        {renderReliabilityCard()}
+        {/* CHANGED: Map over the accessible cards and render them dynamically */}
+        {accessibleCards.map((card) => (
+          <div key={card.id}>{renderCardById(card.id)}</div>
+        ))}
       </div>
     </div>
   );
 }
+export default withAuth(DashboardOverviewPage, [1, 2, 3, 5, 7]);

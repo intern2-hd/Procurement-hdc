@@ -7,6 +7,7 @@ import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { PackageX, LayoutGrid, List } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
+import { withAuth } from "@/components/auth/withAuth";
 import { PrintLabelDialog } from "@/components/print-label-dialog";
 import {
   ProductsService,
@@ -107,7 +108,7 @@ const ProductSchema = z.object({
 
 type ProductForm = z.infer<typeof ProductSchema>; // Define ProductForm type
 
-export default function ProductsPage() {
+function ProductsPage() {
   const router = useRouter();
   const role = useStore((state) => state.user?.role);
   const validationToken = useStore((state) => state.validationToken);
@@ -732,24 +733,28 @@ export default function ProductsPage() {
                 Print Label
               </Button>
             )}
-            {role !== undefined && role === 1 && (
-              <Button
-                onClick={async () => {
-                  try {
-                    // Call the API service method
-                    const response = await ProductsService.getProductBulkExport();
-                    ProductsService.convertBlob(response);
-                  } catch (error) {
-                    console.error("Excel Fetching Error");
-                  }
-                }}
-              >
-                Bulk Export
-              </Button>
-            )}
-            {role !== undefined && role === 1 && (
-              <Button onClick={() => setUploadDialogOpen(true)}>Bulk Upload</Button>
-            )}
+            {(role !== undefined && role === 1) ||
+              (role === 7 && (
+                <Button
+                  onClick={async () => {
+                    try {
+                      // Call the API service method
+                      const response = await ProductsService.getProductBulkExport();
+                      ProductsService.convertBlob(response);
+                    } catch (error) {
+                      console.error("Excel Fetching Error");
+                    }
+                  }}
+                >
+                  Bulk Export
+                </Button>
+              ))}
+            {(role !== undefined && role === 1) ||
+              (role === 7 && (
+                <Button onClick={() => setUploadDialogOpen(true)}>
+                  Bulk Upload
+                </Button>
+              ))}
             <UploadFileDialog
               onUpload={handleFileUpload}
               open={UploadDialogOpen}
@@ -868,3 +873,5 @@ export default function ProductsPage() {
     </div>
   );
 }
+
+export default withAuth(ProductsPage, [1, 2, 3, 4, 5, 7]);

@@ -1,0 +1,161 @@
+// client/config/permissions.ts
+
+import {
+  LucideIcon,
+  ShoppingCart,
+  Building,
+  Package,
+  LayoutDashboard,
+  Users,
+  Handshake,
+  MapPin,
+  FileText,
+  Zap,
+} from "lucide-react";
+
+// ===================================
+// TYPE DEFINITIONS
+// ===================================
+// By defining types, we ensure every configuration object has the correct shape.
+
+type NavLink = {
+  name: string;
+  url: string;
+  roles: number[];
+};
+
+type ActionCard = {
+  title: string;
+  description: string;
+  url: string;
+  icon: LucideIcon;
+  roles: number[];
+};
+
+type AdminLink = {
+  title: string;
+  path: string;
+  icon: LucideIcon;
+  roles: number[];
+};
+
+type DashboardCard = {
+  id: string;
+  roles: number[];
+};
+
+// ===================================
+// 1. NAVIGATION LINKS
+// (From your Navigation component)
+// ===================================
+
+export const mainNavLinks: NavLink[] = [
+  { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7] },
+  { name: "Products", url: "/product-master/products", roles: [1, 2, 3, 4, 5, 7] },
+  { name: "Procurement", url: "/procurement/prs", roles: [1, 2, 3, 4, 5, 7] },
+  {
+    name: "Project-Mgmt",
+    url: "/project-house/Tickets",
+    roles: [1, 2, 3, 4, 5, 7],
+  },
+];
+
+export const productNavLinks: NavLink[] = [
+  { name: "Products", url: "/product-master/products", roles: [1, 2, 3, 4, 5, 7] },
+  { name: "Categories", url: "/product-master/categories", roles: [1, 2, 4, 7] },
+  { name: "Users", url: "/users", roles: [1, 7] },
+  { name: "Brands", url: "/product-master/brands", roles: [1, 2, 4, 7] },
+  { name: "Fabrics", url: "/product-master/fabrics", roles: [1, 2, 4, 7] },
+  { name: "Sizes", url: "/product-master/sizes", roles: [1, 2, 4, 7] },
+  { name: "HSN", url: "/product-master/hsn", roles: [1, 2, 4, 7] },
+];
+
+export const projectNavLinks: NavLink[] = [
+  {
+    name: "Project-Section",
+    url: "/project-house/Tickets",
+    roles: [1, 2, 3, 4, 5, 7],
+  },
+];
+
+export const dashboardNavLinks: NavLink[] = [
+  { name: "Overview", url: "/dashboard", roles: [1, 2, 3, 5, 7] },
+  { name: "Availability", url: "/dashboard/inventory", roles: [1, 2, 3, 7] },
+  { name: "Profitability", url: "/dashboard/profitability", roles: [1, 2, 3, 7] },
+  { name: "Reliability", url: "/dashboard/reliability", roles: [1, 2, 3, 7] },
+  { name: "Sales", url: "/dashboard/sales", roles: [1, 2, 3, 7] },
+];
+
+export const procurementNavLinks: NavLink[] = [
+  { name: "PRs", url: "/procurement/prs", roles: [1, 2, 3, 5, 4, 7] },
+  { name: "RFQs", url: "/procurement/rfqs", roles: [1, 2, 7] },
+  { name: "PO-REQs", url: "/procurement/mrs", roles: [1, 2, 7] },
+  { name: "PO", url: "/procurement/add-new-purchse-order", roles: [1, 2, 4, 7] },
+];
+
+// ===================================
+// 2. HOME PAGE CARDS
+// (From your HomePage component)
+// ===================================
+
+export const mainActionCards: ActionCard[] = [
+  {
+    title: "Procurement",
+    description: "Manage purchase requests",
+    url: "/procurement/prs",
+    icon: ShoppingCart,
+    roles: [1, 2, 3, 4, 5, 7],
+  },
+  {
+    title: "Project Management",
+    description: "Raise a Ticket for Production and Packaging workflows",
+    url: "/project-house/Tickets",
+    icon: Building,
+    roles: [1, 2, 3, 4, 5, 7],
+  },
+  {
+    title: "Products",
+    description: "Product catalog management",
+    url: "/product-master/products",
+    icon: Package,
+    roles: [1, 2, 3, 4, 5, 7],
+  },
+  {
+    title: "Dashboard",
+    description: "View key metrics and reports",
+    url: "/dashboard",
+    icon: LayoutDashboard,
+    roles: [1, 2, 3, 5, 7],
+  },
+];
+
+export const updateDataLinks: AdminLink[] = [
+  { title: "Users", path: "/users", icon: Users, roles: [1, 7] },
+  { title: "Vendors", path: "/users?tab=vendors", icon: Handshake, roles: [1, 7] },
+  {
+    title: "MR Department",
+    path: "/procurement/departments",
+    icon: Building,
+    roles: [1, 7],
+  },
+  { title: "MR Type", path: "/procurement/types", icon: FileText, roles: [1, 7] },
+  { title: "MR Reason", path: "/procurement/reasons", icon: Zap, roles: [1, 7] },
+  {
+    title: "MR Location",
+    path: "/procurement/locations",
+    icon: MapPin,
+    roles: [1, 7],
+  },
+];
+
+// ===================================
+// 3. DASHBOARD OVERVIEW PAGE CARDS
+// (From your DashboardOverviewPage component)
+// ===================================
+
+export const dashboardCardsConfig: DashboardCard[] = [
+  { id: "inventory", roles: [1, 2, 3, 7] },
+  { id: "convertability", roles: [1, 2, 3, 5, 7] },
+  { id: "profitability", roles: [1, 2, 3, 7] },
+  { id: "reliability", roles: [1, 2, 3, 7] },
+];
