@@ -52,7 +52,7 @@ def allowed_file(filename):
     "/upload/<path:order_number>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def upload_po_invoice(user_id, user_role, order_number):
     """upload invoice file and images for po Processing"""
 
@@ -198,7 +198,7 @@ def get_po_invoice(order_number):
     "/update/<int:invoice_id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def update_po_invoice(user_id, user_role, invoice_id):
     """Update GRN, Purchase Booking, and Remarks details for an invoice"""
     try:
@@ -278,7 +278,7 @@ def update_po_invoice(user_id, user_role, invoice_id):
     "/delete/<int:invoice_id>", methods=["DELETE"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def delete_po_invoice(user_id, user_role, invoice_id):
     try:
         invoice = PoInvoice.get_by_id(invoice_id)
@@ -300,7 +300,7 @@ from sqlalchemy import case
     "/approved/<path:order_number>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_approved_po_invoice(user_id, user_role, order_number):
     try:
 

@@ -128,7 +128,7 @@ export default function UsersPage() {
       (vendor) =>
         vendor.name?.toLowerCase().includes(term) ||
         vendor.phone_number?.toLowerCase().includes(term) ||
-        vendor.email?.toLowerCase().includes(term)
+        vendor.email?.toLowerCase().includes(term),
     );
   }, [vendors, searchTerm]);
   const filteredUsers = useMemo(() => {
@@ -139,7 +139,7 @@ export default function UsersPage() {
         user.name?.toLowerCase().includes(term) ||
         user.phoneNumber?.toLowerCase().includes(term) ||
         user.email?.toLowerCase().includes(term) ||
-        String(user.role).includes(term)
+        String(user.role).includes(term),
     );
   }, [users, searchTerm]);
 
@@ -151,7 +151,7 @@ export default function UsersPage() {
       toast.success(
         activeTab === "vendors"
           ? "Vendor deleted successfully"
-          : "User deleted successfully"
+          : "User deleted successfully",
       );
 
       setDialogOpen(false);
@@ -162,7 +162,7 @@ export default function UsersPage() {
       toast.error(
         activeTab === "vendors"
           ? "Failed to delete vendor"
-          : "Failed to delete user"
+          : "Failed to delete user",
       );
     }
   };
@@ -219,6 +219,8 @@ export default function UsersPage() {
           roleLabel = "Warehouse";
         } else if (roleId === 5) {
           roleLabel = "Marketing";
+        } else if (roleId === 7) {
+          roleLabel = "Dev";
         }
         return <Badge variant="outline">{roleLabel}</Badge>;
       },
@@ -281,7 +283,7 @@ export default function UsersPage() {
         });
 
         toast.success(
-          `${activeTab === "vendors" ? "Vendor" : "User"} updated successfully`
+          `${activeTab === "vendors" ? "Vendor" : "User"} updated successfully`,
         );
       } else if (activeTab === "vendors") {
         await UsersService.postUserCreate({
@@ -416,7 +418,7 @@ export default function UsersPage() {
                                 setPhoneError(
                                   val.length === 10 || val.length === 0
                                     ? ""
-                                    : "Phone number must be 10 digits"
+                                    : "Phone number must be 10 digits",
                                 );
                               }
                             }}
@@ -563,7 +565,7 @@ export default function UsersPage() {
                           <TableHead key={header.id}>
                             {flexRender(
                               header.column.columnDef.header,
-                              header.getContext()
+                              header.getContext(),
                             )}
                           </TableHead>
                         ))}
@@ -581,7 +583,7 @@ export default function UsersPage() {
                             <TableCell key={cell.id}>
                               {flexRender(
                                 cell.column.columnDef.cell,
-                                cell.getContext()
+                                cell.getContext(),
                               )}
                             </TableCell>
                           ))}
@@ -646,7 +648,7 @@ export default function UsersPage() {
                           <TableHead key={header.id}>
                             {flexRender(
                               header.column.columnDef.header,
-                              header.getContext()
+                              header.getContext(),
                             )}
                           </TableHead>
                         ))}
@@ -665,7 +667,7 @@ export default function UsersPage() {
                             <TableCell key={cell.id}>
                               {flexRender(
                                 cell.column.columnDef.cell,
-                                cell.getContext()
+                                cell.getContext(),
                               )}
                             </TableCell>
                           ))}

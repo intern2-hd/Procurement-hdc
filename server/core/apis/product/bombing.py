@@ -54,7 +54,7 @@ def create(user_id, user_role):
     "/get/<int:product_id>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_by_product(user_id, user_role, product_id):
     """Get all products Bombing records."""
 
@@ -72,7 +72,7 @@ def get_by_product(user_id, user_role, product_id):
 
 @product_bombing_resource.route("/get_all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_all_bombing(user_id, user_role):
     """Get all product bombing records."""
     try:
@@ -144,7 +144,7 @@ def delete(user_id, user_role):
 
 @product_bombing_resource.route("/skus", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_bombing_skus(user_id, user_role):
     """
     Get all SKUs and their unit of measure for the product bombing feature.

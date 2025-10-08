@@ -580,7 +580,7 @@ def process_data_from_dataframe(df, chunk_size=200, batch_size=200):
 
 @open_purchase_order_resources.route("All", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_all_order(user_id, user_role):
     "get all open purchase orders"
 
@@ -598,7 +598,7 @@ def get_all_order(user_id, user_role):
 
 @open_purchase_order_resources.route("/remarks", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def add_remarks(user_id, user_role):
     "Add remarks to an open purchase order"
     data = request.get_json()
@@ -725,7 +725,7 @@ def get_open_pos_from_tally(user_id, user_role):
 
 @open_purchase_order_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_new_orders(user_id, user_role):
     """Get all newly added open purchase orders"""
 
@@ -758,7 +758,7 @@ def get_new_orders(user_id, user_role):
     strict_slashes=False,
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_order_request(user_id, user_role):
     order_number = request.view_args["order_number"]
     item_name = request.view_args["item_name"]
@@ -787,7 +787,7 @@ def get_order_request(user_id, user_role):
     "/details/<path:order_number>", methods=["GET"], strict_slashes=False
 )  # CHANGED string to path
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_po_vendor_details(user_id, user_role, order_number):
     """Fetch vendor and MR details for a specific purchase order."""
     if not order_number:
@@ -834,7 +834,7 @@ def get_po_vendor_details(user_id, user_role, order_number):
 
 @open_purchase_order_resources.route("/remarks", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_remarks(user, role):
     "Fetch remarks for a given open purchase order"
     order_numbers = request.args.getlist("order_number")
@@ -903,7 +903,7 @@ def process_tally_data(user_id, user_role):
     "/processing/<path:order_number>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def get_invoice_po(user_id, user_role, order_number):
 
     try:
@@ -953,7 +953,7 @@ def get_invoice_po(user_id, user_role, order_number):
     "/actionable_dates/<path:order_number>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def post_actionable_date(user_id, user_role, order_number):
     try:
         if not order_number:
@@ -1006,7 +1006,7 @@ def post_actionable_date(user_id, user_role, order_number):
     strict_slashes=False,
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7])
 def update_actionable_dates(user_id, user_role, order_number):
     """
     Update actionable_date for one or multiple OpenPurchaseOrder records.

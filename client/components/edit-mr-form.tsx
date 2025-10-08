@@ -530,7 +530,7 @@ export default function EditMRForm({
         className="space-y-8 m-4"
       >
         {/* Basic Action Buttons */}
-        {userRole == 1 && !mrData.po_approved_date ? (
+        {(userRole == 1 || userRole == 7) && !mrData.po_approved_date ? (
           <div className="flex justify-end gap-4 m-6 mb-8">
             {/* Delete Button and Confirm Dialog */}
             <DeleteConfirmationDialog
@@ -1497,7 +1497,7 @@ export default function EditMRForm({
         <div className="flex justify-center gap-x-4">
           {!mrData.mr_review_date &&
             typeof userRole === "number" &&
-            userRole <= 1 && (
+            (userRole <= 1 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"
@@ -1509,7 +1509,7 @@ export default function EditMRForm({
           {!mrData.po_created_date &&
             mrData.mr_review_date &&
             typeof userRole === "number" &&
-            userRole <= 1 && (
+            (userRole <= 1 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"
@@ -1521,7 +1521,7 @@ export default function EditMRForm({
           {!mrData.po_review_date &&
             mrData.po_created_date &&
             typeof userRole === "number" &&
-            userRole <= 1 && (
+            (userRole <= 1 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"
@@ -1533,7 +1533,7 @@ export default function EditMRForm({
           {!mrData.po_approved_date &&
             mrData.po_review_date &&
             typeof userRole === "number" &&
-            userRole <= 1 && (
+            (userRole <= 1 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"

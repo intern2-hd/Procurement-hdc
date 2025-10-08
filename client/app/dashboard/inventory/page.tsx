@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
+import { withAuth } from "@/components/auth/withAuth";
 
 import useSearchStore from "@/stores/searchStore"; // Import the Zustand store
 
@@ -616,4 +617,4 @@ const InventoryDashboardPage = () => {
   );
 };
 
-export default InventoryDashboardPage;
+export default withAuth(InventoryDashboardPage, [1, 2, 3, 5, 7]);

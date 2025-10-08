@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { MRType } from "@/middleware/models/procurement/MRType";
 import { MRTypeService } from "@/middleware/services/procurement/MRTypeService";
 import { UsersService } from "@/middleware";
+import { withAuth } from "@/components/auth/withAuth";
 import {
   Table,
   TableBody,
@@ -28,7 +29,7 @@ import { User } from "@/middleware/models/User";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 
-export default function MRsPage() {
+function MRsPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
@@ -81,7 +82,7 @@ export default function MRsPage() {
         owners.map((u: { id: any; email: string }) => [
           u.id,
           u.email.split("@")[0].split(".")[0].toLowerCase(),
-        ])
+        ]),
       );
 
       // Replace foreign keys in MRs and change date format
@@ -222,3 +223,4 @@ export default function MRsPage() {
   );
 }
 
+export default withAuth(MRsPage, [1, 2, 7]);

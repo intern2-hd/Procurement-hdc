@@ -14,6 +14,7 @@ import { ReliabilityDashboardTable } from "../../../components/ReliabilityDashbo
 import { Label } from "../../../components/ui/label";
 import { Skeleton } from "../../../components/ui/skeleton";
 import { Input } from "../../../components/ui/input";
+import { withAuth } from "../../../components/auth/withAuth";
 import {
   Select,
   SelectContent,
@@ -500,4 +501,4 @@ const ReliabilityDashboardPage = () => {
   );
 };
 
-export default ReliabilityDashboardPage;
+export default withAuth(ReliabilityDashboardPage, [1, 2, 3, 7]);

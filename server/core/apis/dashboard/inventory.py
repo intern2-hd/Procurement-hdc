@@ -13,6 +13,7 @@ from core.models.product.tag import Tag
 from core.models.product.daily_metrics import ProductDailyMetrics
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
+from core.libs.user_helper import role_required
 from .schemas import inventory_dashboard_list_schema, inventory_scorecard_schema
 import datetime
 
@@ -192,6 +193,7 @@ def _calculate_scorecard(filtered_product_ids_subquery, start_date, end_date):
 
 @inventory_dashboard_bp.route("/inventory/scorecard", methods=["GET"])
 @check_jwt
+@role_required([1, 2, 3, 7])
 def get_inventory_scorecard(user_id, user_role):
     """
     Endpoint for fetching ONLY the inventory scorecard data.
@@ -232,6 +234,7 @@ def get_inventory_scorecard(user_id, user_role):
 # --- ENDPOINT 2: PAGINATED ITEMS ---
 @inventory_dashboard_bp.route("/inventory/items", methods=["GET"])
 @check_jwt
+@role_required([1, 2, 3, 7])
 def get_inventory_items(user_id, user_role):
     """
     Endpoint for fetching ONLY the paginated list of inventory items.

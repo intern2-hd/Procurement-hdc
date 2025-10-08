@@ -7,6 +7,7 @@ from core import db, ma
 from marshmallow import fields
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
+from core.libs.user_helper import role_required
 from core.models.product.product import (
     Product,
     ProductTag,
@@ -105,6 +106,7 @@ def _get_filtered_profitability_products():
 
 @profitability_dashboard_bp.route("/profitability/scorecard", methods=["GET"])
 @check_jwt
+@role_required([1, 2, 3, 7])
 def get_profitability_scorecard(user_id, user_role):
     # This function is unchanged
     filtered_query, x_factor = _get_filtered_profitability_products()
@@ -156,6 +158,7 @@ def get_profitability_scorecard(user_id, user_role):
 
 @profitability_dashboard_bp.route("/profitability/items", methods=["GET"])
 @check_jwt
+@role_required([1, 2, 3, 7])
 def get_profitability_items(user_id, user_role):
     page = request.args.get("page", 1, type=int)
     per_page = request.args.get("per_page", 30, type=int)

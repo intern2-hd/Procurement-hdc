@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
+import { withAuth } from "@/components/auth/withAuth";
 import {
   convertDateFormat,
   convertVendorFormat,
@@ -26,7 +27,7 @@ import { Button } from "@/components/ui/button";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 
-export default function RFQsPage() {
+function RFQsPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
@@ -71,7 +72,7 @@ export default function RFQsPage() {
         owners.map((u: { id: any; email: string }) => [
           u.id,
           u.email.split("@")[0].split(".")[0].toLowerCase(),
-        ])
+        ]),
       );
       const vendorMap = Object.fromEntries(vendors.map((v: any) => [v.id, v.name]));
 
@@ -181,3 +182,5 @@ export default function RFQsPage() {
     </>
   );
 }
+
+export default withAuth(RFQsPage, [1, 2, 7]);

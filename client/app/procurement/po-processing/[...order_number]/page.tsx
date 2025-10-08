@@ -9,8 +9,9 @@ import useStore from "@/stores/authStore";
 import { InvoiceDialog } from "@/components/ui/InvoiceUpload";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
 import { Skeleton } from "@/components/ui/skeleton";
+import { withAuth } from "@/components/auth/withAuth";
 
-export default function PoProcessingViewPage() {
+function PoProcessingViewPage() {
   const params = useParams();
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
@@ -46,10 +47,11 @@ export default function PoProcessingViewPage() {
     try {
       setIsUploadingInvoice(true);
 
-      const data = await ProcurementPoProcessingInvoiceService.uploadPoProcessingInvoice(
-        order_number,
-        files
-      );
+      const data =
+        await ProcurementPoProcessingInvoiceService.uploadPoProcessingInvoice(
+          order_number,
+          files,
+        );
 
       setUploadedInvoiceFile(data);
       setIsInvoiceDialogOpen(false);
@@ -123,3 +125,5 @@ export default function PoProcessingViewPage() {
     </div>
   );
 }
+
+export default withAuth(PoProcessingViewPage, [1, 2, 4, 7]);
