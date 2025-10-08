@@ -17,7 +17,9 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
+
 from flask import Blueprint, current_app, request, jsonify
+
 from werkzeug.utils import secure_filename
 
 from core.models.procurement.po_invoice import PoInvoice
@@ -380,6 +382,8 @@ def cron_po_processing():
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+
+
 @po_processing_invoice_resources.route(
     "/open_orders", methods=["GET"], strict_slashes=False
 )
@@ -398,11 +402,13 @@ def get_open_orders():
                 OpenPurchaseOrder.due_on,
                 PoInvoice.created_at,
                 PoInvoice.grn_date,
+
                 PoInvoice.purchase_booking_date,
             )
             .outerjoin(
                 PoInvoice, PoInvoice.order_number == OpenPurchaseOrder.order_number
             )
+
             .filter(OpenPurchaseOrder.is_open == True)
             .all()
         )
@@ -413,6 +419,7 @@ def get_open_orders():
                 "order_number": r.order_number,
                 "po_date": r.date.isoformat() if r.date else None,
                 "po_due_on": r.due_on.isoformat() if r.due_on else None,
+
                 "Invoice_created_at": (
                     r.created_at.isoformat() if r.created_at else None
                 ),
@@ -422,6 +429,7 @@ def get_open_orders():
                     if r.purchase_booking_date
                     else None
                 ),
+
             }
             for r in results
         ]
