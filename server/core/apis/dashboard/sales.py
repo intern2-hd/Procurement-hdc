@@ -3,11 +3,12 @@
 # --- Imports ---
 from flask import Blueprint, request
 from core.libs.jwt import check_jwt
-from core.libs.user_helper import role_required
+from core.libs.user_helper import role_required, api_key_required
 from core.libs.bulk_import_sales import bulk_import_sales_data
 from sqlalchemy.orm import subqueryload
 from sqlalchemy import func, case, and_, or_
 from core import db
+from sqlalchemy import select
 from core.models.product.product import (
     Product,
     ProductTag,
@@ -29,7 +30,13 @@ sales_resources = Blueprint("sales_resources", __name__)
 @role_required([1, 2, 3, 7])
 def import_sales_data(user_id, user_role):
     """API endpoint to upload sales data."""
-    return bulk_import_sales_data(user_id)
+    return bulk_import_sales_data()
+
+
+@sales_resources.route("/direct-sales-import", methods=["POST"], strict_slashes=False)
+@api_key_required
+def update_sales_via_api():
+    return bulk_import_sales_data()
 
 
 # --- REFACTORED Sales Dashboard Route ---
@@ -128,7 +135,7 @@ def get_sales_items(user_id, user_role):
     # (The rest of the function remains exactly the same as before)
 
     paginated_query = Product.query.filter(
-        Product.id.in_(qualifying_products_query.subquery())
+        Product.id.in_(select(qualifying_products_query.subquery()))
     ).options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
 
     paginated_query = paginated_query.order_by(

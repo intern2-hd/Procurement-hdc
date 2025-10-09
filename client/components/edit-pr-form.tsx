@@ -878,7 +878,7 @@ export default function EditPRForm({
                     if (!imageUrls) return null;
 
                     return (
-                      <div className="flex flex-row-3 gap-10">
+                      <div className="flex flex-row items-center gap-4">
                         {/* Inventory Section */}
                         {inventoryData ? (
                           <>
@@ -942,39 +942,22 @@ export default function EditPRForm({
 
                         <div className="col-span">
                           {imageUrls.length > 0 ? (
-                            <div className="absolute w-full  max-w-[90px] max-h-[100px] mx-auto rounded-lg overflow-hidden border">
-                              <Carousel className="w-full">
-                                <CarouselContent>
-                                  {imageUrls.map((url: string, i: number) => (
-                                    <CarouselItem
-                                      key={`${url}-${i}`}
-                                      className="flex justify-center overflow-hidden rounded-md"
-                                    >
-                                      <img
-                                        src={url}
-                                        alt={`Product image ${i + 1}`}
-                                        className="w-full h-40 object-contain bg-white cursor-pointer"
-                                        onClick={() => handleOpenCarousel(url)}
-                                        onError={(e) => {
-                                          e.currentTarget.src =
-                                            "https://placehold.co/80x80/e2e8f0/7b7b7b?text=N/A";
-                                        }}
-                                      />
-                                    </CarouselItem>
-                                  ))}
-                                </CarouselContent>
-                                {imageUrls.length > 1 && (
-                                  <>
-                                    <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                                    <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                                  </>
-                                )}
-                              </Carousel>
+                            <div className="w-[90px] h-[100px] rounded-lg overflow-hidden border">
+                              <img
+                                src={imageUrls[0]} // Display the first image
+                                alt={`Product image 1`}
+                                className="w-full h-full object-cover" // This will now work as expected
+                                onClick={() => handleOpenCarousel(imageData)}
+                                onError={(e) => {
+                                  e.currentTarget.src =
+                                    "https://placehold.co/80x80/e2e8f0/7b7b7b?text=N/A";
+                                }}
+                              />
                             </div>
                           ) : (
-                            <div className="flex items-center justify-center h-40 bg-muted rounded-lg">
+                            <div className="flex items-center justify-center h-24 w-24 bg-muted rounded-lg">
                               <p className="text-muted-foreground text-sm">
-                                No images available
+                                No image
                               </p>
                             </div>
                           )}
@@ -986,7 +969,7 @@ export default function EditPRForm({
                           images={carouselImages}
                         />
 
-                        <div className="w-350 h-full mt-3 ml-16 ">
+                        <div className="w-auto">
                           <div
                             className="flex items-between justify-between rounded-md px-3 py-2 font-medium
     bg-yellow-200 text-yellow-900
