@@ -24,12 +24,12 @@ def _audit(event: str, import_id: str = None, **kv):
 
 
 # --- Main Entry Point ---
-def bulk_import_sales_data(user_id: int):
+def bulk_import_sales_data():
     """
     Handles the entire process of uploading and importing sales data from a CSV/Excel file.
     """
     import_id = str(uuid.uuid4())[:8]
-    _audit("sales_import_start", import_id=import_id, user_id=user_id)
+    _audit("sales_import_start", import_id=import_id)
 
     if "file" not in request.files:
         _audit("import_abort", import_id=import_id, reason="file_missing")
