@@ -50,14 +50,14 @@ type DashboardCard = {
 // ===================================
 
 export const mainNavLinks: NavLink[] = [
-  { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7] },
-  { name: "Products", url: "/product-master/products", roles: [1, 2, 3, 4, 5, 7] },
   { name: "Procurement", url: "/procurement/prs", roles: [1, 2, 3, 4, 5, 7] },
   {
     name: "Project-Mgmt",
     url: "/project-house/Tickets",
     roles: [1, 2, 3, 4, 5, 7],
   },
+  { name: "Products", url: "/product-master/products", roles: [1, 2, 3, 4, 5, 7] },
+  { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7] },
 ];
 
 export const productNavLinks: NavLink[] = [

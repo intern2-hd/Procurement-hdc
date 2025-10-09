@@ -577,15 +577,18 @@ def po_upload(user_id, user_role, mrid):
     vendor_name = vendor_data.name
     vendor_phone_number = int(vendor_data.phone_number)
 
+    po_number = mr.po_number.replace("/", "_") or "NA"
+    descriptive_filename = f"{po_number}.pdf"
+
     # Create a unique, temporary local file path
     os.makedirs("upload", exist_ok=True)
-    unique_name = f"{uuid4().hex}.pdf"
-    filepath = os.path.join("upload", unique_name)
+    # unique_name = f"{uuid4().hex}.pdf"
+    filepath = os.path.join("upload", descriptive_filename)
 
     try:
         # Save the uploaded file to the temporary path
         file.save(filepath)
-        backend_public_url = f"{request.url_root}upload/{unique_name}"
+        backend_public_url = f"{request.url_root}upload/{descriptive_filename}"
 
         # 1. Upload File to OneDrive
         token = get_token()
@@ -594,7 +597,7 @@ def po_upload(user_id, user_role, mrid):
             access_token=token,
             folder_id=purchase_orders_folder_id,
             file_path=filepath,
-            file_name=unique_name,
+            file_name=descriptive_filename,
         )
         public_url = get_public_link(token, item_id)["link"]["webUrl"] + "?download=1"
 
@@ -612,7 +615,7 @@ def po_upload(user_id, user_role, mrid):
             mr.po_number,
             User.get_by_id(mr.owner).email,
             vendor_name,
-            backend_public_url,
+            public_url,
         )
 
         # 4. Send the WhatsApp message using the public URL
