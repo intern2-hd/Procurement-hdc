@@ -51,7 +51,7 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
     }
     response = None
     try:
-        response = requests.get(api_url, params=payload, timeout=10)
+        response = requests.get(api_url, params=payload, timeout=30)
         logging.info(f"{mrid} - PO Release SMS Sent: {response.status_code}")
     except requests.exceptions.RequestException as e:
         logging.error(f"{mrid} - Error sending PO Release SMS: {e}")
