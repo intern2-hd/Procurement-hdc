@@ -733,28 +733,24 @@ function ProductsPage() {
                 Print Label
               </Button>
             )}
-            {(role !== undefined && role === 1) ||
-              (role === 7 && (
-                <Button
-                  onClick={async () => {
-                    try {
-                      // Call the API service method
-                      const response = await ProductsService.getProductBulkExport();
-                      ProductsService.convertBlob(response);
-                    } catch (error) {
-                      console.error("Excel Fetching Error");
-                    }
-                  }}
-                >
-                  Bulk Export
-                </Button>
-              ))}
-            {(role !== undefined && role === 1) ||
-              (role === 7 && (
-                <Button onClick={() => setUploadDialogOpen(true)}>
-                  Bulk Upload
-                </Button>
-              ))}
+            {role !== undefined && (role === 1 || role === 7) && (
+              <Button
+                onClick={async () => {
+                  try {
+                    // Call the API service method
+                    const response = await ProductsService.getProductBulkExport();
+                    ProductsService.convertBlob(response);
+                  } catch (error) {
+                    console.error("Excel Fetching Error");
+                  }
+                }}
+              >
+                Bulk Export
+              </Button>
+            )}
+            {role !== undefined && (role === 1 || role === 7) && (
+              <Button onClick={() => setUploadDialogOpen(true)}>Bulk Upload</Button>
+            )}
             <UploadFileDialog
               onUpload={handleFileUpload}
               open={UploadDialogOpen}
