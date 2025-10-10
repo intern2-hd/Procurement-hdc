@@ -221,6 +221,12 @@ export default function UsersPage() {
           roleLabel = "Marketing";
         } else if (roleId === 7) {
           roleLabel = "Dev";
+        } else if (roleId === 8) {
+          roleLabel = "Dummy";
+        } else if (roleId === 9) {
+          roleLabel = "Merchandise";
+        } else if (roleId === 10) {
+          roleLabel = "Finance";
         }
         return <Badge variant="outline">{roleLabel}</Badge>;
       },

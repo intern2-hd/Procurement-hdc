@@ -17,7 +17,7 @@ extra_charges_bifurcation_resources = Blueprint(
     "/list/<int:mrid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def list_by_mrid(user_id, user_role, mrid):
     """List all Extra Charges Bifurcation using MR Id."""
     try:
@@ -40,7 +40,7 @@ def list_by_mrid(user_id, user_role, mrid):
     "/hdc/<int:prid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def get_extra_charges_by_prid(user_id, user_role, prid):
 
     try:
@@ -66,7 +66,7 @@ def get_extra_charges_by_prid(user_id, user_role, prid):
     "/edit/<int:prid>", methods=["PATCH"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def edit_extra_charges(user_id, user_role, prid):
     """Edit Extra Charges for a PR."""
     try:
@@ -102,7 +102,7 @@ def edit_extra_charges(user_id, user_role, prid):
     "/delete/<int:prid>", methods=["DELETE"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def getDelete(user_id, user_role, prid):
 
     try:
