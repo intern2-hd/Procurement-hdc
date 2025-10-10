@@ -63,16 +63,18 @@ const OtherJobWorkSchema = z.object({
   vendor_rate: z.number().optional(),
   remarks: z.string().optional(),
 
-  bom_data: z.array(z.object({
-    SelectedSkus: z.array(z.string()).optional(), 
-    unit_of_measure: z.string().optional(),
-    quantity: z.number().optional(),
-    image_url: z.string().optional(),
-    remarks: z.string().optional(),
-  })).optional(),
+  bom_data: z
+    .array(
+      z.object({
+        SelectedSkus: z.array(z.string()).optional(),
+        unit_of_measure: z.string().optional(),
+        quantity: z.number().optional(),
+        image_url: z.string().optional(),
+        remarks: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
-
-
 
 const prFormSchema = z.object({
   remarks: z.string().optional(),
@@ -127,10 +129,7 @@ const prFormSchema = z.object({
       }),
   ),
 
-
-    other_job_work: z.array(OtherJobWorkSchema).optional(),
-
-
+  other_job_work: z.array(OtherJobWorkSchema).optional(),
 
   mr_data: z
     .array(
@@ -154,10 +153,6 @@ interface EditPRProps {
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
   jobWork: Array<JobWork>;
 
-
-  
-
-
   MR: MR;
 }
 
@@ -174,7 +169,6 @@ export default function EditPRForm({
   allInventory,
   jobWork,
 
-
   extraChargesBifurcation,
 }: EditPRProps) {
   // States
@@ -184,14 +178,8 @@ export default function EditPRForm({
   const [updatePrData, setUpdatedPrData] = useState(prData);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
-  const [updateSkuBifurcation, setUpdatedSkuBifurcation] =useState<Array<SkuPRBifurcation>>(skuBifurcation);
-
-  
-
-
-  
-
-
+  const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
+    useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -214,82 +202,80 @@ export default function EditPRForm({
     extra_charges_amount: 0,
   };
 
-
-
   const OtherJobWorkItem = {
-  vendor_code: "",
-  skuid: "",
-  qty: 0,
-  cop_in_house: 0,
-  cop_in_job: 0,
-  vendor_rate: 0,
-  remarks: "",
-  bom_data: [{
-    sku: [""], 
-    unit_of_measure: "",
-    quantity: 0,
-    image_url: "",
+    vendor_code: "",
+    skuid: "",
+    qty: 0,
+    cop_in_house: 0,
+    cop_in_job: 0,
+    vendor_rate: 0,
     remarks: "",
-  }]
-};
-
-
-  // Default Form State
-  // Default Form State
-const initialDefaultFormState = useMemo(() => {
-  const state: any = {
-    remarks: "",
-    sku_bifurcation: updateSkuBifurcation?.map(item => ({
-      ...defaultSkuItem,
-      ...item,
-      rfqid: item.rfqid || 0,
-      delivery_date: item.delivery_date ? new Date(item.delivery_date) : undefined,
-    })) || [],
-    extra_charges_bifurcation: extraChargesBifurcation?.length
-      ? extraChargesBifurcation.map(c => ({
-          extra_charges: c.amount,
-          tax: c.tax,
-          extra_charges_remarks: c.remarks || "",
-          extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-        }))
-      : [defaultExtraChargeItem],
-    other_job_work: jobWork?.length
-      ? jobWork.map(j => ({
-          skuid: String(j.skuid || j.id || ""),
-          qty: j.qty,
-          cop_in_house: j.cop_in_house,
-          cop_in_job: j.cop_in_job,
-          vendor_code: j.vendor_code,
-          vendor_rate: j.Vendor_rate ?? 0,
-          remarks: j.remarks,
-          bom_data: j.bom_data?.map(b=>({
-            sku: b.sku || "",
-            quantity: b.quantity || 0,
-            unit_of_measure: b.unit_of_measure || "",
-            image_url: b.image_url || "", // if you have image URL
-            
-
-          }))
-        }))
-      : [], // <-- always an array, even if empty
+    bom_data: [
+      {
+        sku: [""],
+        unit_of_measure: "",
+        quantity: 0,
+        image_url: "",
+        remarks: "",
+      },
+    ],
   };
 
-  return state;
-}, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
-console.log("Initial Default Form State: ", initialDefaultFormState.other_job_work);
+  // Default Form State
+  // Default Form State
+  const initialDefaultFormState = useMemo(() => {
+    const state: any = {
+      remarks: "",
+      sku_bifurcation:
+        updateSkuBifurcation?.map((item) => ({
+          ...defaultSkuItem,
+          ...item,
+          rfqid: item.rfqid || 0,
+          delivery_date: item.delivery_date
+            ? new Date(item.delivery_date)
+            : undefined,
+        })) || [],
+      extra_charges_bifurcation: extraChargesBifurcation?.length
+        ? extraChargesBifurcation.map((c) => ({
+            extra_charges: c.amount,
+            tax: c.tax,
+            extra_charges_remarks: c.remarks || "",
+            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
+          }))
+        : [defaultExtraChargeItem],
+      other_job_work: jobWork?.length
+        ? jobWork.map((j) => ({
+            skuid: String(j.skuid || j.id || ""),
+            qty: j.qty,
+            cop_in_house: j.cop_in_house,
+            cop_in_job: j.cop_in_job,
+            vendor_code: j.vendor_code,
+            vendor_rate: j.Vendor_rate ?? 0,
+            remarks: j.remarks,
+            bom_data: j.bom_data?.map((b) => ({
+              sku: b.sku || "",
+              quantity: b.quantity || 0,
+              unit_of_measure: b.unit_of_measure || "",
+              image_url: b.image_url || "", // if you have image URL
+            })),
+          }))
+        : [], // <-- always an array, even if empty
+    };
 
-  
-  
+    return state;
+  }, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
+  console.log(
+    "Initial Default Form State: ",
+    initialDefaultFormState.other_job_work,
+  );
 
   // Form Definition
   const form = useForm<prForm>({
-  resolver: zodResolver(prFormSchema),
-  defaultValues: initialDefaultFormState,
-});
+    resolver: zodResolver(prFormSchema),
+    defaultValues: initialDefaultFormState,
+  });
 
   console.log("Form State After Reset", form.getValues());
-
-
 
   console.log("Form State After Reset", form.getValues());
 
@@ -320,27 +306,15 @@ console.log("Initial Default Form State: ", initialDefaultFormState.other_job_wo
     name: "other_job_work",
   });
 
+  useEffect(() => {
+    form.reset({
+      ...form.getValues(), // preserve current values
+      ...initialDefaultFormState, // overwrite only known fields
+    });
+  }, [initialDefaultFormState]);
 
-
-
-useEffect(() => {
-  form.reset({
-    ...form.getValues(), // preserve current values
-    ...initialDefaultFormState, // overwrite only known fields
-  });
-}, [initialDefaultFormState]);
-
-
-
-
-
-
-
-const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
-const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
-
-
-
+  const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
+  const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
 
   const fetchBomData = async (skuId: number, rowIndex: number) => {
     try {
@@ -408,20 +382,16 @@ const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null
       })),
     };
 
-
-  const otherJobWorkDataToSend = values.other_job_work?.map((job)=>({
-  skuid: Number(job.skuid),
-  qty: Number(job.qty),
-  cop_in_house: Number(job.cop_in_house),
-  cop_in_job: Number(job.cop_in_job),
-  vendor_code: Number(job.vendor_code),
-  vendor_rate: Number(job.vendor_rate),
-  remarks: job.remarks || "",
-  }))
-  console.log("otherJobWorkDataToSend",otherJobWorkDataToSend)
-
-  
-
+    const otherJobWorkDataToSend = values.other_job_work?.map((job) => ({
+      skuid: Number(job.skuid),
+      qty: Number(job.qty),
+      cop_in_house: Number(job.cop_in_house),
+      cop_in_job: Number(job.cop_in_job),
+      vendor_code: Number(job.vendor_code),
+      vendor_rate: Number(job.vendor_rate),
+      remarks: job.remarks || "",
+    }));
+    console.log("otherJobWorkDataToSend", otherJobWorkDataToSend);
 
     const hasHdc = values.sku_bifurcation.some(
       (sku) => sku.sku?.toLowerCase() === "hdc",
@@ -462,10 +432,6 @@ const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null
       setIsSubmitting(false);
       setIsEditable(false);
     }
-
-
-    
-
   }
 
   // Handle form errors and show toasts
@@ -503,44 +469,33 @@ const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null
       toast.error("Failed to delete PR");
       console.error("PR Delete error: ", error);
     }
-
-
-    
   }
 
+  const [showOtherJobWork, setShowOtherJobWork] = useState(false);
 
-const [showOtherJobWork, setShowOtherJobWork] = useState(false);
+  useEffect(() => {
+    if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
+      // If the section should be visible but there are no items, add one
+      insertOtherJobWork(OtherJobWorkItem);
+    } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
+      // If the section should be hidden but has items, remove them all
+      removeOtherJobWork();
+    }
+  }, [
+    showOtherJobWork,
+    fieldsOtherJobWork,
+    insertOtherJobWork,
+    removeOtherJobWork,
+  ]);
 
+  const extraCharges = form.watch("extra_charges_bifurcation");
 
-
-useEffect(() => {
-        if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
-            // If the section should be visible but there are no items, add one
-           insertOtherJobWork(OtherJobWorkItem);
-        } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
-            // If the section should be hidden but has items, remove them all
-            removeOtherJobWork();
-        }
-    }, [showOtherJobWork, fieldsOtherJobWork, insertOtherJobWork, removeOtherJobWork]);
-
-
-
-    const extraCharges = form.watch("extra_charges_bifurcation");
-
-useEffect(() => {
-  const shouldShow = extraCharges.some(
-    (item) => item.extra_charges_remarks === "Raw Material Processing Charges"
-  );
-  setShowOtherJobWork(shouldShow);
-}, [extraCharges]);
-
-
-
-
-    
-
-
-
+  useEffect(() => {
+    const shouldShow = extraCharges.some(
+      (item) => item.extra_charges_remarks === "Raw Material Processing Charges",
+    );
+    setShowOtherJobWork(shouldShow);
+  }, [extraCharges]);
 
   // PR Approve Function
   async function onPRApprove() {
@@ -555,24 +510,21 @@ useEffect(() => {
 
   // Sku Options
   const skuOptions = useMemo(() => {
+    return allSkus
+      .filter((sku: any) => sku.sku) // Ensure sku.sku is present
+      .map((sku: any) => ({
+        label: sku.sku, // Display label
+        value: String(sku.id || sku.skuid), // Set value as the SKU id
+      }));
+  }, [allSkus]);
 
-  return allSkus
-    .filter((sku: any) => sku.sku) // Ensure sku.sku is present
-    .map((sku: any) => ({
-      label: sku.sku,       // Display label
-      value: String(sku.id || sku.skuid), // Set value as the SKU id
-    }));
-}, [allSkus]);
-
-
-const skuOption = useMemo(
-
+  const skuOption = useMemo(
     () =>
       allSkus.map((sku: any) => ({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Lookup for fast access
@@ -593,24 +545,16 @@ const skuOption = useMemo(
         return acc;
       }, {}),
     [allInventory],
-
-    
   );
-
-
-  
-
 
   const vendorOptions = useMemo(() => {
     return allVendors
-      .filter(vendor => vendor.name) // This line prevents the 'trim' error
-      .map(vendor => ({
-
+      .filter((vendor) => vendor.name) // This line prevents the 'trim' error
+      .map((vendor) => ({
         label: vendor.name,
         value: vendor.id,
       }));
   }, [allVendors]);
-
 
   const [mrDataMap, setMrDataMap] = useState<Record<number, MR[]>>({});
 
@@ -666,7 +610,7 @@ const skuOption = useMemo(
         className="space-y-8 m-4"
       >
         {/* Basic Action Buttons */}
-        {isEditable && userRole == 1 ? (
+        {isEditable && (userRole == 1 || userRole == 7) ? (
           <div className="flex justify-end gap-4 m-6 mb-8">
             <Button
               type="button"
@@ -732,11 +676,10 @@ const skuOption = useMemo(
           {/* PR Owner */}
           <div className="w-full">PR Owner: {updatePrData?.owner || "Unknown"}</div>
 
-
-
           {/* RFQ Date */}
-          <div className="w-full">PR Created: {updatePrData?.date || "Unknown"}</div>
-
+          <div className="w-full">
+            PR Created: {updatePrData?.date || "Unknown"}
+          </div>
         </div>
 
         {/* SKU Bifurcation Section */}
@@ -776,11 +719,7 @@ const skuOption = useMemo(
                                 `sku_bifurcation.${index}.uom`,
                                 selectedSku.unit_of_measure,
                               );
-
-                              
-                            } 
-                            
-                            else {
+                            } else {
                               form.setValue(`sku_bifurcation.${index}.uom`, "");
                             }
                           }}
@@ -939,7 +878,7 @@ const skuOption = useMemo(
                     if (!imageUrls) return null;
 
                     return (
-                      <div className="flex flex-row-3 gap-10">
+                      <div className="flex flex-row items-center gap-4">
                         {/* Inventory Section */}
                         {inventoryData ? (
                           <>
@@ -1003,39 +942,22 @@ const skuOption = useMemo(
 
                         <div className="col-span">
                           {imageUrls.length > 0 ? (
-                            <div className="absolute w-full  max-w-[90px] max-h-[100px] mx-auto rounded-lg overflow-hidden border">
-                              <Carousel className="w-full">
-                                <CarouselContent>
-                                  {imageUrls.map((url: string, i: number) => (
-                                    <CarouselItem
-                                      key={`${url}-${i}`}
-                                      className="flex justify-center overflow-hidden rounded-md"
-                                    >
-                                      <img
-                                        src={url}
-                                        alt={`Product image ${i + 1}`}
-                                        className="w-full h-40 object-contain bg-white cursor-pointer"
-                                        onClick={() => handleOpenCarousel(url)}
-                                        onError={(e) => {
-                                          e.currentTarget.src =
-                                            "https://placehold.co/80x80/e2e8f0/7b7b7b?text=N/A";
-                                        }}
-                                      />
-                                    </CarouselItem>
-                                  ))}
-                                </CarouselContent>
-                                {imageUrls.length > 1 && (
-                                  <>
-                                    <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                                    <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                                  </>
-                                )}
-                              </Carousel>
+                            <div className="w-[90px] h-[100px] rounded-lg overflow-hidden border">
+                              <img
+                                src={imageUrls[0]} // Display the first image
+                                alt={`Product image 1`}
+                                className="w-full h-full object-cover" // This will now work as expected
+                                onClick={() => handleOpenCarousel(imageData)}
+                                onError={(e) => {
+                                  e.currentTarget.src =
+                                    "https://placehold.co/80x80/e2e8f0/7b7b7b?text=N/A";
+                                }}
+                              />
                             </div>
                           ) : (
-                            <div className="flex items-center justify-center h-40 bg-muted rounded-lg">
+                            <div className="flex items-center justify-center h-24 w-24 bg-muted rounded-lg">
                               <p className="text-muted-foreground text-sm">
-                                No images available
+                                No image
                               </p>
                             </div>
                           )}
@@ -1047,7 +969,7 @@ const skuOption = useMemo(
                           images={carouselImages}
                         />
 
-                        <div className="w-350 h-full mt-3 ml-16 ">
+                        <div className="w-auto">
                           <div
                             className="flex items-between justify-between rounded-md px-3 py-2 font-medium
     bg-yellow-200 text-yellow-900
@@ -1303,7 +1225,6 @@ const skuOption = useMemo(
                         />
                       </div>
 
-
                       {/* Tax on Extra Charges */}
                       <div className="w-full">
                         <FormField
@@ -1322,7 +1243,6 @@ const skuOption = useMemo(
                                   { label: "28%", value: "28" },
                                 ]}
                                 value={String(field.value)}
-
                                 disabled={!isEditable}
                                 onChange={(e) => {
                                   field.onChange(e);
@@ -1359,10 +1279,8 @@ const skuOption = useMemo(
                         />
                       </div>
 
-
                       {/* Action Buttons */}
                       <div className="flex gap-2">
-
                         <Button
                           type="button"
                           variant="outline"
@@ -1392,7 +1310,6 @@ const skuOption = useMemo(
                   ))}
                 </div>
               )}
-
 
               {showOtherJobWork && (
                 <div className="col-span-full mt-4">
@@ -1433,7 +1350,6 @@ const skuOption = useMemo(
                           )}
                         />
                       </div>
-
 
                       <div className="w-full">
                         <FormField
@@ -1598,8 +1514,12 @@ const skuOption = useMemo(
                       {fieldsOtherJobWork.map((field, index) => {
                         const bomForRow = field.bom_data || [];
 
-                        console.log("Row", index, "BOM:", form.watch(`other_job_work.${index}.bom_data`));
-
+                        console.log(
+                          "Row",
+                          index,
+                          "BOM:",
+                          form.watch(`other_job_work.${index}.bom_data`),
+                        );
 
                         return (
                           <div key={field.id}>
@@ -1728,7 +1648,7 @@ const skuOption = useMemo(
         <div className="flex justify-center gap-x-4">
           {!prData?.pr_approved_date &&
             typeof userRole === "number" &&
-            userRole <= 1 && (
+            (userRole <= 1 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"
@@ -1738,7 +1658,6 @@ const skuOption = useMemo(
               </Button>
             )}
         </div>
-        
       </form>
     </Form>
   );

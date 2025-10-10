@@ -40,7 +40,7 @@ def list_by_mrid(user_id, user_role, mrid):
     "/hdc/<int:prid>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_extra_charges_by_prid(user_id, user_role, prid):
 
     try:

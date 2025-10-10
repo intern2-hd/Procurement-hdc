@@ -18,8 +18,9 @@ import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { useRouter, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
+import { withAuth } from "@/components/auth/withAuth";
 
-export default function RFQViewPage() {
+function RFQViewPage() {
   const validationToken = useStore((state) => state.validationToken);
   const role = useStore((state) => state.user?.role);
   const router = useRouter();
@@ -89,10 +90,10 @@ export default function RFQViewPage() {
         owners.map((u: { id: any; email: string }) => [
           u.id,
           u.email.split("@")[0].split(".")[0].toLowerCase(),
-        ])
+        ]),
       );
       const skuMap = Object.fromEntries(
-        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }])
+        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }]),
       );
 
       const updatedRFQs = {
@@ -186,3 +187,5 @@ export default function RFQViewPage() {
     </>
   );
 }
+
+export default withAuth(RFQViewPage, [1, 2, 7]);

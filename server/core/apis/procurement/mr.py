@@ -1,6 +1,9 @@
 import io
 import os
 from uuid import uuid4
+import time
+import threading
+import logging
 
 import pandas as pd
 from core import app, db
@@ -535,6 +538,21 @@ def po_approve(user_id, user_role, mrid):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+def delete_file_later(filepath, delay=60):
+    """Delete file after a short delay."""
+
+    def _delete():
+        time.sleep(delay)
+        try:
+            if os.path.exists(filepath):
+                os.remove(filepath)
+                logging.info(f"Deleted file after delay: {filepath}")
+        except Exception as e:
+            logging.error(f"Error deleting file after delay: {e}")
+
+    threading.Thread(target=_delete, daemon=True).start()
+
+
 @mr_resources.route("/po-upload/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
@@ -559,14 +577,18 @@ def po_upload(user_id, user_role, mrid):
     vendor_name = vendor_data.name
     vendor_phone_number = int(vendor_data.phone_number)
 
+    po_number = mr.po_number.replace("/", "_") or "NA"
+    descriptive_filename = f"{po_number}.pdf"
+
     # Create a unique, temporary local file path
     os.makedirs("upload", exist_ok=True)
-    unique_name = f"{uuid4().hex}.pdf"
-    filepath = os.path.join("upload", unique_name)
+    # unique_name = f"{uuid4().hex}.pdf"
+    filepath = os.path.join("upload", descriptive_filename)
 
     try:
         # Save the uploaded file to the temporary path
         file.save(filepath)
+        backend_public_url = f"{request.url_root}upload/{descriptive_filename}"
 
         # 1. Upload File to OneDrive
         token = get_token()
@@ -575,7 +597,7 @@ def po_upload(user_id, user_role, mrid):
             access_token=token,
             folder_id=purchase_orders_folder_id,
             file_path=filepath,
-            file_name=unique_name,
+            file_name=descriptive_filename,
         )
         public_url = get_public_link(token, item_id)["link"]["webUrl"] + "?download=1"
 
@@ -589,14 +611,18 @@ def po_upload(user_id, user_role, mrid):
 
         # 3. Trigger PO Release Mail (as a backup)
         po_release_mail(
-            mrid, mr.po_number, User.get_by_id(mr.owner).email, vendor_name, public_url
+            mrid,
+            mr.po_number,
+            User.get_by_id(mr.owner).email,
+            vendor_name,
+            public_url,
         )
 
         # 4. Send the WhatsApp message using the public URL
         po_release_sms(
             name=vendor_name,
             phone_number=vendor_phone_number,
-            public_url=public_url,
+            public_url=backend_public_url,
             mrid=mrid,
         )
 
@@ -610,8 +636,9 @@ def po_upload(user_id, user_role, mrid):
 
     finally:
         # 5. Clean up: This block ALWAYS runs, ensuring the temp file is deleted
-        if os.path.exists(filepath):
-            os.remove(filepath)
+        # if os.path.exists(filepath):
+        #     os.remove(filepath)
+        delete_file_later(filepath, delay=120)
 
 
 @mr_resources.route("/delete/<int:mrid>", methods=["DELETE"], strict_slashes=False)

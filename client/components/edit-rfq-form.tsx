@@ -74,9 +74,9 @@ const rfqFormSchema = z.object({
             qty: z.coerce.number().optional(),
             delivery_date: z.date().optional(),
             payment_terms: z.string().optional(),
-          })
+          }),
         ),
-      })
+      }),
     )
     .min(1, "At least one row is required"),
 });
@@ -128,7 +128,7 @@ export default function EditRFQForm({
         .split(",")
         .map((item: string) => ({ vendor_id: item })),
     }),
-    [updatedRfqData.vendor_code]
+    [updatedRfqData.vendor_code],
   );
 
   // Default Form State
@@ -147,11 +147,11 @@ export default function EditRFQForm({
                 const requiredSkuVendorBifurcation = updatedSkuVendorRfqBifurcation
                   .filter(
                     (skuVendorItem: SkuVendorRFQBifurcation) =>
-                      skuVendorItem.vendor_id == vendorItem
+                      skuVendorItem.vendor_id == vendorItem,
                   )
                   .filter(
                     (skuVendorItem: SkuVendorRFQBifurcation) =>
-                      skuVendorItem.skuid == item.skuid
+                      skuVendorItem.skuid == item.skuid,
                   );
                 return {
                   vendor_id: vendorItem,
@@ -167,7 +167,7 @@ export default function EditRFQForm({
           }))
         : [{ ...defaultSkuItem }],
     }),
-    [updatedRfqData, updatedSkuRfqBifurcation, updatedSkuVendorRfqBifurcation]
+    [updatedRfqData, updatedSkuRfqBifurcation, updatedSkuVendorRfqBifurcation],
   );
 
   // Form Definition
@@ -192,10 +192,10 @@ export default function EditRFQForm({
     allOwners.map((u: { id: any; email: string }) => [
       u.id,
       u.email.split("@")[0].split(".")[0].toLowerCase(),
-    ])
+    ]),
   );
   const skuMap = Object.fromEntries(
-    allSkus.map((s) => [s.id, { sku: s.sku, unit_of_measure: s.unit_of_measure }])
+    allSkus.map((s) => [s.id, { sku: s.sku, unit_of_measure: s.unit_of_measure }]),
   );
 
   // Submit Handler
@@ -231,7 +231,7 @@ export default function EditRFQForm({
 
       // Update states based on edited data
       const skuRfqBifurcationRes = await SkuRFQBifurcationService.getByRFQ(
-        updatedRfqData.id
+        updatedRfqData.id,
       );
       const skuVendorRfqBifurcationRes =
         await SkuVendorRFQBifurcationService.getByRFQ(updatedRfqData.id);
@@ -321,7 +321,7 @@ export default function EditRFQForm({
         label: vendor.name,
         value: vendor.id,
       })),
-    [allVendors]
+    [allVendors],
   );
 
   // Sku Options
@@ -331,7 +331,7 @@ export default function EditRFQForm({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Lookup for fast access
@@ -341,7 +341,7 @@ export default function EditRFQForm({
         acc[sku.sku] = sku;
         return acc;
       }, {}),
-    [allSkus]
+    [allSkus],
   );
 
   // Vendor Lookup for fast access
@@ -351,7 +351,7 @@ export default function EditRFQForm({
         acc[vendor.id] = vendor.name;
         return acc;
       }, {}),
-    [allVendors]
+    [allVendors],
   );
 
   // Inventory Lookup for fast access
@@ -361,7 +361,7 @@ export default function EditRFQForm({
         acc[inventory.sku] = inventory;
         return acc;
       }, {}),
-    [allInventory]
+    [allInventory],
   );
 
   return (
@@ -371,7 +371,7 @@ export default function EditRFQForm({
         className="space-y-8 m-4"
       >
         {/* Basic Action Buttons */}
-        {isEditable && userRole == 1 ? (
+        {isEditable && (userRole === 1 || userRole === 7) ? (
           <div className="flex justify-end gap-4 m-6 mb-8">
             <Button
               type="button"
@@ -476,7 +476,7 @@ export default function EditRFQForm({
                       field.value
                         ? allVendors
                             .filter((vendor) =>
-                              field.value.split(",").includes(String(vendor.id))
+                              field.value.split(",").includes(String(vendor.id)),
                             )
                             .map((vendor) => ({
                               value: String(vendor.id),
@@ -486,15 +486,16 @@ export default function EditRFQForm({
                     }
                     onChange={(selectedOptions) => {
                       const uniqueValues = new Set(
-                        selectedOptions.map((option) => option.value.toString())
+                        selectedOptions.map((option) => option.value.toString()),
                       );
-                      
+
                       // Check if duplicates were removed and show a toast
                       if (uniqueValues.size < selectedOptions.length) {
                         toast.error("Vendor already selected.");
                       }
-                      
-                      const commaSeparatedValues = Array.from(uniqueValues).join(",");
+
+                      const commaSeparatedValues =
+                        Array.from(uniqueValues).join(",");
                       field.onChange(commaSeparatedValues);
                       const previousVendorIdsString = field.value;
 
@@ -506,10 +507,10 @@ export default function EditRFQForm({
                         : [];
 
                       const addedVendors = newVendorIds.filter(
-                        (id) => !prevVendorIds.includes(id)
+                        (id) => !prevVendorIds.includes(id),
                       );
                       const removedVendors = prevVendorIds.filter(
-                        (id) => !newVendorIds.includes(id)
+                        (id) => !newVendorIds.includes(id),
                       );
 
                       const currentSkuBifurcation =
@@ -520,14 +521,14 @@ export default function EditRFQForm({
                           let newSkuVendorBifurcation =
                             skuItem.sku_vendor_bifurcation.filter(
                               (vendorBifurItem) =>
-                                !removedVendors.includes(vendorBifurItem.vendor_id)
+                                !removedVendors.includes(vendorBifurItem.vendor_id),
                             );
 
                           addedVendors.forEach((addedVendorId) => {
                             // Check if the vendor already exists for this SKU to avoid duplicates
                             if (
                               !newSkuVendorBifurcation.some(
-                                (item) => item.vendor_id === addedVendorId
+                                (item) => item.vendor_id === addedVendorId,
                               )
                             ) {
                               newSkuVendorBifurcation.push({
@@ -542,14 +543,14 @@ export default function EditRFQForm({
 
                           // Sort by vendor_id for consistent order
                           newSkuVendorBifurcation.sort(
-                            (a, b) => a.vendor_id - b.vendor_id
+                            (a, b) => a.vendor_id - b.vendor_id,
                           );
 
                           return {
                             ...skuItem,
                             sku_vendor_bifurcation: newSkuVendorBifurcation,
                           };
-                        }
+                        },
                       );
 
                       form.setValue("sku_bifurcation", updatedSkuBifurcation, {
@@ -600,12 +601,12 @@ export default function EditRFQForm({
                             if (selectedSku) {
                               form.setValue(
                                 `sku_bifurcation.${index}.uom_suggested`,
-                                selectedSku.unit_of_measure
+                                selectedSku.unit_of_measure,
                               );
                             } else {
                               form.setValue(
                                 `sku_bifurcation.${index}.uom_suggested`,
-                                ""
+                                "",
                               );
                             }
                           }}
@@ -741,7 +742,7 @@ export default function EditRFQForm({
                 {form.watch(`sku_bifurcation.${index}.sku_suggested`) &&
                   (() => {
                     const currentSku = form.watch(
-                      `sku_bifurcation.${index}.sku_suggested`
+                      `sku_bifurcation.${index}.sku_suggested`,
                     );
                     const inventoryData = inventoryLookup[currentSku];
                     const imageData = skuLookup[currentSku]?.image_url ?? "";
@@ -753,15 +754,15 @@ export default function EditRFQForm({
                         {inventoryData ? (
                           <>
                             <div
-                              className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium 
-                bg-yellow-200 text-yellow-900 
+                              className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium
+                bg-yellow-200 text-yellow-900
                 dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                             >
                               <div className="flex items-center gap-2">
                                 <span>
                                   Inventory: {inventoryData.total_quantity} (₹
                                   {Number(
-                                    inventoryData.total_value.toFixed(0)
+                                    inventoryData.total_value.toFixed(0),
                                   ).toLocaleString("en-IN")}
                                   )
                                 </span>
@@ -778,11 +779,11 @@ export default function EditRFQForm({
                                 Updated:{" "}
                                 {(() => {
                                   const updatedAt = new Date(
-                                    inventoryData.updated_at
+                                    inventoryData.updated_at,
                                   );
                                   const daysAgo = differenceInDays(
                                     new Date(),
-                                    updatedAt
+                                    updatedAt,
                                   );
                                   return daysAgo === 0
                                     ? "Today"
@@ -799,8 +800,8 @@ export default function EditRFQForm({
                           </>
                         ) : (
                           <div
-                            className="rounded-md px-3 py-2 font-medium 
-              bg-yellow-200 text-yellow-900 
+                            className="rounded-md px-3 py-2 font-medium
+              bg-yellow-200 text-yellow-900
               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                           >
                             No Inventory Data
@@ -869,7 +870,7 @@ export default function EditRFQForm({
                       <FormField
                         control={form.control}
                         name={`sku_bifurcation.${index}.sku_vendor_bifurcation.${Number(
-                          vendorIndex
+                          vendorIndex,
                         )}.rate`}
                         render={({ field }) => (
                           <FormItem>
@@ -896,7 +897,7 @@ export default function EditRFQForm({
                       <FormField
                         control={form.control}
                         name={`sku_bifurcation.${index}.sku_vendor_bifurcation.${Number(
-                          vendorIndex
+                          vendorIndex,
                         )}.qty`}
                         render={({ field }) => (
                           <FormItem>
@@ -923,7 +924,7 @@ export default function EditRFQForm({
                       <FormField
                         control={form.control}
                         name={`sku_bifurcation.${index}.sku_vendor_bifurcation.${Number(
-                          vendorIndex
+                          vendorIndex,
                         )}.delivery_date`}
                         render={({ field }) => (
                           <FormItem>
@@ -945,7 +946,7 @@ export default function EditRFQForm({
                       <FormField
                         control={form.control}
                         name={`sku_bifurcation.${index}.sku_vendor_bifurcation.${Number(
-                          vendorIndex
+                          vendorIndex,
                         )}.payment_terms`}
                         render={({ field }) => (
                           <FormItem>
@@ -963,7 +964,7 @@ export default function EditRFQForm({
                       />
                     </div>
                   </div>
-                )
+                ),
               )}
             </div>
           ))}

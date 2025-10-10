@@ -184,17 +184,28 @@ def get(user_id, user_role):
     product_id = request.args.get("id")
     try:
         product = Product.get_by_id(product_id)
-        print(product_schema.dump(product))
         if not product:
             return APIResponse.respond({"message": "Product does not exist"}, 403)
-        return APIResponse.respond(product_schema.dump(product), 200)
+        product_data = product_schema.dump(product)
+        privileged_roles = [1, 7]
+
+        # Check if the current user's role is NOT in the privileged list
+        if user_role not in privileged_roles:
+            # Define the sensitive fields you want to remove
+            sensitive_fields = ["cop", "landing_price", "cogs"]
+
+            # Loop through and remove each sensitive field from the data
+            for field in sensitive_fields:
+                product_data.pop(field, None)  # .pop() safely removes a key
+        print(product_data)
+        return APIResponse.respond(product_data, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
 
 
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 6, 7])
+@role_required([1, 2, 3, 4, 5, 6, 7])
 def list_all_products(user_id, user_role):
     """List all products."""
     try:

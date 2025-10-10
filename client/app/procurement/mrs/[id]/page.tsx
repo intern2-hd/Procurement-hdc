@@ -26,8 +26,9 @@ import { InventoryService } from "@/middleware/services/procurement/InventorySer
 import { User } from "@/middleware/models/User";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
+import { withAuth } from "@/components/auth/withAuth";
 
-export default function MRViewPage() {
+function MRViewPage() {
   const validationToken = useStore((state) => state.validationToken);
   const role = useStore((state) => state.user?.role);
   const router = useRouter();
@@ -134,17 +135,17 @@ export default function MRViewPage() {
         owners.map((u: { id: any; email: string }) => [
           u.id,
           u.email.split("@")[0].split(".")[0].toLowerCase(),
-        ])
+        ]),
       );
       const departmentMap = Object.fromEntries(
-        mrdepartments.map((d) => [d.id, d.name])
+        mrdepartments.map((d) => [d.id, d.name]),
       );
       const reasonMap = Object.fromEntries(mrreasons.map((r) => [r.id, r.name]));
       const locationMap = Object.fromEntries(
-        mrlocations.map((l) => [l.id, l.name])
+        mrlocations.map((l) => [l.id, l.name]),
       );
       const skuMap = Object.fromEntries(
-        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }])
+        skus.map((s) => [s.id, { code: s.sku, uom: s.unit_of_measure }]),
       );
 
       // Replace foreign keys in MRs and change date format
@@ -169,10 +170,10 @@ export default function MRViewPage() {
       const skuList: string[] = [];
       const updatedSkuBifurcation = skuBifurcationRes.map((skuItem) => {
         const calculatedAmountBeforeTax = Number(
-          (skuItem.rate * skuItem.qty).toFixed(2)
+          (skuItem.rate * skuItem.qty).toFixed(2),
         );
         const calculatedAmountAfterTax = Number(
-          ((1 + skuItem.tax / 100) * calculatedAmountBeforeTax).toFixed(2)
+          ((1 + skuItem.tax / 100) * calculatedAmountBeforeTax).toFixed(2),
         );
         const skuCode = skuMap[skuItem.skuid].code;
         skuList.push(skuCode);
@@ -254,7 +255,7 @@ export default function MRViewPage() {
     <>
       {/* Basic Action Buttons */}
 
-      {/* {isEditable && (role == 1 || role == mrData.owner_id) ? (
+      {/* {isEditable && (role == 1 || role == mrData.owner_id || role == 7) ? (
         <div className="flex justify-end gap-4 m-6 mb-8">
           <Button
             type="button"
@@ -318,3 +319,5 @@ export default function MRViewPage() {
     </>
   );
 }
+
+export default withAuth(MRViewPage, [1, 2, 7]);

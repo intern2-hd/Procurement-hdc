@@ -9,6 +9,7 @@ import { PRService } from "@/middleware/services/procurement/PRService";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { UsersService } from "@/middleware";
 import { convertDateFormat } from "@/middleware/functions/dataUpdate";
+import { withAuth } from "@/components/auth/withAuth";
 import {
   Table,
   TableBody,
@@ -23,8 +24,9 @@ import { PRTable } from "@/components/pr-table";
 import { Button } from "@/components/ui/button";
 import { User } from "@/middleware/models/User";
 import { set } from "date-fns";
+import exp from "constants";
 
-export default function PRsPage() {
+function PRsPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
@@ -50,7 +52,7 @@ export default function PRsPage() {
       // Get all the required data
       const prRes = await (showAll ? PRService.getAllPRs() : PRService.getNewPRs());
 
-      const [ownersRes,allVendorsRes] = await Promise.all([
+      const [ownersRes, allVendorsRes] = await Promise.all([
         fetchIfEmpty(owners, UsersService.getAllUser),
         fetchIfEmpty(allVendors, UsersService.getAllVendors),
       ]);
@@ -66,7 +68,7 @@ export default function PRsPage() {
         owners.map((u: { id: any; email: string }) => [
           u.id,
           u.email.split("@")[0].split(".")[0].toLowerCase(),
-        ])
+        ]),
       );
 
       // Replace foreign keys in MRs and change date format
@@ -174,3 +176,5 @@ export default function PRsPage() {
     </>
   );
 }
+
+export default withAuth(PRsPage, [1, 2, 3, 5, 4, 7]);

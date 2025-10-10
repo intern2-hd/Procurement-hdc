@@ -380,7 +380,9 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        {role === 1 && <Button>Create Product</Button>}
+        {(role === 1 || role === 7 || role === 2) && (
+          <Button>Create Product</Button>
+        )}
       </DialogTrigger>
       <DialogContent className="max-w-full sm:max-w-[90vw] md:max-w-5xl p-0 h-[90vh] md:h-auto">
         <div className="border-b px-4 md:px-6 py-3 md:py-4 flex items-center justify-between">

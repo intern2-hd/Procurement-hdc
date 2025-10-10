@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { MultiSelectTag } from "@/components/ui/tags";
 import { User } from "@/middleware/models/User";
 import { Badge } from "@/components/ui/badge";
+import { withAuth } from "@/components/auth/withAuth";
 import {
   Tooltip,
   TooltipContent,
@@ -162,9 +163,7 @@ type ProductForm = z.infer<typeof productSchema>;
 
 type bomingForm = z.infer<typeof bomingSchema>;
 
-export default function ProductViewPage(
-  productBomingEditing: productBomingEditing,
-) {
+function ProductViewPage(productBomingEditing: productBomingEditing) {
   const router = useRouter();
   const params = useParams();
   const productParamsid = params?.id as string;
@@ -249,6 +248,7 @@ export default function ProductViewPage(
   });
 
   const validationToken = useStore((state) => state.validationToken);
+  const role = useStore((state) => state.user?.role);
   const [formState, setFormState] = useState<ProductForm>(defaultFormState);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [subCategories, setSubCategories] = useState([]);
@@ -292,6 +292,7 @@ export default function ProductViewPage(
     quantity: 0,
     imageUrls: "",
   });
+  const canEditOrDelete = role === 1 || role === 7 || role === 2;
 
   useEffect(() => {
     const loadSkus = async () => {
@@ -1061,23 +1062,25 @@ export default function ProductViewPage(
               </Button>
             </>
           ) : (
-            <>
-              <Button
-                variant="outline"
-                onClick={handleEditToggle}
-                disabled={dropdownsLoading}
-              >
-                Edit
-              </Button>
-              <DeleteConfirmationDialog
-                open={deleteDialogOpen}
-                onOpenChange={setDeleteDialogOpen}
-                onConfirm={handleDelete}
-                itemName={formState.sku}
-                strict={true}
-                confirmPhrase={`delete ${formState.sku} permanently`}
-              />
-            </>
+            canEditOrDelete && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={handleEditToggle}
+                  disabled={dropdownsLoading}
+                >
+                  Edit
+                </Button>
+                <DeleteConfirmationDialog
+                  open={deleteDialogOpen}
+                  onOpenChange={setDeleteDialogOpen}
+                  onConfirm={handleDelete}
+                  itemName={formState.sku}
+                  strict={true}
+                  confirmPhrase={`delete ${formState.sku} permanently`}
+                />
+              </>
+            )
           )}
         </div>
       </div>
@@ -1857,3 +1860,5 @@ export default function ProductViewPage(
     </div>
   );
 }
+
+export default withAuth(ProductViewPage, [1, 2, 3, 4, 5, 7]);

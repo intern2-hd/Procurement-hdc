@@ -54,7 +54,7 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
     } else {
       onUpload(file, uploadType, undefined);
     }
-    onUpload(file, uploadType, date);
+    // onUpload(file, uploadType, date);
     toast.success(`File "${file.name}" uploaded.`);
     setFile(null);
     setUploadType("create");

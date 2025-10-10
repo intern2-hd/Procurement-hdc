@@ -12,9 +12,10 @@ import { useEffect, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import AddPRForm from "@/components/add-pr-form";
 import { User } from "@/middleware/models/User";
+import { withAuth } from "@/components/auth/withAuth";
 import { set } from "date-fns";
 
-export default function AddPRPage() {
+function AddPRPage() {
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
   const [allVendors, setAllVendors] = useState<Array<User>>([]);
@@ -22,7 +23,7 @@ export default function AddPRPage() {
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const { globalSkus, setDropdowns ,globalVendors} = useProcurementDropdownStore();
+  const { globalSkus, setDropdowns, globalVendors } = useProcurementDropdownStore();
 
   const checkValidation = async () => {
     const valid = await validationToken();
@@ -36,7 +37,7 @@ export default function AddPRPage() {
     let allVendors: User[] = globalVendors;
 
     try {
-      const [skusRes, inventoryRes,allVendorsRes] = await Promise.all([
+      const [skusRes, inventoryRes, allVendorsRes] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         InventoryService.getAllInventory(),
         fetchIfEmpty(allVendors, UsersService.getAllVendors),
@@ -95,7 +96,13 @@ export default function AddPRPage() {
 
   return (
     <>
-      <AddPRForm allSkus={allSkus} allInventory={allInventory} allVendors={allVendors}  />
+      <AddPRForm
+        allSkus={allSkus}
+        allInventory={allInventory}
+        allVendors={allVendors}
+      />
     </>
   );
 }
+
+export default withAuth(AddPRPage, [1, 2, 3, 5, 4, 7]);

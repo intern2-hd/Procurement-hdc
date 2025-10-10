@@ -18,7 +18,7 @@ jobWork_resources = Blueprint("jobWork_resources", __name__)
 
 @jobWork_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def create_job_work(user_id, user_role):
     try:
         data = request.get_json()
@@ -100,7 +100,7 @@ def create_job_work(user_id, user_role):
 
 @jobWork_resources.route("/prid/<int:prid>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7])
 def get_job_work(user_id, user_role, prid):
     try:
         jobWork = JobWork.get_by_prid(prid)
