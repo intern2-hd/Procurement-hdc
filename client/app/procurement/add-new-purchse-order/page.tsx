@@ -466,4 +466,4 @@ function OpenPurchaseOrderPage() {
   );
 }
 
-export default withAuth(OpenPurchaseOrderPage, [1, 2, 4, 7]);
+export default withAuth(OpenPurchaseOrderPage, [1, 2, 4, 7, 10]);

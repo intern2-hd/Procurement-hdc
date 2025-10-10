@@ -18,7 +18,7 @@ ticket_resources = Blueprint("ticket_resources", __name__)
 
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def ticket_creation(user_id, user_role):
     # Retrieve the array of tickets sent from the frontend
     tickets_data = request.get_json()
@@ -81,7 +81,7 @@ def ticket_creation(user_id, user_role):
 
 @ticket_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def list_all(user_id, user_role):
     try:
         tickets = db.session.execute(db.select(Ticket)).scalars().all()
@@ -119,7 +119,7 @@ def list_all(user_id, user_role):
     "/update-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def update_ticket_skus(user_id, user_role, ticket_id):
     """
     Update SKUs/Qty for a given ticket using the TicketSku table.
