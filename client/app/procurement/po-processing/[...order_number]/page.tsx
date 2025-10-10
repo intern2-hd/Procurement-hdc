@@ -126,4 +126,4 @@ function PoProcessingViewPage() {
   );
 }
 
-export default withAuth(PoProcessingViewPage, [1, 2, 4, 7]);
+export default withAuth(PoProcessingViewPage, [1, 2, 4, 7, 10]);

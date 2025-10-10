@@ -50,18 +50,30 @@ type DashboardCard = {
 // ===================================
 
 export const mainNavLinks: NavLink[] = [
-  { name: "Procurement", url: "/procurement/prs", roles: [1, 2, 3, 4, 5, 7] },
+  {
+    name: "Procurement",
+    url: "/procurement/prs",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
   {
     name: "Project-Mgmt",
     url: "/project-house/Tickets",
-    roles: [1, 2, 3, 4, 5, 7],
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
-  { name: "Products", url: "/product-master/products", roles: [1, 2, 3, 4, 5, 7] },
-  { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7] },
+  {
+    name: "Products",
+    url: "/product-master/products",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
+  { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7, 10] },
 ];
 
 export const productNavLinks: NavLink[] = [
-  { name: "Products", url: "/product-master/products", roles: [1, 2, 3, 4, 5, 7] },
+  {
+    name: "Products",
+    url: "/product-master/products",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
   { name: "Categories", url: "/product-master/categories", roles: [1, 2, 4, 7] },
   { name: "Users", url: "/users", roles: [1, 7] },
   { name: "Brands", url: "/product-master/brands", roles: [1, 2, 4, 7] },
@@ -74,23 +86,31 @@ export const projectNavLinks: NavLink[] = [
   {
     name: "Project-Section",
     url: "/project-house/Tickets",
-    roles: [1, 2, 3, 4, 5, 7],
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
 ];
 
 export const dashboardNavLinks: NavLink[] = [
-  { name: "Overview", url: "/dashboard", roles: [1, 2, 3, 5, 7] },
-  { name: "Availability", url: "/dashboard/inventory", roles: [1, 2, 3, 7] },
-  { name: "Profitability", url: "/dashboard/profitability", roles: [1, 2, 3, 7] },
-  { name: "Reliability", url: "/dashboard/reliability", roles: [1, 2, 3, 7] },
-  { name: "Sales", url: "/dashboard/sales", roles: [1, 2, 3, 7] },
+  { name: "Overview", url: "/dashboard", roles: [1, 2, 3, 5, 7, 10] },
+  { name: "Availability", url: "/dashboard/inventory", roles: [1, 2, 3, 7, 10] },
+  {
+    name: "Profitability",
+    url: "/dashboard/profitability",
+    roles: [1, 2, 3, 7, 10],
+  },
+  { name: "Reliability", url: "/dashboard/reliability", roles: [1, 2, 3, 7, 10] },
+  { name: "Sales", url: "/dashboard/sales", roles: [1, 2, 3, 7, 10] },
 ];
 
 export const procurementNavLinks: NavLink[] = [
-  { name: "PRs", url: "/procurement/prs", roles: [1, 2, 3, 5, 4, 7] },
+  { name: "PRs", url: "/procurement/prs", roles: [1, 2, 3, 5, 4, 7, 9, 10] },
   { name: "RFQs", url: "/procurement/rfqs", roles: [1, 2, 7] },
-  { name: "PO-REQs", url: "/procurement/mrs", roles: [1, 2, 7] },
-  { name: "PO", url: "/procurement/add-new-purchse-order", roles: [1, 2, 4, 7] },
+  { name: "PO-REQs", url: "/procurement/mrs", roles: [1, 2, 7, 10] },
+  {
+    name: "PO",
+    url: "/procurement/add-new-purchse-order",
+    roles: [1, 2, 4, 7, 10],
+  },
 ];
 
 // ===================================
@@ -104,34 +124,39 @@ export const mainActionCards: ActionCard[] = [
     description: "Manage purchase requests",
     url: "/procurement/prs",
     icon: ShoppingCart,
-    roles: [1, 2, 3, 4, 5, 7],
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
   {
     title: "Project Management",
     description: "Raise a Ticket for Production and Packaging workflows",
     url: "/project-house/Tickets",
     icon: Building,
-    roles: [1, 2, 3, 4, 5, 7],
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
   {
     title: "Products",
     description: "Product catalog management",
     url: "/product-master/products",
     icon: Package,
-    roles: [1, 2, 3, 4, 5, 7],
+    roles: [1, 2, 3, 4, 5, 7, 10],
   },
   {
     title: "Dashboard",
     description: "View key metrics and reports",
     url: "/dashboard",
     icon: LayoutDashboard,
-    roles: [1, 2, 3, 5, 7],
+    roles: [1, 2, 3, 5, 7, 10],
   },
 ];
 
 export const updateDataLinks: AdminLink[] = [
   { title: "Users", path: "/users", icon: Users, roles: [1, 7] },
-  { title: "Vendors", path: "/users?tab=vendors", icon: Handshake, roles: [1, 7] },
+  {
+    title: "Vendors",
+    path: "/users?tab=vendors",
+    icon: Handshake,
+    roles: [1, 7, 10],
+  },
   {
     title: "MR Department",
     path: "/procurement/departments",
@@ -154,8 +179,8 @@ export const updateDataLinks: AdminLink[] = [
 // ===================================
 
 export const dashboardCardsConfig: DashboardCard[] = [
-  { id: "inventory", roles: [1, 2, 3, 7] },
-  { id: "convertability", roles: [1, 2, 3, 5, 7] },
-  { id: "profitability", roles: [1, 2, 3, 7] },
-  { id: "reliability", roles: [1, 2, 3, 7] },
+  { id: "inventory", roles: [1, 2, 3, 7, 10] },
+  { id: "convertability", roles: [1, 2, 3, 5, 7, 10] },
+  { id: "profitability", roles: [1, 2, 3, 7, 10] },
+  { id: "reliability", roles: [1, 2, 3, 7, 10] },
 ];

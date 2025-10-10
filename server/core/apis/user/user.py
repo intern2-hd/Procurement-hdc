@@ -108,7 +108,7 @@ def delete(user_id, user_role):
 
 @user_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def list_all(user_id, user_role):
     """List all users."""
     users = User.get_all_users()
@@ -232,7 +232,7 @@ def verify_otp():
 
 @user_resources.route("/vendor/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7])
+@role_required([1, 2, 3, 4, 5, 6, 7, 9])
 def list_all_vendors(user_id, user_role):
     """List all Vendors."""
     try:

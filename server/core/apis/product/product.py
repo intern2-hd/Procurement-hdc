@@ -205,7 +205,7 @@ def get(user_id, user_role):
 
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7])
+@role_required([1, 2, 3, 4, 5, 6, 7, 9])
 def list_all_products(user_id, user_role):
     """List all products."""
     try:

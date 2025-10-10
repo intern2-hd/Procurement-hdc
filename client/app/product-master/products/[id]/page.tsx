@@ -1861,4 +1861,4 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   );
 }
 
-export default withAuth(ProductViewPage, [1, 2, 3, 4, 5, 7]);
+export default withAuth(ProductViewPage, [1, 2, 3, 4, 5, 7, 8, 10]);
