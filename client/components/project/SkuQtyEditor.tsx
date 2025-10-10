@@ -117,35 +117,49 @@ export default function SkuQtyEditor({
               </Popover>
 
               {/* Quantity with + / – controls */}
-              <div className="flex items-center space-x-2">
-                <Button
-                  size="icon"
-                  variant="outline"
-                  className="h-8 w-8"
-                  onClick={() =>
-                    updateRow(index, "qty", Math.max(1, item.qty - 1))
-                  }
-                >
-                  <Minus className="h-4 w-4" />
-                </Button>
-                <Input
-                  type="number"
-                  min={1}
-                  value={item.qty}
-                  onChange={(e) =>
-                    updateRow(index, "qty", Math.max(1, Number(e.target.value)))
-                  }
-                  className="w-20 text-center"
-                />
-                <Button
-                  size="icon"
-                  variant="outline"
-                  className="h-8 w-8"
-                  onClick={() => updateRow(index, "qty", item.qty + 1)}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>
+             {/* Quantity with + / – controls */}
+<div className="flex items-center space-x-2">
+  <Button
+    size="icon"
+    variant="outline"
+    className="h-8 w-8"
+    onClick={() => updateRow(index, "qty", Math.max(1, item.qty - 1))}
+  >
+    <Minus className="h-4 w-4" />
+  </Button>
+
+  <Input
+    type="number"
+    min={1}
+    value={item.qty === 0 ? "" : item.qty} // ✅ show empty when editing
+    onChange={(e) => {
+      const val = e.target.value;
+      // Allow blank input while typing
+      if (val === "") {
+        updateRow(index, "qty", 0);
+      } else {
+        const num = Number(val);
+        if (!isNaN(num)) updateRow(index, "qty", num);
+      }
+    }}
+    onBlur={(e) => {
+      // ✅ enforce min=1 only after leaving the field
+      const num = Number(e.target.value);
+      updateRow(index, "qty", num < 1 || isNaN(num) ? 1 : num);
+    }}
+    className="w-20 text-center"
+  />
+
+  <Button
+    size="icon"
+    variant="outline"
+    className="h-8 w-8"
+    onClick={() => updateRow(index, "qty", item.qty + 1)}
+  >
+    <Plus className="h-4 w-4" />
+  </Button>
+</div>
+
 
               {/* Remove Button */}
               <Button

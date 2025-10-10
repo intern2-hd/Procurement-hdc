@@ -3,6 +3,7 @@ from core.apis.project.schema import ticket_schema
 from core.models.Project.Ticket import Ticket
 
 from core.models.Project.Ticket_sku import TicketSku 
+from core.models.user.user import User
 from core import db
 from flask import Blueprint, request
 from core.libs.response import APIResponse
@@ -170,7 +171,60 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-        
+
+@ticket_resources.route("/ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2,])
+def get_ticket_sku_details(user_id, user_role, ticket_id):
+    """
+    Fetch a ticket by ID, including its SKUs and related details.
+    """
+    try:
+        # 1. Fetch Ticket
+        ticket = db.session.get(Ticket, ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": f"Ticket ID {ticket_id} not found"}, 404)
+
+        # 2. Serialize Ticket Data
+        ticket_data = {
+            "ticket_id": ticket.project_id,
+            "project_name": ticket.project_name,
+            "requester_id": ticket.requester_id,
+            "owner_id": ticket.owner_id,
+            "deadline_date": ticket.deadline_date,
+            "remarks": ticket.remarks,
+            "state": ticket.state,
+            "status": ticket.status,
+            "created_at": ticket.created_at,
+            "updated_at": ticket.updated_at,
+            "skus": []
+        }
+
+        # 3. Fetch Related SKUs
+        ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
+        for ts in ticket_skus:
+            ticket_data["skus"].append({
+                "id": ts.id,
+                "sku_id": ts.sku_id,
+                "sku_name": ts.sku.sku if ts.sku else None,
+                "qty": ts.qty,
+                "uom": ts.uom,
+            })
+
+        # 4. Optionally include requester and owner names
+        requester = db.session.get(User, ticket.requester_id)
+        owner = db.session.get(User, ticket.owner_id)
+
+        ticket_data["requester_name"] = requester.email if requester else None
+        ticket_data["owner_name"] = owner.email if owner else None
+
+        print("Serialized Ticket Data:", ticket_data)
+
+        return APIResponse.respond(ticket_data, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+   
         
 
 

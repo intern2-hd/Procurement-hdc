@@ -56,6 +56,8 @@ from core.apis.dashboard.reliability import reliability_dashboard_bp
 
 from core.apis.project.Ticket import ticket_resources
 
+from core.apis.project.SubProject import subProject_resources
+
 
 ALL_API_ROUTES = [
     (user_resources, "/user"),
@@ -95,4 +97,6 @@ ALL_API_ROUTES = [
     (ticket_resources, "/project/ticket"),
     (profitability_dashboard_bp, "/api/dashboard"),
     (reliability_dashboard_bp, "/api/dashboard"),
+    (subProject_resources,"/project/subproject"),
+    
 ]

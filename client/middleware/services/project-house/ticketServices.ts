@@ -51,4 +51,16 @@ public static updateTicketSkus(ticketId: number, values: SkuQty[]): CancelablePr
     });
 }
 
+public static getTicketById(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: 'GET',
+        url: `/project/ticket/ticket-details/${ticketId}`,
+        errors: {
+            403: `Forbidden: Token missing or invalid.`,
+            404: `Ticket not found.`,
+            500: `Internal server error.`,
+        },
+    });
+}
+
 }
