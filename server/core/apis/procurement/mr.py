@@ -45,7 +45,7 @@ mr_resources = Blueprint("mr_resources", __name__)
 
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 7, 10])
 def list_all_mrs(user_id, user_role):
     """List all MRs."""
     try:
@@ -59,7 +59,7 @@ def list_all_mrs(user_id, user_role):
 
 @mr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 7, 10])
 def list_new_mrs(user_id, user_role):
     """List New MRs which are not yet approved."""
     try:
@@ -73,7 +73,7 @@ def list_new_mrs(user_id, user_role):
 
 @mr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7, 10])
 def get_mr(user_id, user_role, id):
     """Get a MR with its id."""
     try:
@@ -89,7 +89,7 @@ def get_mr(user_id, user_role, id):
 
 @mr_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7, 10])
 def create(user_id, user_role):
     """Create a new MR."""
     data = request.get_json()
@@ -323,7 +323,7 @@ def create(user_id, user_role):
 
 @mr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 7])
 def edit(user_id, user_role):
     """Edit an existing MR."""
     data = request.get_json()
@@ -420,7 +420,7 @@ def mr_review(user_id, user_role, mrid):
 
 @mr_resources.route("/po-create/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 7])
 def po_create(user_id, user_role, mrid):
     """Create a PO of an existing MR."""
     data = request.get_json()
@@ -643,7 +643,7 @@ def po_upload(user_id, user_role, mrid):
 
 @mr_resources.route("/delete/<int:mrid>", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 7])
 def delete(user_id, user_role, mrid):
     """Delete an existing MR."""
     mr = MR.get_by_id(mrid)
@@ -682,7 +682,7 @@ def delete(user_id, user_role, mrid):
 
 @mr_resources.route("/po-download/<int:mrid>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7, 10])
 def po_download(user_id, user_role, mrid):
     """Download Released PO."""
     try:
