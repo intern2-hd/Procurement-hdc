@@ -17,9 +17,7 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
-
-from flask import Blueprint, current_app, request, jsonify
-
+from flask import Blueprint, current_app, request,jsonify
 from werkzeug.utils import secure_filename
 
 from core.models.procurement.po_invoice import PoInvoice
@@ -383,7 +381,6 @@ def cron_po_processing():
 
 
 
-
 @po_processing_invoice_resources.route(
     "/open_orders", methods=["GET"], strict_slashes=False
 )
@@ -402,13 +399,9 @@ def get_open_orders():
                 OpenPurchaseOrder.due_on,
                 PoInvoice.created_at,
                 PoInvoice.grn_date,
-
-                PoInvoice.purchase_booking_date,
+                PoInvoice.purchase_booking_date
             )
-            .outerjoin(
-                PoInvoice, PoInvoice.order_number == OpenPurchaseOrder.order_number
-            )
-
+            .outerjoin(PoInvoice, PoInvoice.order_number == OpenPurchaseOrder.order_number)
             .filter(OpenPurchaseOrder.is_open == True)
             .all()
         )
@@ -419,17 +412,11 @@ def get_open_orders():
                 "order_number": r.order_number,
                 "po_date": r.date.isoformat() if r.date else None,
                 "po_due_on": r.due_on.isoformat() if r.due_on else None,
-
-                "Invoice_created_at": (
-                    r.created_at.isoformat() if r.created_at else None
-                ),
+                "Invoice_created_at": r.created_at.isoformat() if r.created_at else None,
                 "grn_date": r.grn_date.isoformat() if r.grn_date else None,
-                "purchase_booking_date": (
-                    r.purchase_booking_date.isoformat()
-                    if r.purchase_booking_date
-                    else None
-                ),
-
+                "purchase_booking_date": r.purchase_booking_date.isoformat() if r.purchase_booking_date else None,
+                
+                
             }
             for r in results
         ]

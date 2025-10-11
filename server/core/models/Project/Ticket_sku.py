@@ -14,3 +14,5 @@ class TicketSku(db.Model):
 
     ticket = db.relationship("Ticket", backref="skus")
     sku = db.relationship("Product")
+
+    

@@ -12,27 +12,27 @@ import { Product, ProductsService, UsersService } from "@/middleware";
  */
 const TicketFormSkeleton = () => {
   const PlaceholderInput = (props: { className?: string }) => (
-    <div className={`h-10 bg-gray-700 rounded-md ${props.className || 'w-full'}`}></div>
+    <div className={`h-10 bg-gray-700  dark:bg-gray-800 rounded-md ${props.className || 'w-full'}`}></div>
   );
 
   return (
     <div className="p-4">
-      <div className="border border-gray-700 p-6 rounded-lg bg-gray-900 shadow-xl animate-pulse">
+      <div className="border border-gray-700 dark:border-gray-800 p-6 rounded-lg bg-gray-900 dark:bg-gray-900 shadow-xl animate-pulse dark:text-white">
         
         {/* Title Skeleton */}
-        <div className="h-7 w-2/3 bg-gray-700 rounded mb-8"></div>
+        <div className="h-7 w-2/3 bg-gray-700 dark:bg-gray-800 rounded mb-8"></div>
         
         {/* Mock Two Ticket Rows */}
         {[1, 2].map(index => (
           <div
             key={index}
-            className="border-b border-gray-700 pb-4 mb-4"
+            className="border-b border-gray-700 dark:border-gray-800 pb-4 mb-4"
           >
             {/* Field Labels Skeleton */}
             <div className="grid grid-cols-4 gap-4 mb-2">
-              <div className="h-3 w-1/2 bg-gray-700 rounded"></div>
-              <div className="h-3 w-1/2 bg-gray-700 rounded"></div>
-              <div className="h-3 w-1/4 bg-gray-700 rounded col-span-2"></div>
+              <div className="h-3 w-1/2 bg-gray-700 dark:bg-gray-800 rounded"></div>
+              <div className="h-3 w-1/2 bg-gray-700 dark:bg-gray-800 rounded"></div>
+              <div className="h-3 w-1/4 bg-gray-700 dark:bg-gray-800 rounded col-span-2"></div>
             </div>
 
             {/* Input/Select Placeholders */}
@@ -46,20 +46,20 @@ const TicketFormSkeleton = () => {
 
               {/* Remarks (spans 2 columns) */}
               <div className="col-span-2">
-                <div className="h-20 bg-gray-700 rounded-md w-full"></div>
+                <div className="h-20 bg-gray-700 dark:bg-gray-800 rounded-md w-full"></div>
               </div>
             </div> 
 
             {/* Action Button Placeholder */}
             <div className="flex justify-end mt-4">
-              <div className="h-9 w-24 bg-blue-700 rounded-md"></div>
+              <div className="h-9 w-24 bg-blue-700 dark:bg-blue-800 rounded-md"></div>
             </div>
           </div>
         ))}
 
         {/* Submit Button Placeholder */}
         <div className="mt-8 flex justify-center">
-          <div className="h-12 w-48 bg-blue-700 rounded-md"></div>
+          <div className="h-12 w-48 bg-blue-700 dark:bg-blue-800 rounded-md"></div>
         </div>
       </div>
     </div>

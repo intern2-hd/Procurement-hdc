@@ -9,6 +9,8 @@ import { User } from "@/middleware/models/User";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { toast } from "sonner";
 
+import { Combobox } from "@/components/ui/combobox";
+
 // Props
 export type TicketFormProps = {
   allUsers: User[];
@@ -52,22 +54,23 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  
 
   // Owner dropdown options
   const ownerOptions = useMemo(
-    () =>
-      allUsers
-        .filter((u) => u.name || u.email)
-        .map((u) => ({
-          label: u.name || u.email,
-          value: u.id,
-        })),
-    [allUsers]
-  );
-
+  () =>
+    allUsers
+      .filter((u) => u.name || u.email)
+      .map((u) => ({
+        label: u.name || u.email,
+        // ✅ FIX 1: Convert value to string for Combobox compatibility
+        value: String(u.id), 
+      })),
+  [allUsers]
+);
   // Add new row
   const handleAdd = () => {
-    append({ owner_id: 0, deadline_date: "", remarks: "" });
+    append({ owner_id: 0, project_name: "",deadline_date: "", remarks: "" });
   };
 
   // Submit form
@@ -96,37 +99,41 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
 
   return (
     <form onSubmit={form.handleSubmit(handleFormSubmit)} className="p-4">
-      <div className="border border-gray-700 p-6 rounded-lg bg-gray-900 shadow-xl">
-        <h2 className="text-xl font-semibold mb-6 text-white">
+      <div className="border border-gray-700 dark:border-gray-800 p-6 rounded-lg bg-white-900 dark:bg-gray-900 shadow-xl">
+        <h2 className="text-xl font-semibold mb-6 text-gray-900 dark:text-white">
           Project Bifurcation
         </h2>
 
         {/* Dynamic Fields */}
         {fields.map((field, index) => (
-          <div key={field.id} className="border-b border-gray-700 pb-4 mb-4">
+          <div key={field.id} className="border-b border-gray-700 dark:border-gray-800 pb-4 mb-4">
             <div className="grid grid-cols-4 gap-4 items-start">
               {/* Owner */}
               <div>
-                <label className="block text-sm font-medium text-white">
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">
                   Owner *
                 </label>
-                <Controller
-                  name={`tickets.${index}.owner_id`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <select
-                      {...field}
-                      className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white focus:ring-blue-500 focus:border-blue-500"
-                    >
-                      <option value={0}>Select Owner</option>
-                      {ownerOptions.map((owner) => (
-                        <option key={owner.value} value={owner.value}>
-                          {owner.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                />
+
+
+
+<Controller
+  name={`tickets.${index}.owner_id`}
+  control={form.control}
+  render={({ field }) => (
+    <Combobox
+      options={ownerOptions}
+      // value must be string (Combobox expects string)
+      value={String(field.value || "")}
+      // ✅ use onChange, not onSelect
+      onChange={(selectedValue: string) => {
+        field.onChange(Number(selectedValue)); // convert back to number
+      }}
+      placeholder="Select or Search Owner"
+      className="w-full"
+    />
+  )}
+/>
+
                 {form.formState.errors.tickets?.[index]?.owner_id && (
                   <p className="text-red-500 text-xs mt-1">
                     {form.formState.errors.tickets[index].owner_id?.message}
@@ -136,7 +143,7 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
 
               {/* project name */}
               <div>
-                <label className="block text-sm font-medium text-white">
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">
                   Project Name *
                 </label>
                 <Controller
@@ -146,7 +153,8 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
                   <input
                     {...field}
                     type="text"
-                    className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="Enter Project Name"
+                    className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
                   />
                 )}
                 />
@@ -156,8 +164,8 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
 
               {/* Deadline */}
               <div>
-                <label className="block text-sm font-medium text-white">
-                  Deadline
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                  Deadline *
                 </label>
                 <Controller
                   name={`tickets.${index}.deadline_date`}
@@ -166,7 +174,7 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
                     <input
                       {...field}
                       type="date"
-                      className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white focus:ring-blue-500 focus:border-blue-500"
+                      className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-800 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
                     />
                   )}
                 />
@@ -174,7 +182,7 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
 
               {/* Remarks */}
               <div className="col-span-1 md:col-span-2">
-                <label className="block text-sm font-medium text-white">
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">
                   Remarks
                 </label>
                 <Controller
@@ -185,7 +193,7 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
                       {...field}
                       rows={2}
                       placeholder="Enter Remarks"
-                      className="w-full border border-gray-600 rounded px-3 py-2 bg-gray-800 text-white placeholder-gray-500 focus:ring-blue-500 focus:border-blue-500"
+                      className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-800 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
                     />
                   )}
                 />

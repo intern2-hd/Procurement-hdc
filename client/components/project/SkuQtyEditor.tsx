@@ -57,6 +57,13 @@ export default function SkuQtyEditor({
     onClose();
   };
 
+  const handleCancel = () => {
+    // 1. Reset the state immediately to the initial values
+    setItems(initialValues.map(item => ({...item}))); 
+    // 2. Close the dialog
+    onClose(); 
+ };
+
   const getSkuLabel = (id: number) => {
     const sku = allSkus.find((s) => s.id === id);
     return sku ? `${sku.sku} (${sku.unit_of_measure})` : "Unknown SKU";
@@ -64,7 +71,7 @@ export default function SkuQtyEditor({
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-gray-900 text-white max-w-2xl">
+      <DialogContent className="bg-white text-gray-900 dark:bg-gray-900 dark:text-white max-w-2xl">
         <DialogTitle>Edit SKU / Qty</DialogTitle>
 
         <div className="space-y-4">
@@ -80,7 +87,7 @@ export default function SkuQtyEditor({
                     variant="outline"
                     role="combobox"
                     aria-expanded={openRow === index}
-                    className="w-56 justify-between bg-gray-800 text-white border-gray-700"
+                    className="w-56 justify-between bg-white text-gray-900 border-gray-300 dark:bg-gray-800 dark:text-white dark:border-gray-700"
                   >
                     {getSkuLabel(item.sku_id)}
                     <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
@@ -117,35 +124,49 @@ export default function SkuQtyEditor({
               </Popover>
 
               {/* Quantity with + / – controls */}
-              <div className="flex items-center space-x-2">
-                <Button
-                  size="icon"
-                  variant="outline"
-                  className="h-8 w-8"
-                  onClick={() =>
-                    updateRow(index, "qty", Math.max(1, item.qty - 1))
-                  }
-                >
-                  <Minus className="h-4 w-4" />
-                </Button>
-                <Input
-                  type="number"
-                  min={1}
-                  value={item.qty}
-                  onChange={(e) =>
-                    updateRow(index, "qty", Math.max(1, Number(e.target.value)))
-                  }
-                  className="w-20 text-center"
-                />
-                <Button
-                  size="icon"
-                  variant="outline"
-                  className="h-8 w-8"
-                  onClick={() => updateRow(index, "qty", item.qty + 1)}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>
+             {/* Quantity with + / – controls */}
+<div className="flex items-center space-x-2">
+  <Button
+    size="icon"
+    variant="outline"
+    className="h-8 w-8"
+    onClick={() => updateRow(index, "qty", Math.max(1, item.qty - 1))}
+  >
+    <Minus className="h-4 w-4" />
+  </Button>
+
+  <Input
+    type="number"
+    min={1}
+    value={item.qty === 0 ? "" : item.qty} // ✅ show empty when editing
+    onChange={(e) => {
+      const val = e.target.value;
+      // Allow blank input while typing
+      if (val === "") {
+        updateRow(index, "qty", 0);
+      } else {
+        const num = Number(val);
+        if (!isNaN(num)) updateRow(index, "qty", num);
+      }
+    }}
+    onBlur={(e) => {
+      // ✅ enforce min=1 only after leaving the field
+      const num = Number(e.target.value);
+      updateRow(index, "qty", num < 1 || isNaN(num) ? 1 : num);
+    }}
+    className="w-20 text-center"
+  />
+
+  <Button
+    size="icon"
+    variant="outline"
+    className="h-8 w-8"
+    onClick={() => updateRow(index, "qty", item.qty + 1)}
+  >
+    <Plus className="h-4 w-4" />
+  </Button>
+</div>
+
 
               {/* Remove Button */}
               <Button
@@ -164,7 +185,7 @@ export default function SkuQtyEditor({
         </div>
 
         <DialogFooter className="mt-6">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={handleCancel}>
             Cancel
           </Button>
           <Button onClick={handleSave}>Save</Button>
