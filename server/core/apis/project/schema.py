@@ -17,6 +17,7 @@ class TicketSchema(ma.SQLAlchemyAutoSchema):
     
     project_id = ma.auto_field()
     project_name = ma.auto_field()
+    parent_id = ma.auto_field()
     sku_id = ma.auto_field()
     requester_id = ma.auto_field()
     owner_id = ma.auto_field()

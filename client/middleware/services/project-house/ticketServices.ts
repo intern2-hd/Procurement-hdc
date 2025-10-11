@@ -63,4 +63,16 @@ public static getTicketById(ticketId: number): CancelablePromise<any> {
     });
 }
 
+public static getSubTickets(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: 'GET',
+        url: `/project/ticket/all-sub-tickets`,
+        errors: {
+            403: `Forbidden: Token missing or invalid.`,
+            404: `Parent ticket not found.`,
+            500: `Internal server error.`,
+        },
+    });
+
+}
 }

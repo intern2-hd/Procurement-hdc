@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import TicketPreview from "@/components/project/ticketPreview";
+import TicketRowGroup from "@/components/project/ticketPreview";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { UsersService } from "@/middleware";
 // NOTE: Removed unused 'promise' import from zod
@@ -46,5 +46,5 @@ export default function TicketsPageClient() {
 
   if (isLoading) return <TicketsSkeleton />;
 
-  return <TicketPreview tickets={tickets} allUsers={users} onRefresh={fetchTickets} />;
+  return <TicketRowGroup  tickets={tickets} allUsers={users} onRefresh={fetchTickets} />;
 }

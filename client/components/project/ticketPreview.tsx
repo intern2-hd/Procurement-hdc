@@ -49,9 +49,36 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
   };
 
   const ownerLookup = (id: number, allUsers: User[]) => {
-    const user = allUsers.find((u) => u.id === id);
-    return user?.name || user?.email || `User#${id}`;
+  const user = allUsers.find((u) => u.id === id);
+  
+  if (user?.name) {
+    return user.name;
+  }
+  
+  if (user?.email) {
+    // Split the email at the '@' symbol and return the first part (the name)
+    return user.email.split('@')[0];
+  }
+  
+  return `User#${id}`;
+};
+
+  const calculateSkuMetrics = (skus: SkuQty[]) => {
+  if (!Array.isArray(skus) || skus.length === 0) {
+    return {
+      skuCount: 0,
+      totalQty: 0,
+    };
+  }
+  
+  const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
+  const skuCount = skus.length; // Since 'skus' is an array of unique sku_id/qty pairs
+
+  return {
+    skuCount,
+    totalQty,
   };
+};
 
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
@@ -109,7 +136,7 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
 
 
   return (
-    <div className="p-4 bg-gray-900 text-white rounded-lg shadow-xl overflow-x-auto">
+    <div className="p-4 bg-white text-gray-900 dark:bg-gray-900 dark:text-white rounded-lg shadow-xl overflow-x-auto">
       <div className="flex justify-between items-center mb-6">
         <Link href="/project-house/add-ticket">
           <button className="flex items-center space-x-2 bg-blue-600 text-white font-semibold px-4 py-2 rounded-md shadow-md hover:bg-blue-700 transition-colors duration-200 transform hover:scale-[1.01]">
@@ -126,9 +153,9 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
         <h2 className="text-2xl font-bold">Ticket Preview</h2>
       </div>
 
-      <div className="border-t border-gray-700 pt-6">
-        <table className="min-w-full divide-y divide-gray-700">
-          <thead className="bg-gray-800">
+      <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
+        <table className="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+         <thead className="bg-gray-100 dark:bg-gray-800">
             <tr>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase">Actions</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase">ID</th>
@@ -138,23 +165,25 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
               <th className="px-4 py-3 text-left text-xs font-medium uppercase">Raised On</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase">Status</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase">Deadline</th>
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase">SKU Metrics</th>
+
               <th className="px-4 py-3 text-left text-xs font-medium uppercase">SKU/Qty</th>
               <th className="px-4 py-3 text-left text-xs font-medium uppercase">Remarks</th>
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-gray-700">
+          <tbody className="divide-y divide-gray-300 dark:divide-gray-700">
             {filteredTickets.length > 0 ? (
               filteredTickets.map((ticket) => (
-                <tr key={ticket.project_id} className="hover:bg-gray-700 transition-colors duration-150">
+                <tr key={ticket.project_id} className="hover:bg-white-400 dark:hover:bg-gray-800 transition-colors duration-150">
                   <td className="px-4 py-4 text-center">
-                    <Link href={`/project-house/sub_project/${ticket.project_id}`} className="text-gray-400 hover:text-blue-400">
+                    <Link href={`/project-house/add-sub-ticket/${ticket.project_id}`} className="text-gray-400 dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400">
                       <Eye size={18} />
                     </Link>
                   </td>
-                  <td className="px-4 py-4 text-blue-400">#{ticket.project_id}</td>
-                  <td className="px-4 py-4 text-red-500">{ticket.project_name || "N/A"}</td>
-                  <td className="px-4 py-4">{ownerLookup(ticket.requester_id, allUsers)}</td>
+                  <td className="px-4 py-4 text-blue-400 dark:text-blue-400">#{ticket.project_id}</td>
+                  <td className="px-4 py-4 text-red-500 dark:text-red-500">{ticket.project_name || "N/A"}</td>
+                  <td className="px-4 py-4 text-gray-400 dark:text-gray-400">{ownerLookup(ticket.requester_id, allUsers)}</td>
                   <td className="px-4 py-4">{ownerLookup(ticket.owner_id, allUsers)}</td>
                   <td className="px-4 py-4 text-gray-400">{formatDate(ticket.created_at)}</td>
                   <td className="px-4 py-4">
@@ -171,6 +200,23 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
                     </span>
                   </td>
                   <td className="px-4 py-4">{formatDate(ticket.deadline_date)}</td>
+
+                  <td className="px-4 py-4 text-sm font-semibold">
+                        {/* Calculate metrics and display */}
+                        {(() => {
+                            const metrics = calculateSkuMetrics(ticket.skus);
+                            return (
+                                <div className="flex flex-col">
+                                    <span className="text-gray-600 dark:text-gray-500">
+                                       Sku Count: <strong className="text-gray-800 dark:text-gray-200">{metrics.skuCount}</strong>
+                                    </span>
+                                    <span className="text-gray-400 dark:text-gray-500">
+                                        Total Qty: <strong className="text-gray-800 dark:text-gray-200">{metrics.totalQty}</strong>
+                                    </span>
+                                </div>
+                            );
+                        })()}
+                    </td>
 
                   {/* ✅ SKU/Qty column */}
 <td className="px-4 py-4 text-sm">
@@ -201,7 +247,7 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
     {/* ✏️ Edit SKUs (always visible) */}
     <button
       onClick={() => handleEditSkus(ticket)}
-      className="flex items-center text-yellow-400 hover:text-yellow-300 mt-1 text-xs"
+      className="flex items-center text-yellow-400 dark:text-yellow-300 hover:text-yellow-300 mt-1 text-xs"
     >
       <Pencil size={14} className="mr-1" /> Edit SKUs
     </button>
