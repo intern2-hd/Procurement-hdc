@@ -66,7 +66,7 @@ elif db_variant == "postgres":
         # Allows extra connections during spikes (e.g., 2, for a total of 7)
         "max_overflow": 3,
         # Refreshes connections older than 30 minutes (1800s) for stability
-        "pool_recycle": 1800,
+        "pool_recycle": 280,
         "pool_timeout": 30,
         "pool_pre_ping": True,
     }
