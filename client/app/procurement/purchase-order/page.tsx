@@ -240,4 +240,4 @@ function PurchaseOrdersPage() {
   );
 }
 
-export default withAuth(PurchaseOrdersPage, [1, 2, 4, 7]);
+export default withAuth(PurchaseOrdersPage, [1, 2, 4, 7, 10]);

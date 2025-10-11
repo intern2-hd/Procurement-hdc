@@ -105,4 +105,4 @@ function AddPRPage() {
   );
 }
 
-export default withAuth(AddPRPage, [1, 2, 3, 5, 4, 7]);
+export default withAuth(AddPRPage, [1, 2, 3, 5, 4, 7, 9, 10]);

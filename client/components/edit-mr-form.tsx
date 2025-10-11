@@ -1497,7 +1497,7 @@ export default function EditMRForm({
         <div className="flex justify-center gap-x-4">
           {!mrData.mr_review_date &&
             typeof userRole === "number" &&
-            (userRole <= 1 || userRole === 7) && (
+            (userRole <= 2 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"
@@ -1509,7 +1509,7 @@ export default function EditMRForm({
           {!mrData.po_created_date &&
             mrData.mr_review_date &&
             typeof userRole === "number" &&
-            (userRole <= 1 || userRole === 7) && (
+            (userRole <= 2 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"

@@ -61,7 +61,7 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
 
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def ticket_creation(user_id, user_role):
     tickets_data = request.get_json()
     # ... (initial validation remains the same)
@@ -118,7 +118,7 @@ def ticket_creation(user_id, user_role):
 
 @ticket_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def list_all(user_id, user_role):
     try:
         # 1. Fetch only root tickets (parent_id is NULL)
@@ -171,7 +171,7 @@ def list_all(user_id, user_role):
 
 @ticket_resources.route("/update-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def update_ticket_skus(user_id, user_role, ticket_id):
     """
     Update SKUs/Qty for a given ticket and enforce delegation limits 

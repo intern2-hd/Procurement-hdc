@@ -378,7 +378,6 @@ def cron_po_processing():
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-    
 
 
 

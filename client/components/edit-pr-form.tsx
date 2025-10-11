@@ -610,7 +610,7 @@ export default function EditPRForm({
         className="space-y-8 m-4"
       >
         {/* Basic Action Buttons */}
-        {isEditable && (userRole == 1 || userRole == 7) ? (
+        {isEditable ? (
           <div className="flex justify-end gap-4 m-6 mb-8">
             <Button
               type="button"
