@@ -71,7 +71,7 @@ def format_date(value):
 
 @open_purchase_order_resources.route("/bulk", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 4, 7, 10])
 def bulk_upload(user_id, user_role):
     "Memory Optimized bulk upload of Open Purchase Orders"
 
