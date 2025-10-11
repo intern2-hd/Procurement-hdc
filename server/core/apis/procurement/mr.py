@@ -459,7 +459,7 @@ def po_create(user_id, user_role, mrid):
 
 @mr_resources.route("/po-review/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 4, 7, 10])
 def po_review(user_id, user_role, mrid):
     """Review the PO of the existing MR."""
     mr_db = MR.get_by_id(mrid)
