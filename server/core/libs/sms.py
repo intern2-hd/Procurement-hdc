@@ -49,15 +49,12 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         "url": public_url,
         # "Params": f"{name},{public_url}",
     }
-    response = None
     try:
         response = requests.get(api_url, params=payload, timeout=30)
         logging.info(f"{mrid} - PO Release SMS Sent: {response.status_code}")
+        logging.info(f"{mrid} - Response text: {response.text}")
     except requests.exceptions.RequestException as e:
         logging.error(f"{mrid} - Error sending PO Release SMS: {e}")
-
-    if response:
-        logging.info(f"{mrid} - Response text: {response.text}")
 
 
 def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
@@ -74,9 +71,8 @@ def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
     }
 
     try:
-        response = requests.get(api_url, params=payload)
+        response = requests.get(api_url, params=payload, timeout=30)
         print(f"RFQ {rfq_id} - WhatsApp message sent to {vendor_name}!!!")
+        logging.info(f"WhatsApp API Response: {response.text}")
     except Exception as e:
         print(f"Error sending WhatsApp message for RFQ {rfq_id}: {e}")
-
-    logging.info(f"WhatsApp API Response: {response.text}")
