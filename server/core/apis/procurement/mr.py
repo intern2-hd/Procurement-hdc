@@ -391,7 +391,7 @@ def edit(user_id, user_role):
 
 @mr_resources.route("/mr-review/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 4, 7, 10])
 def mr_review(user_id, user_role, mrid):
     """Review the give MR."""
     if not MR.get_by_id(mrid):
