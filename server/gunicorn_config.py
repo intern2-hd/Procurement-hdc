@@ -7,10 +7,11 @@ worker_class = (
 )
 
 # Maximum number of simultaneous clients per worker
-worker_connections = 1000  # Set a high connection limit per worker
+worker_connections = 750  # Set a high connection limit per worker
 
 # Set timeout (to avoid workers being stuck in case of long-running requests)
-timeout = 90  # 90 seconds timeout
+timeout = 120  # 90 seconds timeout
+keepalive = 5
 
 # Set the bind address (default is 127.0.0.1:8000, can be customized)
 bind = "0.0.0.0:8000"
