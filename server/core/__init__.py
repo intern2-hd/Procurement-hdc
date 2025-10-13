@@ -12,6 +12,7 @@ from flask_cors import CORS
 from flask_marshmallow import Marshmallow
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
+import redis as redis_lib
 
 
 # Load environment variables from .env file
@@ -92,6 +93,16 @@ cache.init_app(app)
 ma = Marshmallow(app)
 # ... existing code ...
 bcrypt = Bcrypt(app)
+try:
+    redis_url = os.getenv("REDIS_URL")
+    if redis_url:
+        redis = redis_lib.from_url(redis_url)
+    else:
+        redis = redis_lib.Redis(host="localhost", port=6379, decode_responses=True)
+except Exception as e:
+    redis = None
+    logging.error(f"Redis connection failed: {e}")
+
 # redis = redis.Redis.from_url(os.getenv("REDIS_URL"))
 # redis = redis.Redis(host='localhost', port=6379, decode_responses=True)
 db = SQLAlchemy(app)
