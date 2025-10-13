@@ -1,4 +1,4 @@
-﻿alembic==1.15.2
+alembic==1.15.2
 aniso8601==10.0.1
 attrs==25.3.0
 bcrypt==4.3.0
