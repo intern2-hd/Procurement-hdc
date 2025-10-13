@@ -252,39 +252,47 @@ export default function PreviewSubTicket({
                                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">{formatDate(ticket.deadline_date)}</td>
                                     
                                     {/* SKU/Qty column (Cloned from TicketPreview) */}
-                                    <td className="px-4 py-4 text-sm text-gray-800 dark:text-gray-400">
-                                        <div className="flex flex-col space-y-1">
-                                            {ticket.skus && ticket.skus.slice(0, 3).map((s, i) => (
-                                                <div key={i} className="flex justify-between">
-                                                    <span>{skuLookup(s.sku_id)}</span>
-                                                    <span>{s.qty}</span>
-                                                </div>
-                                            ))}
 
-                                            {/* 👁 View more SKUs (if >3) */}
-                                            {ticket.skus && ticket.skus.length > 3 && (
-                                                <Button
-                                                    size="xs"
-                                                    variant="ghost"
-                                                    className="text-blue-400 mt-1 p-0 h-auto"
-                                                    onClick={() => {
-                                                        setViewSkus(ticket.skus || []);
-                                                        setViewTicketId(ticket.project_id);
-                                                        setSkuViewDialogOpen(true);
-                                                    }}
-                                                >
-                                                    +{ticket.skus.length - 3} more
-                                                </Button>
-                                            )}
+                                    <td className="px-4 py-4 text-sm align-top min-w-[180px]">
+                                      <div className="flex flex-col space-y-2">
+                                        {/* Show the first SKU */}
+                                        {ticket.skus.slice(0, 1).map((s, i) => (
+                                          <div
+                                            key={i}
+                                            className="flex justify-between items-center rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs font-medium border border-gray-200 dark:border-gray-700"
+                                          >
+                                            <span className="text-gray-700 dark:text-gray-200 truncate">
+                                              {skuLookup(s.sku_id)}
+                                            </span>
+                                            <span className="text-gray-900 dark:text-white font-semibold">{s.qty}</span>
+                                          </div>
+                                        ))}
+                                    
+                                        {/* 👁 View more SKUs */}
+                                        {ticket.skus.length > 1 && (
+                                          <Button
+                                            size="xs"
+                                            variant="ghost"
+                                            className="text-blue-500 hover:text-blue-400 transition-all duration-150 text-xs self-start"
+                                            onClick={() => {
+                                              setViewSkus(ticket.skus);
+                                              setViewTicketId(ticket.project_id);
+                                              setSkuViewDialogOpen(true);
+                                            }}
+                                          >
+                                            +{ticket.skus.length - 1} more
+                                          </Button>
+                                        )}
+                                    
+                                        {/* ✏️ Edit SKUs */}
+                                        <button
+                                          onClick={() => handleEditSkus(ticket)}
+                                          className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
+                                        >
+                                          <Pencil size={14} /> Edit SKUs
+                                        </button>
+                                      </div>
 
-                                            {/* ✏️ Edit SKUs (always visible) */}
-                                            <button
-                                                onClick={() => handleEditSkus(ticket)}
-                                                className="flex items-center text-yellow-400 hover:text-yellow-300 mt-1 text-xs"
-                                            >
-                                                <Pencil size={14} className="mr-1" /> Edit SKUs
-                                            </button>
-                                        </div>
                                     </td>
                                     
                                     {/* Remarks */}
