@@ -3,7 +3,7 @@ import os
 import sys
 import urllib
 
-import redis
+# import redis
 from dotenv import load_dotenv
 from flask import Flask
 from flask_bcrypt import Bcrypt
@@ -92,7 +92,7 @@ cache.init_app(app)
 ma = Marshmallow(app)
 # ... existing code ...
 bcrypt = Bcrypt(app)
-redis = redis.Redis.from_url(os.getenv("REDIS_URL"))
+# redis = redis.Redis.from_url(os.getenv("REDIS_URL"))
 # redis = redis.Redis(host='localhost', port=6379, decode_responses=True)
 db = SQLAlchemy(app)
 migrate = Migrate(app, db)
