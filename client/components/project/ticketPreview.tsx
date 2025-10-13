@@ -22,6 +22,9 @@ interface TicketPreviewProps {
   allUsers: User[];
   onRefresh: () => void;
 }
+interface StatusUpdateBody {
+    status: string;
+}
 
 const formatDate = (dateString: string | null | undefined): string => {
   if (!dateString) return "N/A";
@@ -42,6 +45,17 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
   const [skuViewDialogOpen, setSkuViewDialogOpen] = useState(false);
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
+
+  const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
+  const [newStatus, setNewStatus] = useState<string | null>(null);
+
+  const ownerStatuses = ["New", "In-Progress", "Completed","Cancelled"];
+
+  const [activeFilter,setActiveFilter] = useState<"open" | "closed" | "All">("All");
+
+  const openStatuses = ["New", "In-Progress", "Raised"];
+  const closedStatuses = ["Completed", "Cancelled"]; 
+  
 
   const skuLookup = (id: number) => {
     const sku = allSkus.find((s) => s.id === id);
@@ -80,22 +94,69 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
   };
 };
 
+const handleUpdateStatus = async (ticketId: number, status: string) => {
+    setStatusUpdating(ticketId);
+    try {
+      // 1. Prepare the request body
+      const body: StatusUpdateBody = { status: status };
+
+      // 2. Call the new API service method
+      await TicketServices.updateTicketStatus(ticketId, body);
+      
+      // 3. Refresh the ticket list and clear state
+      await onRefresh();
+      setStatusUpdating(null);
+      setNewStatus(null);
+      
+    } catch (error) {
+      console.error(`❌ Error updating status for Ticket #${ticketId}`, error);
+      setStatusUpdating(null); // Clear the loading state even on error
+      alert(`Failed to update status: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  };
+
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
   const filteredTickets = React.useMemo(() => {
-    const normalizedSearch = searchTerm.toLowerCase();
-    return tickets.filter((ticket) => {
-      if (!normalizedSearch) return true;
-      const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
-      const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
-      return (
-        ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
-        ticket.project_id.toString().includes(normalizedSearch) ||
-        requester.includes(normalizedSearch) ||
-        owner.includes(normalizedSearch)
-      );
-    });
-  }, [tickets, allUsers, searchTerm]);
+  const normalizedSearch = searchTerm.toLowerCase();
+
+  // 1. Apply Search Filter
+  let workingTickets = tickets.filter((ticket) => {
+    if (!normalizedSearch) return true;
+    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+    return (
+      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+      ticket.project_id.toString().includes(normalizedSearch) ||
+      requester.includes(normalizedSearch) ||
+      owner.includes(normalizedSearch)
+    );
+  });
+
+  // 2. Apply Status Filter (Open/Closed/All)
+  if (activeFilter === "Open") {
+    workingTickets = workingTickets.filter((ticket) => 
+      openStatuses.includes(ticket.status || ticket.state)
+    );
+  } else if (activeFilter === "Closed") {
+    workingTickets = workingTickets.filter((ticket) => 
+      closedStatuses.includes(ticket.status || ticket.state)
+    );
+  }
+
+  // 3. Apply Deadline Sort (Ascending)
+  // Tickets with deadlines come first, sorted by earliest date.
+  // Tickets without deadlines are pushed to the end.
+  workingTickets.sort((a, b) => {
+    const deadlineA = a.deadline_date ? new Date(a.deadline_date).getTime() : Infinity;
+    const deadlineB = b.deadline_date ? new Date(b.deadline_date).getTime() : Infinity;
+    
+    // Sort Ascending (Earliest deadline first)
+    return deadlineA - deadlineB;
+  });
+
+  return workingTickets;
+}, [tickets, allUsers, searchTerm, activeFilter]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -131,125 +192,215 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
     }
   };
 
+                 const currentUserId = 1; // 👈 REPLACE THIS with the actual current user ID
+
+const isOwner = tickets.owner_id === currentUserId; 
+const isSaving = statusUpdating === tickets.project_id;
+
   // ✅ Complete: openSkuModal to show SKUs in dialog
   // ✅ This replaces openSkuModal — it opens the existing SkuQtyEditor modal
 
 
   return (
-    <div className="p-4 bg-white text-gray-900 dark:bg-gray-900 dark:text-white rounded-lg shadow-xl overflow-x-auto">
-      <div className="flex justify-between items-center mb-6">
-        <Link href="/project-house/add-ticket">
-          <button className="flex items-center space-x-2 bg-blue-600 text-white font-semibold px-4 py-2 rounded-md shadow-md hover:bg-blue-700 transition-colors duration-200 transform hover:scale-[1.01]">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-              <path
-                fillRule="evenodd"
-                d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z"
-                clipRule="evenodd"
-              />
-            </svg>
-            <span>Add New Ticket</span>
+    <div className="max-w-[1400px] mx-auto px-6 py-8 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800">
+    {/* Header Section */}
+    <div className="flex flex-col sm:flex-row justify-between items-center mb-8 gap-4">
+      <h2 className="text-3xl font-bold tracking-tight text-center sm:text-left">
+        Ticket Preview
+      </h2>
+
+      <Link href="/project-house/add-ticket">
+        <button className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-5 py-2.5 rounded-lg shadow-md transition-all duration-200 transform hover:scale-[1.02]">
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+            <path
+              fillRule="evenodd"
+              d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z"
+              clipRule="evenodd"
+            />
+          </svg>
+          <span>Add New Ticket</span>
+        </button>
+      </Link>
+    </div>
+    <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
+      {
+        (['All', 'Open', 'Closed'] as const).map(filter => (
+          <button
+            key={filter}
+            onClick={() => setActiveFilter(filter)}
+            className={`
+              py-2 px-4 text-sm font-medium transition-colors duration-200
+              ${activeFilter === filter 
+                ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+              }
+            `}
+          >
+            {filter} Tickets
           </button>
-        </Link>
-        <h2 className="text-2xl font-bold">Ticket Preview</h2>
+        ))
+      }
+      <div className="flex-grow"></div>
+      <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
+          Sorted by: **Deadline (Earliest)**
       </div>
+    </div>
 
-      <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
-        <table className="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
-         <thead className="bg-gray-100 dark:bg-gray-800">
+    {/* Table Section */}
+    <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
+      <div className="overflow-x-auto rounded-xl shadow-sm">
+        <table className="min-w-full text-sm">
+          <thead className="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
             <tr>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Actions</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">ID</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Project Name</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Requester</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Owner</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Raised On</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Status</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Deadline</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">SKU Metrics</th>
-
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">SKU/Qty</th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase">Remarks</th>
+              <th className="px-6 py-3 text-left">Actions</th>
+              <th className="px-6 py-3 text-left">ID</th>
+              <th className="px-6 py-3 text-left">Project Name</th>
+              <th className="px-6 py-3 text-left">Requester</th>
+              <th className="px-6 py-3 text-left">Owner</th>
+              <th className="px-6 py-3 text-left">Raised On</th>
+              <th className="px-6 py-3 text-left">Status</th>
+              <th className="px-6 py-3 text-left">Deadline</th>
+              <th className="px-6 py-3 text-left">SKU Metrics</th>
+              <th className="px-6 py-3 text-left">SKU / Qty</th>
+              <th className="px-6 py-3 text-left">Remarks</th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-gray-300 dark:divide-gray-700">
             {filteredTickets.length > 0 ? (
               filteredTickets.map((ticket) => (
-                <tr key={ticket.project_id} className="hover:bg-white-400 dark:hover:bg-gray-800 transition-colors duration-150">
-                  <td className="px-4 py-4 text-center">
-                    <Link href={`/project-house/add-sub-ticket/${ticket.project_id}`} className="text-gray-400 dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400">
+                <tr key={ticket.project_id} className="hover:bg-gray-400 dark:hover:bg-gray-800 transition-colors duration-150">
+                  <td className="px-4 py-4 dark:text-gray-400 text-center">
+                    <Link href={`/project-house/add-sub-ticket/${ticket.project_id}`} className=" dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400">
                       <Eye size={18} />
                     </Link>
                   </td>
-                  <td className="px-4 py-4 text-blue-400 dark:text-blue-400">#{ticket.project_id}</td>
+                  <td className="px-4 py-4  dark:text-blue-400">#{ticket.project_id}</td>
                   <td className="px-4 py-4 text-red-500 dark:text-red-500">{ticket.project_name || "N/A"}</td>
-                  <td className="px-4 py-4 text-gray-400 dark:text-gray-400">{ownerLookup(ticket.requester_id, allUsers)}</td>
+                  <td className="px-4 py-4  dark:text-gray-400">{ownerLookup(ticket.requester_id, allUsers)}</td>
                   <td className="px-4 py-4">{ownerLookup(ticket.owner_id, allUsers)}</td>
-                  <td className="px-4 py-4 text-gray-400">{formatDate(ticket.created_at)}</td>
-                  <td className="px-4 py-4">
-                    <span
-                      className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                        ticket.state === "approved"
-                          ? "bg-green-600/20 text-green-400"
-                          : ticket.state === "raised"
-                          ? "bg-yellow-600/20 text-yellow-400"
-                          : "bg-gray-600/20 text-gray-400"
-                      }`}
-                    >
-                      {ticket.status || ticket.state}
-                    </span>
-                  </td>
+                  <td className="px-4 py-4 ">{formatDate(ticket.created_at)}</td>
+   
+
+
+<td className="px-4 py-4 text-center">
+  <div className="relative inline-block w-[150px]">
+    <select
+      value={ticket.status }
+      onChange={(e) => handleUpdateStatus(ticket.project_id, e.target.value)}
+      disabled={isSaving}
+      className={`w-full appearance-none text-xs font-semibold rounded-full px-3 py-1.5 pr-8 cursor-pointer border shadow-sm transition-all duration-150
+        ${
+          isSaving
+            ? "bg-gray-300 dark:bg-gray-800 text-gray-500 cursor-not-allowed border-gray-400"
+            : ticket.status === "Completed"
+            ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
+            : ticket.status === "In-Progress"
+            ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
+            : ticket.status === "Cancelled"
+            ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
+            : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
+        }`}
+    >
+      {isSaving && (
+        <option value={ticket.status}>
+          {ticket.status} (Saving...)
+        </option>
+      )}
+
+      {!isSaving &&
+        ownerStatuses.map((status) => (
+          <option key={status} value={status}>
+            {status}
+          </option>
+        ))}
+
+      {!isSaving && !ownerStatuses.includes(ticket.state) && (
+        <option value={ticket.state}>{ticket.state}</option>
+      )}
+    </select>
+
+    {/* ▼ Dropdown arrow icon */}
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none"
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth={2}
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+    </svg>
+  </div>
+</td>
+
                   <td className="px-4 py-4">{formatDate(ticket.deadline_date)}</td>
 
-                  <td className="px-4 py-4 text-sm font-semibold">
-                        {/* Calculate metrics and display */}
-                        {(() => {
-                            const metrics = calculateSkuMetrics(ticket.skus);
-                            return (
-                                <div className="flex flex-col">
-                                    <span className="text-gray-600 dark:text-gray-500">
-                                       Sku Count: <strong className="text-gray-800 dark:text-gray-200">{metrics.skuCount}</strong>
-                                    </span>
-                                    <span className="text-gray-400 dark:text-gray-500">
-                                        Total Qty: <strong className="text-gray-800 dark:text-gray-200">{metrics.totalQty}</strong>
-                                    </span>
-                                </div>
-                            );
-                        })()}
-                    </td>
+                  <td className="px-6 py-4 text-sm font-semibold min-w-[160px] align-top">
+  {/* Calculate metrics and display */}
+  {(() => {
+    const metrics = calculateSkuMetrics(ticket.skus);
+    return (
+      <div className="flex flex-col space-y-2">
+        {/* SKU Count */}
+        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+          <span className="text-gray-600 dark:text-gray-400">SKU Count:</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">
+            {metrics.skuCount}
+          </span>
+        </div>
+
+        {/* Total Qty */}
+        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+          <span className="text-gray-600 dark:text-gray-400">Total Qty:</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">
+            {metrics.totalQty}
+          </span>
+        </div>
+      </div>
+    );
+  })()}
+</td>
+
 
                   {/* ✅ SKU/Qty column */}
-<td className="px-4 py-4 text-sm">
-  <div className="flex flex-col space-y-1">
-    {ticket.skus.slice(0, 3).map((s, i) => (
-      <div key={i} className="flex justify-between">
-        <span>{skuLookup(s.sku_id)}</span>
-        <span>{s.qty}</span>
+<td className="px-4 py-4 text-sm align-top min-w-[180px]">
+  <div className="flex flex-col space-y-2">
+    {/* Show the first SKU */}
+    {ticket.skus.slice(0, 1).map((s, i) => (
+      <div
+        key={i}
+        className="flex justify-between items-center rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs font-medium border border-gray-200 dark:border-gray-700"
+      >
+        <span className="text-gray-700 dark:text-gray-200 truncate">
+          {skuLookup(s.sku_id)}
+        </span>
+        <span className="text-gray-900 dark:text-white font-semibold">{s.qty}</span>
       </div>
     ))}
 
-    {/* 👁 View more SKUs (if >3) */}
-    {ticket.skus.length > 3 && (
+    {/* 👁 View more SKUs */}
+    {ticket.skus.length > 1 && (
       <Button
         size="xs"
         variant="ghost"
-        className="text-blue-400 mt-1"
+        className="text-blue-500 hover:text-blue-400 transition-all duration-150 text-xs self-start"
         onClick={() => {
           setViewSkus(ticket.skus);
           setViewTicketId(ticket.project_id);
           setSkuViewDialogOpen(true);
         }}
       >
-        +{ticket.skus.length - 3} more
+        +{ticket.skus.length - 1} more
       </Button>
     )}
 
-    {/* ✏️ Edit SKUs (always visible) */}
+    {/* ✏️ Edit SKUs */}
     <button
       onClick={() => handleEditSkus(ticket)}
-      className="flex items-center text-yellow-400 dark:text-yellow-300 hover:text-yellow-300 mt-1 text-xs"
+      className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
     >
-      <Pencil size={14} className="mr-1" /> Edit SKUs
+      <Pencil size={14} /> Edit SKUs
     </button>
   </div>
 </td>
@@ -271,23 +422,38 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
 
       {/* ✳️ View All SKUs Modal */}
       <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-        <DialogContent className="bg-gray-900 border border-gray-700 text-white">
-          <DialogTitle>All SKUs for Ticket #{viewTicketId} / Total SKU:#{viewSkus.length}</DialogTitle>
-          <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-2">
-            {viewSkus.map((s, i) => (
-              <div key={i} className="flex justify-between border-b border-gray-700 pb-1">
-                <span>{skuLookup(s.sku_id)}</span>
-                <span>{s.qty}</span>
-              </div>
-            ))}
-          </div>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => setSkuViewDialogOpen(false)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+    <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
+      All SKUs for Ticket #{viewTicketId}
+      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+        (Total: {viewSkus.length})
+      </span>
+    </DialogTitle>
+
+    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+      {viewSkus.map((s, i) => (
+        <div
+          key={i}
+          className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+        >
+          <span className="text-gray-700 dark:text-gray-200 truncate">{skuLookup(s.sku_id)}</span>
+          <span className="text-gray-900 dark:text-white font-semibold">{s.qty}</span>
+        </div>
+      ))}
+    </div>
+
+    <DialogFooter className="pt-4">
+      <Button
+        variant="secondary"
+        onClick={() => setSkuViewDialogOpen(false)}
+        className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
 
       {/* Existing SKU editor */}
       <SkuQtyEditor
@@ -297,6 +463,7 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
         initialValues={editingSkus}
         onSave={handleSaveSkus}
       />
+    </div>
     </div>
   );
 }

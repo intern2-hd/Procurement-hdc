@@ -10,6 +10,7 @@ class TicketSku(db.Model):
     ticket_id = db.Column(db.Integer, db.ForeignKey("tickets.project_id"), nullable=False)
     sku_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
     qty = db.Column(db.Integer, nullable=False)
+    completion_qty = db.Column(db.Integer, nullable=True)
     uom = db.Column(db.String(50), nullable=True)  # optional, can copy from SKU
 
     ticket = db.relationship("Ticket", backref="skus")

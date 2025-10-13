@@ -25,10 +25,6 @@ class Ticket(db.Model):
         remote_side=[project_id],  # Ensures the foreign key references the PK
         backref=db.backref('sub_tickets', lazy='dynamic', cascade='all, delete-orphan') 
     )
-    # 'sub_tickets' is the collection of children for this ticket.
-    # 'cascade' ensures sub-tickets are deleted if the parent is deleted.
-    # ---------------------------------------------------------
-    # =========================================================
 
     # Foreign keys (Existing fields)
     sku_id = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=True)
@@ -50,7 +46,7 @@ class Ticket(db.Model):
     )
     status = db.Column(
         db.String(100),
-        default="Ticket Raised",
+        default="New",
         nullable=False,
     )
     approved_date = db.Column(db.Date(), nullable=True)
@@ -84,6 +80,20 @@ class Ticket(db.Model):
     def get_sub_tickets(cls, parent_id):
         """Fetches all direct sub-tickets for a given parent_id."""
         return cls.query.filter(cls.parent_id == parent_id).all()
+    
+
+
+    @classmethod
+    def update_status(self, new_status):
+        """Updates the ticket status and marks the update timestamp."""
+        # Optional: Add validation to check if new_status is valid (e.g., in a list of allowed statuses)
+        if new_status in ["In-Progress", "Completed", "New"]: 
+            self.status = new_status
+            # Ensure updated_at is set to the current time, though onupdate should handle this
+            self.updated_at = helpers.get_ist_now() 
+            db.session.commit()
+            return True
+        return False
     
 
 
