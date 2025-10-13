@@ -252,6 +252,7 @@ export default function PreviewSubTicket({
                                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">{formatDate(ticket.deadline_date)}</td>
                                     
                                     {/* SKU/Qty column (Cloned from TicketPreview) */}
+
                                     <td className="px-4 py-4 text-sm align-top min-w-[180px]">
                                       <div className="flex flex-col space-y-2">
                                         {/* Show the first SKU */}
@@ -291,6 +292,7 @@ export default function PreviewSubTicket({
                                           <Pencil size={14} /> Edit SKUs
                                         </button>
                                       </div>
+
                                     </td>
                                     
                                     {/* Remarks */}
