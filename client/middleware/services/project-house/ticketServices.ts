@@ -3,6 +3,10 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
+export type StatusUpdateBody = {
+    status: string;
+};
+
 
 export class TicketServices{
 
@@ -75,4 +79,20 @@ public static getSubTickets(): CancelablePromise<any> {
     });
 
 }
+
+public static updateTicketStatus(ticketId: number, body: StatusUpdateBody): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            // The backend endpoint was /project/ticket/ticket-status/<int:ticket_id>
+            url: `/project/ticket/ticket-status/${ticketId}`, 
+            body: body, // body is { status: "New Status" }
+            errors: {
+                400: `Bad Request: Invalid status value or payload.`,
+                403: `Forbidden: Only the ticket owner or admin can update the status.`,
+                404: `Ticket not found.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
 }

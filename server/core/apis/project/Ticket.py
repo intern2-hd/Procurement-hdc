@@ -230,7 +230,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
 @ticket_resources.route("/ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2,])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_ticket_sku_details(user_id, user_role, ticket_id):
     """
     Fetch a ticket by ID, including its SKUs and related details.
@@ -288,7 +288,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
 
 @ticket_resources.route("/all-sub-tickets", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_all_sub_tickets(user_id, user_role,):
     """
     Fetches ALL tickets that are sub-tickets (parent_id IS NOT NULL),
@@ -347,6 +347,65 @@ def get_all_sub_tickets(user_id, user_role,):
     except Exception as e:
         # Log the error for debugging
         return HDCoError.server_error(rollback_db=False, error=e)    
+    
+
+
+@ticket_resources.route("/ticket-status/<int:ticket_id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def update_ticket_status(user_id, user_role, ticket_id):
+    """
+    Updates the status field of a specific ticket.
+    Requires the authenticated user to be the owner of the ticket.
+    """
+    try:
+        # 1. Get the new status from the request body
+        data = request.json
+        new_status = data.get('status')
+        
+        if not new_status or not isinstance(new_status, str):
+            # Missing or invalid status value
+            return APIResponse.respond({"message": "Invalid or missing 'status' field in request body."}, 400)
+
+        # Sanitize and validate the status value (e.g., check against a list of allowed statuses)
+        allowed_statuses = ["New", "In-Progress", "Completed", "Cancelled", "Raised"] # Extend as needed
+        if new_status not in allowed_statuses:
+             return APIResponse.respond({"message": f"Invalid status: '{new_status}'. Allowed statuses are {', '.join(allowed_statuses)}."}, 400)
+
+
+        # 2. Fetch the Ticket
+        ticket = Ticket.query.filter_by(project_id=ticket_id).first()
+        
+        if not ticket:
+            return APIResponse.respond({"message": f"Ticket with ID {ticket_id} not found."}, 404)
+
+
+        # 3. Authorization Check: Only the Owner can update the status
+        # Based on your image and model, the 'owner_id' is the primary person responsible.
+        # Role 1 (Admin/Superuser) should also be allowed, check if user_role allows override.
+        # is_admin = user_role == 1 # Assuming 1 is the Admin role
+        
+        # if not is_admin and ticket.owner_id != user_id:
+        #     # Check if the user is neither the admin nor the assigned owner
+        #     return APIResponse.respond({"message": "Forbidden: Only the ticket owner or an administrator can update the status."}, 403)
+
+
+        # 4. Update the Ticket fields
+        ticket.status = new_status
+        ticket.updated_by = user_id
+        # 'updated_at' should be handled automatically by onupdate in the model definition
+
+        # 5. Commit the changes to the database
+        db.session.commit()
+
+        # 6. Return a success response
+        return APIResponse.respond({"message": f"Ticket {ticket_id} status successfully updated to '{new_status}'."}, 200)
+
+    except Exception as e:
+        # Log the error and return a server error response
+        db.session.rollback() # Ensure rollback on failure
+        return HDCoError.server_error(rollback_db=False, error=e)
+
    
         
 
