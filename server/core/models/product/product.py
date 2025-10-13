@@ -32,6 +32,7 @@ class TypeEnum(enum.Enum):
     raw_material = "Raw Material"
     packaging = "Packaging"
     in_house = "In-house"
+    semi_finished = "Semi Finished(WIP)"
 
 
 class ProductValueEnum(str, enum.Enum):
@@ -69,8 +70,12 @@ class ProductTag(db.Model):
     __tablename__ = "product_tags"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"))
-    tag_id = db.Column(db.Integer, db.ForeignKey("tags.id", ondelete="CASCADE"))
+    product_id = db.Column(
+        db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+    tag_id = db.Column(
+        db.Integer, db.ForeignKey("tags.id", ondelete="CASCADE"), index=True
+    )
     added_on = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
 
     product = db.relationship("Product", back_populates="tag_links")
@@ -165,7 +170,7 @@ class Product(db.Model):
     vendor_lead_time = db.Column(db.Integer, nullable=True)
     moq = db.Column(db.Integer, nullable=True)
     status = db.Column(db.Enum(ProductStatusEnum), nullable=True)
-    type = db.Column(db.Enum(TypeEnum), nullable=True)
+    type = db.Column(db.Enum(TypeEnum), nullable=True, index=True)
     priority = db.Column(
         db.Enum(PriorityEnum), nullable=True
     )  # In frontend it's name is Class
@@ -173,11 +178,13 @@ class Product(db.Model):
         db.Enum(ProductValueEnum),
         nullable=True,
         server_default=ProductValueEnum.LOW.name,
+        index=True,
     )
     utilization = db.Column(
         db.Enum(ProductUtilizationEnum),
         nullable=True,
         server_default=ProductUtilizationEnum.LOW.name,
+        index=True,
     )
     min_stock = db.Column(db.Integer, nullable=True, server_default=text("5"))
     max_stock = db.Column(db.Integer, nullable=True, server_default=text("10"))
