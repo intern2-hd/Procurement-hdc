@@ -26,7 +26,6 @@ class Ticket(db.Model):
         backref=db.backref('sub_tickets', lazy='dynamic', cascade='all, delete-orphan') 
     )
 
-
     # Foreign keys (Existing fields)
     sku_id = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=True)
     requester_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)

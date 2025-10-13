@@ -12,7 +12,6 @@ import SkuQtyEditor from "./SkuQtyEditor";
 import { Product, ProductsService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 
-
 interface SkuQty {
   sku_id: number;
   qty: number;
@@ -405,7 +404,6 @@ const isSaving = statusUpdating === tickets.project_id;
     </button>
   </div>
 </td>
-
 
 
                   <td className="px-4 py-4 truncate">{ticket.remarks || "—"}</td>
