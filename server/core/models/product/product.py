@@ -32,7 +32,7 @@ class TypeEnum(enum.Enum):
     raw_material = "Raw Material"
     packaging = "Packaging"
     in_house = "In-house"
-    semi_finished = "Semi Finished(WIP)"
+    semi_finished = "Semi Finished"
 
 
 class ProductValueEnum(str, enum.Enum):
