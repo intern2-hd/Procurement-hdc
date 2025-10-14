@@ -16,11 +16,20 @@ export type TicketFormProps = {
   allUsers: User[];
 };
 
+const TICKET_TYPES = [
+  { label: "Bulk", value: "Bulk" },
+  { label: "Inventory", value: "Inventory" },
+  { label: "NPD", value: "NPD" },
+  { label: "PMN", value: "PMN" },
+  { label: "Customization", value: "Customization" },
+];
+
 // Schema
 const ticketFormSchema = z.object({
   tickets: z
     .array(
       z.object({
+        ticket_type: z.string().min(1, "Ticket Type is required"),
         owner_id: z.coerce.number().min(1, "Owner is required"),
         project_name: z.string().optional(),
 
@@ -40,6 +49,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
       tickets: [
         {
           owner_id: 0,
+          ticket_type: "",
           project_name: "",
           deadline_date: "",
           remarks: "",
@@ -70,7 +80,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
 );
   // Add new row
   const handleAdd = () => {
-    append({ owner_id: 0, project_name: "",deadline_date: "", remarks: "" });
+    append({ owner_id: 0, ticket_type: "",project_name: "",deadline_date: "", remarks: "" });
   };
 
   // Submit form
@@ -140,6 +150,29 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
                   </p>
                 )}
               </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">Ticket type *</label>
+                <Controller
+                name= {`tickets.${index}.ticket_type`}
+                control={form.control}
+                render={({ field }) => (
+                    <Combobox
+                      options={TICKET_TYPES}
+                      value={field.value || ""}
+                      onChange={field.onChange} // value is already string, no conversion needed
+                      placeholder="Select Type"
+                      className="w-full"
+                    />
+                  )}
+                
+                />
+                {form.formState.errors.tickets?.[index]?.ticket_type && (
+                  <p className="text-red-500 text-xs mt-1">
+                    {form.formState.errors.tickets[index].ticket_type?.message}
+                  </p>
+                )}
+                </div>
 
               {/* project name */}
               <div>

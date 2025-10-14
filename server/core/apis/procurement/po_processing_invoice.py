@@ -32,6 +32,11 @@ from sqlalchemy.orm import aliased
 
 from datetime import datetime, timedelta, timezone
 
+from PIL import Image
+import io
+
+
+
 from core.libs.helpers import send_email_on_invoice_creation, send_email_on_Grn_creation
 
 
@@ -74,8 +79,21 @@ def upload_po_invoice(user_id, user_role, order_number):
         # Temp save
         ext = files.filename.rsplit(".", 1)[1].lower()
         unique_name = f"{uuid4().hex}.{ext}"
-        temp_path = os.path.join(os.getcwd(), "upload", unique_name)
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_path = os.path.join(temp_dir, unique_name)
         files.save(temp_path)
+
+        if ext in ["jpg",'jpeg','png','webp']:
+            print("Converting image invoice to PDF for consistent viewer...")
+            image = Image.open(temp_path).convert("RGB")
+            pdf_name = f"{uuid4().hex}.pdf"
+            pdf_path = os.path.join(temp_dir, pdf_name)
+            image.save(pdf_path, "PDF", resolution=100.0)
+            os.remove(temp_path)  # remove old image file
+            temp_path = pdf_path
+            unique_name = pdf_name
+            ext = "pdf"
 
         item_id = upload_file_by_id(
             access_token=token,

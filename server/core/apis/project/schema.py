@@ -25,6 +25,7 @@ class TicketSchema(ma.SQLAlchemyAutoSchema):
     uom = ma.auto_field()
     deadline_date = ma.auto_field()
     remarks = ma.auto_field()
+    ticket_type = ma.auto_field()
     state = ma.auto_field()
     status = ma.auto_field()
     approved_date = ma.auto_field()
