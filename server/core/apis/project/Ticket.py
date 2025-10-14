@@ -418,6 +418,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
         # Log the error and return a server error response
         db.session.rollback() # Ensure rollback on failure
         return HDCoError.server_error(rollback_db=False, error=e)
+<<<<<<< HEAD
     
 
 # update completion qty for sku
@@ -483,6 +484,9 @@ def update_ticket_completion_skus(user_id,user_role,ticket_id):
     except Exception as e:
         db.session.rollback() 
         return HDCoError.server_error(rollback_db=True, error=e)
+=======
+
+>>>>>>> main
    
         
 

@@ -19,7 +19,7 @@ class InventoryDashboardSchema(ma.Schema):
     owner_name = fields.Str()
     collection_name = fields.Str()
     average_run_rate = fields.Float()  # The calculated 30-day average
-    daily_metrics = fields.Nested(DailyMetricSchema, many=True)
+    daily_metrics = fields.Raw()
     highest_daily_run_rate = fields.Float(allow_none=True)
     highest_daily_run_rate_date = fields.Str(allow_none=True)
 

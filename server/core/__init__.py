@@ -3,20 +3,32 @@ import os
 import sys
 import urllib
 
-import redis
+# import redis
 from dotenv import load_dotenv
 from flask import Flask
 from flask_bcrypt import Bcrypt
+from flask_caching import Cache
 from flask_cors import CORS
 from flask_marshmallow import Marshmallow
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
+import redis as redis_lib
 
 
 # Load environment variables from .env file
+
 load_dotenv(override=True)
 
+cache = Cache(
+    config={
+        "CACHE_TYPE": "RedisCache",
+        "CACHE_REDIS_URL": os.getenv("REDIS_URL"),
+        "CACHE_DEFAULT_TIMEOUT": 300,  # Default cache timeout in seconds (e.g., 5 minutes)
+    }
+)
+
 app = Flask(__name__)
+
 
 # logging config
 logging.basicConfig(
@@ -75,11 +87,23 @@ elif db_variant == "postgres":
 else:
     raise ValueError("Unsupported DB_VARIANT. Use 'mssql' or 'postgres'.")
 
-# Initialize extensions
+# ... existing code ...
 CORS(app)
+cache.init_app(app)
 ma = Marshmallow(app)
+# ... existing code ...
 bcrypt = Bcrypt(app)
-redis = redis.Redis.from_url(os.getenv("REDIS_URL"))
+try:
+    redis_url = os.getenv("REDIS_URL")
+    if redis_url:
+        redis = redis_lib.from_url(redis_url)
+    else:
+        redis = redis_lib.Redis(host="localhost", port=6379, decode_responses=True)
+except Exception as e:
+    redis = None
+    logging.error(f"Redis connection failed: {e}")
+
+# redis = redis.Redis.from_url(os.getenv("REDIS_URL"))
 # redis = redis.Redis(host='localhost', port=6379, decode_responses=True)
 db = SQLAlchemy(app)
 migrate = Migrate(app, db)
