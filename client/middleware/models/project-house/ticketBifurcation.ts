@@ -8,6 +8,7 @@ export type TicketBifurcation = {
     uom?: string;               // optional, unit of measure
     deadline_date?: string;     // optional, ISO date string
     remarks?: string;           // optional
+    ticket_type: string;        // optional
     is_new: boolean;            // defaults to true
     state: "raised" | "approved" | "in_production" | "in_packaging" | "completed" | "cancelled"; 
     status: string;             // user-friendly state description

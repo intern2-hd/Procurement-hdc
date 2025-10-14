@@ -29,6 +29,7 @@ export default function TicketsPageClient() {
         TicketServices.getTickets(),
         UsersService.getAllUser()
       ]);
+      console.log("✅ Tickets fetched:", ticketsRes);
       setTickets(ticketsRes.data || ticketsRes || []);
       setUsers(usersRes.data || usersRes || []);
     } catch (err) {

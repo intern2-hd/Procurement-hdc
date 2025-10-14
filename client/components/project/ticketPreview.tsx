@@ -9,12 +9,18 @@ import { Pencil, Eye } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import SkuQtyEditor from "./SkuQtyEditor";
+import SKUCompletionQtyEditor from "./skuCompletionqty";
 import { Product, ProductsService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 
 interface SkuQty {
   sku_id: number;
   qty: number;
+}
+
+interface SkuCompletionQty {
+  sku_id: number;
+  qty: number; // This represents the completion_qty
 }
 
 interface TicketPreviewProps {
@@ -51,10 +57,20 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
 
   const ownerStatuses = ["New", "In-Progress", "Completed","Cancelled"];
 
-  const [activeFilter,setActiveFilter] = useState<"open" | "closed" | "All">("All");
+  const [activeFilter,setActiveFilter] = useState<"open" | "closed" | "All">("open");
 
-  const openStatuses = ["New", "In-Progress", "Raised"];
+  const openStatuses = ["New", "In-Progress", ];
   const closedStatuses = ["Completed", "Cancelled"]; 
+
+
+  const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
+    const [editingCompletionSkus, setEditingCompletionSkus] = useState<SkuCompletionQty[]>([]);
+    const [selectedCompletionTicketId, setSelectedCompletionTicketId] = useState<number | null>(null);
+
+    // 🌟 NEW STATE for "View All Completion SKUs" modal (similar to skuViewDialogOpen)
+    const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
+    const [viewCompletionSkus, setViewCompletionSkus] = useState<SkuCompletionQty[]>([]);
+    const [viewCompletionTicketId, setViewCompletionTicketId] = useState<number | null>(null);
   
 
   const skuLookup = (id: number) => {
@@ -92,6 +108,62 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
     skuCount,
     totalQty,
   };
+};
+
+const handleEditCompletionSkus = async (ticket: TicketBifurcation) => {
+    try {
+        // 1. Fetch the LATEST detailed data for the ticket
+        // This is crucial to get the current state of completion_qty
+        const response = await TicketServices.getTicketById(ticket.project_id);
+        const detailedTicket = response;// Assuming response structure
+
+        console.log("✅ Fetched detailed ticket for completion SKUs:", detailedTicket);
+
+        // 2. Map the data structure for the editor dialog
+        // We use the 'completion_skus' array fetched by the backend GET route
+        // We use the requested SKUs to populate the editor with all possible SKUs,
+        // then pre-fill the 'qty' with the completion_qty if available.
+
+        // Use the main SKUs list to ensure all items are present in the editor
+        const initialCompletionData: SkuCompletionQty[] = detailedTicket.skus.map((s) => ({
+            sku_id: s.sku_id,
+            // Use the stored completion_qty, or 0 if null/undefined
+            qty: s.completion_qty || 0, 
+        }));
+
+        // 3. Set the state and open the dialog
+        setSelectedCompletionTicketId(ticket.project_id);
+        setEditingCompletionSkus(initialCompletionData);
+        setCompletionDialogOpen(true);
+
+    } catch (error) {
+        console.error("❌ Error fetching ticket details for completion:", error);
+        alert(`Failed to load completion SKUs: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+};
+
+
+const handleSaveCompletionSkus = async (values: SkuCompletionQty[]) => {
+    if (!selectedCompletionTicketId) return;
+    
+    try {
+        // 1. Filter out SKUs with zero completion quantity if necessary (Optional optimization)
+        const skusToSave = values.filter(s => s.qty > 0);
+        
+        // 2. Call the new service method
+        await TicketServices.updateTicketCompletionSkus(
+            selectedCompletionTicketId, 
+            skusToSave
+        );
+
+        // 3. Close the dialog and refresh data
+        setCompletionDialogOpen(false);
+        await onRefresh(); // Refresh the main table view
+        
+    } catch (error) {
+        console.error("❌ Error saving completion SKUs:", error);
+        alert(`Failed to save completion SKUs: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
 };
 
 const handleUpdateStatus = async (ticketId: number, status: string) => {
@@ -134,15 +206,15 @@ const handleUpdateStatus = async (ticketId: number, status: string) => {
   });
 
   // 2. Apply Status Filter (Open/Closed/All)
-  if (activeFilter === "Open") {
-    workingTickets = workingTickets.filter((ticket) => 
-      openStatuses.includes(ticket.status || ticket.state)
-    );
-  } else if (activeFilter === "Closed") {
-    workingTickets = workingTickets.filter((ticket) => 
-      closedStatuses.includes(ticket.status || ticket.state)
-    );
-  }
+  if (activeFilter === "open") { // Note the lowercase
+    workingTickets = workingTickets.filter((ticket) => 
+      openStatuses.includes(ticket.status || ticket.state)
+    );
+  } else if (activeFilter === "closed") { // Note the lowercase
+    workingTickets = workingTickets.filter((ticket) => 
+      closedStatuses.includes(ticket.status || ticket.state)
+    );
+  }
 
   // 3. Apply Deadline Sort (Ascending)
   // Tickets with deadlines come first, sorted by earliest date.
@@ -224,20 +296,21 @@ const isSaving = statusUpdating === tickets.project_id;
     </div>
     <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
       {
-        (['All', 'Open', 'Closed'] as const).map(filter => (
-          <button
-            key={filter}
-            onClick={() => setActiveFilter(filter)}
-            className={`
-              py-2 px-4 text-sm font-medium transition-colors duration-200
-              ${activeFilter === filter 
-                ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
-                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
-              }
-            `}
-          >
-            {filter} Tickets
-          </button>
+        (['Open', 'Closed'] as const).map(filter => (
+          <button
+            key={filter}
+            // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
+            onClick={() => setActiveFilter(filter.toLowerCase() as "open" | "closed")} 
+            className={`
+              py-2 px-4 text-sm font-medium transition-colors duration-200
+              ${activeFilter === filter.toLowerCase() 
+                ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+              }
+            `}
+          >
+            {filter} Tickets
+          </button>
         ))
       }
       <div className="flex-grow"></div>
@@ -254,6 +327,7 @@ const isSaving = statusUpdating === tickets.project_id;
             <tr>
               <th className="px-6 py-3 text-left">Actions</th>
               <th className="px-6 py-3 text-left">ID</th>
+              <th className="px-6 py-3 text-left">Ticket Type</th>
               <th className="px-6 py-3 text-left">Project Name</th>
               <th className="px-6 py-3 text-left">Requester</th>
               <th className="px-6 py-3 text-left">Owner</th>
@@ -262,6 +336,7 @@ const isSaving = statusUpdating === tickets.project_id;
               <th className="px-6 py-3 text-left">Deadline</th>
               <th className="px-6 py-3 text-left">SKU Metrics</th>
               <th className="px-6 py-3 text-left">SKU / Qty</th>
+              <th className="px-6 py-3 text-left min-w-[200px] text-purple-600">Completion Qty</th>
               <th className="px-6 py-3 text-left">Remarks</th>
             </tr>
           </thead>
@@ -269,13 +344,14 @@ const isSaving = statusUpdating === tickets.project_id;
           <tbody className="divide-y divide-gray-300 dark:divide-gray-700">
             {filteredTickets.length > 0 ? (
               filteredTickets.map((ticket) => (
-                <tr key={ticket.project_id} className="hover:bg-gray-400 dark:hover:bg-gray-800 transition-colors duration-150">
+                <tr key={ticket.project_id} className="hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors duration-150">
                   <td className="px-4 py-4 dark:text-gray-400 text-center">
                     <Link href={`/project-house/add-sub-ticket/${ticket.project_id}`} className=" dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400">
                       <Eye size={18} />
                     </Link>
                   </td>
                   <td className="px-4 py-4  dark:text-blue-400">#{ticket.project_id}</td>
+                  <td className="px-4 py-4 dark:text-purple-500">{ticket.ticket_type || "General"} </td>
                   <td className="px-4 py-4 text-red-500 dark:text-red-500">{ticket.project_name || "N/A"}</td>
                   <td className="px-4 py-4  dark:text-gray-400">{ownerLookup(ticket.requester_id, allUsers)}</td>
                   <td className="px-4 py-4">{ownerLookup(ticket.owner_id, allUsers)}</td>
@@ -315,9 +391,7 @@ const isSaving = statusUpdating === tickets.project_id;
           </option>
         ))}
 
-      {!isSaving && !ownerStatuses.includes(ticket.state) && (
-        <option value={ticket.state}>{ticket.state}</option>
-      )}
+      
     </select>
 
     {/* ▼ Dropdown arrow icon */}
@@ -400,9 +474,60 @@ const isSaving = statusUpdating === tickets.project_id;
       onClick={() => handleEditSkus(ticket)}
       className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
     >
-      <Pencil size={14} /> Edit SKUs
+      <Pencil size={14} /> Add SKUs
     </button>
   </div>
+</td>
+
+<td className="px-4 py-4 text-sm align-top min-w-[200px] text-purple-700 dark:text-purple-400">
+    <div className="flex flex-col space-y-2">
+        {/* Find SKUs with completion_qty set and show the first one */}
+        {ticket.skus
+            .filter(s => s.completion_qty && s.completion_qty > 0)
+            .slice(0, 1)
+            .map((s, i) => (
+                <div
+                    key={i}
+                    className="flex justify-between items-center rounded-md bg-purple-50/10 dark:bg-purple-900/20 px-2 py-1 text-xs font-medium border border-purple-200 dark:border-purple-800"
+                >
+                    <span className="text-gray-700 dark:text-gray-200 truncate">
+                        {skuLookup(s.sku_id)}
+                    </span>
+                    <span className="text-purple-700 dark:text-purple-300 font-bold">
+                        {s.completion_qty}
+                    </span>
+                </div>
+            ))}
+
+        {/* 👁 View more Completion SKUs button */}
+        {ticket.skus.filter(s => s.completion_qty && s.completion_qty > 0).length > 0 && (
+            <Button
+                size="xs"
+                variant="ghost"
+                className="text-purple-500 hover:text-purple-400 transition-all duration-150 text-xs self-start"
+                onClick={() => {
+                    // Filter and map the completion data for the view modal
+                    const completed = ticket.skus
+                        .filter(s => s.completion_qty && s.completion_qty > 0)
+                        .map(s => ({ sku_id: s.sku_id, qty: s.completion_qty || 0 }));
+                        
+                    setViewCompletionSkus(completed);
+                    setViewCompletionTicketId(ticket.project_id);
+                    setCompletionViewDialogOpen(true);
+                }}
+            >
+                +{ticket.skus.filter(s => s.completion_qty && s.completion_qty > 0).length - 1} more
+            </Button>
+        )}
+
+        {/* ✏️ Edit Completion Qty button */}
+        <button
+            onClick={() => handleEditCompletionSkus(ticket)}
+            className="flex items-center gap-1 text-purple-600 hover:text-purple-500 transition-all duration-150 text-xs font-medium self-start mt-1"
+        >
+            <Pencil size={14} /> Add Completion Qty
+        </button>
+    </div>
 </td>
 
 
@@ -454,6 +579,41 @@ const isSaving = statusUpdating === tickets.project_id;
   </DialogContent>
 </Dialog>
 
+<Dialog open={completionViewDialogOpen} onOpenChange={setCompletionViewDialogOpen}>
+        <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+            <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
+                Completed SKUs for Ticket #{viewCompletionTicketId}
+                <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+                    (Total: {viewCompletionSkus.length})
+                </span>
+            </DialogTitle>
+
+            <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+                {viewCompletionSkus.map((s, i) => (
+                    <div
+                        key={i}
+                        className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
+                    >
+                        <span className="text-gray-700 dark:text-gray-200 truncate">{skuLookup(s.sku_id)}</span>
+                        <span className="text-purple-700 dark:text-purple-300 font-semibold">{s.qty}</span>
+                    </div>
+                ))}
+            </div>
+
+            <DialogFooter className="pt-4">
+                <Button
+                    variant="secondary"
+                    onClick={() => setCompletionViewDialogOpen(false)}
+                    className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+                >
+                    Close
+                </Button>
+            </DialogFooter>
+        </DialogContent>
+    </Dialog>
+
+
+
 
       {/* Existing SKU editor */}
       <SkuQtyEditor
@@ -463,6 +623,15 @@ const isSaving = statusUpdating === tickets.project_id;
         initialValues={editingSkus}
         onSave={handleSaveSkus}
       />
+
+      <SKUCompletionQtyEditor 
+    open={completionDialogOpen} // Controlled by the state you already created
+    onClose={() => setCompletionDialogOpen(false)}
+    allSkus={allSkus}
+    initialValues={editingCompletionSkus} // Populated in handleEditCompletionSkus
+    onSave={handleSaveCompletionSkus} // Your handler to call the API
+    dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
+/>
     </div>
     </div>
   );

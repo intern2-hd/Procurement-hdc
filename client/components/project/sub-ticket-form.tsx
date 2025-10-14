@@ -22,6 +22,14 @@ export type SubTicketFormProps = {
     parentTicket: TicketBifurcation;
 };
 
+const TICKET_TYPES=[
+    { label: "Bulk", value: "Bulk" },
+  { label: "Inventory", value: "Inventory" },
+  { label: "NPD", value: "NPD" },
+  { label: "PMN", value: "PMN" },
+  { label: "Customization", value: "Customization" },
+];
+
 // --- Schema (Add parent_id here for clarity, though it's dynamic) ---
 // Note: You may need to add SKU/Qty fields to this schema if you manage them here.
 const subTicketFormSchema = z.object({
@@ -29,6 +37,7 @@ const subTicketFormSchema = z.object({
         .array(
             z.object({
                 owner_id: z.coerce.number().min(1, "Owner is required"),
+                ticket_type: z.string().min(1, "Ticket Type is required"),
                 project_name: z.string().optional(),
                 deadline_date: z.string().optional(),
                 remarks: z.string().optional(),
@@ -45,7 +54,7 @@ export default function SubTicketForm({ allUsers, allSkus, initialParentId, pare
     const form = useForm<SubTicketFormType>({
         resolver: zodResolver(subTicketFormSchema),
         defaultValues: {
-            tickets: [{ owner_id: 0, project_name: "", deadline_date: "", remarks: "" }],
+            tickets: [{ owner_id: 0, ticket_type: "",project_name: "", deadline_date: "", remarks: "" }],
         },
     });
 
@@ -69,7 +78,7 @@ export default function SubTicketForm({ allUsers, allSkus, initialParentId, pare
 
 
     const handleAdd = () => {
-        append({ owner_id: 0, deadline_date: "", remarks: "" });
+        append({ owner_id: 0, ticket_type: "", project_name: "", deadline_date: "", remarks: "" });
     };
 
     // --- SUBMISSION HANDLER ---
@@ -145,6 +154,32 @@ export default function SubTicketForm({ allUsers, allSkus, initialParentId, pare
 
                                 {form.formState.errors.tickets?.[index]?.owner_id && (<p className="text-red-500 text-xs mt-1">{form.formState.errors.tickets[index].owner_id?.message}</p>)}
                             </div>
+
+
+                            <div>
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">Ticket type *</label>
+                <Controller
+                name= {`tickets.${index}.ticket_type`}
+                control={form.control}
+                render={({ field }) => (
+                    <Combobox
+                      options={TICKET_TYPES}
+                      value={field.value || ""}
+                      onChange={field.onChange} // value is already string, no conversion needed
+                      placeholder="Select Type"
+                      className="w-full"
+                    />
+                  )}
+                
+                />
+                {form.formState.errors.tickets?.[index]?.ticket_type && (
+                  <p className="text-red-500 text-xs mt-1">
+                    {form.formState.errors.tickets[index].ticket_type?.message}
+                  </p>
+                )}
+                </div>
+
+                            
 
                             {/* project name */}
                             <div>
