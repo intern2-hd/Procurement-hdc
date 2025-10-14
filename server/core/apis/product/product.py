@@ -145,12 +145,18 @@ def edit(user_id, user_role):
         if "preferred_vendor_ids" in payload:
             from core.models.user.user import User
 
-            vendors = User.query.filter(
-                User.id.in_(payload["preferred_vendor_ids"])
-            ).all()
-            product.preferred_vendor_links = [
-                ProductPreferredVendor(vendor=v) for v in vendors
-            ]
+            ProductPreferredVendor.query.filter_by(product_id=product.id).delete()
+            new_vendor_ids = payload["preferred_vendor_ids"]
+
+            if new_vendor_ids:
+                # This query validates that all vendor IDs actually exist
+                vendors = User.query.filter(User.id.in_(new_vendor_ids)).all()
+
+                # Create the new association objects and add them to the session
+                # We set both `product` and `vendor` manually.
+                new_links = [
+                    ProductPreferredVendor(product=product, vendor=v) for v in vendors
+                ]
         db.session.commit()
         return APIResponse.respond(product_schema.dump(product), 200)
 

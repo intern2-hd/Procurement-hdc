@@ -432,7 +432,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     { id: "raw_material", name: "Raw Material" },
     { id: "packaging", name: "Packaging" },
     { id: "in_house", name: "In-house" },
-    { id: "semi_finished", name: "Semi Finished(WIP)" },
+    { id: "semi_finished", name: "Semi Finished" },
   ];
   const priorityOptions = [
     { id: "B", name: "B" },
