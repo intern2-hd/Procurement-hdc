@@ -29,17 +29,13 @@ def create(user_id, user_role):
     # Required fields
     sku = payload.get("sku")
     barcode = payload.get("barcode")
-    name = payload.get("name")
-    image_url = payload.get("image_url", "")
-    mrp = payload.get("mrp")
-    asp = payload.get("asp")
-    print(
-        f"sku: {sku}, barcode: {barcode}, name:{name}, image_url:{image_url}, mrp:{mrp}"
-    )
-    if not sku or not name or not mrp:
-        return APIResponse.respond(
-            {"message": "sku, name, mrp, and image_url are required"}, 400
-        )
+    # name = payload.get("name")
+    # image_url = payload.get("image_url", "")
+    # mrp = payload.get("mrp")
+    # asp = payload.get("asp")
+    print(f"sku: {sku}, barcode: {barcode}")
+    if not sku:
+        return APIResponse.respond({"message": "sku and image_url are required"}, 400)
 
     if Product.get_by_barcode(barcode) and barcode != None:
         return APIResponse.respond(
@@ -58,9 +54,6 @@ def create(user_id, user_role):
         # Initialize product with required fields
         product = Product(
             sku=sku,
-            name=name,
-            mrp=mrp,
-            image_url=image_url,
             created_by=user_id,
             updated_by=user_id,
         )

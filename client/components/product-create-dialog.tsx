@@ -166,7 +166,7 @@ const MessageAlert = ({ message }) => {
   );
 };
 
-const REQUIRED_FIELDS_NAMES = ["sku", "name", "mrp", "cop", "asp"];
+const REQUIRED_FIELDS_NAMES = ["sku", "cop"];
 
 export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   open,
