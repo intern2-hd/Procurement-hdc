@@ -24,6 +24,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
@@ -60,9 +72,11 @@ const PER_PAGE = 30;
 const ScorecardDisplay = ({
   scorecard,
   title,
+  onStatusClick,
 }: {
   scorecard: ScorecardData;
   title: string;
+  onStatusClick?: (status: string, title: string) => void;
 }) => {
   const getScorecardEmoji = () => {
     if (scorecard.score_percentage >= 95)
@@ -76,6 +90,16 @@ const ScorecardDisplay = ({
 
   const handleClick = () => {
     setIsFlipped(!isFlipped);
+  };
+  const handleDetailClick = (
+    e: React.MouseEvent<HTMLDivElement>,
+    status: string,
+    displayTitle: string,
+  ) => {
+    if (onStatusClick) {
+      e.stopPropagation(); // Prevents card from flipping
+      onStatusClick(status, displayTitle);
+    }
   };
 
   return (
@@ -96,19 +120,63 @@ const ScorecardDisplay = ({
         </div>
         <div className="flip-card-back bg-card rounded-lg flex flex-col justify-center items-center p-4">
           <div className="flex flex-col space-y-2 text-sm">
-            <div className="flex items-center space-x-2">
+            <div
+              className={`flex items-center space-x-2 p-1 rounded ${
+                onStatusClick ? "cursor-pointer hover:bg-muted" : ""
+              }`}
+              onClick={(e) =>
+                handleDetailClick(
+                  e,
+                  "in_stock",
+                  `${scorecard.ticks} In Stock Products`,
+                )
+              }
+            >
               <CheckCircle2 className="h-4 w-4 text-green-500" />
               <span>{scorecard.ticks} In Stock</span>
             </div>
-            <div className="flex items-center space-x-2">
+            <div
+              className={`flex items-center space-x-2 p-1 rounded ${
+                onStatusClick ? "cursor-pointer hover:bg-muted" : ""
+              }`}
+              onClick={(e) =>
+                handleDetailClick(
+                  e,
+                  "overstock",
+                  `${scorecard.exclamations} Overstock Products`,
+                )
+              }
+            >
               <AlertCircle className="h-4 w-4 text-yellow-500" />
               <span>{scorecard.exclamations} Overstock</span>
             </div>
-            <div className="flex items-center space-x-2">
+            <div
+              className={`flex items-center space-x-2 p-1 rounded ${
+                onStatusClick ? "cursor-pointer hover:bg-muted" : ""
+              }`}
+              onClick={(e) =>
+                handleDetailClick(
+                  e,
+                  "understock",
+                  `${scorecard.crosses} Understock Products`,
+                )
+              }
+            >
               <XCircle className="h-4 w-4 text-destructive" />
               <span>{scorecard.crosses} Understock</span>
             </div>
-            <div className="flex items-center space-x-2">
+            <div
+              className={`flex items-center space-x-2 p-1 rounded ${
+                onStatusClick ? "cursor-pointer hover:bg-muted" : ""
+              }`}
+              onClick={(e) =>
+                handleDetailClick(
+                  e,
+                  "zero_stock",
+                  `${scorecard.zeros} Zero Stock Products`,
+                )
+              }
+            >
               <XCircle className="h-4 w-4 text-muted-foreground" />
               <span>{scorecard.zeros} Zero Stock</span>
             </div>
@@ -157,6 +225,12 @@ const InventoryDashboardPage = () => {
   const [productTypes, setProductTypes] = useState<string[]>([]);
   const [owners, setOwners] = useState<string[]>([]);
   const [collections, setCollections] = useState<ProductTag[]>([]);
+  const [modalData, setModalData] = useState<{
+    isOpen: boolean;
+    title: string;
+    items: any[];
+  }>({ isOpen: false, title: "", items: [] });
+  const [isModalLoading, setIsModalLoading] = useState(false);
 
   const handleFilterChange = (
     field: keyof typeof filterSelections,
@@ -183,6 +257,29 @@ const InventoryDashboardPage = () => {
       setCurrentPage(1);
     }
     setCachedPages({});
+  };
+
+  const handleStatusClick = async (status: string, title: string) => {
+    setIsModalLoading(true);
+    setModalData({ isOpen: true, title: title, items: [] }); // Open modal immediately with a title
+
+    const queryParams = {
+      ...appliedFilters,
+      search_term: searchTerm,
+      status_filter: status,
+      status_date: appliedFilters.end_date,
+    };
+
+    try {
+      // This calls the new function you added to DashboardService.ts
+      const result = await DashboardService.getInventoryItemsByStatus(queryParams);
+      setModalData((prev) => ({ ...prev, items: result.items }));
+    } catch (error) {
+      console.error("Failed to fetch status items for modal:", error);
+      setModalData((prev) => ({ ...prev, items: [] })); // Clear items on error
+    } finally {
+      setIsModalLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -542,7 +639,11 @@ const InventoryDashboardPage = () => {
       ) : (
         <div className="flex flex-col md:flex-row gap-4">
           {oneDayScorecard && (
-            <ScorecardDisplay scorecard={oneDayScorecard} title="Today's" />
+            <ScorecardDisplay
+              scorecard={oneDayScorecard}
+              title="Today's"
+              onStatusClick={handleStatusClick}
+            />
           )}
           {sevenDayScorecard && (
             <ScorecardDisplay scorecard={sevenDayScorecard} title="Last 7 Days" />
@@ -613,6 +714,115 @@ const InventoryDashboardPage = () => {
           </p>
         </div>
       )}
+      <Dialog
+        open={modalData.isOpen}
+        onOpenChange={(isOpen) => setModalData((prev) => ({ ...prev, isOpen }))}
+      >
+        <DialogContent className="max-w-6xl max-h-[80vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle>{modalData.title}</DialogTitle>
+          </DialogHeader>
+          <div className="overflow-y-auto flex-grow">
+            {isModalLoading ? (
+              <div className="flex justify-center items-center h-full">
+                <p>Loading items...</p>
+              </div>
+            ) : modalData.items.length > 0 ? (
+              <table className="w-full text-sm text-left">
+                <thead className="text-xs text-muted-foreground uppercase bg-muted sticky top-0">
+                  <tr>
+                    <th scope="col" className="px-6 py-3">
+                      SKU
+                    </th>
+                    <th scope="col" className="px-6 py-3">
+                      Product Name
+                    </th>
+                    <th scope="col" className="px-6 py-3 text-center">
+                      Min Stock
+                    </th>
+                    <th scope="col" className="px-6 py-3 text-center">
+                      Max Stock
+                    </th>
+                    <th scope="col" className="px-6 py-3 text-center">
+                      Available
+                    </th>
+                    <th scope="col" className="px-6 py-3 text-center">
+                      Open POs?
+                    </th>
+                    <th scope="col" className="px-6 py-3 text-center">
+                      Balance Qty to Receive
+                    </th>
+                    <th scope="col" className="px-6 py-3 min-w-[150px]">
+                      Due Dates
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {modalData.items.map((item) => (
+                    <tr key={item.sku} className="bg-card border-b">
+                      <td className="px-6 py-4 font-medium whitespace-nowrap">
+                        <HoverCard>
+                          <HoverCardTrigger asChild>
+                            <span className="cursor-pointer">{item.sku}</span>
+                          </HoverCardTrigger>
+                          <HoverCardContent className="w-68">
+                            {item.image_url ? (
+                              <img
+                                src={item.image_url}
+                                alt={item.sku}
+                                className="h-60 w-60 object-cover rounded-md"
+                                onError={(e) => {
+                                  (e.target as HTMLImageElement).src =
+                                    "https://placehold.co/240x240/27272a/71717a?text=No+Image";
+                                }}
+                              />
+                            ) : (
+                              <div className="flex items-center justify-center h-60 w-60 bg-muted rounded-md">
+                                <p className="text-sm text-muted-foreground">
+                                  No Image
+                                </p>
+                              </div>
+                            )}
+                          </HoverCardContent>
+                        </HoverCard>
+                      </td>
+                      <td className="px-6 py-4">{item.name}</td>
+                      <td className="px-6 py-4 text-center">{item.min_stock}</td>
+                      <td className="px-6 py-4 text-center">{item.max_stock}</td>
+                      <td className="px-6 py-4 text-center">
+                        {item.available_stock}
+                      </td>
+                      <td
+                        className={`px-6 py-4 text-center font-medium ${
+                          item.has_open_po.startsWith("Yes")
+                            ? "text-green-500"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {item.has_open_po}
+                      </td>
+                      <td className="px-6 py-4 text-center">
+                        {item.total_balance_quantity}
+                      </td>
+                      <td className="px-6 py-4">
+                        {item.due_dates.length > 0
+                          ? item.due_dates
+                              .map((date) => format(new Date(date), "MMM d"))
+                              .join(", ")
+                          : "N/A"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="flex justify-center items-center h-full">
+                <p>No items found for this status with the current filters.</p>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

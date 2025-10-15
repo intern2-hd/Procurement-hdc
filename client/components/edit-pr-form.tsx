@@ -1020,7 +1020,7 @@ export default function EditPRForm({
                                           key={idx}
                                           className="flex justify-between items-center px-3 py-2 text-sm"
                                         >
-                                          <div className="grid grid-cols-7 gap-20 w-full">
+                                          <div className="grid grid-cols-9 gap-20 w-full">
                                             <span>
                                               <b>POID:</b> {mr.id}
                                             </span>
@@ -1034,10 +1034,30 @@ export default function EditPRForm({
                                               <b>Rate:</b> {mr.rate}
                                             </span>
                                             <span>
-                                              <b>Quantity:</b> {mr.qty}
+                                              <b>Order Qty:</b> {mr.qty}
                                             </span>
                                             <span>
                                               <b>Date:</b> {mr.date}
+                                            </span>
+                                            <span className="col-span-1">
+                                              <b>Status:</b>{" "}
+                                              {mr.is_open ? (
+                                                <span className="font-semibold text-green-600 dark:text-green-400">
+                                                  Open
+                                                </span>
+                                              ) : (
+                                                <span className="font-semibold text-red-600 dark:text-red-400">
+                                                  Closed
+                                                </span>
+                                              )}
+                                            </span>
+                                            <span>
+                                              <b>Balance Qty:</b>{" "}
+                                              {mr.balance_quantity ?? "N/A"}
+                                            </span>
+                                            <span>
+                                              <b>Due Date:</b>{" "}
+                                              {mr.due_date ?? "N/A"}
                                             </span>
                                             <span>
                                               <Button

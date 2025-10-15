@@ -40,5 +40,9 @@ export type MR = {
 
   rate: number;
   qty: number;
-  
+
+  // PO Status
+  is_open?: boolean;
+  balance_quantity?: number;
+  due_date?: string;
 };
