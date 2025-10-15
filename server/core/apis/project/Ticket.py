@@ -344,6 +344,7 @@ def get_all_sub_tickets(user_id, user_role,):
                 ticket_data["skus"].append({
                     "id": ts.id,
                     "sku_id": ts.sku_id,
+                    "completion_qty": ts.completion_qty or 0,
                     # NOTE: To get sku_name and uom, the relationship 'ts.sku' must be eagerly loaded or queried here.
                     # Assuming 'ts.sku' works based on your ticket-details example:
                     "sku_name": ts.sku.sku if hasattr(ts, 'sku') and ts.sku else None,
