@@ -145,8 +145,9 @@ def edit(user_id, user_role):
         if "preferred_vendor_ids" in payload:
             from core.models.user.user import User
 
-            ProductPreferredVendor.query.filter_by(product_id=product.id).delete()
             new_vendor_ids = payload["preferred_vendor_ids"]
+
+            ProductPreferredVendor.query.filter_by(product_id=product.id).delete()
 
             if new_vendor_ids:
                 # This query validates that all vendor IDs actually exist
@@ -157,6 +158,7 @@ def edit(user_id, user_role):
                 new_links = [
                     ProductPreferredVendor(product=product, vendor=v) for v in vendors
                 ]
+                db.session.add_all(new_links)
         db.session.commit()
         return APIResponse.respond(product_schema.dump(product), 200)
 
