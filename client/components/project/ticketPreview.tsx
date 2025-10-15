@@ -19,6 +19,7 @@ interface SkuQty {
 }
 
 interface SkuCompletionQty {
+  assigned_qty: number;
   sku_id: number;
   qty: number; // This represents the completion_qty
 }
@@ -126,9 +127,12 @@ const handleEditCompletionSkus = async (ticket: TicketBifurcation) => {
 
         // Use the main SKUs list to ensure all items are present in the editor
         const initialCompletionData: SkuCompletionQty[] = detailedTicket.skus.map((s) => ({
+          
             sku_id: s.sku_id,
-            // Use the stored completion_qty, or 0 if null/undefined
+            assigned_qty: s.qty || 0,
             qty: s.completion_qty || 0, 
+
+
         }));
 
         // 3. Set the state and open the dialog
@@ -509,7 +513,7 @@ const isSaving = statusUpdating === tickets.project_id;
                     // Filter and map the completion data for the view modal
                     const completed = ticket.skus
                         .filter(s => s.completion_qty && s.completion_qty > 0)
-                        .map(s => ({ sku_id: s.sku_id, qty: s.completion_qty || 0 }));
+                        .map(s => ({ sku_id: s.sku_id, qty: s.completion_qty || 0 , assigned_qty: s.assigned_qty || 0}));
                         
                     setViewCompletionSkus(completed);
                     setViewCompletionTicketId(ticket.project_id);
