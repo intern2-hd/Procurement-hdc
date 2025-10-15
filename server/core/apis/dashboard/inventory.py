@@ -119,6 +119,15 @@ def _get_filtered_products_query():
 
     return base_product_query, start_date, end_date
 
+            # This JOIN is essential for filtering by daily status
+            base_product_query = base_product_query.join(
+                ProductDailyMetrics, Product.id == ProductDailyMetrics.product_id
+            )
+
+            # Filter to the specific date from the scorecard
+            base_product_query = base_product_query.filter(
+                ProductDailyMetrics.date == status_date
+            )
 
 # --- SCORECARD CALCULATION LOGIC (UNCHANGED) ---
 def _calculate_all_scorecards_in_one_query(
