@@ -12,6 +12,7 @@ import { Product, ProductsService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { toast } from "sonner";
 import useSearchStore from "@/stores/searchStore";
+import SKUCompletionQtyEditor from "./skuCompletionqty";
 
 interface SkuQty {
   sku_id: number;
@@ -28,6 +29,12 @@ interface SubTicketPreviewProps {
   allUsers: User[];
   onRefresh: () => void;
   isGlobalView?: boolean;
+}
+
+interface SkuCompletionQty {
+  assigned_qty: number;
+  sku_id: number;
+  qty: number;
 }
 
 const formatDate = (dateString: string | null | undefined): string => {
@@ -54,6 +61,18 @@ export default function PreviewSubTicket({
   const [skuViewDialogOpen, setSkuViewDialogOpen] = useState(false);
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
+
+
+  // completion qty view state
+  const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
+  const [editingCompletionSkus,setEditingCompletionSkus] = useState<SkuCompletionQty[]>([]);
+  const [selectedCompletionTicketId,setSelectedCompletionTicketId] = useState<number | null>(null);
+
+
+  const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
+      const [viewCompletionSkus, setViewCompletionSkus] = useState<SkuCompletionQty[]>([]);
+      const [viewCompletionTicketId, setViewCompletionTicketId] = useState<number | null>(null);
+
 
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
@@ -177,6 +196,45 @@ export default function PreviewSubTicket({
     setSkuDialogOpen(true);
   };
 
+  const handleEditCompletionSkus = (ticket: TicketBifurcation) => {
+    setSelectedCompletionTicketId(ticket.project_id);
+    // Map the ticket SKUs to the SkuCompletionQty format
+    const initialData: SkuCompletionQty[] = Array.isArray(ticket.skus)
+      ? ticket.skus.map((s) => ({
+          sku_id: s.sku_id,
+          assigned_qty: s.qty, // Original required quantity
+          qty: s.completion_qty || 0, // Current completion quantity
+        }))
+      : [];
+    setEditingCompletionSkus(initialData.length > 0 ? initialData : [{ sku_id: 0, qty: 0, assigned_qty: 0 }]);
+    setCompletionDialogOpen(true);
+  };
+
+  // ✨ NEW: Handler to save the Completion Qty
+  const handleSaveCompletionSkus = async (values: SkuCompletionQty[]) => {
+    if (!selectedCompletionTicketId) return;
+
+    try {
+      // 1. Filter out the assigned_qty field for the backend
+      const skusToSave = values.map((v) => ({
+        sku_id: v.sku_id,
+        qty: v.qty, // This is the new completion_qty
+      }));
+
+      // 2. Call the API (assuming the backend service can handle a list of SKUs and update completion_qty)
+      // NOTE: You might need a dedicated API endpoint like updateTicketCompletionSkus if updateTicketSkus doesn't handle completion_qty.
+      // Assuming updateTicketSkus or a similar method works for now:
+      await TicketServices.updateTicketCompletionSkus(selectedCompletionTicketId, skusToSave);
+      
+      toast.success("✅ Completion quantities updated successfully!");
+      await onRefresh();
+      setCompletionDialogOpen(false);
+    } catch (e) {
+      console.error("❌ Error updating completion SKUs", e);
+      toast.error("Failed to update completion quantities.");
+    }
+  };
+
   const handleSaveSkus = async (values: SkuQty[]) => {
     if (!selectedTicketId) return;
     try {
@@ -272,6 +330,7 @@ export default function PreviewSubTicket({
                   "Deadline",
                   "SKU Metrics",
                   "SKU / Qty",
+                  "Completion Qty",
                   "Remarks",
                 ].map((h) => (
                   <th key={h} className="px-6 py-3 text-left font-semibold">
@@ -436,6 +495,69 @@ export default function PreviewSubTicket({
                       </div>
                     </td>
 
+                   <td className="px-4 py-4 text-sm align-top min-w-[200px] text-purple-700 dark:text-purple-400">
+    <div className="flex flex-col space-y-2">
+        {/* Find SKUs with completion_qty set and show the first one */}
+        {ticket.skus
+            .filter(s => s.completion_qty && s.completion_qty > 0)
+            .slice(0, 1)
+            .map((s, i) => (
+                <div
+                    key={i}
+                    className="flex justify-between items-center rounded-md bg-purple-50/10 dark:bg-purple-900/20 px-2 py-1 text-xs font-medium border border-purple-200 dark:border-purple-800"
+                >
+                    <span className="text-gray-700 dark:text-gray-200 truncate">
+                        {skuLookup(s.sku_id)}
+                    </span>
+                    <span className="text-purple-700 dark:text-purple-300 font-bold">
+                        {s.completion_qty}
+                    </span>
+                </div>
+            ))}
+
+        {/* 👁 View more Completion SKUs button: THE CORRECTED LOGIC */}
+        {(() => {
+            // Calculate the total number of SKUs with a completion quantity > 0
+            const completedSkus = ticket.skus.filter(s => s.completion_qty && s.completion_qty > 0);
+            const totalCompleted = completedSkus.length;
+
+            // Only show the "View more" button if there is more than 1 completed SKU
+            if (totalCompleted > 1) {
+                return (
+                    <Button
+                        size="xs"
+                        variant="ghost"
+                        className="text-purple-500 hover:text-purple-400 transition-all duration-150 text-xs self-start"
+                        onClick={() => {
+                            // Map all completed SKUs for the view modal
+                            const completed = completedSkus.map(s => ({ 
+                                sku_id: s.sku_id, 
+                                qty: s.completion_qty || 0, 
+                                assigned_qty: s.qty || 0 // Use s.qty as assigned_qty
+                            }));
+                            
+                            setViewCompletionSkus(completed);
+                            setViewCompletionTicketId(ticket.project_id);
+                            setCompletionViewDialogOpen(true);
+                        }}
+                    >
+                        +{totalCompleted - 1} more
+                    </Button>
+                );
+            }
+            return null;
+        })()}
+
+        {/* ✏️ Edit Completion Qty button */}
+        <button
+            onClick={() => handleEditCompletionSkus(ticket)}
+            className="flex items-center gap-1 text-purple-600 hover:text-purple-500 transition-all duration-150 text-xs font-medium self-start mt-1"
+        >
+            <Pencil size={14} /> Add Completion Qty
+        </button>
+    </div>
+</td>
+
                     <td className="px-4 py-4 text-gray-300">
                       {ticket.remarks || "—"}
                     </td>
@@ -476,6 +598,40 @@ export default function PreviewSubTicket({
         </DialogContent>
       </Dialog>
 
+      <Dialog open={completionViewDialogOpen} onOpenChange={setCompletionViewDialogOpen}>
+              <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+                  <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
+                      Completed SKUs for Ticket #{viewCompletionTicketId}
+                      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+                          (Total: {viewCompletionSkus.length})
+                      </span>
+                  </DialogTitle>
+      
+                  <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+                      {viewCompletionSkus.map((s, i) => (
+                          <div
+                              key={i}
+                              className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
+                          >
+                              <span className="text-gray-700 dark:text-gray-200 truncate">{skuLookup(s.sku_id)}</span>
+                              <span className="text-purple-700 dark:text-purple-300 font-semibold">{s.qty}</span>
+                          </div>
+                      ))}
+                  </div>
+      
+                  <DialogFooter className="pt-4">
+                      <Button
+                          variant="secondary"
+                          onClick={() => setCompletionViewDialogOpen(false)}
+                          className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+                      >
+                          Close
+                      </Button>
+                  </DialogFooter>
+              </DialogContent>
+          </Dialog>
+      
+
       <SkuQtyEditor
         open={skuDialogOpen}
         onClose={() => setSkuDialogOpen(false)}
@@ -483,6 +639,16 @@ export default function PreviewSubTicket({
         initialValues={editingSkus}
         onSave={handleSaveSkus}
       />
+      <SKUCompletionQtyEditor 
+          open={completionDialogOpen} // Controlled by the state you already created
+          onClose={() => setCompletionDialogOpen(false)}
+          allSkus={allSkus}
+          initialValues={editingCompletionSkus} // Populated in handleEditCompletionSkus
+          onSave={handleSaveCompletionSkus} // Your handler to call the API
+          dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
+      />
+
+      
     </div>
   );
 }
