@@ -35,6 +35,25 @@ interface InventoryScorecardResponse {
   thirty_day_scorecard: InventoryScorecard;
 }
 
+interface InventoryItemsByStatusResponse {
+  items: {
+    sku: string;
+    name: string;
+    image_url: string;
+    available_stock: number;
+    min_stock: number;
+    max_stock: number;
+    total_balance_quantity: number;
+    has_open_po: string;
+    due_dates: string[];
+  }[];
+}
+
+interface StatusFilters extends BaseFilters {
+  status_filter: string;
+  status_date: string;
+}
+
 // --- NEW: Profitability Types ---
 interface ProfitabilityScorecard {
   score_percentage: number;
@@ -124,6 +143,28 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+      },
+    });
+  }
+
+  public static getInventoryItemsByStatus(
+    filters: StatusFilters,
+  ): CancelablePromise<InventoryItemsByStatusResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/inventory/items_by_status", // The new URL
+      query: {
+        // It sends all the same filters as the other endpoints...
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
+        // ...plus the two new filters for the modal
+        status_filter: filters.status_filter,
+        status_date: filters.status_date,
       },
     });
   }
