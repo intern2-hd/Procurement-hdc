@@ -8,6 +8,11 @@ export type StatusUpdateBody = {
 };
 
 
+export type SkuCompletionQty = {
+    sku_id: number;
+    qty: number;
+};
+
 export class TicketServices{
 
 
@@ -90,6 +95,27 @@ public static updateTicketStatus(ticketId: number, body: StatusUpdateBody): Canc
                 400: `Bad Request: Invalid status value or payload.`,
                 403: `Forbidden: Only the ticket owner or admin can update the status.`,
                 404: `Ticket not found.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
+    public static updateTicketCompletionSkus(
+        ticketId: number, 
+        values: SkuCompletionQty[] // Array of { sku_id, qty (completion_qty) }
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "PUT",
+            // Matches the new backend endpoint
+            url: `/project/ticket/update-completion-skus/${ticketId}`, 
+            body: {
+                // The backend expects an object with the key 'completion_skus'
+                completion_skus: values, 
+            },
+            errors: {
+                400: `Bad request: Invalid payload or SKU ID.`,
+                403: `Forbidden: Token missing or invalid.`,
+                404: `Ticket or SKUs not found.`,
                 500: `Internal server error.`,
             },
         });

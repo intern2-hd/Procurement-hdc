@@ -1,337 +1,488 @@
-// components/project/previewSubTicket.tsx
-
 "use client";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { User } from "@/middleware/models/User";
-import { Pencil, Eye, Plus } from "lucide-react";
+import { Pencil, Eye, Package, PlusCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import SkuQtyEditor from "./SkuQtyEditor"; // Assuming you have this component
+import SkuQtyEditor from "./SkuQtyEditor";
 import { Product, ProductsService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
-import { toast } from "sonner"; // Assuming you use sonner for notifications
+import { toast } from "sonner";
 import useSearchStore from "@/stores/searchStore";
-import { sub } from "date-fns";
 
 interface SkuQty {
-    sku_id: number;
-    qty: number;
+  sku_id: number;
+  qty: number;
+}
+
+interface StatusUpdateBody {
+    status: string;
 }
 
 interface SubTicketPreviewProps {
-    parentTicket: TicketBifurcation; // Used for context/header
-    subTickets: TicketBifurcation[]; // The data to display
-    allUsers: User[];
-    onRefresh: () => void;
-    isGlobalView?: boolean; // New prop to handle the /sub-tickets (global) view
+  parentTicket: TicketBifurcation;
+  subTickets: TicketBifurcation[];
+  allUsers: User[];
+  onRefresh: () => void;
+  isGlobalView?: boolean;
 }
 
 const formatDate = (dateString: string | null | undefined): string => {
-    if (!dateString) return "N/A";
-    try {
-        // Ensure you match the date formatting used elsewhere
-        return new Date(dateString).toLocaleDateString("en-GB"); 
-    } catch {
-        return dateString;
-    }
+  if (!dateString) return "N/A";
+  try {
+    return new Date(dateString).toLocaleDateString("en-GB");
+  } catch {
+    return dateString;
+  }
 };
 
-export default function PreviewSubTicket({ 
-    parentTicket, 
-    subTickets, 
-    allUsers, 
-    onRefresh, 
-    isGlobalView = false 
+export default function PreviewSubTicket({
+  parentTicket,
+  subTickets,
+  allUsers,
+  onRefresh,
+  isGlobalView = false,
 }: SubTicketPreviewProps) {
+  const [allSkus, setAllSkus] = useState<Product[]>([]);
+  const [skuDialogOpen, setSkuDialogOpen] = useState(false);
+  const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
+  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
+
+  const [skuViewDialogOpen, setSkuViewDialogOpen] = useState(false);
+  const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
+  const [viewTicketId, setViewTicketId] = useState<number | null>(null);
+
+  const searchTerm = useSearchStore((state) => state.searchTerm);
+
+  const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
+    const [newStatus, setNewStatus] = useState<string | null>(null);
+  
+    const ownerStatuses = ["New", "In-Progress", "Completed","Cancelled"];
+  
+    const [activeFilter,setActiveFilter] = useState<"open" | "closed" | "All">("open");
+  
+    const openStatuses = ["New", "In-Progress", ];
+    const closedStatuses = ["Completed", "Cancelled"];
+
+    const isSaving = statusUpdating === subTickets.project_id;
+
     
-    // --- State for SKUs/Modals ---
-    const [allSkus, setAllSkus] = useState<Product[]>([]);
-    const [skuDialogOpen, setSkuDialogOpen] = useState(false);
-    const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
-    const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
-    // State for "View All SKUs" modal
-    const [skuViewDialogOpen, setSkuViewDialogOpen] = useState(false);
-    const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
-    const [viewTicketId, setViewTicketId] = useState<number | null>(null);
+  const ownerLookup = (id: number, allUsers: User[]) => {
+    const user = allUsers.find((u) => u.id === id);
+    if (user?.name) return user.name;
+    if (user?.email) return user.email.split("@")[0];
+    return `User#${id}`;
+  };
 
+  const handleUpdateStatus = async (ticketId: number, status: string) => {
+    setStatusUpdating(ticketId);
+    try {
+      // 1. Prepare the request body
+      const body: StatusUpdateBody = { status: status };
 
+      // 2. Call the new API service method
+      await TicketServices.updateTicketStatus(ticketId, body);
+      
+      // 3. Refresh the ticket list and clear state
+      await onRefresh();
+      setStatusUpdating(null);
+      setNewStatus(null);
+      
+    } catch (error) {
+      console.error(`❌ Error updating status for Ticket #${ticketId}`, error);
+      setStatusUpdating(null); // Clear the loading state even on error
+      alert(`Failed to update status: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  };
 
-    const searchTerm = useSearchStore((state) => state.searchTerm);
+  
 
   const filteredTickets = React.useMemo(() => {
-    const normalizedSearch = searchTerm.toLowerCase();
-    return subTickets.filter((ticket) => {
-      if (!normalizedSearch) return true;
-      const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
-      const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
-      return (
-        ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
-        ticket.project_id.toString().includes(normalizedSearch) ||
-        requester.includes(normalizedSearch) ||
-        owner.includes(normalizedSearch)
-      );
-    });
-  }, [subTickets, allUsers, searchTerm]);
+  const normalizedSearch = searchTerm.toLowerCase();
 
-    // --- Lookups ---
-    const skuLookup = (id: number) => {
-        const sku = allSkus.find((s) => s.id === id);
-        return sku ? `${sku.sku} (${sku.unit_of_measure})` : `SKU#${id}`;
-    };
-
-    const ownerLookup = (id: number, allUsers: User[]) => {
-  const user = allUsers.find((u) => u.id === id);
-  
-  if (user?.name) {
-    return user.name;
-  }
-  
-  if (user?.email) {
-    // Split the email at the '@' symbol and return the first part (the name)
-    return user.email.split('@')[0];
-  }
-  
-  return `User#${id}`;
-};
-    // --- Load SKUs on mount ---
-    useEffect(() => {
-        const loadSkus = async () => {
-            try {
-                const [skus] = await Promise.all([ProductsService.getAllProducts()]);
-                setAllSkus(skus);
-            } catch (error) {
-                console.error("Error loading SKUs", error);
-            }
-        };
-        loadSkus();
-    }, []);
-
-
-    // --- Handlers for SKU Editing ---
-
-    const handleEditSkus = (ticket: TicketBifurcation) => {
-        setSelectedTicketId(ticket.project_id);
-        const skusArray = Array.isArray(ticket.skus)
-            ? ticket.skus
-            : ticket.sku_id
-            ? [{ sku_id: ticket.sku_id, qty: ticket.qty || 0 }]
-            : [];
-        setEditingSkus(skusArray);
-        setSkuDialogOpen(true);
-    };
-
-    const handleSaveSkus = async (values: SkuQty[]) => {
-        if (!selectedTicketId) return;
-        try {
-            await TicketServices.updateTicketSkus(selectedTicketId, values);
-            toast.success("SKUs updated successfully!");
-            await onRefresh();
-            setSkuDialogOpen(false);
-        } catch (error) {
-            console.error("❌ Error updating SKUs", error);
-            toast.error("Failed to update SKUs. Please check permissions.");
-        }
-    };
-
-    // --- Render ---
-
-    const headerTitle = isGlobalView 
-        ? "Global Sub-Ticket List" 
-        : `Sub-Tickets for Parent: - ${parentTicket.project_name}`;
-    
-    const createLink = isGlobalView 
-        ? "/project-house/add-ticket" // Link to generic new ticket for global view
-        : `/project-house/add-sub-ticket/${parentTicket.project_id}`; // Link to add sub-ticket
-
+  // 1. Apply Search Filter
+  let workingTickets = subTickets.filter((ticket) => {
+    if (!normalizedSearch) return true;
+    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
     return (
-        <div className="p-4 bg-white-900 dark:bg-gray-900 text-white border border-gray-700 dark:border-gray-800 rounded-lg shadow-xl overflow-x-auto">
-            
-            {/* Header and Add Button */}
-            <div className="mb-6 pb-4 border-b border-gray-700 dark:border-white-700 text-gray-100 dark:text-white-200 flex justify-between items-center">
-                <h2 className="text-2xl font-bold text-red-400">
-                    {headerTitle}
-                </h2>
-                
-                {/* <Link href={createLink}>
-                    <button className="flex items-center space-x-2 bg-green-600 text-white font-semibold px-4 py-2 rounded-md shadow-md hover:bg-green-700 transition-colors duration-200">
-                        <Plus size={20} />
-                        <span>{isGlobalView ? "Add New Ticket" : "Add New Sub-Ticket"}</span>
-                    </button>
-                </Link> */}
-            </div>
-
-            {/* Sub-Tickets List Table */}
-            <h3 className="text-xl font-semibold mb-4 text-gray-800 dark:text-gray-400">
-                Total Sub-ticket: ({subTickets.length})
-            </h3>
-            
-            {subTickets.length === 0 ? (
-                <div className="text-center p-8 text-gray-400 italic bg-gray-800 rounded-lg">
-                    {isGlobalView 
-                        ? "There are currently no sub-tickets in the system." 
-                        : `This parent ticket currently has no direct sub-tickets.`
-                    }
-                </div>
-            ) : (
-                <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-gray-700">
-                        <thead className="bg-gray-800 dark:bg-gray-800">
-                            <tr>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Actions</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">ID</th>
-                                
-                                {/* 🌟 PARENT ID COLUMN */}
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Parent ID</th>
-                                
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Project Name</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Requester</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Owner</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Raised On</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Status</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Deadline</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">SKU/Qty</th>
-                                <th className="px-4 py-3 text-left text-xs font-medium uppercase">Remarks</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-700">
-                            {filteredTickets.map((ticket) => (
-                                <tr key={ticket.project_id} className="hover:bg-white-600 dark:hover:bg-gray-700 transition-colors duration-150">
-                                    
-                                    {/* Actions */}
-                                    <td className="px-4 py-4 text-center">
-                                        <Link 
-                                            href={`/project-house/add-sub-ticket/${ticket.project_id}`} 
-                                            className="text-gray-400 hover:text-blue-400"
-                                            title="View Details"
-                                        >
-                                            <Eye size={18} />
-                                        </Link>
-                                    </td>
-                                    
-                                    {/* ID */}
-                                    <td className="px-4 py-4 text-blue-400">#{ticket.project_id}</td>
-                                    
-                                    {/* Parent ID */}
-                                    <td className="px-4 py-4 text-gray-400">
-                                        {/* Link to Parent Ticket if exists */}
-                                        {ticket.parent_id ? (
-                                            <Link href={`/project-house/sub-tickets/${ticket.parent_id}`} className="hover:underline">
-                                                #{ticket.parent_id}
-                                            </Link>
-                                        ) : "—"}
-                                    </td>
-                                    
-                                    {/* Project Name */}
-                                    <td className="px-4 py-4 text-red-500">{ticket.project_name || "N/A"}</td>
-                                    
-                                    {/* Requester */}
-                                    <td className="px-4 py-4 text-gray-800 dark:text-gray-400">{ownerLookup(ticket.requester_id, allUsers)}</td>
-                                    
-                                    {/* Owner */}
-                                    <td className="px-4 py-4 text-gray-800 dark:text-gray-400">{ownerLookup(ticket.owner_id, allUsers)}</td>
-
-                                    {/* Raised On */}
-                                    <td className="px-4 py-4 text-gray-800 dark:text-gray-400">{formatDate(ticket.created_at)}</td>
-                                    
-                                    {/* Status */}
-                                    <td className="px-4 py-4">
-                                        <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                                            ticket.state === "approved" ? "bg-green-600/20 text-green-400" : 
-                                            ticket.state === "raised" ? "bg-yellow-600/20 text-yellow-400" : 
-                                            "bg-gray-600/20 text-gray-400"
-                                        }`}>
-                                            {ticket.status || ticket.state}
-                                        </span>
-                                    </td>
-                                    
-                                    {/* Deadline */}
-                                    <td className="px-4 py-4 text-gray-800 dark:text-gray-400">{formatDate(ticket.deadline_date)}</td>
-                                    
-                                    {/* SKU/Qty column (Cloned from TicketPreview) */}
-
-                                    <td className="px-4 py-4 text-sm align-top min-w-[180px]">
-                                      <div className="flex flex-col space-y-2">
-                                        {/* Show the first SKU */}
-                                        {ticket.skus.slice(0, 1).map((s, i) => (
-                                          <div
-                                            key={i}
-                                            className="flex justify-between items-center rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs font-medium border border-gray-200 dark:border-gray-700"
-                                          >
-                                            <span className="text-gray-700 dark:text-gray-200 truncate">
-                                              {skuLookup(s.sku_id)}
-                                            </span>
-                                            <span className="text-gray-900 dark:text-white font-semibold">{s.qty}</span>
-                                          </div>
-                                        ))}
-                                    
-                                        {/* 👁 View more SKUs */}
-                                        {ticket.skus.length > 1 && (
-                                          <Button
-                                            size="xs"
-                                            variant="ghost"
-                                            className="text-blue-500 hover:text-blue-400 transition-all duration-150 text-xs self-start"
-                                            onClick={() => {
-                                              setViewSkus(ticket.skus);
-                                              setViewTicketId(ticket.project_id);
-                                              setSkuViewDialogOpen(true);
-                                            }}
-                                          >
-                                            +{ticket.skus.length - 1} more
-                                          </Button>
-                                        )}
-                                    
-                                        {/* ✏️ Edit SKUs */}
-                                        <button
-                                          onClick={() => handleEditSkus(ticket)}
-                                          className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
-                                        >
-                                          <Pencil size={14} /> Edit SKUs
-                                        </button>
-                                      </div>
-
-                                    </td>
-                                    
-                                    {/* Remarks */}
-                                    <td className="px-4 py-4 truncate text-gray-800 dark:text-gray-400">{ticket.remarks || "—"}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
-
-            {/* ✳️ View All SKUs Modal (Cloned from TicketPreview) */}
-            <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-                <DialogContent className="bg-gray-900 border border-gray-700 text-white">
-                    <DialogTitle>All SKUs for Ticket #{viewTicketId} / Total SKU:#{viewSkus.length}</DialogTitle>
-                    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-2">
-                        {viewSkus.map((s, i) => (
-                            <div key={i} className="flex justify-between border-b border-gray-700 pb-1">
-                                <span>{skuLookup(s.sku_id)}</span>
-                                <span>{s.qty}</span>
-                            </div>
-                        ))}
-                    </div>
-                    <DialogFooter>
-                        <Button variant="secondary" onClick={() => setSkuViewDialogOpen(false)}>
-                            Close
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-
-            {/* Existing SKU editor (Cloned from TicketPreview) */}
-            <SkuQtyEditor
-                open={skuDialogOpen}
-                onClose={() => setSkuDialogOpen(false)}
-                allSkus={allSkus}
-                initialValues={editingSkus}
-                onSave={handleSaveSkus}
-            />
-        </div>
+      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+      ticket.project_id.toString().includes(normalizedSearch) ||
+      requester.includes(normalizedSearch) ||
+      owner.includes(normalizedSearch)
     );
+  });
+
+  // 2. Apply Status Filter (Open/Closed/All)
+  if (activeFilter === "open") { // Note the lowercase
+    workingTickets = workingTickets.filter((ticket) => 
+      openStatuses.includes(ticket.status || ticket.state)
+    );
+  } else if (activeFilter === "closed") { // Note the lowercase
+    workingTickets = workingTickets.filter((ticket) => 
+      closedStatuses.includes(ticket.status || ticket.state)
+    );
+  }
+
+  // 3. Apply Deadline Sort (Ascending)
+  // Tickets with deadlines come first, sorted by earliest date.
+  // Tickets without deadlines are pushed to the end.
+  workingTickets.sort((a, b) => {
+    const deadlineA = a.deadline_date ? new Date(a.deadline_date).getTime() : Infinity;
+    const deadlineB = b.deadline_date ? new Date(b.deadline_date).getTime() : Infinity;
+    
+    // Sort Ascending (Earliest deadline first)
+    return deadlineA - deadlineB;
+  });
+
+  return workingTickets;
+}, [subTickets, allUsers, searchTerm, activeFilter]);
+
+  const skuLookup = (id: number) => {
+    const sku = allSkus.find((s) => s.id === id);
+    return sku ? `${sku.sku} (${sku.unit_of_measure})` : `SKU#${id}`;
+  };
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const [skus] = await Promise.all([ProductsService.getAllProducts()]);
+        setAllSkus(skus);
+      } catch (e) {
+        console.error("Error loading SKUs", e);
+      }
+    };
+    load();
+  }, []);
+
+  const calculateSkuMetrics = (skus: SkuQty[]) => {
+    if (!Array.isArray(skus) || skus.length === 0)
+      return { skuCount: 0, totalQty: 0 };
+    const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
+    return { skuCount: skus.length, totalQty };
+  };
+
+  const handleEditSkus = (ticket: TicketBifurcation) => {
+    setSelectedTicketId(ticket.project_id);
+    const arr = Array.isArray(ticket.skus)
+      ? ticket.skus
+      : ticket.sku_id
+      ? [{ sku_id: ticket.sku_id, qty: ticket.qty || 0 }]
+      : [];
+    setEditingSkus(arr);
+    setSkuDialogOpen(true);
+  };
+
+  const handleSaveSkus = async (values: SkuQty[]) => {
+    if (!selectedTicketId) return;
+    try {
+      await TicketServices.updateTicketSkus(selectedTicketId, values);
+      toast.success("✅ SKUs updated successfully!");
+      await onRefresh();
+      setSkuDialogOpen(false);
+    } catch (e) {
+      console.error("❌ Error updating SKUs", e);
+      toast.error("Failed to update SKUs.");
+    }
+  };
+
+  const headerTitle = isGlobalView
+    ? "🌍 Global Sub-Ticket List"
+    : `Sub-Tickets`;
+    
+  const createLink = isGlobalView
+    ? "/project-house/add-ticket"
+    : `/project-house/add-sub-ticket/${parentTicket.project_id}`;
+    
+
+  return (
+    <div className="p-6 bg-gradient-to-b from-gray-900 to-gray-950 text-gray-100 rounded-2xl shadow-2xl border border-gray-800">
+      {/* Header */}
+      <div className="flex justify-between items-center mb-6 border-b border-gray-700 pb-4">
+        <h2 className="text-2xl font-bold text-white tracking-tight">
+          {headerTitle}
+        </h2>
+        <Link href={createLink}>
+          {/* <Button className="bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-semibold flex items-center gap-2">
+            <PlusCircle size={18} />{" "}
+            {isGlobalView ? "Add Ticket" : "Add Sub-Ticket"}
+          </Button> */}
+        </Link>
+      </div>
+      <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
+      {
+        (['Open', 'Closed'] as const).map(filter => (
+          <button
+            key={filter}
+            // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
+            onClick={() => setActiveFilter(filter.toLowerCase() as "open" | "closed")} 
+            className={`
+              py-2 px-4 text-sm font-medium transition-colors duration-200
+              ${activeFilter === filter.toLowerCase() 
+                ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+              }
+            `}
+          >
+            {filter} Tickets
+          </button>
+        ))
+      }
+      <div className="flex-grow"></div>
+      <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
+          Sorted by: **Deadline (Earliest)**
+      </div>
+    </div>
+
+      {/* Stats */}
+      <div className="mb-6 flex items-center gap-3 text-sm text-gray-400">
+        <Package size={18} className="text-blue-400" />
+        <span>Total Sub-Tickets: </span>
+        <span className="font-semibold text-gray-100">
+          {subTickets.length}
+        </span>
+      </div>
+
+      {/* Table */}
+      {filteredTickets.length === 0 ? (
+        <div className="text-center py-12 text-gray-400 bg-gray-800/40 rounded-lg border border-gray-700">
+          {isGlobalView
+            ? "No sub-tickets found globally."
+            : "No sub-tickets under this parent ticket yet."}
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-gray-800 shadow-inner">
+          <table className="min-w-full text-sm">
+            <thead className="bg-gradient-to-r from-gray-800 to-gray-700 text-gray-200 uppercase tracking-wide text-xs">
+              <tr>
+                {[
+                  "Action",
+                  "ID",
+                  "Parent ID",
+                  "Ticket Type",
+                  "Project Name",
+                  "Requester",
+                  "Owner",
+                  "Raised On",
+                  "Status",
+                  "Deadline",
+                  "SKU Metrics",
+                  "SKU / Qty",
+                  "Remarks",
+                ].map((h) => (
+                  <th key={h} className="px-6 py-3 text-left font-semibold">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              {filteredTickets.map((ticket) => {
+                const metrics = calculateSkuMetrics(ticket.skus);
+                return (
+                  <tr
+                    key={ticket.project_id}
+                    className="hover:bg-gray-800/60 transition-all duration-150"
+                  >
+                    <td className="px-4 py-4">
+                      <Link
+                        href={`/project-house/add-sub-ticket/${ticket.project_id}`}
+                        className="text-blue-400 hover:text-blue-300"
+                        title="View"
+                      >
+                        <Eye size={18} />
+                      </Link>
+                    </td>
+
+                    <td className="px-4 py-4 font-semibold text-blue-400">
+                      #{ticket.project_id}
+                    </td>
+
+                    <td className="px-4 py-4">
+                      {ticket.parent_id ? (
+                        <Link
+                          href={`/project-house/sub-tickets/${ticket.parent_id}`}
+                          className="text-gray-300 hover:underline"
+                        >
+                          #{ticket.parent_id}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+
+                    <td className="px-4 py-4 text-gray-300">
+                      {ticket.ticket_type || "N/A"}
+                    </td>
+
+                    <td className="px-4 py-4 font-medium text-purple-400">
+                      {ticket.project_name || "N/A"}
+                    </td>
+
+                    <td className="px-4 py-4">
+                      {ownerLookup(ticket.requester_id, allUsers)}
+                    </td>
+                    <td className="px-4 py-4">
+                      {ownerLookup(ticket.owner_id, allUsers)}
+                    </td>
+
+                    <td className="px-4 py-4">{formatDate(ticket.created_at)}</td>
+
+                    <td className="px-4 py-4 text-center">
+  <div className="relative inline-block w-[150px]">
+    <select
+      value={ticket.status }
+      onChange={(e) => handleUpdateStatus(ticket.project_id, e.target.value)}
+      disabled={isSaving}
+      className={`w-full appearance-none text-xs font-semibold rounded-full px-3 py-1.5 pr-8 cursor-pointer border shadow-sm transition-all duration-150
+        ${
+          isSaving
+            ? "bg-gray-300 dark:bg-gray-800 text-gray-500 cursor-not-allowed border-gray-400"
+            : ticket.status === "Completed"
+            ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
+            : ticket.status === "In-Progress"
+            ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
+            : ticket.status === "Cancelled"
+            ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
+            : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
+        }`}
+    >
+      {isSaving && (
+        <option value={ticket.status}>
+          {ticket.status} (Saving...)
+        </option>
+      )}
+
+      {!isSaving &&
+        ownerStatuses.map((status) => (
+          <option key={status} value={status}>
+            {status}
+          </option>
+        ))}
+
+      
+    </select>
+
+    {/* ▼ Dropdown arrow icon */}
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none"
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth={2}
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+    </svg>
+  </div>
+</td>
+
+                    <td className="px-4 py-4">{formatDate(ticket.deadline_date)}</td>
+
+                    {/* SKU Metrics */}
+                    <td className="px-4 py-4">
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span>SKU Count:</span>
+                          <span className="font-semibold text-gray-100">
+                            {metrics.skuCount}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-xs">
+                          <span>Total Qty:</span>
+                          <span className="font-semibold text-gray-100">
+                            {metrics.totalQty}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* SKU / Qty */}
+                    <td className="px-4 py-4">
+                      <div className="space-y-1">
+                        {ticket.skus.slice(0, 1).map((s, i) => (
+                          <div
+                            key={i}
+                            className="flex justify-between items-center text-xs bg-gray-800/60 px-2 py-1 rounded-md"
+                          >
+                            <span className="truncate">{skuLookup(s.sku_id)}</span>
+                            <span className="font-semibold">{s.qty}</span>
+                          </div>
+                        ))}
+                        {ticket.skus.length > 1 && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => {
+                              setViewSkus(ticket.skus);
+                              setViewTicketId(ticket.project_id);
+                              setSkuViewDialogOpen(true);
+                            }}
+                            className="text-blue-400 hover:text-blue-300 text-xs"
+                          >
+                            +{ticket.skus.length - 1} more
+                          </Button>
+                        )}
+                        <button
+                          onClick={() => handleEditSkus(ticket)}
+                          className="flex items-center gap-1 text-yellow-400 hover:text-yellow-300 text-xs font-medium"
+                        >
+                          <Pencil size={12} /> Edit
+                        </button>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-4 text-gray-300">
+                      {ticket.remarks || "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* View SKUs Modal */}
+      <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
+        <DialogContent className="bg-gray-900 border border-gray-700 text-gray-100 rounded-xl">
+          <DialogTitle className="text-lg font-semibold text-gray-100 mb-2">
+            SKUs for Ticket #{viewTicketId}
+          </DialogTitle>
+          <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+            {viewSkus.map((s, i) => (
+              <div
+                key={i}
+                className="flex justify-between bg-gray-800 px-3 py-2 rounded-md text-sm"
+              >
+                <span>{skuLookup(s.sku_id)}</span>
+                <span className="font-semibold">{s.qty}</span>
+              </div>
+            ))}
+          </div>
+          <DialogFooter className="pt-4">
+            <Button
+              variant="secondary"
+              onClick={() => setSkuViewDialogOpen(false)}
+              className="bg-gray-800 text-gray-200 hover:bg-gray-700 w-full"
+            >
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <SkuQtyEditor
+        open={skuDialogOpen}
+        onClose={() => setSkuDialogOpen(false)}
+        allSkus={allSkus}
+        initialValues={editingSkus}
+        onSave={handleSaveSkus}
+      />
+    </div>
+  );
 }
