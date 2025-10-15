@@ -3,6 +3,8 @@ from sqlalchemy import func, case, Float, cast, and_, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy import literal_column
 from sqlalchemy.dialects.postgresql import array_agg
+from sqlalchemy import literal_column
+from sqlalchemy.dialects.postgresql import array_agg
 from core import db, cache
 from core.models.product.product import (
     Product,
@@ -117,15 +119,6 @@ def _get_filtered_products_query():
 
     return base_product_query, start_date, end_date
 
-            # This JOIN is essential for filtering by daily status
-            base_product_query = base_product_query.join(
-                ProductDailyMetrics, Product.id == ProductDailyMetrics.product_id
-            )
-
-            # Filter to the specific date from the scorecard
-            base_product_query = base_product_query.filter(
-                ProductDailyMetrics.date == status_date
-            )
 
 # --- SCORECARD CALCULATION LOGIC (UNCHANGED) ---
 def _calculate_all_scorecards_in_one_query(
@@ -584,6 +577,27 @@ def get_inventory_items_by_status(user_id, user_role):
         .group_by(OpenPurchaseOrder.item_name)
         .subquery()
     )
+
+    # Subquery for average run rate over the 30 days leading up to the status date
+    status_date_str = request.args.get("status_date", type=str)
+    try:
+        end_date = datetime.datetime.strptime(status_date_str, "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        end_date = datetime.date.today()
+    start_date = end_date - datetime.timedelta(days=29)
+
+    avg_rate_subquery = (
+        db.session.query(
+            ProductDailyMetrics.product_id,
+            func.avg(cast(ProductDailyMetrics.sales_rate, Float)).label(
+                "average_run_rate"
+            ),
+        )
+        .filter(ProductDailyMetrics.date.between(start_date, end_date))
+        .group_by(ProductDailyMetrics.product_id)
+        .subquery()
+    )
+
     base_filtered_query, _, _ = _get_filtered_products_query()
 
     # The helper function has already applied the necessary JOINs and filters
@@ -593,6 +607,7 @@ def get_inventory_items_by_status(user_id, user_role):
         base_filtered_query.outerjoin(
             open_po_subquery, Product.sku == open_po_subquery.c.sku
         )
+        .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
         .with_entities(
             Product.sku,
             Product.name,
@@ -603,8 +618,9 @@ def get_inventory_items_by_status(user_id, user_role):
             open_po_subquery.c.total_balance_quantity,
             open_po_subquery.c.open_po_count,
             open_po_subquery.c.due_dates,
+            avg_rate_subquery.c.average_run_rate,
         )
-        .order_by(Product.name)
+        .order_by(avg_rate_subquery.c.average_run_rate.desc().nullslast(), Product.name)
         .all()
     )
 
@@ -628,6 +644,11 @@ def get_inventory_items_by_status(user_id, user_role):
                 "available_stock": row.available_stock,
                 "min_stock": row.min_stock,
                 "max_stock": row.max_stock,
+                "average_run_rate": (
+                    float(row.average_run_rate)
+                    if row.average_run_rate is not None
+                    else 0.0
+                ),
                 "total_balance_quantity": row.total_balance_quantity or 0,
                 "has_open_po": has_open_po_str,
                 "due_dates": sorted(due_dates_list),  # Sort the dates for
