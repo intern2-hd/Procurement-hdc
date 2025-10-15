@@ -19,6 +19,7 @@ import { Product } from "@/middleware";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
 interface SkuCompletionQty {
+  assigned_qty?: number;
   sku_id: number;
   qty: number;
 }
@@ -42,7 +43,6 @@ export default function SKUCompletionQtyEditor({
 }: SkuCompletionQtyEditorProps) {
   const [skuList, setSkuList] = useState<SkuCompletionQty[]>([]);
 
-  // --- Reset when dialog opens ---
   useEffect(() => {
     const cleaned = initialValues.filter(
       (i) => i.sku_id && i.qty !== undefined && i.qty !== null
@@ -50,7 +50,6 @@ export default function SKUCompletionQtyEditor({
     setSkuList(cleaned.length ? cleaned : [{ sku_id: 0, qty: 0 }]);
   }, [initialValues, open]);
 
-  // --- Helpers ---
   const findSku = (id: number) => allSkus.find((sku) => sku.id === id);
 
   const skuOptions = useMemo(
@@ -63,7 +62,6 @@ export default function SKUCompletionQtyEditor({
     [allSkus]
   );
 
-  // --- Handlers ---
   const handleAdd = () => setSkuList((p) => [...p, { sku_id: 0, qty: 0 }]);
   const handleRemove = (i: number) =>
     setSkuList((p) => p.filter((_, idx) => idx !== i));
@@ -76,8 +74,13 @@ export default function SKUCompletionQtyEditor({
     setSkuList((p) =>
       p.map((item, idx) =>
         idx === i
-          ? { ...item, [field]: field === "qty" ? Number(value) || 0 : value }
-          : item
+    ?{...item,[field]: field === "qty"
+      ? value === "" ? "" : Number(value)
+      : value,
+
+    }
+    :item
+          
       )
     );
   };
@@ -88,7 +91,6 @@ export default function SKUCompletionQtyEditor({
     onClose();
   };
 
-  // --- Subcomponent: SKU Selector ---
   const SkuSelector = React.memo(
     ({
       value,
@@ -106,7 +108,7 @@ export default function SKUCompletionQtyEditor({
           <PopoverTrigger asChild>
             <Button
               variant="outline"
-              className="w-full justify-between dark:bg-gray-800 dark:text-gray-200"
+              className="w-full justify-between rounded-lg px-3 py-2 text-sm font-medium border-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-200"
             >
               {selected
                 ? `${selected.sku} (${selected.unit_of_measure})`
@@ -114,14 +116,14 @@ export default function SKUCompletionQtyEditor({
               <ChevronsUpDown className="ml-2 h-4 w-4 opacity-50" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-[300px] p-0 dark:bg-gray-800 dark:border-gray-700">
+          <PopoverContent className="w-[340px] p-3 rounded-xl shadow-md dark:bg-gray-800 dark:border-gray-700">
             <Input
               placeholder="Search SKU..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="mb-2 dark:bg-gray-900 dark:border-gray-700 dark:text-gray-100"
+              className="mb-3 dark:bg-gray-900 dark:border-gray-700 dark:text-gray-100"
             />
-            <ScrollArea className="h-40">
+            <ScrollArea className="h-48">
               {skuOptions
                 .filter((opt) => opt.search.includes(search.toLowerCase()))
                 .map((sku) => (
@@ -132,10 +134,10 @@ export default function SKUCompletionQtyEditor({
                       setOpenPop(false);
                     }}
                     className={cn(
-                      "flex items-center p-2 text-sm cursor-pointer rounded transition-colors",
+                      "flex items-center p-2 text-sm cursor-pointer rounded-md transition-colors",
                       "hover:bg-gray-100 dark:hover:bg-gray-700",
                       value === sku.value
-                        ? "bg-gray-200 dark:bg-gray-700/80 font-medium"
+                        ? "bg-gray-200 dark:bg-gray-700 font-medium"
                         : ""
                     )}
                   >
@@ -156,51 +158,57 @@ export default function SKUCompletionQtyEditor({
   );
   SkuSelector.displayName = "SkuSelector";
 
-  // --- Render ---
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[550px] bg-white dark:bg-gray-900 border border-gray-700 shadow-xl rounded-xl">
-        <DialogTitle className="text-xl font-bold text-gray-900 dark:text-white mb-2">
+      <DialogContent className="sm:max-w-[650px] bg-white dark:bg-gray-900 border border-gray-700 shadow-2xl rounded-2xl p-6">
+        <DialogTitle className="text-2xl font-semibold text-gray-900 dark:text-white mb-6">
           {dialogTitle}
         </DialogTitle>
 
         {/* Table Header */}
-        <div className="grid grid-cols-12 gap-2 font-semibold text-gray-600 dark:text-gray-400 border-b pb-2 mb-3 dark:border-gray-700">
-          <div className="col-span-8">SKU / UOM</div>
-          <div className="col-span-3">Qty Completed</div>
-          <div className="col-span-1 text-center">Action</div>
+        <div className="grid grid-cols-12 gap-3 text-sm font-semibold text-gray-500 dark:text-gray-400 border-b pb-3 mb-4 dark:border-gray-700">
+          <div className="col-span-6">SKU / UOM</div>
+          <div className="col-span-3 text-center">Assigned Qty</div>
+          <div className="col-span-3 text-center">Qty Completed</div>
         </div>
 
         {/* SKU List */}
-        <ScrollArea className="h-[250px] pr-2">
+        <ScrollArea className="h-[260px] pr-1">
           {skuList.map((item, i) => (
             <div
               key={i}
-              className="grid grid-cols-12 gap-2 items-center mb-3 transition-all hover:bg-gray-50 dark:hover:bg-gray-800/50 rounded-md p-1"
+              className="grid grid-cols-12 gap-3 items-center mb-4 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg transition-all hover:shadow-md"
             >
-              <div className="col-span-8">
+              <div className="col-span-6">
                 <SkuSelector
                   value={item.sku_id}
                   onChange={(id) => handleChange(i, "sku_id", id)}
                 />
               </div>
 
-              <div className="col-span-3">
+              <div className="col-span-3 flex justify-center">
                 <Input
                   type="number"
-                  
-                  value={item.qty}
-                  onChange={(e) => handleChange(i, "qty", e.target.value)}
-                  className="dark:bg-gray-800 dark:border-gray-700 dark:text-white"
+                  value={item.assigned_qty ?? ""}
+                  readOnly
+                  disabled
+                  className="text-center rounded-lg bg-gray-100 text-gray-600 border border-gray-200 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400 cursor-not-allowed"
                 />
               </div>
 
-              <div className="col-span-1 flex justify-center">
+              <div className="col-span-3 flex items-center justify-between">
+                <Input
+                  type="number"
+                  placeholder="Qty Done"
+                  value={item.qty}
+                  onChange={(e) => handleChange(i, "qty", e.target.value)}
+                  className="text-center rounded-lg dark:bg-gray-800 dark:border-gray-700 dark:text-white"
+                />
                 <Button
                   variant="ghost"
                   size="icon"
                   onClick={() => handleRemove(i)}
-                  className="text-red-500 hover:text-red-600"
+                  className="ml-2 text-red-500 hover:text-red-600"
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -210,28 +218,28 @@ export default function SKUCompletionQtyEditor({
         </ScrollArea>
 
         {/* Add Row */}
-        <div className="mt-4 border-t pt-4 dark:border-gray-700">
+        <div className="mt-5">
           <Button
             variant="outline"
             onClick={handleAdd}
-            className="w-full border-dashed dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800"
+            className="w-full py-3 rounded-lg border-dashed border-gray-400 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200"
           >
-            <Plus className="mr-2 h-4 w-4" /> Add SKU
+            <Plus className="mr-2 h-5 w-5" /> Add SKU
           </Button>
         </div>
 
         {/* Footer */}
-        <DialogFooter className="pt-4">
+        <DialogFooter className="pt-6">
           <Button
             variant="secondary"
             onClick={onClose}
-            className="dark:bg-gray-700 dark:hover:bg-gray-600 dark:text-white"
+            className="px-6 py-2.5 rounded-lg dark:bg-gray-700 dark:hover:bg-gray-600 dark:text-white"
           >
             Cancel
           </Button>
           <Button
             onClick={handleSave}
-            className="bg-purple-600 hover:bg-purple-700 dark:bg-purple-700 dark:hover:bg-purple-600"
+            className="px-6 py-2.5 rounded-lg bg-purple-600 hover:bg-purple-700 dark:bg-purple-700 dark:hover:bg-purple-600"
           >
             Save Quantities
           </Button>
