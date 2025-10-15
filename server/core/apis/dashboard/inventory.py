@@ -3,6 +3,8 @@ from sqlalchemy import func, case, Float, cast, and_, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy import literal_column
 from sqlalchemy.dialects.postgresql import array_agg
+from sqlalchemy import literal_column
+from sqlalchemy.dialects.postgresql import array_agg
 from core import db, cache
 from core.models.product.product import (
     Product,
