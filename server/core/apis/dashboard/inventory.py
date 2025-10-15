@@ -1,51 +1,42 @@
 from flask import Blueprint, request
 from sqlalchemy import func, case, Float, cast, and_, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
+from sqlalchemy import literal_column
+from sqlalchemy.dialects.postgresql import array_agg
 from core import db, cache
 from core.models.product.product import (
     Product,
     ProductTag,
     ProductValueEnum,
     ProductUtilizationEnum,
-    TypeEnum,
 )
 from core.models.product.tag import Tag
 from core.models.product.daily_metrics import ProductDailyMetrics
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
-from .schemas import inventory_dashboard_list_schema, inventory_scorecard_schema
+from .schemas import inventory_dashboard_list_schema
 import datetime
 
 inventory_dashboard_bp = Blueprint("inventory_dashboard_bp", __name__)
 
 
-def _get_filtered_product_ids_subquery():
+# --- REFACTORED HELPER FUNCTION (FROM YOUR 'AFTER' CODE) ---
+def _get_filtered_products_query():
     """
-    Endpoint for fetching paginated and filtered inventory dashboard data,
-    including a daily stock performance scorecard.
+    Returns the base filtered query object for products and the date range.
     """
-    # --- Get Date and Pagination Parameters ---
     end_date_str = request.args.get("end_date")
-    if end_date_str:
-        end_date = datetime.datetime.strptime(end_date_str, "%Y-%m-%d").date()
-    else:
-        end_date = datetime.date.today()
+    end_date = (
+        datetime.datetime.strptime(end_date_str, "%Y-%m-%d").date()
+        if end_date_str
+        else datetime.date.today()
+    )
     start_date = end_date - datetime.timedelta(days=29)
 
-    # active_product_ids_subquery = (
-    #     db.session.query(ProductDailyMetrics.product_id)
-    #     .filter(ProductDailyMetrics.date.between(start_date, end_date))
-    #     .distinct()
-    #     .subquery()
-    # )
-    # base_product_query = Product.query.filter(
-    #     Product.id.in_(active_product_ids_subquery)
-    # )
     base_product_query = Product.query
 
-    # Get other filter parameters
     owner_name = request.args.get("owner_name", type=str)
     collection_id = request.args.get("collection_id", type=int)
     product_type = request.args.get("product_type", type=str)
@@ -53,7 +44,6 @@ def _get_filtered_product_ids_subquery():
     utilization = request.args.get("utilization", type=str)
     search_term = request.args.get("search_term", type=str)
 
-    # Apply all filters
     if search_term:
         search_pattern = f"%{search_term}%"
         base_product_query = base_product_query.filter(
@@ -67,6 +57,8 @@ def _get_filtered_product_ids_subquery():
         base_product_query = base_product_query.filter(
             Product.utilization == utilization
         )
+
+    # The join for filtering is added here, as before.
     if collection_id or owner_name:
         base_product_query = base_product_query.join(Product.tag_links).join(
             ProductTag.tag
@@ -76,12 +68,57 @@ def _get_filtered_product_ids_subquery():
         if owner_name:
             base_product_query = base_product_query.filter(Tag.owners == owner_name)
 
-    return base_product_query.with_entities(Product.id).subquery(), start_date, end_date
+    status_filter = request.args.get("status_filter", type=str)
+    status_date_str = request.args.get("status_date", type=str)
 
-    # ... existing code ...
-    return base_product_query.with_entities(Product.id).subquery(), start_date, end_date
+    if status_filter and status_date_str:
+        try:
+            status_date = datetime.datetime.strptime(status_date_str, "%Y-%m-%d").date()
+
+            # This JOIN is essential for filtering by daily status
+            base_product_query = base_product_query.join(
+                ProductDailyMetrics, Product.id == ProductDailyMetrics.product_id
+            )
+
+            # Filter to the specific date from the scorecard
+            base_product_query = base_product_query.filter(
+                ProductDailyMetrics.date == status_date
+            )
+
+            # Apply the specific status condition
+            if status_filter == "zero_stock":
+                base_product_query = base_product_query.filter(
+                    ProductDailyMetrics.available_stock == 0
+                )
+            elif status_filter == "understock":
+                base_product_query = base_product_query.filter(
+                    and_(
+                        ProductDailyMetrics.available_stock
+                        < ProductDailyMetrics.min_stock,
+                        ProductDailyMetrics.available_stock > 0,
+                    )
+                )
+            elif status_filter == "overstock":
+                base_product_query = base_product_query.filter(
+                    ProductDailyMetrics.available_stock > ProductDailyMetrics.max_stock
+                )
+            elif status_filter == "in_stock":
+                base_product_query = base_product_query.filter(
+                    and_(
+                        ProductDailyMetrics.available_stock
+                        >= ProductDailyMetrics.min_stock,
+                        ProductDailyMetrics.available_stock
+                        <= ProductDailyMetrics.max_stock,
+                    )
+                )
+        except (ValueError, TypeError):
+            # If the date or filter is invalid, do nothing and continue safely
+            pass
+
+    return base_product_query, start_date, end_date
 
 
+# --- SCORECARD CALCULATION LOGIC (UNCHANGED) ---
 def _calculate_all_scorecards_in_one_query(
     filtered_product_ids_subquery,
     one_day_start,
@@ -304,139 +341,25 @@ def _calculate_all_scorecards_in_one_query(
     )
 
 
-def _calculate_scorecard(filtered_product_ids_subquery, start_date, end_date):
-    # ... existing code ...
-    """
-    Helper function to calculate the scorecard data.
-    """
-    scorecard_results = (
-        db.session.query(
-            func.count(ProductDailyMetrics.id).label("total_metrics"),
-            func.sum(
-                case(
-                    (
-                        and_(
-                            ProductDailyMetrics.available_stock
-                            < ProductDailyMetrics.min_stock,
-                            ProductDailyMetrics.available_stock
-                            > 0,  # Exclude zero stock
-                        ),
-                        1,
-                    ),
-                    else_=0,
-                )
-            ).label("crosses"),
-            func.sum(
-                case(
-                    (
-                        ProductDailyMetrics.available_stock
-                        > ProductDailyMetrics.max_stock,
-                        1,
-                    ),
-                    else_=0,
-                )
-            ).label("exclamations"),
-            func.sum(
-                case(
-                    (
-                        and_(
-                            ProductDailyMetrics.available_stock
-                            >= ProductDailyMetrics.min_stock,
-                            ProductDailyMetrics.available_stock
-                            <= ProductDailyMetrics.max_stock,
-                        ),
-                        1,
-                    ),
-                    else_=0,
-                )
-            ).label("ticks"),
-            func.sum(  # Add this section to count zeros
-                case(
-                    (ProductDailyMetrics.available_stock == 0, 1),
-                    else_=0,
-                )
-            ).label("zeros"),
-            func.sum(
-                case(
-                    (
-                        ProductDailyMetrics.available_stock
-                        < ProductDailyMetrics.min_stock,
-                        func.greatest(
-                            0,
-                            cast(ProductDailyMetrics.available_stock, Float)
-                            / cast(ProductDailyMetrics.min_stock, Float),
-                        ),
-                    ),
-                    else_=0,
-                )
-            ).label("crosses_score"),
-            func.sum(
-                case(
-                    (
-                        ProductDailyMetrics.available_stock
-                        > ProductDailyMetrics.max_stock,
-                        func.greatest(
-                            0,
-                            cast(ProductDailyMetrics.max_stock, Float)
-                            / cast(ProductDailyMetrics.available_stock, Float),
-                        ),
-                    ),
-                    else_=0,
-                )
-            ).label("exclamations_score"),
-        )
-        .filter(
-            ProductDailyMetrics.product_id.in_(filtered_product_ids_subquery),
-            ProductDailyMetrics.date.between(start_date, end_date),
-        )
-        .first()
-    )
-
-    ticks = scorecard_results.ticks or 0
-    exclamations = scorecard_results.exclamations or 0
-    crosses = scorecard_results.crosses or 0
-    zeros = scorecard_results.zeros or 0
-    crosses_score = scorecard_results.crosses_score or 0
-    exclamations_score = scorecard_results.exclamations_score or 0
-    total_metrics_evaluated = scorecard_results.total_metrics or 0
-    tick_score = ticks * 1
-    zero_score = zeros * 0
-    achieved_score = tick_score + zero_score + crosses_score + exclamations_score
-    total_possible_score = total_metrics_evaluated * 1.0
-    score_percentage = (
-        (achieved_score / total_possible_score * 100) if total_possible_score > 0 else 0
-    )
-
-    scorecard_data = {
-        "score_percentage": round(score_percentage, 2),
-        "ticks": ticks,
-        "exclamations": exclamations,
-        "crosses": crosses,
-        "zeros": zeros,
-        "total_metrics": total_metrics_evaluated,
-    }
-    return scorecard_data
-
-
+# --- SCORECARD ENDPOINT ---
 @inventory_dashboard_bp.route("/inventory/scorecard", methods=["GET"])
 @check_jwt
-# ... existing code ...
 @role_required([1, 2, 3, 7])
 @cache.cached(timeout=900, query_string=True)
 def get_inventory_scorecard(user_id, user_role):
     """
     Endpoint for fetching ONLY the inventory scorecard data.
     """
-    filtered_product_ids_subquery, start_date, end_date = (
-        _get_filtered_product_ids_subquery()
-    )
+    filtered_products_query, start_date, end_date = _get_filtered_products_query()
+    # We still create the subquery of IDs here, which is the correct pattern.
+    filtered_product_ids_subquery = filtered_products_query.with_entities(
+        Product.id
+    ).subquery()
 
-    # Define date ranges
     one_day_start = end_date
     seven_day_start = end_date - datetime.timedelta(days=6)
-    thirty_day_start = end_date - datetime.timedelta(days=29)
+    thirty_day_start = start_date  # Same as end_date - 29 days
 
-    # Calculate all scorecards in one go
     one_day_scorecard, seven_day_scorecard, thirty_day_scorecard = (
         _calculate_all_scorecards_in_one_query(
             filtered_product_ids_subquery,
@@ -452,23 +375,13 @@ def get_inventory_scorecard(user_id, user_role):
         "seven_day_scorecard": seven_day_scorecard,
         "thirty_day_scorecard": thirty_day_scorecard,
     }
-
-    return APIResponse.respond(
-        response_data,
-        200,
-    )
+    return APIResponse.respond(response_data, 200)
 
 
-# --- ENDPOINT 2: PAGINATED ITEMS ---
-# ... existing code ...
-
-
-# --- ENDPOINT 2: PAGINATED ITEMS ---
+# --- PAGINATED ITEMS ENDPOINT (FIXED) ---
 @inventory_dashboard_bp.route("/inventory/items", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-@cache.cached(timeout=900, query_string=True)
-# ... existing code ...
 @cache.cached(timeout=900, query_string=True)
 def get_inventory_items(user_id, user_role):
     """
@@ -477,12 +390,14 @@ def get_inventory_items(user_id, user_role):
     page = request.args.get("page", 1, type=int)
     per_page = request.args.get("per_page", 30, type=int)
 
-    filtered_product_ids_subquery, start_date, end_date = (
-        _get_filtered_product_ids_subquery()
-    )
+    # 1. Get the filtered product IDs using the helper, same as the original code's logic.
+    # This separates the "filtering" step from the "data fetching" step.
+    base_filtered_query, start_date, end_date = _get_filtered_products_query()
+    filtered_product_ids_subquery = base_filtered_query.with_entities(
+        Product.id
+    ).subquery()
 
-    # CTE to aggregate daily metrics into a JSON array for each product.
-    # This is a PostgreSQL-specific feature using jsonb_agg.
+    # 2. CTE to aggregate daily metrics into a JSON array for each product.
     metrics_cte = (
         select(
             ProductDailyMetrics.product_id,
@@ -506,7 +421,7 @@ def get_inventory_items(user_id, user_role):
         .cte("metrics_cte")
     )
 
-    # Subquery for average run rate (remains the same)
+    # 3. Subquery for average run rate.
     avg_rate_subquery = (
         db.session.query(
             ProductDailyMetrics.product_id,
@@ -519,7 +434,7 @@ def get_inventory_items(user_id, user_role):
         .subquery()
     )
 
-    # Subquery for highest run rate (remains the same)
+    # 4. Subquery for highest run rate.
     ranked_metrics_subquery = (
         db.session.query(
             ProductDailyMetrics.product_id,
@@ -545,10 +460,11 @@ def get_inventory_items(user_id, user_role):
         .subquery()
     )
 
-    # Aliasing the tag table for a cleaner join
     tag_alias = aliased(Tag)
 
-    # Main paginated query, now joining our JSON CTE
+    # 5. Build the final paginated query from scratch.
+    # We use OUTERJOINs to ensure we get all products, even those without tags.
+    # Then, we filter the results using the subquery of IDs from step 1.
     paginated_query = (
         db.session.query(
             Product,
@@ -559,17 +475,17 @@ def get_inventory_items(user_id, user_role):
             tag_alias.owners.label("owner_name"),
             tag_alias.name.label("collection_name"),
         )
-        .join(Product.tag_links)
-        .join(tag_alias, ProductTag.tag)
+        .outerjoin(Product.tag_links)
+        .outerjoin(tag_alias, ProductTag.tag)
         .outerjoin(metrics_cte, Product.id == metrics_cte.c.product_id)
         .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
         .outerjoin(
             highest_rate_subquery, Product.id == highest_rate_subquery.c.product_id
         )
-        .filter(Product.id.in_(filtered_product_ids_subquery))
+        .filter(Product.id.in_(filtered_product_ids_subquery))  # The critical filter
     )
 
-    # Order by clause (remains the same)
+    # 6. Apply sorting logic.
     paginated_query = paginated_query.order_by(
         case(
             (Product.value == ProductValueEnum.HIGH, 1),
@@ -588,7 +504,7 @@ def get_inventory_items(user_id, user_role):
         page=page, per_page=per_page, error_out=False
     )
 
-    # The processing loop is now vastly simpler and faster
+    # 7. Process the results into the final format.
     data_for_schema = []
     for (
         product,
@@ -611,7 +527,7 @@ def get_inventory_items(user_id, user_role):
                 "owner_name": owner_name or "N/A",
                 "collection_name": collection_name or "N/A",
                 "average_run_rate": float(avg_rate) if avg_rate is not None else 0.0,
-                "daily_metrics": daily_metrics_json or [],  # Already JSON!
+                "daily_metrics": daily_metrics_json or [],
                 "highest_daily_run_rate": (
                     str(highest_run_rate) if highest_run_rate is not None else None
                 ),
@@ -633,3 +549,80 @@ def get_inventory_items(user_id, user_role):
         },
     }
     return APIResponse.respond(final_response, 200)
+
+
+@inventory_dashboard_bp.route("/inventory/items_by_status", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+# We DON'T cache this because it's a quick, specific lookup.
+def get_inventory_items_by_status(user_id, user_role):
+    """
+    Fetches a simple list of products matching a specific status on a specific date.
+    This is used for the drill-down modal.
+    """
+    # This endpoint reuses the same powerful helper function to apply all the
+    # main page filters (search, owner, value, etc.) PLUS the new status filters.
+    open_po_subquery = (
+        db.session.query(
+            OpenPurchaseOrder.item_name.label("sku"),
+            func.sum(OpenPurchaseOrder.balance_quantity).label(
+                "total_balance_quantity"
+            ),
+            func.count(OpenPurchaseOrder.item_name).label("open_po_count"),
+            array_agg(OpenPurchaseOrder.due_on).label("due_dates"),
+        )
+        .filter(OpenPurchaseOrder.is_open == True)
+        .group_by(OpenPurchaseOrder.item_name)
+        .subquery()
+    )
+    base_filtered_query, _, _ = _get_filtered_products_query()
+
+    # The helper function has already applied the necessary JOINs and filters
+    # based on the 'status_filter' and 'status_date' query parameters.
+    # Now, we just need to select the columns we want to show in the modal.
+    results = (
+        base_filtered_query.outerjoin(
+            open_po_subquery, Product.sku == open_po_subquery.c.sku
+        )
+        .with_entities(
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            ProductDailyMetrics.available_stock,
+            ProductDailyMetrics.min_stock,
+            ProductDailyMetrics.max_stock,
+            open_po_subquery.c.total_balance_quantity,
+            open_po_subquery.c.open_po_count,
+            open_po_subquery.c.due_dates,
+        )
+        .order_by(Product.name)
+        .all()
+    )
+
+    data = []
+    for row in results:
+        open_po_count = row.open_po_count or 0
+
+        if open_po_count > 0:
+            has_open_po_str = f"Yes ({open_po_count})"
+        else:
+            has_open_po_str = "No"
+
+        # Convert date objects in the list to ISO strings
+        due_dates_list = [d.isoformat() for d in row.due_dates] if row.due_dates else []
+
+        data.append(
+            {
+                "sku": row.sku,
+                "name": row.name,
+                "image_url": row.image_url,
+                "available_stock": row.available_stock,
+                "min_stock": row.min_stock,
+                "max_stock": row.max_stock,
+                "total_balance_quantity": row.total_balance_quantity or 0,
+                "has_open_po": has_open_po_str,
+                "due_dates": sorted(due_dates_list),  # Sort the dates for
+            }
+        )
+
+    return APIResponse.respond({"items": data}, 200)

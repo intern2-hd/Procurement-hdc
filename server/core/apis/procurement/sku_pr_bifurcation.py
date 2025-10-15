@@ -16,6 +16,7 @@ from .schemas import (
 from core.models.procurement.sku_bifurcation import SkuBifurcation
 
 from core.models.procurement.mr import MR
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 
 sku_pr_bifurcation_resources = Blueprint("sku_pr_bifurcation_resources", __name__)
 
@@ -54,6 +55,15 @@ def get_mr_for_sku(user_id, user_role, skuid):
     if not mrs:
         return APIResponse.respond([], 200)
 
+    po_numbers = [mr.po_number for mr in mrs if mr.po_number]
+    open_pos = []
+    if po_numbers:
+        open_pos = OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.order_number.in_(po_numbers)
+        ).all()
+
+    po_map = {po.order_number: po for po in open_pos}
+
     bif_map = {b.mrid: {"rate": b.rate, "qty": b.qty} for b in bifurcations if b.mrid}
 
     response_data = []
@@ -63,6 +73,19 @@ def get_mr_for_sku(user_id, user_role, skuid):
         mr_data.update(extra)  # adds rate, qty
 
         mr_data["vendor_name"] = mr.vendor.name if mr.vendor else None
+
+        po_details = po_map.get(mr.po_number)
+        if po_details:
+            mr_data["is_open"] = po_details.is_open
+            mr_data["balance_quantity"] = po_details.balance_quantity
+            mr_data["due_date"] = (
+                po_details.due_on.strftime("%Y-%m-%d") if po_details.due_on else None
+            )
+        else:
+            mr_data["is_open"] = None
+            mr_data["balance_quantity"] = None
+            mr_data["due_date"] = None
+
         response_data.append(mr_data)
 
     return APIResponse.respond(response_data, 200)
