@@ -93,10 +93,10 @@ const productSchema = z.object({
   id: z.number().optional(),
 
   // Required fields
-  name: z.string().min(1, "Name is required"),
-  mrp: z.number().min(0, "MRP is required"),
+  // name: z.string().min(1, "Name is required"),
+  // mrp: z.number().min(0, "MRP is required"),
   cop: z.number().min(0, "COP is required"),
-  asp: z.number().min(0, "ASP is required"),
+  // asp: z.number().min(0, "ASP is required"),
 
   // Nullable optional fields based on selectedX logic
   brand: z.number().nullable().optional(),
