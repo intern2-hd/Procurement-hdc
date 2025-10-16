@@ -350,7 +350,7 @@ const isSaving = statusUpdating === tickets.project_id;
               filteredTickets.map((ticket) => (
                 <tr key={ticket.project_id} className="hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors duration-150">
                   <td className="px-4 py-4 dark:text-gray-400 text-center">
-                    <Link href={`/project-house/add-sub-ticket/${ticket.project_id}`} className=" dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400">
+                    <Link href={`/project-house/sub_project/${ticket.project_id}`} className=" dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400">
                       <Eye size={18} />
                     </Link>
                   </td>
