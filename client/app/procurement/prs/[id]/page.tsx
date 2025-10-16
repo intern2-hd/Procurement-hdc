@@ -139,6 +139,7 @@ function PRViewPage() {
       setAllInventory(inventory);
       setOtherChargesBifurcation(extraChargeRes || []);
       setJobWork(normalizedJobWork);
+      console.log("Job Work: ", normalizedJobWork);
     } catch (err) {
       console.error("Error loading PR Data:", err);
     } finally {
