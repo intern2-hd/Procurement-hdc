@@ -487,6 +487,99 @@ def update_ticket_completion_skus(user_id,user_role,ticket_id):
    
         
 
+@ticket_resources.route("/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_tickets_subtickets(user_id,user_role,ticket_id):
+    """
+    Fetch a main ticket by ID, and all its direct sub-tickets, including SKUs 
+    for both the main ticket and all sub-tickets.
+    """
+    try:
+        #  fetch the main Ticket details
+        main_ticket = db.session.get(Ticket,ticket_id)
+        if not main_ticket:
+            return APIResponse.respond({"message": f"Ticket ID {ticket_id} not found"}, 404)
+        
+        main_tickets_data = {
+            "project_id": main_ticket.project_id,
+            "project_name": main_ticket.project_name,
+            "parent_id": main_ticket.parent_id,
+            "requester_id": main_ticket.requester_id,
+            "owner_id": main_ticket.owner_id,
+            "deadline_date": main_ticket.deadline_date,
+            "remarks": main_ticket.remarks,
+            "ticket_type": main_ticket.ticket_type,
+            "state": main_ticket.state,
+            "status": main_ticket.status,
+            "created_at": main_ticket.created_at,
+            "updated_at": main_ticket.updated_at,
+            "sub_tickets": [], # Initialize array for children
+            "skus": [], 
+        }
+
+
+        main_ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=main_ticket.project_id).all()
+        for ts in main_ticket_skus:
+            main_tickets_data["skus"].append({
+                "id": ts.id,
+                "sku_id": ts.sku_id,
+                "sku_name": ts.sku.sku if hasattr(ts, 'sku') and ts.sku else None,
+                "qty": ts.qty,
+                "uom": ts.uom,
+                "completion_qty": ts.completion_qty or 0,
+            })
+
+
+        # fetch all direct sub-tickets
+        sub_tickets = db.session.query(Ticket).filter_by(parent_id=ticket_id).all()
+
+        for sub in sub_tickets:
+            sub_tickets_data = {
+                "project_id": sub.project_id,
+                "project_name": sub.project_name,
+                "parent_id": sub.parent_id,
+                "requester_id": sub.requester_id,
+                "owner_id": sub.owner_id,
+                "deadline_date": sub.deadline_date,
+                "remarks": sub.remarks,
+                "ticket_type": sub.ticket_type,
+                "state": sub.state,
+                "status": sub.status,
+                "created_at": sub.created_at,
+                "updated_at": sub.updated_at,
+                
+                "skus": [],
+            }
+
+            sub_tickets_skus = db.session.query(TicketSku).filter_by(ticket_id=sub.project_id).all()
+
+            for ts in sub_tickets_skus:
+                sub_tickets_data["skus"].append({
+                    "id": ts.id,
+                    "sku_id": ts.sku_id,
+                    "sku_name": ts.sku.sku if hasattr(ts, 'sku') and ts.sku else None,
+                    "qty": ts.qty,
+                    "uom": ts.uom,
+                    "completion_qty": ts.completion_qty or 0,
+                })
+
+                
+
+            main_tickets_data["sub_tickets"].append(sub_tickets_data)
+            print("gghhjkkl",main_tickets_data)
+
+        return APIResponse.respond(main_tickets_data, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)    
+
+
+
+
+            
+
+
 
     
 
