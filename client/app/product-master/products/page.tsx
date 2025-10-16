@@ -58,10 +58,10 @@ import imageCompression from "browser-image-compression";
 // Schema
 const ProductSchema = z.object({
   sku: z.string().min(1, "SKU is required"),
-  name: z.string().min(1, "Name is required"),
-  mrp: z.number().min(0, "MRP is required"),
+  // name: z.string().min(1, "Name is required"),
+  // mrp: z.number().min(0, "MRP is required"),
   cop: z.number().min(0, "COP is required"),
-  asp: z.number().min(0, "ASP is required"),
+  // asp: z.number().min(0, "ASP is required"),
 
   // Optional fields
   fnsku: z.string().optional().nullable(),

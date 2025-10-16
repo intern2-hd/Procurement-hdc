@@ -51,7 +51,7 @@ def get_mr_for_sku(user_id, user_role, skuid):
     if not mrids:
         return APIResponse.respond([], 200)
 
-    mrs = MR.query.filter(MR.id.in_(mrids)).limit(5).all()
+    mrs = MR.query.filter(MR.id.in_(mrids)).order_by(MR.id.desc()).limit(5).all()
     if not mrs:
         return APIResponse.respond([], 200)
 
