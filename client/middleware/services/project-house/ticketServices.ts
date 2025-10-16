@@ -121,4 +121,16 @@ public static updateTicketStatus(ticketId: number, body: StatusUpdateBody): Canc
         });
     }
 
+    public static getTicketsSubTickets(ticket_id: number): CancelablePromise<any> {
+        return __request(OpenAPI,{
+            method: 'GET',
+            url: `/project/ticket/ticket-and-subtickets/${ticket_id}`,
+            errors: {
+                403: `Forbidden: Token missing or invalid.`,
+                404: `Ticket not found.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
 }
