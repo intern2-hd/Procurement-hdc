@@ -10,6 +10,7 @@ import {
   ArrowLeftRight,
   Eye,
   List,
+  Pencil,
 } from "lucide-react";
 import {
   Card,
@@ -32,6 +33,8 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
+import SkuQtyEditor from "./SkuQtyEditor";
+import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 
 // --- Interfaces ---
 interface TicketAndSubTickets {
@@ -43,6 +46,7 @@ interface TicketAndSubTickets {
   status: string;
   deadline_date: string;
   remarks: string;
+  ticket_type: string;
   created_at: string;
   skus: {
     sku_id: number;
@@ -57,6 +61,12 @@ interface SubProjectDetailsProps {
   subTickets: TicketAndSubTickets;
   allUsers: User[];
   allSkus: Product[];
+  onRefresh?: () => void;
+}
+
+interface SkuQty {
+  sku_id: number;
+  qty: number;
 }
 
 // --- Helpers ---
@@ -89,6 +99,7 @@ export default function SubProjectDetails({
   subTickets,
   allUsers,
   allSkus,
+  onRefresh,
 }: SubProjectDetailsProps) {
   const mainTicket = subTickets;
   const children = mainTicket?.sub_tickets || [];
@@ -98,6 +109,10 @@ export default function SubProjectDetails({
   const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
   const [viewSkus, setViewSkus] = useState<any[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
+
+  const [skuDialogOpen, setSkuDialogOpen] = useState(false);
+  const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
+  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
   const skuLookup = (skuId: number) => {
     const product = allSkus.find((p) => p.id === skuId);
@@ -110,6 +125,31 @@ export default function SubProjectDetails({
     if (isCompletion) setCompletionViewDialogOpen(true);
     else setSkuViewDialogOpen(true);
   };
+
+
+  const handleEditSkus = (ticket: TicketBifurcation) => {
+      setSelectedTicketId(ticket.project_id);
+      const skusArray = Array.isArray(ticket.skus)
+        ? ticket.skus
+        : ticket.sku_id
+        ? [{ sku_id: ticket.sku_id, qty: ticket.qty || 0 }]
+        : [];
+      setEditingSkus(skusArray);
+      setSkuDialogOpen(true);
+    };
+  
+    const handleSaveSkus = async (values: SkuQty[]) => {
+      if (!selectedTicketId) return;
+      try {
+        await TicketServices.updateTicketSkus(selectedTicketId, values);
+        if (onRefresh) {
+      await onRefresh();
+    }
+        setSkuDialogOpen(false);
+      } catch (error) {
+        console.error("❌ Error updating SKUs", error);
+      }
+    };
 
   return (
     <div className="p-6 space-y-8 bg-gray-50 dark:bg-gray-900 min-h-screen transition-colors duration-300">
@@ -254,7 +294,7 @@ export default function SubProjectDetails({
                       </TableCell>
 
                       <TableCell>#{ticket.project_id}</TableCell>
-                      <TableCell>{ticket.parent_id ? "Sub" : "General"}</TableCell>
+                      <TableCell>{ticket.ticket_type }</TableCell>
                       <TableCell className="text-blue-500 dark:text-blue-400 font-medium">
                         {ticket.project_name}
                       </TableCell>
@@ -273,21 +313,46 @@ export default function SubProjectDetails({
                       </TableCell>
 
                       {/* SKU / Qty */}
-                      <TableCell>
-                        <div>
-                          <p>Total: {totalQty}</p>
-                          {skuCount > 1 && (
-                            <Button
-                              variant="link"
-                              size="sm"
-                              className="text-blue-500 p-0"
-                              onClick={() => handleViewSkus(ticket, false)}
-                            >
-                              <List className="h-3 w-3 mr-1" /> View All
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
+                      <TableCell className="align-top min-w-[180px]">
+  <div className="flex flex-col space-y-2">
+    {/* Show only first SKU */}
+    {ticket.skus.slice(0, 1).map((s, i) => (
+      <div
+        key={i}
+        className="flex justify-between items-center rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs font-medium border border-gray-200 dark:border-gray-700"
+      >
+        <span className="text-gray-700 dark:text-gray-200 truncate">
+          {skuLookup(s.sku_id)}
+        </span>
+        <span className="text-gray-900 dark:text-white font-semibold">{s.qty}</span>
+      </div>
+    ))}
+
+    {/* 👁 View More SKUs */}
+    {ticket.skus.length > 1 && (
+      <Button
+        size="xs"
+        variant="ghost"
+        className="text-blue-500 hover:text-blue-400 transition-all duration-150 text-xs self-start"
+        onClick={() => {
+          setViewSkus(ticket.skus);
+          setViewTicketId(ticket.project_id);
+          setSkuViewDialogOpen(true);
+        }}
+      >
+        +{ticket.skus.length - 1} more
+      </Button>
+    )}
+
+    {/* ✏️ Edit SKUs (optional future expansion) */}
+    <button
+      onClick={() => handleEditSkus(ticket)}
+      className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
+    >
+      <Pencil size={14} /> Add SKUs
+    </button>
+  </div>
+</TableCell>
 
                       {/* Completion Qty */}
                       <TableCell className="text-green-600 dark:text-green-400">
@@ -371,6 +436,17 @@ export default function SubProjectDetails({
           </div>
         </DialogContent>
       </Dialog>
+
+
+      {/* Existing SKU editor */}
+            <SkuQtyEditor
+              open={skuDialogOpen}
+              onClose={() => setSkuDialogOpen(false)}
+              allSkus={allSkus}
+              initialValues={editingSkus}
+              onSave={handleSaveSkus}
+            />
+      
     </div>
   );
 }
