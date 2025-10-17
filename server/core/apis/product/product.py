@@ -124,7 +124,7 @@ def edit(user_id, user_role):
             setattr(product, key, value)
 
         # --- Step 3: Handle relationships separately ---
-
+        new_links = []
         # Fabrics (many-to-many via association table)
         if "fabricIds" in payload:
             from core.models.product.fabric import Fabric
