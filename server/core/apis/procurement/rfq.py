@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
@@ -20,6 +20,7 @@ rfq_resources = Blueprint("rfq_resources", __name__)
 @rfq_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
+@cache.cached(timeout=900, key_prefix="all_rfqs")
 def list_all_rfq(user_id, user_role):
     """List all RFQs."""
     try:
@@ -34,6 +35,7 @@ def list_all_rfq(user_id, user_role):
 @rfq_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
+@cache.cached(timeout=900, key_prefix="new_rfqs")
 def list_new_rfq(user_id, user_role):
     """List new RFQs."""
     try:
@@ -84,6 +86,8 @@ def create(user_id, user_role):
         )
         db.session.add(rfq)
         db.session.commit()
+        cache.delete("all_rfqs")
+        cache.delete("new_rfqs")
 
         rfqdb = rfq_schema.dump(rfq)
         rfqid = rfqdb["id"]
@@ -140,6 +144,8 @@ def create(user_id, user_role):
                 db.session.add(sku_vendor_bifurcation)
 
         db.session.commit()
+        cache.delete("all_rfqs")
+        cache.delete("new_rfqs")
         return APIResponse.respond(rfq_schema.dump(rfq), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -240,6 +246,8 @@ def edit(user_id, user_role):
         )
         db.session.execute(rfq_update)
         db.session.commit()
+        cache.delete("all_rfqs")
+        cache.delete("new_rfqs")
         return APIResponse.respond(rfq_schema.dump(RFQ.get_by_id(rfqid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -266,6 +274,8 @@ def delete(user_id, user_role, rfqid):
 
         db.session.delete(rfq)
         db.session.commit()
+        cache.delete("all_rfqs")
+        cache.delete("new_rfqs")
         return APIResponse.respond({"message": "Product Deleted Successfully!"}, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

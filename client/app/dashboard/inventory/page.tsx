@@ -12,6 +12,7 @@ import {
   Activity,
 } from "lucide-react";
 import { DashboardService, ProductTagsService } from "@/middleware";
+import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { InventoryDashboardTable } from "@/components/InventoryDashboardTable";
 import { Label } from "@/components/ui/label";
@@ -41,6 +42,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { withAuth } from "@/components/auth/withAuth";
+import { formatDistanceToNow } from "date-fns";
 
 import useSearchStore from "@/stores/searchStore"; // Import the Zustand store
 
@@ -231,6 +233,7 @@ const InventoryDashboardPage = () => {
     items: any[];
   }>({ isOpen: false, title: "", items: [] });
   const [isModalLoading, setIsModalLoading] = useState(false);
+  const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
   const handleFilterChange = (
     field: keyof typeof filterSelections,
@@ -281,6 +284,20 @@ const InventoryDashboardPage = () => {
       setIsModalLoading(false);
     }
   };
+
+  useEffect(() => {
+    const fetchLastUploadTime = async () => {
+      try {
+        const response = await OpenPurchaseOrderService.getLastUploadTime();
+        setLastUploadTime(response.last_upload_time);
+      } catch (error) {
+        console.error("Error fetching last upload time:", error);
+        setLastUploadTime(null);
+      }
+    };
+
+    fetchLastUploadTime();
+  }, []);
 
   useEffect(() => {
     const fetchDropdownData = async () => {
@@ -720,7 +737,13 @@ const InventoryDashboardPage = () => {
       >
         <DialogContent className="max-w-6xl max-h-[80vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>{modalData.title}</DialogTitle>
+            <DialogTitle>{modalData.title} </DialogTitle>
+            {lastUploadTime && (
+              <div className="text-sm italic text-gray-500">
+                PO Data Updated{" "}
+                {formatDistanceToNow(new Date(lastUploadTime), { addSuffix: true })}
+              </div>
+            )}
           </DialogHeader>
           <div className="overflow-y-auto flex-grow">
             {isModalLoading ? (

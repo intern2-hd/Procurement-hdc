@@ -34,6 +34,7 @@ import { withAuth } from "@/components/auth/withAuth";
 import { PODetail } from "@/components/poDeatils";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
 import { InvoiceStatus } from "@/middleware/models/procurement/InvoiceStatus";
+import { formatDistanceToNow } from "date-fns";
 
 export type GroupedOpr = Opr & {
   isGroupHeader?: boolean;
@@ -66,6 +67,7 @@ function OpenPurchaseOrderPage() {
     Record<string, PoVendorDetails>
   >({});
   const [loadingPo, setLoadingPo] = useState<string | null>(null);
+  const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
 
@@ -146,6 +148,19 @@ function OpenPurchaseOrderPage() {
   useEffect(() => {
     loadAllData();
   }, [activeTab]);
+  useEffect(() => {
+    const fetchLastUploadTime = async () => {
+      try {
+        const response = await OpenPurchaseOrderService.getLastUploadTime();
+        setLastUploadTime(response.last_upload_time);
+      } catch (error) {
+        console.error("Error fetching last upload time:", error);
+        setLastUploadTime(null);
+      }
+    };
+
+    fetchLastUploadTime();
+  }, []);
 
   const handleFetchPoDetails = async (orderNumber: string) => {
     if (poDetailsCache[orderNumber]) {
@@ -437,6 +452,14 @@ function OpenPurchaseOrderPage() {
               </TabsList>
             </div>
             <div className="flex items-center gap-4">
+              {lastUploadTime && (
+                <div className="text-sm italic text-gray-500">
+                  Updated{" "}
+                  {formatDistanceToNow(new Date(lastUploadTime), {
+                    addSuffix: true,
+                  })}
+                </div>
+              )}
               <Button
                 onClick={handleTallySync}
                 // disabled={isSyncing || user?.role !== 7}/
