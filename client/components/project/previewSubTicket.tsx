@@ -349,7 +349,7 @@ export default function PreviewSubTicket({
                   >
                     <td className="px-4 py-4">
                       <Link
-                        href={`/project-house/add-sub-ticket/${ticket.project_id}`}
+                        href={`/project-house/sub_project/${ticket.project_id}`}
                         className="text-blue-400 hover:text-blue-300"
                         title="View"
                       >

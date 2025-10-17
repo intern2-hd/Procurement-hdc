@@ -98,7 +98,7 @@ export default function SubTicketForm({ allUsers, allSkus, initialParentId, pare
             toast.success(`Sub-ticket(s) created successfully under Parent #${initialParentId}!`);
 
             // Redirect to the new SUB-TICKET PREVIEW page
-            window.location.href = `/project-house/sub_project`;
+            window.location.href = `/project-house/sub_project/${initialParentId}`;
         } catch (error) {
             console.error("Sub-ticket creation failed:", error);
             toast.error("Failed to create sub-ticket. Please try again.");
