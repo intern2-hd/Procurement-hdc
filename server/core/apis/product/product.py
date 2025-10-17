@@ -143,7 +143,7 @@ def edit(user_id, user_role):
             new_vendor_ids = payload["preferred_vendor_ids"]
 
             ProductPreferredVendor.query.filter_by(product_id=product.id).delete()
-
+            new_links = []
             if new_vendor_ids:
                 # This query validates that all vendor IDs actually exist
                 vendors = User.query.filter(User.id.in_(new_vendor_ids)).all()
