@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import useSearchStore from "@/stores/searchStore";
 import useStore from "@/stores/authStore";
+import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmationDialog } from "@/components/ui/confirm-delete";
@@ -61,6 +62,9 @@ export default function UsersPage() {
   const [editingUser, setEditingUser] = useState<any | null>(null);
   const [emailError, setEmailError] = useState("");
   const [phoneError, setPhoneError] = useState("");
+
+  const { setDropdowns, globalVendors, globalOwners } =
+    useProcurementDropdownStore();
 
   const router = useRouter();
 
@@ -154,9 +158,26 @@ export default function UsersPage() {
           : "User deleted successfully",
       );
 
-      setDialogOpen(false);
+      if (activeTab === "vendors") {
+        // Remove from global state
+        const updatedVendors = globalVendors.filter(
+          (vendor) => vendor.id !== editingUser.id,
+        );
+        setDropdowns({ globalVendors: updatedVendors });
+        // Refresh local state
+        await loadVendors();
+      } else {
+        // Remove from global state
+        const updatedOwners = globalOwners.filter(
+          (owner) => owner.id !== editingUser.id,
+        );
+        setDropdowns({ globalOwners: updatedOwners });
+        // Refresh local state
+        await loadData();
+      }
+
+      setDeleteDialogOpen(false);
       setEditingUser(null);
-      await loadData();
     } catch (error) {
       console.error("Delete failed", error);
       toast.error(
@@ -279,20 +300,43 @@ export default function UsersPage() {
   const handleSaveUser = async () => {
     try {
       if (editingUser) {
-        await UsersService.patchUserEdit({
+        const payload = {
           id: editingUser.id,
           email: email || undefined,
           password: password || undefined,
           role: activeTab === "vendors" ? 6 : Number(role),
-          name: name || "", // ensure string
-          phone_number: phoneNumber || "", // ensure string
-        });
+          name: name || "",
+          phone_number: phoneNumber || "",
+        };
+        await UsersService.patchUserEdit(payload);
 
         toast.success(
           `${activeTab === "vendors" ? "Vendor" : "User"} updated successfully`,
         );
+
+        // Manually update the Zustand store after editing
+        if (activeTab === "vendors") {
+          const updatedVendors = globalVendors.map((vendor) =>
+            vendor.id === editingUser.id
+              ? {
+                  ...vendor,
+                  name: payload.name,
+                  phone_number: payload.phone_number,
+                  email: payload.email,
+                }
+              : vendor,
+          );
+          setDropdowns({ globalVendors: updatedVendors });
+        } else {
+          const updatedOwners = globalOwners.map((owner) =>
+            owner.id === editingUser.id
+              ? { ...owner, email: payload.email }
+              : owner,
+          );
+          setDropdowns({ globalOwners: updatedOwners });
+        }
       } else if (activeTab === "vendors") {
-        await UsersService.postUserCreate({
+        const newUser = await UsersService.postUserCreate({
           name: name || "",
           email: email || undefined,
           phone_number: phoneNumber || "",
@@ -301,8 +345,10 @@ export default function UsersPage() {
         });
 
         toast.success("Vendor created successfully");
+        // Add the new vendor to the Zustand store
+        setDropdowns({ globalVendors: [...globalVendors, newUser] });
       } else {
-        await UsersService.postUserCreate({
+        const newUser = await UsersService.postUserCreate({
           name: name || "",
           email: email || "",
           phone_number: phoneNumber || "",
@@ -311,6 +357,8 @@ export default function UsersPage() {
         });
 
         toast.success("User created successfully");
+        // Add the new user to the Zustand store
+        setDropdowns({ globalOwners: [...globalOwners, newUser] });
       }
 
       // Reset and refresh

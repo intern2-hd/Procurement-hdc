@@ -81,7 +81,7 @@ def create(user_id, user_role):
         db.session.add(user)
         db.session.commit()
         cache.delete("all_users")
-
+        cache.delete("all_vendors")
         return APIResponse.respond(user_schema.dump(user), 200)
 
     except Exception as e:
@@ -101,6 +101,7 @@ def delete(user_id, user_role):
         db.session.delete(user)
         db.session.commit()
         cache.delete("all_users")
+        cache.delete("all_vendors")
         return APIResponse.respond(
             {"message": f"The user({user.email})'s account was deleted"}, 200
         )
@@ -145,6 +146,7 @@ def edit(user_id, user_role):
         db.session.execute(user)
         db.session.commit()
         cache.delete("all_users")
+        cache.delete("all_vendors")
         return APIResponse.respond(
             {"message": "User updated successfully"},
             code=200,
@@ -288,6 +290,7 @@ def create_vendor(user_id, user_role):
         db.session.add(vendor)
         db.session.commit()
         cache.delete("all_vendors")
+        cache.delete("all_users")
         return APIResponse.respond(user_schema.dump(vendor), 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
@@ -328,6 +331,7 @@ def edit_vendor(user_id, user_role):
         db.session.execute(vendor_update)
         db.session.commit()
         cache.delete("all_vendors")
+        cache.delete("all_users")
         return APIResponse.respond(
             {"message": f"Vendor {vendor_code} updated successfully.    "}, 200
         )
@@ -354,6 +358,7 @@ def delete_vendor(user_id, user_role):
         db.session.delete(vendor)
         db.session.commit()
         cache.delete("all_vendors")
+        cache.delete("all_users")
         return APIResponse.respond({"message": f"Vendor {vendor_code} is deleted"}, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
