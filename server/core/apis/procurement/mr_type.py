@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -14,6 +14,7 @@ mr_type_resources = Blueprint("mr_type_resources", __name__)
 @mr_type_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
+@cache.cached(timeout=3600, key_prefix="all_mr_types")
 def list_all_mr_types(user_id, user_role):
     """List all MR Types."""
     try:
@@ -42,6 +43,7 @@ def create(user_id, user_role):
         mr_type = MRType(name=mr_type_name, created_by=user_id, updated_by=user_id)
         db.session.add(mr_type)
         db.session.commit()
+        cache.delete("all_mr_types")
         return APIResponse.respond(mr_type_schema.dump(mr_type), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -74,6 +76,7 @@ def edit(user_id, user_role):
         mr_type_update = update(MRType).where(MRType.id == mr_type_id).values(data)
         db.session.execute(mr_type_update)
         db.session.commit()
+        cache.delete("all_mr_types")
         return APIResponse.respond(
             {"message": f"MR Type {mr_type_name} updated successfully."}, 200
         )
@@ -99,6 +102,7 @@ def delete(user_id, user_role):
     try:
         db.session.delete(mr_type)
         db.session.commit()
+        cache.delete("all_mr_types")
         return APIResponse.respond(
             {"message": f"MR Type {mr_type_name} deleted successfully."}, 200
         )

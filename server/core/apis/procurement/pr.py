@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -25,6 +25,7 @@ pr_resources = Blueprint("pr_resources", __name__)
 @pr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
+@cache.cached(timeout=900, key_prefix="all_prs")
 def list_all(user_id, user_role):
     """List all PRs."""
     try:
@@ -39,6 +40,7 @@ def list_all(user_id, user_role):
 @pr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
+@cache.cached(timeout=900, key_prefix="new_prs")
 def list_new(user_id, user_role):
     """List new PRs."""
     try:
@@ -152,6 +154,8 @@ def create(user_id, user_role):
         # Commit all changes atomically
         # -------------------------------
         db.session.commit()
+        cache.delete("all_prs")
+        cache.delete("new_prs")
 
         # -------------------------------
         # Notifications
@@ -228,6 +232,8 @@ def edit(user_id, user_role):
     pr_edit_query = update(PR).where(PR.id == prid).values({"is_new": is_new})
     db.session.execute(pr_edit_query)
     db.session.commit()
+    cache.delete("all_prs")
+    cache.delete("new_prs")
     return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
 
 
@@ -261,6 +267,8 @@ def approve(user_id, user_role, prid):
         )
         db.session.execute(pr_approve_query)
         db.session.commit()
+        cache.delete("all_prs")
+        cache.delete("new_prs")
 
         approver_user = User.get_by_id(user_id)
         approver_name = approver_user.email.split("@")[0].split(".")[0]
@@ -312,6 +320,8 @@ def delete(user_id, user_role, prid):
 
         db.session.delete(pr)
         db.session.commit()
+        cache.delete("all_prs")
+        cache.delete("new_prs")
         return APIResponse.respond(
             {"message": f"PR with {prid} is deleted successfully."}, 200
         )

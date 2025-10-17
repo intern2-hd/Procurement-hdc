@@ -148,7 +148,7 @@ def bulk_update_stock_levels():
                     execute_values(
                         connection.connection.cursor(), sql_insert.text, historical_data
                     )
-        cache.clear()
+                cache.clear()
 
         logger.info(
             f"Successfully updated stock for {len(update_tuples)} products and created historical records."

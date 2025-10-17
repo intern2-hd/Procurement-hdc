@@ -6,7 +6,7 @@ import threading
 import logging
 
 import pandas as pd
-from core import app, db
+from core import app, db, cache
 from core.libs.api import require_api_key
 from core.libs.exceptions import HDCoError
 from core.libs.google_drive import get_drive_service
@@ -33,7 +33,7 @@ from core.models.procurement.mr_type import MRType
 from core.models.procurement.sku_bifurcation import SkuBifurcation
 from core.models.product.product import Product
 from core.models.user.user import User
-from flask import Blueprint, make_response, request, send_file, session
+from flask import Blueprint, make_response, request, send_file, session, current_app
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from sqlalchemy import update
 from sqlalchemy.sql import text
@@ -43,9 +43,57 @@ from .schemas import mr_schema, mrs_schema
 mr_resources = Blueprint("mr_resources", __name__)
 
 
+def send_mr_email_in_background(**kwargs):
+    """Sends the MR creation email in a background thread."""
+    with app.app_context():
+        try:
+            logging.info(f"Starting to send MR email for mrid: {kwargs.get('mrid')}")
+            mrsendMail(**kwargs)
+            logging.info(f"Successfully sent MR email for mrid: {kwargs.get('mrid')}")
+        except Exception as e:
+            logging.error(
+                f"Failed to send MR email in background for mrid: {kwargs.get('mrid')}. Error: {e}"
+            )
+
+
+def send_po_approval_email_in_background(**kwargs):
+    """Sends the PO approval email in a background thread."""
+    with app.app_context():
+        try:
+            logging.info(
+                f"Starting to send PO approval email for mrid: {kwargs.get('mrid')}"
+            )
+            po_approval_mail(**kwargs)
+            logging.info(
+                f"Successfully sent PO approval email for mrid: {kwargs.get('mrid')}"
+            )
+        except Exception as e:
+            logging.error(
+                f"Failed to send PO approval email for mrid: {kwargs.get('mrid')}. Error: {e}"
+            )
+
+
+def send_po_release_email_in_background(**kwargs):
+    """Handles OneDrive upload, DB update, notifications, and cleanup in the background."""
+    with app.app_context():
+        try:
+            logging.info(
+                f"Starting to send PO Release email for mrid: {kwargs.get('mrid')}"
+            )
+            po_release_mail(**kwargs)
+            logging.info(
+                f"Successfully sent PO approval email for mrid: {kwargs.get('mrid')}"
+            )
+        except Exception as e:
+            logging.error(
+                f"Failed to send PO approval email for mrid: {kwargs.get('mrid')}. Error: {e}"
+            )
+
+
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
+@cache.cached(timeout=900, key_prefix="all_mrs")
 def list_all_mrs(user_id, user_role):
     """List all MRs."""
     try:
@@ -60,6 +108,7 @@ def list_all_mrs(user_id, user_role):
 @mr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
+@cache.cached(timeout=900, key_prefix="new_mrs")
 def list_new_mrs(user_id, user_role):
     """List New MRs which are not yet approved."""
     try:
@@ -74,6 +123,7 @@ def list_new_mrs(user_id, user_role):
 @mr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
+# @cache.cached(timeout=900, key_prefix="mr_%s")
 def get_mr(user_id, user_role, id):
     """Get a MR with its id."""
     try:
@@ -136,11 +186,27 @@ def create(user_id, user_role):
             {"message": f"MR Location {location_fk} does not exist."}, 403
         )
 
+    # --- SKU OPTIMIZATION ---
+    sku_bifurcation_data = data["sku_bifurcation"]
+    requested_skus = [item["sku"] for item in sku_bifurcation_data]
+
+    # Efficiently query only the SKUs we need
+    sku_records = Product.query.filter(Product.sku.in_(requested_skus)).all()
+    sku_lookup_map = {record.sku: record.id for record in sku_records}
+
+    # Validate that all requested SKUs were found in the database
+    if len(sku_records) < len(set(requested_skus)):
+        found_skus = set(sku_lookup_map.keys())
+        missing_skus = [sku for sku in requested_skus if sku not in found_skus]
+        return APIResponse.respond(
+            {"message": f"The following SKUs do not exist: {', '.join(missing_skus)}"},
+            404,
+        )
+
     try:
         # Getting owner name
         mremail = User.get_by_id(user_id).email
         mrowner = mremail.split("@")[0].split(".")[0]
-        print(f"MR Owner: {mrowner}, Email: {mremail}")
 
         # Adding entry to MR Table
         mr = MR(
@@ -163,159 +229,168 @@ def create(user_id, user_role):
         db.session.add(mr)
         db.session.flush()
 
-        print(mr)
-
         mrid = mr.id
 
         # Adding entry to Amount Bifurcation Table
         amount_bifurcation_data = data["amount_bifurcation"]
-        for i in range(0, len(amount_bifurcation_data)):
-            amount = amount_bifurcation_data[i]["amount"]
-            month = amount_bifurcation_data[i]["amount_month"]
-
+        for item in amount_bifurcation_data:
             amount_bifurcation = AmountBifurcation(
-                mrid=mrid, amount=amount, month=month
+                mrid=mrid, amount=item["amount"], month=item["amount_month"]
             )
             db.session.add(amount_bifurcation)
 
-        # Adding entry to SKU Bifurcation Table
-        sku_bifurcation_data = data["sku_bifurcation"]
-        sku_data = Product.get_all_sku_uom()
-        sku_lookup_map = {item.sku: item.id for item in sku_data}
+        # Prepare email data while processing SKU Bifurcation
+        email_sku_data = {
+            "skuData": [],
+            "uomData": [],
+            "rateData": [],
+            "qtyData": [],
+            "amountBeforeTaxData": [],
+            "sgstData": [],
+            "cgstData": [],
+            "igstData": [],
+            "amountData": [],
+        }
 
-        skuData = []
-        uomData = []
-        rateData = []
-        qtyData = []
-        amountBeforeTaxData = []
-        sgstData = []
-        cgstData = []
-        igstData = []
-        amountData = []
+        for item in sku_bifurcation_data:
+            sku = item["sku"]
+            skuid = sku_lookup_map.get(sku)  # Use the efficient lookup
+            tax = item["tax"]
 
-        for i in range(0, len(sku_bifurcation_data)):
-            sku = sku_bifurcation_data[i]["sku"]
-            skuid = sku_lookup_map.get(sku)
-            uom = sku_bifurcation_data[i]["uom"]
-            rate = sku_bifurcation_data[i]["rate"]
-            qty = sku_bifurcation_data[i]["qty"]
-            comparative_statement = sku_bifurcation_data[i]["comparative_statement"]
+            # Populate email data
+            email_sku_data["skuData"].append(sku)
+            email_sku_data["uomData"].append(item["uom"])
+            email_sku_data["rateData"].append(item["rate"])
+            email_sku_data["qtyData"].append(item["qty"])
+            email_sku_data["amountBeforeTaxData"].append(item["amount_before_tax"])
+            email_sku_data["amountData"].append(item["amount_after_tax"])
 
-            tax = sku_bifurcation_data[i]["tax"]
             if purchase_state.lower() == "different":
-                igstData.append(tax)
-                cgstData.append("")
-                sgstData.append("")
+                email_sku_data["igstData"].append(tax)
+                email_sku_data["cgstData"].append("")
+                email_sku_data["sgstData"].append("")
             else:
-                sgstData.append(format_number(tax / 2))
-                cgstData.append(format_number(tax / 2))
-                igstData.append("")
+                email_sku_data["sgstData"].append(format_number(tax / 2))
+                email_sku_data["cgstData"].append(format_number(tax / 2))
+                email_sku_data["igstData"].append("")
 
-            amountBeforeTax = sku_bifurcation_data[i]["amount_before_tax"]
-            amountAfterTax = sku_bifurcation_data[i]["amount_after_tax"]
-
-            skuData.append(sku)
-            uomData.append(uom)
-            rateData.append(rate)
-            qtyData.append(qty)
-            amountBeforeTaxData.append(amountBeforeTax)
-            amountData.append(amountAfterTax)
-
+            # Create database object
             sku_bifurcation = SkuBifurcation(
                 mrid=mrid,
                 skuid=skuid,
-                rate=rate,
-                qty=qty,
+                rate=item["rate"],
+                qty=item["qty"],
                 tax=tax,
-                comparative_statement=comparative_statement,
+                comparative_statement=item["comparative_statement"],
             )
             db.session.add(sku_bifurcation)
+
             if skuid and vendor_code_db.id:
                 preferred_vendor_query = text(
                     """
-                  INSERT INTO product_preferred_vendors (product_id, vendor_id)
-                  VALUES (:product_id, :vendor_id)
-                  ON CONFLICT (product_id, vendor_id) DO NOTHING
-              """
+                    INSERT INTO product_preferred_vendors (product_id, vendor_id)
+                    VALUES (:product_id, :vendor_id)
+                    ON CONFLICT (product_id, vendor_id) DO NOTHING
+                    """
                 )
                 db.session.execute(
                     preferred_vendor_query,
                     {"product_id": skuid, "vendor_id": vendor_code_db.id},
                 )
 
-        # Adding entry to Extra Charges Bifurcation Table
-        extra_charges_bifurcation_data = data["extra_charges_bifurcation"]
-        extraChargesData = []
-        extraChargesRemarksData = []
-        sgstExtraCharges = []
-        cgstExtraCharges = []
-        igstExtraCharges = []
-        extraChargesAmount = []
+        # Prepare email data while processing Extra Charges
+        email_extra_charges_data = {
+            "extraChargesData": [],
+            "extraChargesRemarksData": [],
+            "sgstExtraCharges": [],
+            "cgstExtraCharges": [],
+            "igstExtraCharges": [],
+            "extraChargesAmount": [],
+        }
 
-        for i in range(0, len(extra_charges_bifurcation_data)):
-            amount = int(extra_charges_bifurcation_data[i]["extra_charges"])
+        extra_charges_bifurcation_data = data["extra_charges_bifurcation"]
+        for item in extra_charges_bifurcation_data:
+            amount = int(item["extra_charges"])
             if amount > 0:
-                tax = extra_charges_bifurcation_data[i]["tax"]
-                remarks = extra_charges_bifurcation_data[i]["extra_charges_remarks"]
-                extraChargesAmount.append(
-                    extra_charges_bifurcation_data[i]["extra_charges_amount"]
+                tax = item["tax"]
+
+                # Populate email data
+                email_extra_charges_data["extraChargesData"].append(amount)
+                email_extra_charges_data["extraChargesRemarksData"].append(
+                    item["extra_charges_remarks"]
+                )
+                email_extra_charges_data["extraChargesAmount"].append(
+                    item["extra_charges_amount"]
                 )
 
-                extraChargesData.append(amount)
-                extraChargesRemarksData.append(remarks)
                 if purchase_state.lower() == "different":
-                    igstExtraCharges.append(tax)
-                    sgstExtraCharges.append("")
-                    cgstExtraCharges.append("")
+                    email_extra_charges_data["igstExtraCharges"].append(tax)
+                    email_extra_charges_data["sgstExtraCharges"].append("")
+                    email_extra_charges_data["cgstExtraCharges"].append("")
                 else:
-                    sgstExtraCharges.append(format_number(tax / 2))
-                    cgstExtraCharges.append(format_number(tax / 2))
-                    igstExtraCharges.append("")
+                    email_extra_charges_data["sgstExtraCharges"].append(
+                        format_number(tax / 2)
+                    )
+                    email_extra_charges_data["cgstExtraCharges"].append(
+                        format_number(tax / 2)
+                    )
+                    email_extra_charges_data["igstExtraCharges"].append("")
 
+                # Create database object
                 extra_charges_bifurcation = ExtraChargesBifurcation(
-                    mrid=mrid, amount=amount, tax=tax, remarks=remarks
+                    mrid=mrid,
+                    amount=amount,
+                    tax=tax,
+                    remarks=item["extra_charges_remarks"],
                 )
                 db.session.add(extra_charges_bifurcation)
 
         db.session.commit()
 
-        # Sending email
-        print(f"{mrid} - Email Pending!!!")
-        mrsendMail(
-            mrid=mrid,
-            mrowner=mrowner,
-            mremail=mremail,
-            mrdate=get_view_date(get_today_date()),
-            mrdetails=details,
-            grn=grn,
-            vendorcode=vendor_code_fk,
-            poduedate=get_view_date(po_due_date),
-            skuData=skuData,
-            uomData=uomData,
-            rateData=rateData,
-            qtyData=qtyData,
-            amountBeforeTaxData=amountBeforeTaxData,
-            sgstData=sgstData,
-            cgstData=cgstData,
-            igstData=igstData,
-            amountData=amountData,
-            extraCharges=extraChargesData,
-            extraChargesRemarks=extraChargesRemarksData,
-            sgstExtraCharges=sgstExtraCharges,
-            cgstExtraCharges=cgstExtraCharges,
-            igstExtraCharges=igstExtraCharges,
-            extraChargesAmount=extraChargesAmount,
-            grossTotal=total_amount,
-            mrtype=type_fk,
-            departmentName=department_fk,
-            reason=reason_fk,
-            location=location_fk,
-            paymentTerms=payment_terms,
+        # --- THREADING FOR EMAIL ---
+        # Consolidate all email arguments into a dictionary
+        email_args = {
+            "mrid": mrid,
+            "mrowner": mrowner,
+            "mremail": mremail,
+            "mrdate": get_view_date(get_today_date()),
+            "mrdetails": details,
+            "grn": grn,
+            "vendorcode": vendor_code_fk,
+            "poduedate": get_view_date(po_due_date),
+            **email_sku_data,  # Unpack the sku data dictionary
+            "extraCharges": email_extra_charges_data["extraChargesData"],
+            "extraChargesRemarks": email_extra_charges_data["extraChargesRemarksData"],
+            "sgstExtraCharges": email_extra_charges_data["sgstExtraCharges"],
+            "cgstExtraCharges": email_extra_charges_data["cgstExtraCharges"],
+            "igstExtraCharges": email_extra_charges_data["igstExtraCharges"],
+            "extraChargesAmount": email_extra_charges_data["extraChargesAmount"],
+            "grossTotal": total_amount,
+            "mrtype": type_fk,
+            "departmentName": department_fk,
+            "reason": reason_fk,
+            "location": location_fk,
+            "paymentTerms": payment_terms,
+        }
+
+        # Start the email sending in a background thread
+        thread = threading.Thread(
+            target=send_mr_email_in_background,
+            # args=(current_app),  # Pass the app context
+            kwargs=email_args,
+        )
+        thread.start()
+
+        logging.info(
+            f"Successfully created MR with ID: {mrid}. Email sending initiated in background."
         )
 
-        # Committing to DB
+        # Invalidate the cache for MR lists
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
+
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -384,6 +459,12 @@ def edit(user_id, user_role):
         mr_update = update(MR).where(MR.id == mrid).values(data)
         db.session.execute(mr_update)
         db.session.commit()
+
+        # Invalidate the cache for MR lists and the specific MR
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -413,6 +494,12 @@ def mr_review(user_id, user_role, mrid):
         )
         db.session.execute(mr_review_query)
         db.session.commit()
+
+        # Invalidate the cache for MR lists and the specific MR
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -452,6 +539,12 @@ def po_create(user_id, user_role, mrid):
         )
         db.session.execute(po_create_query)
         db.session.commit()
+
+        # Invalidate the cache for MR lists and the specific MR
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -487,6 +580,12 @@ def po_review(user_id, user_role, mrid):
         )
         db.session.execute(po_review_query)
         db.session.commit()
+
+        # Invalidate the cache for MR lists and the specific MR
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -525,14 +624,27 @@ def po_approve(user_id, user_role, mrid):
         )
         db.session.execute(po_approve_query)
 
-        po_approval_mail(
-            mrid,
-            mr_db.po_number,
-            User.get_by_id(mr_db.owner).email,
-            User.get_by_id(mr_db.vendor_code).name,
+        # Send PO approval email in a background thread
+        email_args = {
+            "mrid": mrid,
+            "po_number": mr_db.po_number,
+            "mremail": User.get_by_id(mr_db.owner).email,
+            "vendor_code": User.get_by_id(mr_db.vendor_code).name,
+        }
+        thread = threading.Thread(
+            target=send_po_approval_email_in_background,
+            kwargs=email_args,
         )
+        thread.start()
 
         db.session.commit()
+
+        # Invalidate relevant caches
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+        cache.delete(f"vendor_pos_{mr_db.vendor_code}")
+
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -610,13 +722,25 @@ def po_upload(user_id, user_role, mrid):
         )
 
         # 3. Trigger PO Release Mail (as a backup)
-        po_release_mail(
-            mrid,
-            mr.po_number,
-            User.get_by_id(mr.owner).email,
-            vendor_name,
-            public_url,
+        # po_release_mail(
+        #     mrid,
+        #     mr.po_number,
+        #     User.get_by_id(mr.owner).email,
+        #     vendor_name,
+        #     public_url,
+        # )
+        email_args = {
+            "mrid": mrid,
+            "po_number": mr.po_number,
+            "mremail": User.get_by_id(mr.owner).email,
+            "vendor_code": User.get_by_id(mr.vendor_code).name,
+            "public_url": public_url,
+        }
+        thread = threading.Thread(
+            target=send_po_release_email_in_background,
+            kwargs=email_args,
         )
+        thread.start()
 
         # 4. Send the WhatsApp message using the public URL
         po_release_sms(
@@ -627,6 +751,11 @@ def po_upload(user_id, user_role, mrid):
         )
 
         db.session.commit()
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+        cache.delete(f"vendor_pos_{mr.vendor_code}")
+
         return APIResponse.respond(mr_schema.dump(mr), 200)
 
     except Exception as e:
@@ -673,6 +802,12 @@ def delete(user_id, user_role, mrid):
 
         db.session.delete(mr)
         db.session.commit()
+
+        # Invalidate the cache for MR lists and the specific MR
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
         return APIResponse.respond(
             {"message": f"MR with {mrid} is deleted successfully."}, 200
         )
@@ -736,14 +871,19 @@ def new_mr_bulk_export():
 @check_jwt
 def list_all_purchase_orders(user_id, user_role):
     """List all POs."""
+    cache_key = f"vendor_pos_{user_id}"
+    cached_pos = cache.get(cache_key)
+    if cached_pos:
+        return APIResponse.respond(cached_pos, 200)
+
     try:
-        print("user: ", user_id)
         po = MR.get_released_mrs_by_vendor_code(user_id)
-        print("po: ", po)
         if not po:
             return APIResponse.respond({"message": "No PO in Database"}, 204)
-        print(mrs_schema.dump(po))
-        return APIResponse.respond(mrs_schema.dump(po), 200)
+
+        result = mrs_schema.dump(po)
+        cache.set(cache_key, result, timeout=900)
+        return APIResponse.respond(result, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
