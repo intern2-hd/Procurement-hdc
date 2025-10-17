@@ -5,6 +5,7 @@ import { SkuPRBifurcation } from "@/middleware/models/procurement/SkuPRBifurcati
 import { Product } from "@/middleware/models/product-master/Product";
 import { User } from "@/middleware/models/User";
 import { PRService } from "@/middleware/services/procurement/PRService";
+import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -53,6 +54,7 @@ import { ProductBomingService } from "@/middleware/services/product-master/Produ
 import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogHeader } from "./ui/dialog";
 import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
+import { formatDistanceToNow } from "date-fns";
 
 const OtherJobWorkSchema = z.object({
   vendor_code: z.number().optional(),
@@ -177,6 +179,7 @@ export default function EditPRForm({
   const [isEditable, setIsEditable] = useState(false);
   const [updatePrData, setUpdatedPrData] = useState(prData);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
   const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
     useState<Array<SkuPRBifurcation>>(skuBifurcation);
@@ -330,6 +333,20 @@ export default function EditPRForm({
       setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
     }
   };
+
+  useEffect(() => {
+    const fetchLastUploadTime = async () => {
+      try {
+        const response = await OpenPurchaseOrderService.getLastUploadTime();
+        setLastUploadTime(response.last_upload_time);
+      } catch (error) {
+        console.error("Error fetching last upload time:", error);
+        setLastUploadTime(null);
+      }
+    };
+
+    fetchLastUploadTime();
+  }, []);
 
   const calculateTotalAmount = () => {
     let total_amount = 0;
@@ -978,6 +995,7 @@ export default function EditPRForm({
                             <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">
                               Previous Purchase
                             </span>
+
                             <Button
                               variant="ghost"
                               size="icon"
@@ -1010,6 +1028,15 @@ export default function EditPRForm({
                               return (
                                 <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
                                   <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
+                                    {lastUploadTime && (
+                                      <div className="m-2 text-sm italic text-gray-500">
+                                        Updated{" "}
+                                        {formatDistanceToNow(
+                                          new Date(lastUploadTime),
+                                          { addSuffix: true },
+                                        )}
+                                      </div>
+                                    )}
                                     {loadingMrMap[currentSkuId] ? (
                                       <p className="p-9 text-sm text-gray-400">
                                         Loading MR data...

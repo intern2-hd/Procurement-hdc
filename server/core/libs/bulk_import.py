@@ -7,7 +7,7 @@ from typing import Dict, List, Tuple, Optional
 from itertools import zip_longest
 
 import pandas as pd
-from core import db
+from core import db, cache
 from core.models.product.brand import Brand
 from core.models.product.category.category import productCategory
 from core.models.product.category.sub_category import productSubCategory
@@ -209,6 +209,7 @@ def bulk_import_products(user_id: int, _user_role):
         _audit(
             "import_complete", import_id=import_id, processed=processed, user_id=user_id
         )
+        cache.clear()
         return APIResponse.respond(
             {
                 "message": f"Successfully imported/updated {processed} products",

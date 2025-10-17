@@ -9,8 +9,7 @@ from core.models.Project.Ticket import Ticket
 
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.Project.SubProject import SubProject
-
-
+from core.models.app_settings import AppSettings
 
 
 # Register all routes

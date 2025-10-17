@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -14,6 +14,7 @@ mr_location_resources = Blueprint("mr_location_resources", __name__)
 @mr_location_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
+@cache.cached(timeout=3600, key_prefix="all_mr_locations")
 def list_all_mr_location(user_id, user_role):
     """List all MR Locations."""
     try:
@@ -46,6 +47,7 @@ def create(user_id, user_role):
         )
         db.session.add(mr_location)
         db.session.commit()
+        cache.delete("all_mr_locations")
         return APIResponse.respond(mr_location_schema.dump(mr_location), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -80,6 +82,7 @@ def edit(user_id, user_role):
         )
         db.session.execute(mr_location_update)
         db.session.commit()
+        cache.delete("all_mr_locations")
         return APIResponse.respond(
             {"message": f"MR Locaiton {mr_location_name} updated successfully."}, 200
         )
@@ -105,6 +108,7 @@ def delete(user_id, user_role):
     try:
         db.session.delete(mr_location)
         db.session.commit()
+        cache.delete("all_mr_locations")
         return APIResponse.respond(
             {"message": f"MR Location {mr_location_name} deleted successfully."}, 200
         )

@@ -229,7 +229,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     { id: "raw_material", name: "Raw Material" },
     { id: "packaging", name: "Packaging" },
     { id: "in_house", name: "In-house" },
-    { id: "semi_finished", name: "Semi Finished" },
+    { id: "semi_finished", name: "Semi Finished(WIP)" },
   ];
   const priorityOptions = [
     { id: "B", name: "B" },
