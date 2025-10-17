@@ -143,7 +143,7 @@ def edit(user_id, user_role):
             new_vendor_ids = payload["preferred_vendor_ids"]
 
             ProductPreferredVendor.query.filter_by(product_id=product.id).delete()
-
+            new_links = []
             if new_vendor_ids:
                 # This query validates that all vendor IDs actually exist
                 vendors = User.query.filter(User.id.in_(new_vendor_ids)).all()
@@ -192,6 +192,7 @@ def get(user_id, user_role):
         if not product:
             return APIResponse.respond({"message": "Product does not exist"}, 403)
         product_data = product_schema.dump(product)
+        product_data["preferred_vendor_ids"] = [v.id for v in product.preferred_vendors]
         privileged_roles = [1, 7]
 
         # Check if the current user's role is NOT in the privileged list

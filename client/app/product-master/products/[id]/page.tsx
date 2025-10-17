@@ -806,6 +806,65 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     }
   };
 
+  // useEffect(() => {
+  //   if (!id) return;
+  //   setLoading(true);
+
+  //   const fetchData = async () => {
+  //     try {
+  //       const [productData, allTagsResponse] = await Promise.all([
+  //         ProductsService.getProductGet(Number(id)),
+  //         ProductTagsService.getProductTags(), // Fetch all tags for the dropdown
+  //       ]);
+
+  //       if (!productData) {
+  //         router.replace("/404");
+  //         return;
+  //       }
+
+  //       setProduct(productData);
+  //       setFormState(productData);
+
+  //       if (
+  //         productData.preferred_vendors &&
+  //         Array.isArray(productData.preferred_vendors)
+  //       ) {
+  //         const vendorIds = productData.preferred_vendors.map(
+  //           (vendor: any) => vendor.id,
+  //         );
+  //         setFormState((prevState: any) => ({
+  //           ...prevState,
+  //           preferred_vendor_ids: vendorIds,
+  //         }));
+  //       }
+
+  //       // --- NEW: Set all tags for the dropdown component ---
+  //       if (allTagsResponse && Array.isArray(allTagsResponse.tags)) {
+  //         setAllTags(allTagsResponse.tags);
+  //       }
+
+  //       await loadDropdowns();
+  //       if (productData.category) {
+  //         const subs = await ProductSubCategoriesService.postProductSubCategories(
+  //           productData.category,
+  //         );
+  //         setSubCategories(subs || []);
+  //       }
+
+  //       await loadProductFabrics(id);
+  //       await loadProductTags(id); // This will now also set the initial owner
+  //       await loadProductBombingData(id); // Uncomment if BOM is needed
+  //     } catch (error) {
+  //       console.error("Failed to load initial data", error);
+  //       toast.error("Failed to load product data.");
+  //     } finally {
+  //       setLoading(false);
+  //     }
+  //   };
+
+  //   fetchData();
+  // }, [id]);
+
   useEffect(() => {
     if (!id) return;
     setLoading(true);
@@ -822,23 +881,20 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
           return;
         }
 
-        setProduct(productData);
-        setFormState(productData);
+        // 1. Create a single, complete state object first.
+        const initialFormState = {
+          ...productData, // Spread all properties from the fetched data
+          // 2. Map the vendor objects to an array of IDs for the form state.
+          preferred_vendor_ids:
+            productData.preferred_vendors?.map((vendor: any) => vendor.id) || [],
+        };
 
-        if (
-          productData.preferred_vendors &&
-          Array.isArray(productData.preferred_vendors)
-        ) {
-          const vendorIds = productData.preferred_vendors.map(
-            (vendor: any) => vendor.id,
-          );
-          setFormState((prevState: any) => ({
-            ...prevState,
-            preferred_vendor_ids: vendorIds,
-          }));
-        }
+        // 3. Set both states just ONCE with the complete object.
+        setProduct(initialFormState);
+        setFormState(initialFormState);
+        // --- END OF CORRECTION ---
 
-        // --- NEW: Set all tags for the dropdown component ---
+        // Set all tags for the dropdown component
         if (allTagsResponse && Array.isArray(allTagsResponse.tags)) {
           setAllTags(allTagsResponse.tags);
         }
@@ -853,7 +909,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
         await loadProductFabrics(id);
         await loadProductTags(id); // This will now also set the initial owner
-        await loadProductBombingData(id); // Uncomment if BOM is needed
+        await loadProductBombingData(id);
       } catch (error) {
         console.error("Failed to load initial data", error);
         toast.error("Failed to load product data.");
@@ -927,9 +983,15 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       // 4. Update the product
       const updated = await ProductsService.patchProductEdit(adjustedForm);
 
-      // Update local state
-      setProduct(updated);
-      setFormState(updated);
+      const updatedState = {
+        ...updated,
+        preferred_vendor_ids:
+          updated.preferred_vendors?.map((vendor: any) => vendor.id) || [],
+      };
+
+      // 6. Update local state with the correctly structured object
+      setProduct(updatedState);
+      setFormState(updatedState);
 
       // Reload related data
       await loadProductFabrics(id);

@@ -417,8 +417,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     (field) =>
                       ![
                         "sku",
-                        "name",
-                        "mrp",
                         "cop",
                         "brand",
                         "category",
@@ -433,8 +431,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         "tagIds",
                         "description",
                         "remark",
-                        "preferred_vendor_ids",
-                        "asp",
+                        "preferred_vendor_id",
                       ].includes(field.name),
                   )
                   .map((fieldConfig) => (

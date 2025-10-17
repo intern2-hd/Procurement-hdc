@@ -57,13 +57,22 @@ def list_new(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def get_pr(user_id, user_role, id):
     """Get a PR with its id."""
+    cache_key = f"pr_{id}"
+    cached_pr = cache.get(cache_key)
+
+    if cached_pr:
+        return APIResponse.respond(cached_pr, 200)
+
     try:
         pr = PR.get_by_id(id)
         if not pr:
             return APIResponse.respond(
                 {"message": f"PR with ID {id} is not found in the Database"}, 204
             )
-        return APIResponse.respond(pr_schema.dump(pr), 200)
+
+        pr_data = pr_schema.dump(pr)
+        cache.set(cache_key, pr_data, timeout=900)  # Cache for 15 minutes
+        return APIResponse.respond(pr_data, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -232,6 +241,7 @@ def edit(user_id, user_role):
     pr_edit_query = update(PR).where(PR.id == prid).values({"is_new": is_new})
     db.session.execute(pr_edit_query)
     db.session.commit()
+    cache.delete(f"pr_{prid}")  # Invalidate specific PR cache
     cache.delete("all_prs")
     cache.delete("new_prs")
     return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
@@ -267,6 +277,7 @@ def approve(user_id, user_role, prid):
         )
         db.session.execute(pr_approve_query)
         db.session.commit()
+        cache.delete(f"pr_{prid}")  # Invalidate specific PR cache
         cache.delete("all_prs")
         cache.delete("new_prs")
 
@@ -318,10 +329,15 @@ def delete(user_id, user_role, prid):
             db.session.delete(item)
         db.session.commit()
 
+        # Delete the main PR entry
         db.session.delete(pr)
         db.session.commit()
+
+        # Invalidate caches
+        cache.delete(f"pr_{prid}")  # Invalidate specific PR cache
         cache.delete("all_prs")
         cache.delete("new_prs")
+
         return APIResponse.respond(
             {"message": f"PR with {prid} is deleted successfully."}, 200
         )
