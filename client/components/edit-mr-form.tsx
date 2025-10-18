@@ -40,7 +40,7 @@ import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { useMemo, useState } from "react";
 import { POUploadDialog } from "./ui/po-upload";
 import { User } from "@/middleware/models/User";
-import { differenceInDays } from "date-fns";
+import { differenceInDays, set } from "date-fns";
 import { FaSpinner } from "react-icons/fa";
 import { Product } from "@/middleware";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
@@ -344,13 +344,15 @@ export default function EditMRForm({
 
   // MR Review Function
   async function onMRReview() {
+    setIsSubmitting(true);
     MRService.patchReviewMR(mrData.id)
       .then((response) => {
         console.log(response);
         toast.success("MR Reviewed successfully!");
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error(`MR Review Error: ${err}`));
+      .catch((err) => console.error(`MR Review Error: ${err}`))
+      .finally(() => setIsSubmitting(false));
   }
 
   // PO Create Function
@@ -359,35 +361,41 @@ export default function EditMRForm({
       toast.error("PO Number is required");
       return;
     }
+    setIsSubmitting(true);
     MRService.patchPOCreate(mrData.id, poNumberValue)
       .then((response) => {
         console.log(response);
         toast.success("PO Created successfully!");
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error(`PO Create Error: ${err}`));
+      .catch((err) => console.error(`PO Create Error: ${err}`))
+      .finally(() => setIsSubmitting(false));
   }
 
   // PO Review Function
   async function onPOReview() {
+    setIsSubmitting(true);
     MRService.patchPOReview(mrData.id)
       .then((response) => {
         console.log(response);
         toast.success("PO Reviewed successfully!");
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error(`PO Review Error: ${err}`));
+      .catch((err) => console.error(`PO Review Error: ${err}`))
+      .finally(() => setIsSubmitting(false));
   }
 
   // PO Approve Function
   async function onPOApprove() {
+    setIsSubmitting(true);
     MRService.patchPOApprove(mrData.id, remarksValue ? remarksValue : "")
       .then((response) => {
         console.log(response);
         toast.success("PO Approved successfully!");
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error(`PO Approval Error: ${err}`));
+      .catch((err) => console.error(`PO Approval Error: ${err}`))
+      .finally(() => setIsSubmitting(false));
   }
 
   // PO Upload Function
@@ -1502,8 +1510,13 @@ export default function EditMRForm({
                 type="button"
                 className="w-60 h-70 text-lg"
                 onClick={() => onMRReview()}
+                disabled={isSubmitting}
               >
-                PO Review
+                {isSubmitting ? (
+                  <FaSpinner className="animate-spin mr-2" />
+                ) : (
+                  "PO Review"
+                )}
               </Button>
             )}
           {!mrData.po_created_date &&
@@ -1514,8 +1527,13 @@ export default function EditMRForm({
                 type="button"
                 className="w-60 h-70 text-lg"
                 onClick={() => onPOCreated()}
+                disabled={isSubmitting}
               >
-                Create PO
+                {isSubmitting ? (
+                  <FaSpinner className="animate-spin mr-2" />
+                ) : (
+                  "Create PO"
+                )}
               </Button>
             )}
           {!mrData.po_review_date &&
@@ -1526,8 +1544,13 @@ export default function EditMRForm({
                 type="button"
                 className="w-60 h-70 text-lg"
                 onClick={() => onPOReview()}
+                disabled={isSubmitting}
               >
-                PO Review
+                {isSubmitting ? (
+                  <FaSpinner className="animate-spin mr-2" />
+                ) : (
+                  "PO Review"
+                )}
               </Button>
             )}
           {!mrData.po_approved_date &&
@@ -1538,8 +1561,13 @@ export default function EditMRForm({
                 type="button"
                 className="w-60 h-70 text-lg"
                 onClick={() => onPOApprove()}
+                disabled={isSubmitting}
               >
-                Approve PO
+                {isSubmitting ? (
+                  <FaSpinner className="animate-spin mr-2" />
+                ) : (
+                  "Approve PO"
+                )}
               </Button>
             )}
           {/* PO Upload */}
