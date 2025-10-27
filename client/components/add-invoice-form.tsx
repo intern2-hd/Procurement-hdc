@@ -195,8 +195,7 @@ export default function AddInvoiceForm({
                       placeholder="Enter Purchase Booking Number"
                       className="border p-2 w-full rounded"
                       value={
-                        editedInvoices[inv.invoice_id]
-                          ?.purchase_booking_number ??
+                        editedInvoices[inv.invoice_id]?.purchase_booking_number ??
                         inv.purchase_booking_number ??
                         ""
                       }
@@ -231,9 +230,7 @@ export default function AddInvoiceForm({
                       placeholder="Enter remarks"
                       className="border p-2 w-full rounded"
                       value={
-                        editedInvoices[inv.invoice_id]?.remarks ??
-                        inv.remarks ??
-                        ""
+                        editedInvoices[inv.invoice_id]?.remarks ?? inv.remarks ?? ""
                       }
                       disabled={!isEditing}
                       onChange={(e) =>
@@ -249,7 +246,6 @@ export default function AddInvoiceForm({
                     />
                   </div>
                 </div>
-
                 {/* Action Buttons */}
                 <div className="flex flex-wrap gap-2 mt-4">
                   {!isEditing ? (
@@ -275,8 +271,7 @@ export default function AddInvoiceForm({
                           try {
                             setSavingId(inv.invoice_id);
                             const payload = {
-                              grn_number:
-                                draft.grn_number ?? inv.grn_number,
+                              grn_number: draft.grn_number ?? inv.grn_number,
                               purchase_booking_number:
                                 draft.purchase_booking_number ??
                                 inv.purchase_booking_number,
@@ -285,14 +280,12 @@ export default function AddInvoiceForm({
                             const updated =
                               await ProcurementPoProcessingInvoiceService.updatePoInvoice(
                                 inv.invoice_id,
-                                payload
+                                payload,
                               );
                             setInvoices((prev) =>
                               prev.map((i) =>
-                                i.invoice_id === inv.invoice_id
-                                  ? updated
-                                  : i
-                              )
+                                i.invoice_id === inv.invoice_id ? updated : i,
+                              ),
                             );
                             setEditedInvoices((prev) => ({
                               ...prev,
@@ -334,10 +327,10 @@ export default function AddInvoiceForm({
                       try {
                         setDeletingId(inv.invoice_id);
                         await ProcurementPoProcessingInvoiceService.deletePoInvoice(
-                          inv.invoice_id
+                          inv.invoice_id,
                         );
                         setInvoices((prev) =>
-                          prev.filter((i) => i.invoice_id !== inv.invoice_id)
+                          prev.filter((i) => i.invoice_id !== inv.invoice_id),
                         );
                         toast.success("Invoice deleted successfully");
                       } catch (err) {

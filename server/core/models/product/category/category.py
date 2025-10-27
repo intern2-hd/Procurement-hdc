@@ -6,7 +6,7 @@ from core.models.user.user import User
 class productCategory(db.Model):
     __tablename__ = "product_category"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    code = db.Column(db.String(100), nullable=False, unique=True)
+    code = db.Column(db.String(100), nullable=False, unique=True, index=True)
     description = db.Column(db.String(1000), nullable=True)
 
     # for backend only
@@ -15,7 +15,9 @@ class productCategory(db.Model):
         default=helpers.get_ist_now,
         nullable=False,
     )
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
 
     @classmethod

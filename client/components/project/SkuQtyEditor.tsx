@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -133,7 +138,9 @@ export default function SkuQtyEditor({
                             <Check
                               className={cn(
                                 "mr-2 h-4 w-4",
-                                sku.id === item.sku_id ? "opacity-100" : "opacity-0"
+                                sku.id === item.sku_id
+                                  ? "opacity-100"
+                                  : "opacity-0",
                               )}
                             />
                             {sku.sku} ({sku.unit_of_measure})
@@ -146,49 +153,48 @@ export default function SkuQtyEditor({
               </Popover>
 
               {/* Quantity with + / – controls */}
-             {/* Quantity with + / – controls */}
-<div className="flex items-center space-x-2">
-  <Button
-    size="icon"
-    variant="outline"
-    className="h-8 w-8"
-    onClick={() => updateRow(index, "qty", Math.max(1, item.qty - 1))}
-  >
-    <Minus className="h-4 w-4" />
-  </Button>
+              {/* Quantity with + / – controls */}
+              <div className="flex items-center space-x-2">
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8"
+                  onClick={() => updateRow(index, "qty", Math.max(1, item.qty - 1))}
+                >
+                  <Minus className="h-4 w-4" />
+                </Button>
 
-  <Input
-    type="number"
-    min={1}
-    value={item.qty === 0 ? "" : item.qty} // ✅ show empty when editing
-    onChange={(e) => {
-      const val = e.target.value;
-      // Allow blank input while typing
-      if (val === "") {
-        updateRow(index, "qty", 0);
-      } else {
-        const num = Number(val);
-        if (!isNaN(num)) updateRow(index, "qty", num);
-      }
-    }}
-    onBlur={(e) => {
-      // ✅ enforce min=1 only after leaving the field
-      const num = Number(e.target.value);
-      updateRow(index, "qty", num < 1 || isNaN(num) ? 1 : num);
-    }}
-    className="w-20 text-center"
-  />
+                <Input
+                  type="number"
+                  min={1}
+                  value={item.qty === 0 ? "" : item.qty} // ✅ show empty when editing
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    // Allow blank input while typing
+                    if (val === "") {
+                      updateRow(index, "qty", 0);
+                    } else {
+                      const num = Number(val);
+                      if (!isNaN(num)) updateRow(index, "qty", num);
+                    }
+                  }}
+                  onBlur={(e) => {
+                    // ✅ enforce min=1 only after leaving the field
+                    const num = Number(e.target.value);
+                    updateRow(index, "qty", num < 1 || isNaN(num) ? 1 : num);
+                  }}
+                  className="w-20 text-center"
+                />
 
-  <Button
-    size="icon"
-    variant="outline"
-    className="h-8 w-8"
-    onClick={() => updateRow(index, "qty", item.qty + 1)}
-  >
-    <Plus className="h-4 w-4" />
-  </Button>
-</div>
-
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8"
+                  onClick={() => updateRow(index, "qty", item.qty + 1)}
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
 
               {/* Remove Button */}
               <Button
