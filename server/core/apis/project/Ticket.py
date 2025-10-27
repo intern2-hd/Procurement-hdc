@@ -2,7 +2,7 @@ from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket
 
-from core.models.Project.Ticket_sku import TicketSku 
+from core.models.Project.Ticket_sku import TicketSku
 from core.models.user.user import User
 from core import db
 from flask import Blueprint, request
@@ -11,52 +11,57 @@ from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 import json
+from core.libs import helpers
 
 ticket_resources = Blueprint("ticket_resources", __name__)
 
 
 # Place this helper function either at the top of your file or in a separate helper module
 
+
 def get_available_sku_qty(parent_ticket_id, sku_id):
     """
     Calculates the remaining delegable quantity for an SKU on a parent ticket.
-    
+
     Available QTY = (QTY assigned to parent) - (SUM of QTY delegated to parent's children)
     """
     # 1. Get the total QTY assigned to the parent ticket for this SKU
-    parent_sku_entry = db.session.query(TicketSku).filter_by(
-        ticket_id=parent_ticket_id,
-        sku_id=sku_id
-    ).first()
-    
+    parent_sku_entry = (
+        db.session.query(TicketSku)
+        .filter_by(ticket_id=parent_ticket_id, sku_id=sku_id)
+        .first()
+    )
+
     if not parent_sku_entry:
         # If the parent doesn't have this SKU assigned, available QTY is 0
         return 0
-        
+
     parent_total_qty = parent_sku_entry.qty
 
     # 2. Get the sum of QTYs delegated to ALL sub-tickets of the parent for this SKU
-    
+
     # Get all direct sub-ticket IDs of the parent
-    sub_ticket_ids = db.session.query(Ticket.project_id).filter_by(
-        parent_id=parent_ticket_id
-    ).all()
-    
+    sub_ticket_ids = (
+        db.session.query(Ticket.project_id).filter_by(parent_id=parent_ticket_id).all()
+    )
+
     # Flatten the list of IDs
     sub_ticket_ids = [id_tuple[0] for id_tuple in sub_ticket_ids]
-    
+
     if not sub_ticket_ids:
-        return parent_total_qty # No sub-tickets yet, all QTY is available
+        return parent_total_qty  # No sub-tickets yet, all QTY is available
 
     # Sum the delegated QTYs from the TicketSku table for the sub-tickets
-    delegated_qty_sum = db.session.query(db.func.sum(TicketSku.qty)).filter(
-        TicketSku.ticket_id.in_(sub_ticket_ids),
-        TicketSku.sku_id == sku_id
-    ).scalar() or 0
-    
+    delegated_qty_sum = (
+        db.session.query(db.func.sum(TicketSku.qty))
+        .filter(TicketSku.ticket_id.in_(sub_ticket_ids), TicketSku.sku_id == sku_id)
+        .scalar()
+        or 0
+    )
+
     # 3. Calculate remaining available quantity
     available_qty = parent_total_qty - delegated_qty_sum
-    return max(0, available_qty) # Ensure it doesn't return negative
+    return max(0, available_qty)  # Ensure it doesn't return negative
 
 
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
@@ -73,20 +78,22 @@ def ticket_creation(user_id, user_role):
             # 1. Extract fields
             owner_id = data.get("owner_id")
             project_name = data.get("project_name")
-            parent_id = data.get("parent_id") # Capture parent_id
+            parent_id = data.get("parent_id")  # Capture parent_id
             deadline_date = data.get("deadline_date")
-            ticket_type = data.get("ticket_type") # Capture ticket_type
-            remarks = data.get("remarks")     # Ensure remarks is pulled from data
+            ticket_type = data.get("ticket_type")  # Capture ticket_type
+            remarks = data.get("remarks")  # Ensure remarks is pulled from data
 
             # No SKU/Qty fields from the Ticket model are used/needed here
 
             # ... (validation checks remain the same)
             if not owner_id:
-                return APIResponse.respond({"message": "Owner is required for all tickets"}, 400)
-            
+                return APIResponse.respond(
+                    {"message": "Owner is required for all tickets"}, 400
+                )
+
             # --- REMOVED: INVENTORY VALIDATION & TicketSku CREATION ---
             # This logic is now deferred to the update_ticket_skus endpoint
-            
+
             # 2. Create Ticket Object
             ticket = Ticket(
                 requester_id=user_id,
@@ -96,16 +103,15 @@ def ticket_creation(user_id, user_role):
                 owner_id=owner_id,
                 ticket_type=ticket_type,
                 deadline_date=deadline_date,
-                parent_id=parent_id, # 🌟 ESSENTIAL: Assign parent_id
+                parent_id=parent_id,  # 🌟 ESSENTIAL: Assign parent_id
                 remarks=remarks,
                 # Fields like sku_id, qty, uom are ignored here (as per your model structure)
             )
 
             db.session.add(ticket)
             created_tickets.append(ticket)
-            
-            # Note: No db.session.flush() is needed if we aren't creating TicketSku records here.
 
+            # Note: No db.session.flush() is needed if we aren't creating TicketSku records here.
 
         # 3. Atomic Commit
         db.session.commit()
@@ -124,11 +130,15 @@ def ticket_creation(user_id, user_role):
 def list_all(user_id, user_role):
     try:
         # 1. Fetch only root tickets (parent_id is NULL)
-        root_tickets = db.session.execute(
-            db.select(Ticket)
-            .filter(Ticket.parent_id == None)
-            .order_by(Ticket.created_at.desc())
-        ).scalars().all()
+        root_tickets = (
+            db.session.execute(
+                db.select(Ticket)
+                .filter(Ticket.parent_id == None)
+                .order_by(Ticket.created_at.desc())
+            )
+            .scalars()
+            .all()
+        )
 
         if not root_tickets:
             return APIResponse.respond({"message": "No Tickets in the database"}, 204)
@@ -147,91 +157,138 @@ def list_all(user_id, user_role):
                 "status": t.status,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
-                "parent_id": t.parent_id, # Must include for recursion logic
-                
+                "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": t.sub_tickets.count() > 0,
-                
                 "skus": [
-                    {"sku_id": s.sku_id, "qty": s.qty, "uom": s.uom, "completion_qty": s.completion_qty or 0}
+                    {
+                        "sku_id": s.sku_id,
+                        "qty": s.qty,
+                        "uom": s.uom,
+                        "completion_qty": s.completion_qty or 0,
+                    }
                     for s in t.skus
-                ]
+                ],
             }
 
         serialized_tickets = [serialize_ticket_for_list(t) for t in root_tickets]
-        
+
         return APIResponse.respond(serialized_tickets, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-
-
-
-
 # Assuming get_available_sku_qty helper function is available and correct
 
-@ticket_resources.route("/update-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False)
+
+@ticket_resources.route(
+    "/update-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def update_ticket_skus(user_id, user_role, ticket_id):
     """
-    Update SKUs/Qty for a given ticket and enforce delegation limits 
-    if the ticket is a sub-ticket.
+    Update SKUs/Qty for a given ticket, performing a smart merge
+    (Update existing, Insert new, Delete removed) to preserve completion_qty.
     """
     try:
         data = request.get_json()
-        skus = data.get("skus")
-        
-        # ... (initial validation remains the same)
+        skus_data = data.get("skus")
+
+        if not isinstance(skus_data, list):
+            return APIResponse.respond({"message": "Invalid SKUs data format"}, 400)
 
         # 1. Fetch ticket
         ticket = db.session.get(Ticket, ticket_id)
         if not ticket:
-            return APIResponse.respond({"message": f"Ticket {ticket_id} not found"}, 404)
-
-        
-        
-
-        # 2. Delete old SKUs for this ticket
-        db.session.query(TicketSku).filter_by(ticket_id=ticket_id).delete()
-
-        # 3. Insert new SKUs
-        new_skus = []
-        for s in skus:
-            # ... (TicketSku creation logic remains the same)
-            new_sku = TicketSku(
-                ticket_id=ticket_id,
-                sku_id=s.get("sku_id"),
-                qty=s.get("qty"),
-                uom=s.get("uom")
+            return APIResponse.respond(
+                {"message": f"Ticket {ticket_id} not found"}, 404
             )
-            db.session.add(new_sku)
-            new_skus.append(new_sku)
 
-        # 4. Update audit fields
+        # 2. Get current SKUs and prepare mapping
+        current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
+        current_sku_map = {
+            ts.sku_id: ts for ts in current_skus
+        }  # Map SKU ID to TicketSku object
+
+        incoming_sku_ids = {
+            s.get("sku_id") for s in skus_data if s.get("sku_id") is not None
+        }
+        updated_skus_list = []
+
+        # 3. Process incoming SKUs (Update or Insert)
+        for s in skus_data:
+            sku_id = s.get("sku_id")
+            qty = s.get("qty")
+            uom = s.get("uom")
+
+            if not sku_id or qty is None:
+                # Basic validation for essential fields
+                continue
+
+            if sku_id in current_sku_map:
+                # 3a. UPDATE Existing SKU
+                existing_sku = current_sku_map[sku_id]
+
+                # Only update qty and uom. Completion_qty remains untouched.
+                if existing_sku.qty != qty:
+                    existing_sku.qty = qty
+                if existing_sku.uom != uom:
+                    existing_sku.uom = uom
+
+                updated_skus_list.append(existing_sku)
+                del current_sku_map[
+                    sku_id
+                ]  # Mark as processed (will be empty set later)
+
+            else:
+                # 3b. INSERT New SKU
+                new_sku = TicketSku(
+                    ticket_id=ticket_id,
+                    sku_id=sku_id,
+                    qty=qty,
+                    uom=uom,
+                    # When inserting, completion_qty defaults to 0 (or model default)
+                )
+                db.session.add(new_sku)
+                updated_skus_list.append(new_sku)
+
+        # 4. Process remaining SKUs (Delete Removed)
+        # Any items left in current_sku_map were NOT in the incoming list
+        skus_to_delete = list(current_sku_map.values())
+        for ts in skus_to_delete:
+            db.session.delete(ts)
+
+        # 5. Update audit fields
         ticket.updated_by = user_id
+        ticket.updated_at = (
+            helpers.get_ist_now()
+        )  # Ensure updated_at is explicitly set or rely on model 'onupdate'
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": "Ticket SKUs updated successfully",
-            "ticket_id": ticket.project_id,
-            "skus": [
-                {"sku_id": ts.sku_id, "qty": ts.qty, "uom": ts.uom}
-                for ts in new_skus
-            ]
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": "Ticket SKUs updated successfully (Merged)",
+                "ticket_id": ticket.project_id,
+                # Return the list of all processed SKUs (updated and newly inserted)
+                "skus": [
+                    {"sku_id": ts.sku_id, "qty": ts.qty, "uom": ts.uom}
+                    for ts in updated_skus_list
+                ],
+            },
+            200,
+        )
 
     except Exception as e:
-        # Ensure rollback if any error occurs
-        db.session.rollback() 
+        db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-@ticket_resources.route("/ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@ticket_resources.route(
+    "/ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_ticket_sku_details(user_id, user_role, ticket_id):
@@ -242,7 +299,9 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
         # 1. Fetch Ticket
         ticket = db.session.get(Ticket, ticket_id)
         if not ticket:
-            return APIResponse.respond({"message": f"Ticket ID {ticket_id} not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"Ticket ID {ticket_id} not found"}, 404
+            )
 
         # 2. Serialize Ticket Data
         ticket_data = {
@@ -259,26 +318,30 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "created_at": ticket.created_at,
             "updated_at": ticket.updated_at,
             "skus": [],
-            "completion_skus":[]
+            "completion_skus": [],
         }
 
         # 3. Fetch Related SKUs
         ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
         for ts in ticket_skus:
-            ticket_data["skus"].append({
-                "id": ts.id,
-                "sku_id": ts.sku_id,
-                "sku_name": ts.sku.sku if ts.sku else None,
-                "qty": ts.qty,
-                "uom": ts.uom,
-                "completion_qty": ts.completion_qty or 0,
-            })
+            ticket_data["skus"].append(
+                {
+                    "id": ts.id,
+                    "sku_id": ts.sku_id,
+                    "sku_name": ts.sku.sku if ts.sku else None,
+                    "qty": ts.qty,
+                    "uom": ts.uom,
+                    "completion_qty": ts.completion_qty or 0,
+                }
+            )
 
             if ts.completion_qty is not None and ts.completion_qty > 0:
-                ticket_data["completion_skus"].append({
-                    "sku_id": ts.sku_id,
-                    "qty": ts.completion_qty,
-                })
+                ticket_data["completion_skus"].append(
+                    {
+                        "sku_id": ts.sku_id,
+                        "qty": ts.completion_qty,
+                    }
+                )
 
         # 4. Optionally include requester and owner names
         requester = db.session.get(User, ticket.requester_id)
@@ -293,15 +356,18 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-    
 
 
 # Assuming this code is within a Flask Blueprint or file that has access to db, Ticket, TicketSku, APIResponse, HDCoError, and User.
 
+
 @ticket_resources.route("/all-sub-tickets", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
-def get_all_sub_tickets(user_id, user_role,):
+def get_all_sub_tickets(
+    user_id,
+    user_role,
+):
     """
     Fetches ALL tickets that are sub-tickets (parent_id IS NOT NULL),
     including their associated SKU details.
@@ -332,26 +398,32 @@ def get_all_sub_tickets(user_id, user_role,):
                 "status": ticket.status,
                 "created_at": ticket.created_at,
                 "updated_at": ticket.updated_at,
-                "skus": [] # Initialize the SKUs array
+                "skus": [],  # Initialize the SKUs array
             }
 
             # 3. Fetch Related SKUs for the current ticket
             # Using ticket.project_id as the foreign key
-            ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket.project_id).all()
-            
+            ticket_skus = (
+                db.session.query(TicketSku).filter_by(ticket_id=ticket.project_id).all()
+            )
+
             for ts in ticket_skus:
                 # Append formatted SKU data
-                ticket_data["skus"].append({
-                    "id": ts.id,
-                    "sku_id": ts.sku_id,
-                    "completion_qty": ts.completion_qty or 0,
-                    # NOTE: To get sku_name and uom, the relationship 'ts.sku' must be eagerly loaded or queried here.
-                    # Assuming 'ts.sku' works based on your ticket-details example:
-                    "sku_name": ts.sku.sku if hasattr(ts, 'sku') and ts.sku else None,
-                    "qty": ts.qty,
-                    "uom": ts.uom,
-                })
-            
+                ticket_data["skus"].append(
+                    {
+                        "id": ts.id,
+                        "sku_id": ts.sku_id,
+                        "completion_qty": ts.completion_qty or 0,
+                        # NOTE: To get sku_name and uom, the relationship 'ts.sku' must be eagerly loaded or queried here.
+                        # Assuming 'ts.sku' works based on your ticket-details example:
+                        "sku_name": (
+                            ts.sku.sku if hasattr(ts, "sku") and ts.sku else None
+                        ),
+                        "qty": ts.qty,
+                        "uom": ts.uom,
+                    }
+                )
+
             # 4. Append the complete ticket data to the final result list
             final_result.append(ticket_data)
 
@@ -360,11 +432,12 @@ def get_all_sub_tickets(user_id, user_role,):
 
     except Exception as e:
         # Log the error for debugging
-        return HDCoError.server_error(rollback_db=False, error=e)    
-    
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@ticket_resources.route("/ticket-status/<int:ticket_id>", methods=["PUT"], strict_slashes=False)
+@ticket_resources.route(
+    "/ticket-status/<int:ticket_id>", methods=["PUT"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def update_ticket_status(user_id, user_role, ticket_id):
@@ -375,34 +448,46 @@ def update_ticket_status(user_id, user_role, ticket_id):
     try:
         # 1. Get the new status from the request body
         data = request.json
-        new_status = data.get('status')
-        
+        new_status = data.get("status")
+
         if not new_status or not isinstance(new_status, str):
             # Missing or invalid status value
-            return APIResponse.respond({"message": "Invalid or missing 'status' field in request body."}, 400)
+            return APIResponse.respond(
+                {"message": "Invalid or missing 'status' field in request body."}, 400
+            )
 
         # Sanitize and validate the status value (e.g., check against a list of allowed statuses)
-        allowed_statuses = ["New", "In-Progress", "Completed", "Cancelled", "Raised"] # Extend as needed
+        allowed_statuses = [
+            "New",
+            "In-Progress",
+            "Completed",
+            "Cancelled",
+            "Raised",
+        ]  # Extend as needed
         if new_status not in allowed_statuses:
-             return APIResponse.respond({"message": f"Invalid status: '{new_status}'. Allowed statuses are {', '.join(allowed_statuses)}."}, 400)
-
+            return APIResponse.respond(
+                {
+                    "message": f"Invalid status: '{new_status}'. Allowed statuses are {', '.join(allowed_statuses)}."
+                },
+                400,
+            )
 
         # 2. Fetch the Ticket
         ticket = Ticket.query.filter_by(project_id=ticket_id).first()
-        
-        if not ticket:
-            return APIResponse.respond({"message": f"Ticket with ID {ticket_id} not found."}, 404)
 
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket with ID {ticket_id} not found."}, 404
+            )
 
         # 3. Authorization Check: Only the Owner can update the status
         # Based on your image and model, the 'owner_id' is the primary person responsible.
         # Role 1 (Admin/Superuser) should also be allowed, check if user_role allows override.
         # is_admin = user_role == 1 # Assuming 1 is the Admin role
-        
+
         # if not is_admin and ticket.owner_id != user_id:
         #     # Check if the user is neither the admin nor the assigned owner
         #     return APIResponse.respond({"message": "Forbidden: Only the ticket owner or an administrator can update the status."}, 403)
-
 
         # 4. Update the Ticket fields
         ticket.status = new_status
@@ -413,22 +498,29 @@ def update_ticket_status(user_id, user_role, ticket_id):
         db.session.commit()
 
         # 6. Return a success response
-        return APIResponse.respond({"message": f"Ticket {ticket_id} status successfully updated to '{new_status}'."}, 200)
+        return APIResponse.respond(
+            {
+                "message": f"Ticket {ticket_id} status successfully updated to '{new_status}'."
+            },
+            200,
+        )
 
     except Exception as e:
         # Log the error and return a server error response
-        db.session.rollback() # Ensure rollback on failure
+        db.session.rollback()  # Ensure rollback on failure
         return HDCoError.server_error(rollback_db=False, error=e)
-    
+
 
 # update completion qty for sku
-@ticket_resources.route("/update-completion-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False)
+@ticket_resources.route(
+    "/update-completion-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
-def update_ticket_completion_skus(user_id,user_role,ticket_id):
+def update_ticket_completion_skus(user_id, user_role, ticket_id):
     """
     Updates the completion_qty field for specific SKUs associated with a ticket.
-    
+
     Expected JSON payload:
     {
         "completion_skus": [
@@ -439,68 +531,77 @@ def update_ticket_completion_skus(user_id,user_role,ticket_id):
     """
     try:
         data = request.get_json()
-        completion_data = data.get("completion_skus",[])
+        completion_data = data.get("completion_skus", [])
 
         if not isinstance(completion_data, list):
-             return APIResponse.respond({"message": "Invalid 'completion_skus' format. Expected a list."}, 400)
-
+            return APIResponse.respond(
+                {"message": "Invalid 'completion_skus' format. Expected a list."}, 400
+            )
 
         ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
         if not ticket_skus:
-             return APIResponse.respond({"message": f"No SKUs found for Ticket {ticket_id}"}, 404)
-        
+            return APIResponse.respond(
+                {"message": f"No SKUs found for Ticket {ticket_id}"}, 404
+            )
+
         existing_sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
-        
+
         # 2. Iterate through input data and update records
         for item in completion_data:
-            sku_id = item.get('sku_id')
+            sku_id = item.get("sku_id")
             # Frontend typically sends 'qty' which we map to 'completion_qty'
-            new_completion_qty = item.get('qty') 
+            new_completion_qty = item.get("qty")
 
             if sku_id and new_completion_qty is not None and sku_id in existing_sku_map:
                 ticket_sku_item = existing_sku_map[sku_id]
 
                 # Update the specific column
                 # Ensure conversion to integer, handle potential errors/floats if necessary
-                ticket_sku_item.completion_qty = int(new_completion_qty) 
+                ticket_sku_item.completion_qty = int(new_completion_qty)
                 db.session.add(ticket_sku_item)
                 updated_count += 1
-            
+
         # 3. Update audit fields (optional, but good practice)
         # Assuming Ticket model is available
-        # ticket = db.session.get(Ticket, ticket_id) 
+        # ticket = db.session.get(Ticket, ticket_id)
         # if ticket:
         #     ticket.updated_by = user_id
         #     db.session.add(ticket)
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": f"{updated_count} completion quantities updated successfully for Ticket {ticket_id}",
-            "ticket_id": ticket_id
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": f"{updated_count} completion quantities updated successfully for Ticket {ticket_id}",
+                "ticket_id": ticket_id,
+            },
+            200,
+        )
 
     except Exception as e:
-        db.session.rollback() 
+        db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
-   
-        
 
-@ticket_resources.route("/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+
+@ticket_resources.route(
+    "/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
-def get_tickets_subtickets(user_id,user_role,ticket_id):
+def get_tickets_subtickets(user_id, user_role, ticket_id):
     """
-    Fetch a main ticket by ID, and all its direct sub-tickets, including SKUs 
+    Fetch a main ticket by ID, and all its direct sub-tickets, including SKUs
     for both the main ticket and all sub-tickets.
     """
     try:
         #  fetch the main Ticket details
-        main_ticket = db.session.get(Ticket,ticket_id)
+        main_ticket = db.session.get(Ticket, ticket_id)
         if not main_ticket:
-            return APIResponse.respond({"message": f"Ticket ID {ticket_id} not found"}, 404)
-        
+            return APIResponse.respond(
+                {"message": f"Ticket ID {ticket_id} not found"}, 404
+            )
+
         main_tickets_data = {
             "project_id": main_ticket.project_id,
             "project_name": main_ticket.project_name,
@@ -514,22 +615,26 @@ def get_tickets_subtickets(user_id,user_role,ticket_id):
             "status": main_ticket.status,
             "created_at": main_ticket.created_at,
             "updated_at": main_ticket.updated_at,
-            "sub_tickets": [], # Initialize array for children
-            "skus": [], 
+            "sub_tickets": [],  # Initialize array for children
+            "skus": [],
         }
 
-
-        main_ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=main_ticket.project_id).all()
+        main_ticket_skus = (
+            db.session.query(TicketSku)
+            .filter_by(ticket_id=main_ticket.project_id)
+            .all()
+        )
         for ts in main_ticket_skus:
-            main_tickets_data["skus"].append({
-                "id": ts.id,
-                "sku_id": ts.sku_id,
-                "sku_name": ts.sku.sku if hasattr(ts, 'sku') and ts.sku else None,
-                "qty": ts.qty,
-                "uom": ts.uom,
-                "completion_qty": ts.completion_qty or 0,
-            })
-
+            main_tickets_data["skus"].append(
+                {
+                    "id": ts.id,
+                    "sku_id": ts.sku_id,
+                    "sku_name": ts.sku.sku if hasattr(ts, "sku") and ts.sku else None,
+                    "qty": ts.qty,
+                    "uom": ts.uom,
+                    "completion_qty": ts.completion_qty or 0,
+                }
+            )
 
         # fetch all direct sub-tickets
         sub_tickets = db.session.query(Ticket).filter_by(parent_id=ticket_id).all()
@@ -548,46 +653,31 @@ def get_tickets_subtickets(user_id,user_role,ticket_id):
                 "status": sub.status,
                 "created_at": sub.created_at,
                 "updated_at": sub.updated_at,
-                
                 "skus": [],
             }
 
-            sub_tickets_skus = db.session.query(TicketSku).filter_by(ticket_id=sub.project_id).all()
+            sub_tickets_skus = (
+                db.session.query(TicketSku).filter_by(ticket_id=sub.project_id).all()
+            )
 
             for ts in sub_tickets_skus:
-                sub_tickets_data["skus"].append({
-                    "id": ts.id,
-                    "sku_id": ts.sku_id,
-                    "sku_name": ts.sku.sku if hasattr(ts, 'sku') and ts.sku else None,
-                    "qty": ts.qty,
-                    "uom": ts.uom,
-                    "completion_qty": ts.completion_qty or 0,
-                })
-
-                
+                sub_tickets_data["skus"].append(
+                    {
+                        "id": ts.id,
+                        "sku_id": ts.sku_id,
+                        "sku_name": (
+                            ts.sku.sku if hasattr(ts, "sku") and ts.sku else None
+                        ),
+                        "qty": ts.qty,
+                        "uom": ts.uom,
+                        "completion_qty": ts.completion_qty or 0,
+                    }
+                )
 
             main_tickets_data["sub_tickets"].append(sub_tickets_data)
-            print("gghhjkkl",main_tickets_data)
+            print("gghhjkkl", main_tickets_data)
 
         return APIResponse.respond(main_tickets_data, 200)
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=e)    
-
-
-
-
-            
-
-
-
-    
-
-
-
-
-
-
-
-
-
+        return HDCoError.server_error(rollback_db=False, error=e)
