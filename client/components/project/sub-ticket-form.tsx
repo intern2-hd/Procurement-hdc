@@ -23,38 +23,100 @@ export type SubTicketFormProps = {
 };
 
 const TICKET_TYPES=[
-    { label: "Bulk", value: "Bulk" },
+  { label: "Bulk", value: "Bulk" },
   { label: "Inventory", value: "Inventory" },
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },
 ];
 
+
+const subTicketItemSchema = z.object({
+    owner_id: z.coerce.number().min(1, "Owner is required"),
+    ticket_type: z.string().min(1, "Ticket Type is required"),
+    project_name: z.string().optional(),
+    
+    // 🌟 CHANGE 1: Make deadline_date mandatory for comparison
+    deadline_date: z.string().min(1, "Deadline is required for sub-tickets"), 
+    
+    remarks: z.string().optional(),
+});
+
+// 🌟 CHANGE 2: Define a separate type for the schema item for better clarity
+type SubTicketItemType = z.infer<typeof subTicketItemSchema>;
+
 // --- Schema (Add parent_id here for clarity, though it's dynamic) ---
 // Note: You may need to add SKU/Qty fields to this schema if you manage them here.
 const subTicketFormSchema = z.object({
     tickets: z
-        .array(
-            z.object({
-                owner_id: z.coerce.number().min(1, "Owner is required"),
-                ticket_type: z.string().min(1, "Ticket Type is required"),
-                project_name: z.string().optional(),
-                deadline_date: z.string().optional(),
-                remarks: z.string().optional(),
-                // If you were adding SKUs directly:
-                // skus: z.array(z.object({ ... })), 
-            })
-        )
+        .array(subTicketItemSchema)
         .min(1, "At least one ticket is required"),
 });
 
 type SubTicketFormType = z.infer<typeof subTicketFormSchema>;
 
+const createSubTicketItemSchema = (parentDeadline?: string) => {
+    // Convert the parent deadline string into a Date object for comparison
+    const parentDeadlineDate = parentDeadline ? new Date(parentDeadline) : null;
+
+    // Base schema for a sub-ticket
+    const schema = z.object({
+        owner_id: z.coerce.number().min(1, "Owner is required"),
+        ticket_type: z.string().min(1, "Ticket Type is required"),
+        project_name: z.string().optional(),
+        
+        // Make deadline required
+        deadline_date: z.string().min(1, "Deadline is required"), 
+        
+        remarks: z.string().optional(),
+    });
+
+    // 🌟 APPLY REFINEMENT for the deadline comparison
+    if (parentDeadlineDate) {
+        return schema.refine(
+            (data) => {
+                const subTicketDeadline = new Date(data.deadline_date);
+                
+                // Compare sub-ticket deadline (must be STRICTLY LESS THAN) parent deadline
+                // Convert to milliseconds and subtract a buffer (like 1ms) if necessary for same-day comparison,
+                // but Date comparison usually works fine.
+                // We ensure sub-ticket deadline is BEFORE the parent's.
+                return subTicketDeadline < parentDeadlineDate;
+            },
+            {
+
+                
+                // Error message and path
+                message: `Deadline must be BEFORE parent's deadline (${parentDeadline}).`,
+                path: ["deadline_date"],
+            }
+        );
+    }
+
+    return schema;
+};
+
 export default function SubTicketForm({ allUsers, allSkus, initialParentId, parentTicket }: SubTicketFormProps) {
+    const refinedSubTicketItemSchema = createSubTicketItemSchema(parentTicket.deadline_date);
+    
+    // 🌟 CHANGE 4: Create the final form schema using the refined item schema
+    const subTicketFormSchema = z.object({
+        tickets: z
+            .array(refinedSubTicketItemSchema)
+            .min(1, "At least one ticket is required"),
+    });
+
+    // Define the FormType based on the final schema
+    type SubTicketFormType = z.infer<typeof subTicketFormSchema>;
+    
+    // ... (rest of the form setup) ...
+    
     const form = useForm<SubTicketFormType>({
-        resolver: zodResolver(subTicketFormSchema),
+        // 🌟 CHANGE 5: Use the dynamically created schema
+        resolver: zodResolver(subTicketFormSchema), 
         defaultValues: {
-            tickets: [{ owner_id: 0, ticket_type: "",project_name: "", deadline_date: "", remarks: "" }],
+            // Ensure default value for deadline is included if it's required
+            tickets: [{ owner_id: 0, ticket_type: "", project_name: "", deadline_date: "", remarks: "" }], 
         },
     });
 
@@ -152,7 +214,7 @@ export default function SubTicketForm({ allUsers, allSkus, initialParentId, pare
   )}
 />
 
-                                {form.formState.errors.tickets?.[index]?.owner_id && (<p className="text-red-500 text-xs mt-1">{form.formState.errors.tickets[index].owner_id?.message}</p>)}
+                            {form.formState.errors.tickets?.[index]?.owner_id && (<p className="text-red-500 text-xs mt-1">{form.formState.errors.tickets[index].owner_id?.message}</p>)}
                             </div>
 
 
@@ -200,9 +262,20 @@ export default function SubTicketForm({ allUsers, allSkus, initialParentId, pare
                                     name={`tickets.${index}.deadline_date`}
                                     control={form.control}
                                     render={({ field }) => (
-                                        <input {...field} type="date" className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"/>
-                                    )}
-                                />
+            <input 
+                {...field} 
+                type="date" 
+                className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+            />
+        )}
+    />
+    {/* 🌟 CORRECTED ERROR DISPLAY 🌟 */}
+    {form.formState.errors.tickets?.[index]?.deadline_date && (
+        <p className="text-red-500 text-xs mt-1">
+            {form.formState.errors.tickets[index].deadline_date.message}
+        </p>
+    )}
+                                
                             </div>
 
                             {/* Remarks */}

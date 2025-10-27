@@ -11,6 +11,7 @@ from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 import json
+from core.libs import helpers
 
 ticket_resources = Blueprint("ticket_resources", __name__)
 
@@ -177,59 +178,88 @@ def list_all(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def update_ticket_skus(user_id, user_role, ticket_id):
     """
-    Update SKUs/Qty for a given ticket and enforce delegation limits 
-    if the ticket is a sub-ticket.
+    Update SKUs/Qty for a given ticket, performing a smart merge 
+    (Update existing, Insert new, Delete removed) to preserve completion_qty.
     """
     try:
         data = request.get_json()
-        skus = data.get("skus")
+        skus_data = data.get("skus")
         
-        # ... (initial validation remains the same)
+        if not isinstance(skus_data, list):
+            return APIResponse.respond({"message": "Invalid SKUs data format"}, 400)
 
         # 1. Fetch ticket
         ticket = db.session.get(Ticket, ticket_id)
         if not ticket:
             return APIResponse.respond({"message": f"Ticket {ticket_id} not found"}, 404)
 
+        # 2. Get current SKUs and prepare mapping
+        current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
+        current_sku_map = {ts.sku_id: ts for ts in current_skus} # Map SKU ID to TicketSku object
         
+        incoming_sku_ids = {s.get("sku_id") for s in skus_data if s.get("sku_id") is not None}
+        updated_skus_list = []
+
+        # 3. Process incoming SKUs (Update or Insert)
+        for s in skus_data:
+            sku_id = s.get("sku_id")
+            qty = s.get("qty")
+            uom = s.get("uom")
+
+            if not sku_id or qty is None:
+                # Basic validation for essential fields
+                continue
+
+            if sku_id in current_sku_map:
+                # 3a. UPDATE Existing SKU
+                existing_sku = current_sku_map[sku_id]
+                
+                # Only update qty and uom. Completion_qty remains untouched.
+                if existing_sku.qty != qty:
+                    existing_sku.qty = qty
+                if existing_sku.uom != uom:
+                    existing_sku.uom = uom
+                    
+                updated_skus_list.append(existing_sku)
+                del current_sku_map[sku_id] # Mark as processed (will be empty set later)
+
+            else:
+                # 3b. INSERT New SKU
+                new_sku = TicketSku(
+                    ticket_id=ticket_id,
+                    sku_id=sku_id,
+                    qty=qty,
+                    uom=uom,
+                    # When inserting, completion_qty defaults to 0 (or model default)
+                )
+                db.session.add(new_sku)
+                updated_skus_list.append(new_sku)
+
+        # 4. Process remaining SKUs (Delete Removed)
+        # Any items left in current_sku_map were NOT in the incoming list
+        skus_to_delete = list(current_sku_map.values())
+        for ts in skus_to_delete:
+            db.session.delete(ts)
         
-
-        # 2. Delete old SKUs for this ticket
-        db.session.query(TicketSku).filter_by(ticket_id=ticket_id).delete()
-
-        # 3. Insert new SKUs
-        new_skus = []
-        for s in skus:
-            # ... (TicketSku creation logic remains the same)
-            new_sku = TicketSku(
-                ticket_id=ticket_id,
-                sku_id=s.get("sku_id"),
-                qty=s.get("qty"),
-                uom=s.get("uom")
-            )
-            db.session.add(new_sku)
-            new_skus.append(new_sku)
-
-        # 4. Update audit fields
+        # 5. Update audit fields
         ticket.updated_by = user_id
+        ticket.updated_at = helpers.get_ist_now() # Ensure updated_at is explicitly set or rely on model 'onupdate'
 
         db.session.commit()
 
         return APIResponse.respond({
-            "message": "Ticket SKUs updated successfully",
+            "message": "Ticket SKUs updated successfully (Merged)",
             "ticket_id": ticket.project_id,
+            # Return the list of all processed SKUs (updated and newly inserted)
             "skus": [
-                {"sku_id": ts.sku_id, "qty": ts.qty, "uom": ts.uom}
-                for ts in new_skus
+                {"sku_id": ts.sku_id, "qty": ts.qty, "uom": ts.uom} 
+                for ts in updated_skus_list
             ]
         }, 200)
 
     except Exception as e:
-        # Ensure rollback if any error occurs
         db.session.rollback() 
         return HDCoError.server_error(rollback_db=True, error=e)
-
-
 
 @ticket_resources.route("/ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False)
 @check_jwt
