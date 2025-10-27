@@ -42,6 +42,9 @@ const formatDate = (dateString: string | null | undefined): string => {
   }
 };
 
+type SortField = 'project_id' | 'deadline_date' | 'none';
+type SortOrder = 'asc' | 'desc';
+
 export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPreviewProps) {
   const [allSkus, setAllSkus] = useState<Product[]>([]);
   const [skuDialogOpen, setSkuDialogOpen] = useState(false);
@@ -63,6 +66,11 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
   const openStatuses = ["New", "In-Progress", ];
   const closedStatuses = ["Completed", "Cancelled"]; 
 
+  const [sortConfig, setSortConfig] = useState<{field:SortField,order:SortOrder}>({
+        field: "deadline_date", // Default sort
+        order: "asc",
+    });
+
 
   const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
     const [editingCompletionSkus, setEditingCompletionSkus] = useState<SkuCompletionQty[]>([]);
@@ -72,6 +80,9 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
     const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
     const [viewCompletionSkus, setViewCompletionSkus] = useState<SkuCompletionQty[]>([]);
     const [viewCompletionTicketId, setViewCompletionTicketId] = useState<number | null>(null);
+
+
+    
   
 
   const skuLookup = (id: number) => {
@@ -93,6 +104,11 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
   
   return `User#${id}`;
 };
+
+
+  
+
+
 
   const calculateSkuMetrics = (skus: SkuQty[]) => {
   if (!Array.isArray(skus) || skus.length === 0) {
@@ -224,15 +240,50 @@ const handleUpdateStatus = async (ticketId: number, status: string) => {
   // Tickets with deadlines come first, sorted by earliest date.
   // Tickets without deadlines are pushed to the end.
   workingTickets.sort((a, b) => {
-    const deadlineA = a.deadline_date ? new Date(a.deadline_date).getTime() : Infinity;
-    const deadlineB = b.deadline_date ? new Date(b.deadline_date).getTime() : Infinity;
-    
-    // Sort Ascending (Earliest deadline first)
-    return deadlineA - deadlineB;
-  });
+        let comparison = 0;
+        const { field, order } = sortConfig;
 
-  return workingTickets;
-}, [tickets, allUsers, searchTerm, activeFilter]);
+        if (field === "project_id") {
+            // Sort by Ticket ID
+            comparison = a.project_id - b.project_id;
+
+        } else if (field === "deadline_date") {
+            // Your existing deadline sort logic
+            const deadlineA = a.deadline_date ? new Date(a.deadline_date).getTime() : Infinity;
+            const deadlineB = b.deadline_date ? new Date(b.deadline_date).getTime() : Infinity;
+            comparison = deadlineA - deadlineB;
+        }
+
+        // Apply ASC or DESC order
+        return order === "asc" ? comparison : -comparison;
+    });
+
+    return workingTickets;
+}, [tickets, allUsers, searchTerm, activeFilter,sortConfig]);
+
+
+const getSortIcon = (field: SortField) => {
+    if (sortConfig.field !== field) return null;
+    return (
+        <span className="ml-1">
+            {sortConfig.order === "asc" ? "▲" : "▼"}
+        </span>
+    );
+};
+
+
+const handleSort = (field: SortField) => {
+    let order: SortOrder = "asc";
+
+    // If the current field is clicked again, toggle the order
+    if (sortConfig.field === field && sortConfig.order === "asc") {
+        order = "desc";
+    }
+    
+    // Set the new configuration
+    setSortConfig({ field, order });
+};
+
 
   useEffect(() => {
     const loadData = async () => {
@@ -246,16 +297,41 @@ const handleUpdateStatus = async (ticketId: number, status: string) => {
     loadData();
   }, []);
 
-  const handleEditSkus = (ticket: TicketBifurcation) => {
-    setSelectedTicketId(ticket.project_id);
-    const skusArray = Array.isArray(ticket.skus)
-      ? ticket.skus
-      : ticket.sku_id
-      ? [{ sku_id: ticket.sku_id, qty: ticket.qty || 0 }]
-      : [];
-    setEditingSkus(skusArray);
-    setSkuDialogOpen(true);
-  };
+  const handleEditSkus = async (ticket: TicketBifurcation) => {
+    try {
+        // 1. Fetch the LATEST detailed data for the ticket
+        // This mirrors the logic in handleEditCompletionSkus
+        const response = await TicketServices.getTicketById(ticket.project_id);
+        const detailedTicket = response; // Assuming this response contains the 'skus' array
+
+        console.log("✅ Fetched detailed ticket for requested SKUs:", detailedTicket);
+
+        // 2. Safely extract the SKUs list
+        // Use the comprehensive 'skus' array from the detailed response.
+        const skusArray = Array.isArray(detailedTicket.skus)
+            ? detailedTicket.skus
+            // Fallback for tickets that may have only a single SKU field (older data structure)
+            : detailedTicket.sku_id
+            ? [{ sku_id: detailedTicket.sku_id, qty: detailedTicket.qty || 0 }]
+            : [];
+        
+        // 3. Set the state and open the dialog
+        setSelectedTicketId(ticket.project_id);
+        
+        // Ensure the data structure matches SkuQty[]
+        const initialSkuData: SkuQty[] = skusArray.map(s => ({
+            sku_id: s.sku_id,
+            qty: s.qty || 0,
+        }));
+
+        setEditingSkus(initialSkuData);
+        setSkuDialogOpen(true);
+
+    } catch (error) {
+        console.error("❌ Error fetching ticket details for SKUs:", error);
+        alert(`Failed to load requested SKUs: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+};
 
   const handleSaveSkus = async (values: SkuQty[]) => {
     if (!selectedTicketId) return;
@@ -319,7 +395,7 @@ const isSaving = statusUpdating === tickets.project_id;
       }
       <div className="flex-grow"></div>
       <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
-          Sorted by: **Deadline (Earliest)**
+          Total Tickets: {filteredTickets.length}
       </div>
     </div>
 
@@ -330,14 +406,24 @@ const isSaving = statusUpdating === tickets.project_id;
           <thead className="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
             <tr>
               <th className="px-6 py-3 text-left">Actions</th>
-              <th className="px-6 py-3 text-left">ID</th>
+              <th 
+        className="px-6 py-3 text-left cursor-pointer hover:text-blue-500 transition-colors"
+        onClick={() => handleSort("project_id")}
+    >
+        ID {getSortIcon("project_id")}
+    </th>
               <th className="px-6 py-3 text-left">Ticket Type</th>
               <th className="px-6 py-3 text-left">Project Name</th>
               <th className="px-6 py-3 text-left">Requester</th>
               <th className="px-6 py-3 text-left">Owner</th>
               <th className="px-6 py-3 text-left">Raised On</th>
               <th className="px-6 py-3 text-left">Status</th>
-              <th className="px-6 py-3 text-left">Deadline</th>
+              <th 
+        className="px-6 py-3 text-left cursor-pointer hover:text-blue-500 transition-colors"
+        onClick={() => handleSort("deadline_date")}
+    >
+        deadline {getSortIcon("deadline_date")}
+    </th>
               <th className="px-6 py-3 text-left">SKU Metrics</th>
               <th className="px-6 py-3 text-left">SKU / Qty</th>
               <th className="px-6 py-3 text-left min-w-[200px] text-purple-600">Completion Qty</th>

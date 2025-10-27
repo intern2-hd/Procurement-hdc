@@ -490,7 +490,7 @@ export default function PreviewSubTicket({
                           onClick={() => handleEditSkus(ticket)}
                           className="flex items-center gap-1 text-yellow-400 hover:text-yellow-300 text-xs font-medium"
                         >
-                          <Pencil size={12} /> Edit
+                          <Pencil size={12} /> Add Skus
                         </button>
                       </div>
                     </td>
