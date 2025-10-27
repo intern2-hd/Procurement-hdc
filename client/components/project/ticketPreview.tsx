@@ -38,6 +38,26 @@ interface StatusUpdateBody {
   status: string;
 }
 
+
+// helper functions
+
+const isOverdue = (deadlineDateString: string | null | undefined, status: string | null | undefined): boolean => {
+  if (!deadlineDateString) return false;
+  
+  const deadline = new Date(deadlineDateString);
+  const today = new Date();
+  
+  // Set the time of both dates to midnight for a fair day-to-day comparison
+  deadline.setHours(0, 0, 0, 0);
+  today.setHours(0, 0, 0, 0);
+
+  // Check if the ticket is open (not completed or cancelled)
+  const isOpen = !["Completed", "Cancelled"].includes(status || "");
+
+  // Deadline passed AND the ticket is still open
+  return isOpen && (deadline.getTime() < today.getTime());
+};
+
 const formatDate = (dateString: string | null | undefined): string => {
   if (!dateString) return "N/A";
   try {
@@ -77,6 +97,9 @@ export default function TicketPreview({
   const openStatuses = ["New", "In-Progress"];
   const closedStatuses = ["Completed", "Cancelled"];
 
+  const openStatuses = ["New", "In-Progress"];
+  const closedStatuses = ["Completed", "Cancelled"];
+
   const [sortConfig, setSortConfig] = useState<{
     field: SortField;
     order: SortOrder;
@@ -93,14 +116,14 @@ export default function TicketPreview({
     number | null
   >(null);
 
-  // 🌟 NEW STATE for "View All Completion SKUs" modal (similar to skuViewDialogOpen)
-  const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
-  const [viewCompletionSkus, setViewCompletionSkus] = useState<SkuCompletionQty[]>(
-    [],
-  );
-  const [viewCompletionTicketId, setViewCompletionTicketId] = useState<
-    number | null
-  >(null);
+    // 🌟 NEW STATE for "View All Completion SKUs" modal (similar to skuViewDialogOpen)
+    const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
+    const [viewCompletionSkus, setViewCompletionSkus] = useState<SkuCompletionQty[]>([]);
+    const [viewCompletionTicketId, setViewCompletionTicketId] = useState<number | null>(null);
+
+
+    
+  
 
   const skuLookup = (id: number) => {
     const sku = allSkus.find((s) => s.id === id);
@@ -260,29 +283,26 @@ export default function TicketPreview({
       );
     }
 
-    // 3. Apply Deadline Sort (Ascending)
-    // Tickets with deadlines come first, sorted by earliest date.
-    // Tickets without deadlines are pushed to the end.
-    workingTickets.sort((a, b) => {
-      let comparison = 0;
-      const { field, order } = sortConfig;
+  // 3. Apply Deadline Sort (Ascending)
+  // Tickets with deadlines come first, sorted by earliest date.
+  // Tickets without deadlines are pushed to the end.
+  workingTickets.sort((a, b) => {
+        let comparison = 0;
+        const { field, order } = sortConfig;
 
-      if (field === "project_id") {
-        // Sort by Ticket ID
-        comparison = a.project_id - b.project_id;
-      } else if (field === "deadline_date") {
-        // Your existing deadline sort logic
-        const deadlineA = a.deadline_date
-          ? new Date(a.deadline_date).getTime()
-          : Infinity;
-        const deadlineB = b.deadline_date
-          ? new Date(b.deadline_date).getTime()
-          : Infinity;
-        comparison = deadlineA - deadlineB;
-      }
+        if (field === "project_id") {
+            // Sort by Ticket ID
+            comparison = a.project_id - b.project_id;
 
-      // Apply ASC or DESC order
-      return order === "asc" ? comparison : -comparison;
+        } else if (field === "deadline_date") {
+            // Your existing deadline sort logic
+            const deadlineA = a.deadline_date ? new Date(a.deadline_date).getTime() : Infinity;
+            const deadlineB = b.deadline_date ? new Date(b.deadline_date).getTime() : Infinity;
+            comparison = deadlineA - deadlineB;
+        }
+
+        // Apply ASC or DESC order
+        return order === "asc" ? comparison : -comparison;
     });
 
     return workingTickets;
@@ -426,39 +446,37 @@ export default function TicketPreview({
         </div>
       </div>
 
-      {/* Table Section */}
-      <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
-        <div className="overflow-x-auto rounded-xl shadow-sm">
-          <table className="min-w-full text-sm">
-            <thead className="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
-              <tr>
-                <th className="px-6 py-3 text-left">Actions</th>
-                <th
-                  className="px-6 py-3 text-left cursor-pointer hover:text-blue-500 transition-colors"
-                  onClick={() => handleSort("project_id")}
-                >
-                  ID {getSortIcon("project_id")}
-                </th>
-                <th className="px-6 py-3 text-left">Ticket Type</th>
-                <th className="px-6 py-3 text-left">Project Name</th>
-                <th className="px-6 py-3 text-left">Requester</th>
-                <th className="px-6 py-3 text-left">Owner</th>
-                <th className="px-6 py-3 text-left">Raised On</th>
-                <th className="px-6 py-3 text-left">Status</th>
-                <th
-                  className="px-6 py-3 text-left cursor-pointer hover:text-blue-500 transition-colors"
-                  onClick={() => handleSort("deadline_date")}
-                >
-                  deadline {getSortIcon("deadline_date")}
-                </th>
-                <th className="px-6 py-3 text-left">SKU Metrics</th>
-                <th className="px-6 py-3 text-left">SKU / Qty</th>
-                <th className="px-6 py-3 text-left min-w-[200px] text-purple-600">
-                  Completion Qty
-                </th>
-                <th className="px-6 py-3 text-left">Remarks</th>
-              </tr>
-            </thead>
+    {/* Table Section */}
+    <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
+      <div className="overflow-x-auto rounded-xl shadow-sm">
+        <table className="min-w-full text-sm">
+          <thead className="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
+            <tr>
+              <th className="px-6 py-3 text-left">Actions</th>
+              <th 
+        className="px-6 py-3 text-left cursor-pointer hover:text-blue-500 transition-colors"
+        onClick={() => handleSort("project_id")}
+    >
+        ID {getSortIcon("project_id")}
+    </th>
+              <th className="px-6 py-3 text-left">Ticket Type</th>
+              <th className="px-6 py-3 text-left">Project Name</th>
+              <th className="px-6 py-3 text-left">Requester</th>
+              <th className="px-6 py-3 text-left">Owner</th>
+              <th className="px-6 py-3 text-left">Raised On</th>
+              <th className="px-6 py-3 text-left">Status</th>
+              <th 
+        className="px-6 py-3 text-left cursor-pointer hover:text-blue-500 transition-colors"
+        onClick={() => handleSort("deadline_date")}
+    >
+        deadline {getSortIcon("deadline_date")}
+    </th>
+              <th className="px-6 py-3 text-left">SKU Metrics</th>
+              <th className="px-6 py-3 text-left">SKU / Qty</th>
+              <th className="px-6 py-3 text-left min-w-[200px] text-purple-600">Completion Qty</th>
+              <th className="px-6 py-3 text-left">Remarks</th>
+            </tr>
+          </thead>
 
             <tbody className="divide-y divide-gray-300 dark:divide-gray-700">
               {filteredTickets.length > 0 ? (
@@ -545,9 +563,11 @@ export default function TicketPreview({
                       </div>
                     </td>
 
-                    <td className="px-4 py-4">
-                      {formatDate(ticket.deadline_date)}
-                    </td>
+                  <td className={`px-4 py-4 ${
+                      isOverdue(ticket.deadline_date, ticket.status)
+                        ? "text-red-600 dark:text-red-400 font-bold" // Applied overdue styling
+                        : ""
+                    }`}>{formatDate(ticket.deadline_date)}</td>
 
                     <td className="px-6 py-4 text-sm font-semibold min-w-[160px] align-top">
                       {/* Calculate metrics and display */}
