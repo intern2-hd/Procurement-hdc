@@ -12,45 +12,63 @@ class MR(db.Model):
     __tablename__ = "mr"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    owner = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
-    date = db.Column(db.Date(), default=helpers.get_today_date, nullable=False)
+    owner = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False, index=True)
+    date = db.Column(
+        db.Date(), default=helpers.get_today_date, nullable=False, index=True
+    )
     details = db.Column(db.String(500), nullable=False)
-    vendor_code = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
-    
+    vendor_code = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
+
     vendor = db.relationship("User", foreign_keys=[vendor_code])
 
     purchase_state = db.Column(db.String(100), nullable=False)
     total_amount = db.Column(db.Float, nullable=False)
     po_due_date = db.Column(db.Date(), nullable=False)
 
-    type = db.Column(db.Integer, db.ForeignKey(MRType.id), nullable=False)
-    department = db.Column(db.Integer, db.ForeignKey(MRDepartment.id), nullable=False)
-    reason = db.Column(db.Integer, db.ForeignKey(MRReason.id), nullable=False)
+    type = db.Column(db.Integer, db.ForeignKey(MRType.id), nullable=False, index=True)
+    department = db.Column(
+        db.Integer, db.ForeignKey(MRDepartment.id), nullable=False, index=True
+    )
+    reason = db.Column(
+        db.Integer, db.ForeignKey(MRReason.id), nullable=False, index=True
+    )
     location = db.Column(db.Integer, db.ForeignKey(MRLocation.id), nullable=False)
 
     payment_terms = db.Column(db.String(200), nullable=False)
 
     mr_review_date = db.Column(db.Date(), nullable=True)
-    mr_review_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    mr_review_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
 
-    po_number = db.Column(db.String(50), nullable=True)
-    po_created_date = db.Column(db.Date(), nullable=True)
-    po_created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    po_number = db.Column(db.String(50), nullable=True, index=True)
+    po_created_date = db.Column(db.Date(), nullable=True, index=True)
+    po_created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
 
-    po_review_date = db.Column(db.Date(), nullable=True)
-    po_review_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    po_review_date = db.Column(db.Date(), nullable=True, index=True)
+    po_review_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
 
-    po_approved_date = db.Column(db.Date(), nullable=True)
-    po_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    po_approved_date = db.Column(db.Date(), nullable=True, index=True)
+    po_approved_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
     remarks = db.Column(db.String(500), nullable=True)
 
     po_drive_id = db.Column(db.String(100), nullable=True)
 
-    purchase_booking_ref_number = db.Column(db.String(50), nullable=True)
-    purchase_booking_ref_date = db.Column(db.Date(), nullable=True)
+    purchase_booking_ref_number = db.Column(db.String(50), nullable=True, index=True)
+    purchase_booking_ref_date = db.Column(db.Date(), nullable=True, index=True)
 
     snooze_date = db.Column(db.Date(), nullable=True)
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     updated_at = db.Column(

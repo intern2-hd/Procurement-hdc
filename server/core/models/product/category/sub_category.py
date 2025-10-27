@@ -10,9 +10,9 @@ class productSubCategory(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     category_id = db.Column(
-        db.Integer, db.ForeignKey(productCategory.id), nullable=False
+        db.Integer, db.ForeignKey(productCategory.id), nullable=False, index=True
     )
-    code = db.Column(db.String(100), nullable=False)
+    code = db.Column(db.String(100), nullable=False, index=True)
     description = db.Column(db.String(1000), nullable=False)
 
     # for backend only
@@ -21,7 +21,9 @@ class productSubCategory(db.Model):
         default=helpers.get_ist_now,
         nullable=False,
     )
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
 
     @classmethod

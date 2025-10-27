@@ -8,7 +8,7 @@ class Role(db.Model):
     # TODO update all models methods using the following logic as session.query is legacy(depricated)
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    role = db.Column(db.String(100), nullable=False, unique=True)
+    role = db.Column(db.String(100), nullable=False, unique=True, index=True)
 
     @classmethod
     def filter(cls, *criterion):

@@ -7,8 +7,8 @@ class SkuRFQBifurcation(db.Model):
     __tablename__ = "sku_rfq_bifurcation"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    rfqid = db.Column(db.Integer, db.ForeignKey(RFQ.id), nullable=False)
-    skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False)
+    rfqid = db.Column(db.Integer, db.ForeignKey(RFQ.id), nullable=False, index=True)
+    skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False, index=True)
     rate_suggested = db.Column(db.Float, nullable=False)
     qty_suggested = db.Column(db.Integer, nullable=False)
     delivery_date_suggested = db.Column(db.Date(), nullable=False)

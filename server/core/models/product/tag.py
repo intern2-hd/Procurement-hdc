@@ -7,14 +7,16 @@ class Tag(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     product_links = db.relationship("ProductTag", back_populates="tag")
-    name = db.Column(db.String(255), nullable=False, unique=True)
+    name = db.Column(db.String(255), nullable=False, unique=True, index=True)
     owners = db.Column(db.String, nullable=True, index=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
         nullable=False,
     )
-    created_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
     updated_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
 
     @classmethod

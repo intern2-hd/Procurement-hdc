@@ -7,11 +7,11 @@ from .role import Role
 class User(db.Model):
     __tablename__ = "users"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    email = db.Column(db.String(255), nullable=True, unique=True)
-    name = db.Column(db.String(500), nullable=True)
-    phone_number = db.Column(db.String(100), nullable=True)
+    email = db.Column(db.String(255), nullable=True, unique=True, index=True)
+    name = db.Column(db.String(500), nullable=True, index=True)
+    phone_number = db.Column(db.String(100), nullable=True, index=True)
     password = db.Column(db.String(500), nullable=True)
-    role = db.Column(db.Integer, db.ForeignKey(Role.id), nullable=False)
+    role = db.Column(db.Integer, db.ForeignKey(Role.id), nullable=False, index=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,

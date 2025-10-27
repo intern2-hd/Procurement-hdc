@@ -5,7 +5,7 @@ class Brand(db.Model):
     __tablename__ = "brands"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    name = db.Column(db.String(256), nullable=False, unique=True)
+    name = db.Column(db.String(256), nullable=False, unique=True, index=True)
 
     @classmethod
     def filter(cls, *criterion):
