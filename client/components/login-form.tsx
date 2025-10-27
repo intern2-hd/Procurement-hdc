@@ -7,6 +7,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import Lottie from "lottie-react";
+import loginAnimation from "@/public/user searching.json";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useRouter } from "next/navigation";
@@ -110,7 +112,40 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                     isLoading || !authRequest.email || !authRequest.password
                   }
                 >
-                  {isLoading ? "Logging in..." : "Login"}
+                  {isLoading ? (
+                    // IF LOADING: Show the Lottie Animation
+                    <div className="flex justify-center items-center h-5">
+                      <Lottie
+                        animationData={loginAnimation}
+                        loop={true}
+                        style={{ height: "75px" }} // Adjust height if needed
+                      />
+                    </div>
+                  ) : (
+                    // IF NOT LOADING: Show the "Login" text and a static icon
+                    <>
+                      <span>Login</span>
+                      {/* This is the static "person" icon */}
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="ml-2 opacity-75" // Added slight fade
+                      >
+                        <path d="M10 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4" />
+                        <path d="M17 16l4-4-4-4" />
+                        <path d="M21 12H9" />
+                        <path d="M15 21v-2a4 4 0 0 0-4-4H7" />
+                        <circle cx="12" cy="7" r="2" />
+                      </svg>
+                    </>
+                  )}
                 </Button>
               </div>
             </div>

@@ -3,20 +3,21 @@ from core.libs import helpers
 from core.models.user.user import User
 
 
-
 class PR(db.Model):
     __tablename__ = "pr"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    owner = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    owner = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False, index=True)
     date = db.Column(db.Date(), default=helpers.get_today_date, nullable=False)
-    is_new = db.Column(db.Boolean, nullable=False, default=False)
+    is_new = db.Column(db.Boolean, nullable=False, default=False, index=True)
     remarks = db.Column(db.String(200), nullable=True)
 
     pr_approved_date = db.Column(db.Date(), nullable=True)
     pr_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     updated_at = db.Column(
@@ -29,12 +30,12 @@ class PR(db.Model):
     extra_charges = db.relationship(
         "ExtraChargesBifurcation",
         back_populates="pr",
-        cascade="all, delete-orphan",)
-    
-    job_works = db.relationship("JobWork", back_populates="pr", cascade="all, delete-orphan")
-    
-    
-    
+        cascade="all, delete-orphan",
+    )
+
+    job_works = db.relationship(
+        "JobWork", back_populates="pr", cascade="all, delete-orphan"
+    )
 
     @classmethod
     def get_by_id(cls, id):

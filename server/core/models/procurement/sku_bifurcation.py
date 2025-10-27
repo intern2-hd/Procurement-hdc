@@ -7,8 +7,8 @@ class SkuBifurcation(db.Model):
     __tablename__ = "sku_bifurcation"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False)
-    skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False)
+    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False, index=True)
+    skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False, index=True)
     rate = db.Column(db.Float, nullable=False)
     qty = db.Column(db.Integer, nullable=False)
     tax = db.Column(db.Float, nullable=False)

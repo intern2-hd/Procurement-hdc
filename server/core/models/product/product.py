@@ -110,24 +110,26 @@ class Product(db.Model):
     __tablename__ = "products"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    sku = db.Column(db.String(50), unique=True, nullable=False)
+    sku = db.Column(db.String(50), unique=True, nullable=False, index=True)
     name = db.Column(db.String(300), nullable=True)
     image_url = db.Column(db.String(5000), nullable=True)  # not null
 
     description = db.Column(db.String(1000), nullable=True)
     remark = db.Column(db.String(1000), nullable=True)
 
-    brand = db.Column(db.Integer, db.ForeignKey(Brand.id), nullable=True)
+    brand = db.Column(db.Integer, db.ForeignKey(Brand.id), nullable=True, index=True)
     classification = db.Column(
         db.Integer, db.ForeignKey(Classification.id), nullable=True
     )
 
-    category = db.Column(db.Integer, db.ForeignKey(productCategory.id), nullable=True)
+    category = db.Column(
+        db.Integer, db.ForeignKey(productCategory.id), nullable=True, index=True
+    )
     sub_category = db.Column(
-        db.Integer, db.ForeignKey(productSubCategory.id), nullable=True
+        db.Integer, db.ForeignKey(productSubCategory.id), nullable=True, index=True
     )
 
-    barcode = db.Column(db.String(20), unique=True, nullable=True)
+    barcode = db.Column(db.String(20), unique=True, nullable=True, index=True)
     fnsku = db.Column(db.String(50), unique=True, nullable=True)
     asin = db.Column(db.String(50), unique=True, nullable=True)
     myntra_style_id = db.Column(db.String(50), unique=True, nullable=True)
@@ -151,7 +153,7 @@ class Product(db.Model):
 
     color = db.Column(db.String(100), nullable=True)
     size = db.Column(db.Integer, db.ForeignKey(Size.id), nullable=True)
-    hsn = db.Column(db.Integer, db.ForeignKey(hsnCode.id), nullable=True)
+    hsn = db.Column(db.Integer, db.ForeignKey(hsnCode.id), nullable=True, index=True)
 
     mrp = db.Column(db.Float, nullable=True)
     cop = db.Column(db.Float, nullable=True)
@@ -198,7 +200,9 @@ class Product(db.Model):
         nullable=True,
     )
 
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
     @classmethod

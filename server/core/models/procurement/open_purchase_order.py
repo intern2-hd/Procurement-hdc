@@ -10,7 +10,7 @@ class OpenPurchaseOrder(db.Model):
     order_number = db.Column(db.String(100), primary_key=True, nullable=False)
     item_name = db.Column(db.String(100), primary_key=True, nullable=False)
 
-    date = db.Column(db.Date, nullable=False)
+    date = db.Column(db.Date, nullable=False, index=True)
     party_name = db.Column(db.String(255), nullable=False)
     ordered_quantity = db.Column(db.Integer, nullable=False)
     balance_quantity = db.Column(db.Integer, nullable=False)
@@ -32,9 +32,6 @@ class OpenPurchaseOrder(db.Model):
         foreign_keys="[PurchaseOrderRemarks.order_number, PurchaseOrderRemarks.item_name]",
         cascade="all, delete-orphan",
     )
-
-    
-
 
     def __repr__(self):
         return f"<OpenPurchaseOrder(order={self.order_number}, item={self.item_name})>"
@@ -68,7 +65,10 @@ class PurchaseOrderRemarks(db.Model):
 
     __table_args__ = (
         db.ForeignKeyConstraint(
-            ["order_number", "item_name"],
+            [
+                "order_number",
+                "item_name",
+            ],
             ["OpenPurchaseOrder.order_number", "OpenPurchaseOrder.item_name"],
             ondelete="CASCADE",
         ),
