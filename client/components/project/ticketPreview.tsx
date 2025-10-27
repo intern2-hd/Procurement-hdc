@@ -67,14 +67,10 @@ const formatDate = (dateString: string | null | undefined): string => {
   }
 };
 
-type SortField = "project_id" | "deadline_date" | "none";
-type SortOrder = "asc" | "desc";
+type SortField = 'project_id' | 'deadline_date' | 'none';
+type SortOrder = 'asc' | 'desc';
 
-export default function TicketPreview({
-  tickets,
-  allUsers,
-  onRefresh,
-}: TicketPreviewProps) {
+export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPreviewProps) {
   const [allSkus, setAllSkus] = useState<Product[]>([]);
   const [skuDialogOpen, setSkuDialogOpen] = useState(false);
   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
@@ -97,8 +93,10 @@ export default function TicketPreview({
   const openStatuses = ["New", "In-Progress"];
   const closedStatuses = ["Completed", "Cancelled"];
 
-  const openStatuses = ["New", "In-Progress"];
-  const closedStatuses = ["Completed", "Cancelled"];
+  const [sortConfig, setSortConfig] = useState<{field:SortField,order:SortOrder}>({
+        field: "deadline_date", // Default sort
+        order: "asc",
+    });
 
   const [sortConfig, setSortConfig] = useState<{
     field: SortField;
@@ -131,19 +129,24 @@ export default function TicketPreview({
   };
 
   const ownerLookup = (id: number, allUsers: User[]) => {
-    const user = allUsers.find((u) => u.id === id);
+  const user = allUsers.find((u) => u.id === id);
+  
+  if (user?.name) {
+    return user.name;
+  }
+  
+  if (user?.email) {
+    // Split the email at the '@' symbol and return the first part (the name)
+    return user.email.split('@')[0];
+  }
+  
+  return `User#${id}`;
+};
 
-    if (user?.name) {
-      return user.name;
-    }
 
-    if (user?.email) {
-      // Split the email at the '@' symbol and return the first part (the name)
-      return user.email.split("@")[0];
-    }
+  
 
-    return `User#${id}`;
-  };
+
 
   const calculateSkuMetrics = (skus: SkuQty[]) => {
     if (!Array.isArray(skus) || skus.length === 0) {
@@ -306,24 +309,31 @@ export default function TicketPreview({
     });
 
     return workingTickets;
-  }, [tickets, allUsers, searchTerm, activeFilter, sortConfig]);
+}, [tickets, allUsers, searchTerm, activeFilter,sortConfig]);
 
-  const getSortIcon = (field: SortField) => {
+
+const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
-    return <span className="ml-1">{sortConfig.order === "asc" ? "▲" : "▼"}</span>;
-  };
+    return (
+        <span className="ml-1">
+            {sortConfig.order === "asc" ? "▲" : "▼"}
+        </span>
+    );
+};
 
-  const handleSort = (field: SortField) => {
+
+const handleSort = (field: SortField) => {
     let order: SortOrder = "asc";
 
     // If the current field is clicked again, toggle the order
     if (sortConfig.field === field && sortConfig.order === "asc") {
-      order = "desc";
+        order = "desc";
     }
-
+    
     // Set the new configuration
     setSortConfig({ field, order });
-  };
+};
+
 
   useEffect(() => {
     const loadData = async () => {
@@ -339,42 +349,39 @@ export default function TicketPreview({
 
   const handleEditSkus = async (ticket: TicketBifurcation) => {
     try {
-      // 1. Fetch the LATEST detailed data for the ticket
-      // This mirrors the logic in handleEditCompletionSkus
-      const response = await TicketServices.getTicketById(ticket.project_id);
-      const detailedTicket = response; // Assuming this response contains the 'skus' array
+        // 1. Fetch the LATEST detailed data for the ticket
+        // This mirrors the logic in handleEditCompletionSkus
+        const response = await TicketServices.getTicketById(ticket.project_id);
+        const detailedTicket = response; // Assuming this response contains the 'skus' array
 
-      console.log("✅ Fetched detailed ticket for requested SKUs:", detailedTicket);
+        console.log("✅ Fetched detailed ticket for requested SKUs:", detailedTicket);
 
-      // 2. Safely extract the SKUs list
-      // Use the comprehensive 'skus' array from the detailed response.
-      const skusArray = Array.isArray(detailedTicket.skus)
-        ? detailedTicket.skus
-        : // Fallback for tickets that may have only a single SKU field (older data structure)
-          detailedTicket.sku_id
-          ? [{ sku_id: detailedTicket.sku_id, qty: detailedTicket.qty || 0 }]
-          : [];
+        // 2. Safely extract the SKUs list
+        // Use the comprehensive 'skus' array from the detailed response.
+        const skusArray = Array.isArray(detailedTicket.skus)
+            ? detailedTicket.skus
+            // Fallback for tickets that may have only a single SKU field (older data structure)
+            : detailedTicket.sku_id
+            ? [{ sku_id: detailedTicket.sku_id, qty: detailedTicket.qty || 0 }]
+            : [];
+        
+        // 3. Set the state and open the dialog
+        setSelectedTicketId(ticket.project_id);
+        
+        // Ensure the data structure matches SkuQty[]
+        const initialSkuData: SkuQty[] = skusArray.map(s => ({
+            sku_id: s.sku_id,
+            qty: s.qty || 0,
+        }));
 
-      // 3. Set the state and open the dialog
-      setSelectedTicketId(ticket.project_id);
+        setEditingSkus(initialSkuData);
+        setSkuDialogOpen(true);
 
-      // Ensure the data structure matches SkuQty[]
-      const initialSkuData: SkuQty[] = skusArray.map((s) => ({
-        sku_id: s.sku_id,
-        qty: s.qty || 0,
-      }));
-
-      setEditingSkus(initialSkuData);
-      setSkuDialogOpen(true);
     } catch (error) {
-      console.error("❌ Error fetching ticket details for SKUs:", error);
-      alert(
-        `Failed to load requested SKUs: ${
-          error instanceof Error ? error.message : "Unknown error"
-        }`,
-      );
+        console.error("❌ Error fetching ticket details for SKUs:", error);
+        alert(`Failed to load requested SKUs: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
-  };
+};
 
   const handleSaveSkus = async (values: SkuQty[]) => {
     if (!selectedTicketId) return;
@@ -436,14 +443,14 @@ export default function TicketPreview({
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
             }
             `}
-          >
-                        {filter} Tickets          {" "}
-          </button>
-        ))}
-        <div className="flex-grow"></div>
-        <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
+          >
+            {filter} Tickets
+          </button>
+        ))
+      }
+      <div className="flex-grow"></div>
+      <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
           Total Tickets: {filteredTickets.length}
-        </div>
       </div>
 
     {/* Table Section */}
