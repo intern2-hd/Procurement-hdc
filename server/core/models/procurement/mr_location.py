@@ -7,8 +7,10 @@ class MRLocation(db.Model):
     __tablename__ = "mr_locations"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    name = db.Column(db.String(100), nullable=False, unique=True)
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    name = db.Column(db.String(100), nullable=False, unique=True, index=True)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     updated_at = db.Column(

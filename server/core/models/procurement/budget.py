@@ -7,8 +7,12 @@ class Budget(db.Model):
     __tablename__ = "budget"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    month = db.Column(db.Date(), default=helpers.get_today_date, nullable=False)
-    mr_type = db.Column(db.Integer, db.ForeignKey(MRType.id), nullable=False)
+    month = db.Column(
+        db.Date(), default=helpers.get_today_date, nullable=False, index=True
+    )
+    mr_type = db.Column(
+        db.Integer, db.ForeignKey(MRType.id), nullable=False, index=True
+    )
     amount = db.Column(db.Float, nullable=False)
 
     @classmethod

@@ -6,9 +6,9 @@ class AmountBifurcation(db.Model):
     __tablename__ = "amount_bifurcation"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False)
-    amount = db.Column(db.Float, nullable=False)
-    month = db.Column(db.Date(), nullable=False)
+    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False, index=True)
+    amount = db.Column(db.Float, nullable=False, index=True)
+    month = db.Column(db.Date(), nullable=False, index=True)
 
     @classmethod
     def get_by_id(cls, id):

@@ -9,16 +9,20 @@ class SkuVendorRFQBifurcation(db.Model):
     __tablename__ = "sku_vendor_rfq_bifurcation"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    rfqid = db.Column(db.Integer, db.ForeignKey(RFQ.id), nullable=False)
-    skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False)
-    vendor_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    rfqid = db.Column(db.Integer, db.ForeignKey(RFQ.id), nullable=False, index=True)
+    skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False, index=True)
+    vendor_id = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
 
     rate = db.Column(db.Float, nullable=True)
     qty = db.Column(db.Integer, nullable=True)
     delivery_date = db.Column(db.Date(), nullable=True)
     payment_terms = db.Column(db.String(200), nullable=True)
 
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=False, index=True
+    )
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     updated_at = db.Column(
