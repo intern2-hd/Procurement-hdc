@@ -229,7 +229,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     { id: "raw_material", name: "Raw Material" },
     { id: "packaging", name: "Packaging" },
     { id: "in_house", name: "In-house" },
-    { id: "semi_finished", name: "Semi Finished" },
+    { id: "semi_finished", name: "Semi Finished(WIP)" },
   ];
   const priorityOptions = [
     { id: "B", name: "B" },
@@ -417,8 +417,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     (field) =>
                       ![
                         "sku",
-                        "name",
-                        "mrp",
                         "cop",
                         "brand",
                         "category",
@@ -433,8 +431,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         "tagIds",
                         "description",
                         "remark",
-                        "preferred_vendor_ids",
-                        "asp",
+                        "preferred_vendor_id",
                       ].includes(field.name),
                   )
                   .map((fieldConfig) => (

@@ -33,7 +33,7 @@ import { DatePicker } from "./ui/date-picker";
 import { FaSpinner } from "react-icons/fa";
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { Textarea } from "./ui/textarea";
-
+import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 import { Combobox } from "./ui/combobox";
@@ -46,6 +46,7 @@ import { UsersService } from "@/middleware";
 import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogHeader } from "./ui/dialog";
 import BOMForm from "./product-creation-boming";
+import { formatDistanceToNow } from "date-fns";
 
 import JobBomSelectionDialog from "./job_work_bom";
 
@@ -160,6 +161,7 @@ export default function AddPRForm({
   const [loadingJobWork, setLoadingJobWork] = useState(false);
   const [jobWorkData, setJobWorkData] = useState<Record<string, JobWork[]>>({});
   const [showOtherJobWork, setShowOtherJobWork] = useState(false);
+  const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
   // this is my setup for Job work in add pr form so for this i had done some work but now i need your help for
 
@@ -238,6 +240,20 @@ export default function AddPRForm({
     control: form.control,
     name: "other_job_work",
   });
+
+  useEffect(() => {
+    const fetchLastUploadTime = async () => {
+      try {
+        const response = await OpenPurchaseOrderService.getLastUploadTime();
+        setLastUploadTime(response.last_upload_time);
+      } catch (error) {
+        console.error("Error fetching last upload time:", error);
+        setLastUploadTime(null);
+      }
+    };
+
+    fetchLastUploadTime();
+  }, []);
 
   useEffect(() => {
     if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
@@ -788,8 +804,17 @@ export default function AddPRForm({
                       <div className="lg:col-span-3">
                         <div className="rounded-md p-3 border bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
                           <h4 className="text-sm font-semibold mb-2 text-yellow-800 dark:text-yellow-300">
-                            Previous Purchases
+                            Previous Purchases{" "}
+                            {lastUploadTime && (
+                              <div className="text-sm italic text-gray-500">
+                                Updated{" "}
+                                {formatDistanceToNow(new Date(lastUploadTime), {
+                                  addSuffix: true,
+                                })}
+                              </div>
+                            )}
                           </h4>
+
                           <div className="max-h-55 overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
                             {loadingMR[currentSku] ? (
                               <p className="p-9 text-sm text-gray-400">

@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
@@ -82,6 +82,8 @@ def create(user_id, user_role):
             db.session.add(ProductPreferredVendor(product_id=product.id, vendor_id=vid))
 
         db.session.commit()
+        cache.clear()
+
         return APIResponse.respond(product_schema.dump(product), 200)
 
     except Exception as e:
@@ -122,7 +124,7 @@ def edit(user_id, user_role):
             setattr(product, key, value)
 
         # --- Step 3: Handle relationships separately ---
-
+        new_links = []
         # Fabrics (many-to-many via association table)
         if "fabricIds" in payload:
             from core.models.product.fabric import Fabric
@@ -141,7 +143,7 @@ def edit(user_id, user_role):
             new_vendor_ids = payload["preferred_vendor_ids"]
 
             ProductPreferredVendor.query.filter_by(product_id=product.id).delete()
-
+            new_links = []
             if new_vendor_ids:
                 # This query validates that all vendor IDs actually exist
                 vendors = User.query.filter(User.id.in_(new_vendor_ids)).all()
@@ -151,8 +153,9 @@ def edit(user_id, user_role):
                 new_links = [
                     ProductPreferredVendor(product=product, vendor=v) for v in vendors
                 ]
-                db.session.add_all(new_links)
+        db.session.add_all(new_links)
         db.session.commit()
+        cache.clear()
         return APIResponse.respond(product_schema.dump(product), 200)
 
     except Exception as e:
@@ -171,6 +174,7 @@ def delete(user_id, user_role):
             return APIResponse.respond({"message": "Product does not exist"}, 403)
         db.session.delete(product)
         db.session.commit()
+        cache.clear()
         return APIResponse.respond(
             {"message": f"product: {product.name} is deleted"}, 200
         )
@@ -188,6 +192,7 @@ def get(user_id, user_role):
         if not product:
             return APIResponse.respond({"message": "Product does not exist"}, 403)
         product_data = product_schema.dump(product)
+        product_data["preferred_vendor_ids"] = [v.id for v in product.preferred_vendors]
         privileged_roles = [1, 7]
 
         # Check if the current user's role is NOT in the privileged list
@@ -207,6 +212,7 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
+@cache.cached(timeout=900, key_prefix="all_products")
 def list_all_products(user_id, user_role):
     """List all products."""
     try:
@@ -220,6 +226,7 @@ def list_all_products(user_id, user_role):
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
 @check_jwt
+# @cache.cached(timeout=900, key_prefix="products")
 def list_products(user_id, user_role):
     """List all products with optional search and pagination."""
     try:
@@ -382,6 +389,7 @@ def get_products_by_ids(user_id, user_role):
 
 @product_resources.route("/types", methods=["GET"], strict_slashes=False)
 @check_jwt
+@cache.cached(timeout=3600, key_prefix="product_types")
 def get_product_types(user_id, user_role):
     """Gets a list of all available product types from the enum."""
     try:

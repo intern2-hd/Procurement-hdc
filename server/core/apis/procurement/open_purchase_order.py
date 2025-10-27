@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -9,6 +9,7 @@ from core.models.procurement.open_purchase_order import (
     PurchaseOrderRemarks,
 )
 from core.models.procurement.mr import MR
+from core.models.app_settings import AppSettings
 from sqlalchemy import text, tuple_, func
 from .schemas import OpenPurchaseOrderSchema, PurchaseOrderRemarksCreateSchema
 import pandas as pd
@@ -30,6 +31,8 @@ from collections import defaultdict
 
 
 from datetime import datetime
+from flask import jsonify
+import pytz
 
 
 open_purchase_order_resources = Blueprint("open_purchase_order_resources", __name__)
@@ -69,6 +72,41 @@ def format_date(value):
         return None
 
 
+def _save_last_upload_time():
+    """
+    Helper function to save the current timestamp to the AppSettings table.
+    This performs an 'upsert' operation.
+    """
+    try:
+        upload_time_key = "last_po_upload_time"
+        ist = pytz.timezone("Asia/Kolkata")
+        current_time_str = datetime.now(ist).isoformat()
+
+        # Look for an existing setting
+        setting = (
+            db.session.query(AppSettings).filter_by(setting_key=upload_time_key).first()
+        )
+
+        if setting:
+            # If it exists, UPDATE its value
+            setting.setting_value = current_time_str
+        else:
+            # If it doesn't exist, CREATE a new one
+            new_setting = AppSettings(
+                setting_key=upload_time_key, setting_value=current_time_str
+            )
+            db.session.add(new_setting)
+
+        # Commit the change to the database
+        db.session.commit()
+        print("Successfully saved the last upload time.")
+        cache.delete("last_upload_time")
+
+    except Exception as e:
+        db.session.rollback()  # Roll back in case of error
+        print(f"Error saving upload time: {e}")
+
+
 @open_purchase_order_resources.route("/bulk", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
@@ -97,6 +135,8 @@ def bulk_upload(user_id, user_role):
 
         # process the file chunk file
         result = process_file_chunk(temp_file_path, fileName)
+        if result.status_code == 200:
+            _save_last_upload_time()
         return result
     except Exception as e:
 
@@ -1089,3 +1129,30 @@ def update_actionable_dates(user_id, user_role, order_number):
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"message": str(e)}, 500)
+
+
+@open_purchase_order_resources.route("/last_upload_time", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 4, 7, 10])  # Adjust roles as needed
+def get_last_upload_time(user_id, user_role):
+    """
+    API endpoint to retrieve the last PO upload time, using caching.
+    """
+
+    @cache.cached(timeout=3800, key_prefix="last_upload_time")
+    def _get_last_upload_time_from_db():
+        upload_time_key = "last_po_upload_time"
+        setting = (
+            db.session.query(AppSettings).filter_by(setting_key=upload_time_key).first()
+        )
+        if setting:
+            return setting.setting_value
+        else:
+            return None
+
+    last_upload_time = _get_last_upload_time_from_db()
+
+    if last_upload_time:
+        return jsonify({"last_upload_time": last_upload_time})
+    else:
+        return jsonify({"last_upload_time": None})

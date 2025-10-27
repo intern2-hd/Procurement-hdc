@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -14,8 +14,9 @@ mr_department_resources = Blueprint("mr_department_resources", __name__)
 @mr_department_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
-def list_all_mr_locations(user_id, user_role):
-    """List all MR Locations."""
+@cache.cached(timeout=3600, key_prefix="all_mr_departments")
+def list_all_mr_departments(user_id, user_role):
+    """List all MR Departments."""
     try:
         mr_department = MRDepartment.get_all()
         if not mr_department:
@@ -44,6 +45,7 @@ def create(user_id, user_role):
         )
         db.session.add(mr_department)
         db.session.commit()
+        cache.delete("all_mr_departments")
         return APIResponse.respond(mr_department_schema.dump(mr_department), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -78,6 +80,7 @@ def edit(user_id, user_role):
         )
         db.session.execute(mr_department_update)
         db.session.commit()
+        cache.delete("all_mr_departments")
         return APIResponse.respond(
             {"message": f"MR Department {mr_department_name} updated successfully."},
             200,
@@ -104,6 +107,7 @@ def delete(user_id, user_role):
     try:
         db.session.delete(mr_department)
         db.session.commit()
+        cache.delete("all_mr_departments")
         return APIResponse.respond(
             {"message": f"MR Department {mr_department_name} deleted successfully."},
             200,

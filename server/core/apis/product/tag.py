@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
@@ -38,8 +38,12 @@ def create(user_id, user_role):
             "name": product_tag.name,
             "owners": product_tag.owners,
         }
+        cache.delete("all_tags")
+        cache.delete("all_owners")
         return APIResponse.respond(created_tag, 200)
     except Exception as e:
+        cache.delete("all_tags")
+        cache.delete("all_owners")
         HDCoError.server_error(rollback_db=True, error=e)
 
 
@@ -58,6 +62,8 @@ def edit(user_id, user_role):
         prdouct_tag_update = update(Tag).where(Tag.id == product_tag_id).values(payload)
         db.session.execute(prdouct_tag_update)
         db.session.commit()
+        cache.delete("all_tags")
+        cache.delete("all_owners")
         return APIResponse.respond(
             {"message": "tag updated successfully"},
             code=200,
@@ -81,11 +87,14 @@ def delete(user_id, user_role):
         db.session.commit()
         return APIResponse.respond({"message": f"tag: {tag.name} is deleted"}, 200)
     except Exception as e:
+        cache.delete("all_tags")
+        cache.delete("all_owners")
         HDCoError.server_error(rollback_db=True, error=e)
 
 
 @product_tag_resources.route("/owners", methods=["GET"], strict_slashes=False)
 @check_jwt
+@cache.cached(timeout=3600, key_prefix="all_owners")
 def get_all_owners(user_id, user_role):
     """Gets a unique list of all owners from the tags table."""
     try:
@@ -105,6 +114,7 @@ def get_all_owners(user_id, user_role):
 
 @product_tag_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
+@cache.cached(timeout=3600, key_prefix="all_tags")
 def list_tag(user_id, user_role):
     """List all tags."""
     try:
@@ -120,6 +130,7 @@ def list_tag(user_id, user_role):
 
 
 @product_tag_resources.route("/by_owner", methods=["GET"])
+@cache.cached(timeout=3600)
 @check_jwt
 def get_collections_by_owner(user_id, user_role):
     """Gets all collections for a specific owner."""
@@ -167,6 +178,8 @@ def assign_tags(user_id, user_role):
             {"message": "Tags assigned to product successfully"}, 200
         )
     except Exception as e:
+        cache.delete("all_tags")
+        cache.delete("all_owners")
         HDCoError.server_error(rollback_db=True, error=e)
 
 

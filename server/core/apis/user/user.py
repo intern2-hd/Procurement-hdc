@@ -1,6 +1,6 @@
 import logging
 
-from core import app, db, redis
+from core import app, db, redis, cache
 from core.apis.user import role
 from core.libs.exceptions import HDCoError
 from core.libs.helpers import generate_otp
@@ -80,7 +80,8 @@ def create(user_id, user_role):
 
         db.session.add(user)
         db.session.commit()
-
+        cache.delete("all_users")
+        cache.delete("all_vendors")
         return APIResponse.respond(user_schema.dump(user), 200)
 
     except Exception as e:
@@ -99,6 +100,8 @@ def delete(user_id, user_role):
     try:
         db.session.delete(user)
         db.session.commit()
+        cache.delete("all_users")
+        cache.delete("all_vendors")
         return APIResponse.respond(
             {"message": f"The user({user.email})'s account was deleted"}, 200
         )
@@ -109,6 +112,7 @@ def delete(user_id, user_role):
 @user_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
+@cache.cached(timeout=900, key_prefix="all_users")
 def list_all(user_id, user_role):
     """List all users."""
     users = User.get_all_users()
@@ -141,6 +145,8 @@ def edit(user_id, user_role):
         user = update(User).where(User.id == user_id).values(payload)
         db.session.execute(user)
         db.session.commit()
+        cache.delete("all_users")
+        cache.delete("all_vendors")
         return APIResponse.respond(
             {"message": "User updated successfully"},
             code=200,
@@ -233,6 +239,7 @@ def verify_otp():
 @user_resources.route("/vendor/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
+@cache.cached(timeout=900, key_prefix="all_vendors")
 def list_all_vendors(user_id, user_role):
     """List all Vendors."""
     try:
@@ -282,6 +289,8 @@ def create_vendor(user_id, user_role):
         vendor = User(name=vendor_code, phone_number=phone_number, role=6)
         db.session.add(vendor)
         db.session.commit()
+        cache.delete("all_vendors")
+        cache.delete("all_users")
         return APIResponse.respond(user_schema.dump(vendor), 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
@@ -321,6 +330,8 @@ def edit_vendor(user_id, user_role):
         vendor_update = update(User).where(User.id == vendor_id).values(data)
         db.session.execute(vendor_update)
         db.session.commit()
+        cache.delete("all_vendors")
+        cache.delete("all_users")
         return APIResponse.respond(
             {"message": f"Vendor {vendor_code} updated successfully.    "}, 200
         )
@@ -346,6 +357,8 @@ def delete_vendor(user_id, user_role):
     try:
         db.session.delete(vendor)
         db.session.commit()
+        cache.delete("all_vendors")
+        cache.delete("all_users")
         return APIResponse.respond({"message": f"Vendor {vendor_code} is deleted"}, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
