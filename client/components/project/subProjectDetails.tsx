@@ -1,5 +1,5 @@
 "use client";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { User } from "@/middleware/models/User";
 import { Product } from "@/middleware";
@@ -85,6 +85,222 @@ const getSkuName = (skuId: number, allSkus: Product[], fallbackName?: string) =>
   return `SKU#${skuId}`;
 };
 
+// Helper to format date for the matrix
+const formatDate = (dateString: string) => {
+  if (!dateString) return "—";
+  try {
+    return new Date(dateString).toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "2-digit",
+    });
+  } catch {
+    return "Invalid";
+  }
+};
+
+/**
+ * 🎨 Improved Progress Circle Cell
+ */
+const QtyMatrixCell: React.FC<{
+  qty: number;
+  completion_qty: number;
+  deadline: string;
+}> = ({ qty, completion_qty, deadline }) => {
+  const totalRequired = qty || 0;
+  const completed = completion_qty || 0;
+  const progress = totalRequired > 0 ? completed / totalRequired : 0;
+  const isDeadlinePassed = new Date() > new Date(deadline) && progress < 1;
+
+  let borderColor = "border-red-600";
+  let bgColor = "bg-red-400";
+
+  if (progress >= 1) {
+    borderColor = "border-green-600";
+    bgColor = "bg-green-500";
+  } else if (progress > 0.5) {
+    borderColor = "border-yellow-600";
+    bgColor = "bg-yellow-400";
+  } else if (progress > 0) {
+    borderColor = "border-orange-600";
+    bgColor = "bg-orange-400";
+  }
+
+  if (isDeadlinePassed && progress < 1) {
+    borderColor = "border-purple-800";
+    bgColor = "bg-purple-600";
+  }
+
+  return (
+    <div className="flex justify-center items-center py-2">
+      <div
+        className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-4 ${borderColor} ${bgColor} flex items-center justify-center shadow-md transition-all hover:scale-105`}
+      >
+        <span className="text-white font-bold text-xs sm:text-sm select-none">
+          {completed}/{totalRequired}
+        </span>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 💎 Refined SKU Matrix Component
+ */
+const ProjectSkuMatrix: React.FC<{
+  mainTicket: TicketAndSubTickets;
+  allUsers: User[];
+  skuLookup: (skuId: number) => string;
+}> = ({ mainTicket, allUsers, skuLookup }) => {
+  // Columns (main + subtickets)
+  const columns = useMemo(() => {
+    const mainCol = {
+      id: mainTicket.project_id,
+      name: mainTicket.project_name,
+      ownerName: getUserName(mainTicket.owner_id, allUsers),
+      requesterName: getUserName(mainTicket.requester_id, allUsers),
+      deadline: mainTicket.deadline_date,
+      isMain: true,
+    };
+
+    const subCols = (mainTicket.sub_tickets || []).map((ticket) => ({
+      id: ticket.project_id,
+      name: ticket.project_name,
+      ownerName: getUserName(ticket.owner_id, allUsers),
+      requesterName: getUserName(ticket.requester_id, allUsers),
+      deadline: ticket.deadline_date,
+      isMain: false,
+    }));
+
+    return [mainCol, ...subCols];
+  }, [mainTicket, allUsers]);
+
+  // SKU Data Map
+  const cellData = useMemo(() => {
+    const dataMap: Record<
+      string,
+      Record<number, { qty: number; completion_qty: number; deadline: string }>
+    > = {};
+    const allSkusSet = new Set<string>();
+
+    const processSkus = (ticket: TicketAndSubTickets) => {
+      const ticketId = ticket.project_id;
+      const deadline = ticket.deadline_date;
+      (ticket.skus || []).forEach((sku) => {
+        const skuName = sku.sku_name || skuLookup(sku.sku_id);
+        allSkusSet.add(skuName);
+        if (!dataMap[skuName]) dataMap[skuName] = {};
+        dataMap[skuName][ticketId] = {
+          qty: sku.qty,
+          completion_qty: sku.completion_qty,
+          deadline,
+        };
+      });
+    };
+
+    processSkus(mainTicket);
+    (mainTicket.sub_tickets || []).forEach(processSkus);
+
+    return { dataMap, uniqueSkuNames: Array.from(allSkusSet).sort() };
+  }, [mainTicket, skuLookup]);
+
+  const { dataMap, uniqueSkuNames } = cellData;
+  if (uniqueSkuNames.length === 0) return null;
+
+  return (
+    <div className="mt-10">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100">
+          🎯 SKU Progress Matrix
+        </h2>
+        <span className="text-xs text-gray-500 dark:text-gray-400">
+          Showing completion vs required quantities
+        </span>
+      </div>
+
+      <div className="overflow-x-auto rounded-2xl border border-gray-300 dark:border-gray-700 shadow-md bg-white dark:bg-gray-900">
+        <Table className="min-w-[800px] text-sm sm:text-base">
+          {/* Header */}
+          <TableHeader>
+            <TableRow className="bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-200">
+              <TableHead className="sticky left-0 z-20 bg-gray-200 dark:bg-gray-700 text-left font-semibold text-xs sm:text-sm p-2 border-r border-b">
+                SKU Name
+              </TableHead>
+
+              {columns.map((col) => (
+                <TableHead
+                  key={col.id}
+                  className={`p-2 text-center border-r border-b whitespace-nowrap ${
+                    col.isMain
+                      ? "bg-indigo-50 dark:bg-indigo-900/50 font-semibold"
+                      : "bg-gray-50 dark:bg-gray-800"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <span className="block text-xs sm:text-sm font-bold">
+                      {col.isMain ? "🎯 Project Target" : `${col.name}`}
+                    </span>
+                    <span className="block text-[11px] text-gray-600 dark:text-gray-400">
+                      {col.isMain
+                        ? `Req: ${col.requesterName}`
+                        : `Owner: ${col.ownerName}`}
+                    </span>
+                    <span className="block text-xs font-semibold text-red-600 dark:text-red-400">
+                      {formatDate(col.deadline)}
+                    </span>
+                  </div>
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+
+          {/* Body */}
+          <TableBody>
+            {uniqueSkuNames.map((skuName) => (
+              <TableRow
+                key={skuName}
+                className="hover:bg-gray-50 dark:hover:bg-gray-800 transition"
+              >
+                <TableCell className="sticky left-0 bg-gray-100 dark:bg-gray-900 p-2 font-semibold text-gray-900 dark:text-gray-100 border-r">
+                  {skuName}
+                </TableCell>
+
+                {columns.map((col) => {
+                  const data = dataMap[skuName]?.[col.id];
+                  return (
+                    <TableCell
+                      key={col.id}
+                      className="border-r text-center align-middle"
+                    >
+                      {data ? (
+                        <QtyMatrixCell
+                          qty={data.qty}
+                          completion_qty={data.completion_qty}
+                          deadline={data.deadline}
+                        />
+                      ) : (
+                        <span className="text-gray-400 dark:text-gray-500 text-xs">
+                          —
+                        </span>
+                      )}
+                    </TableCell>
+                  );
+                })}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+
+      <p className="text-xs text-gray-500 mt-3 text-right">
+        Color legend: 🟢 Completed | 🟡 In Progress | 🔴 Pending | 🟣 Overdue
+      </p>
+    </div>
+  );
+};
+
+// --- END: SKU MATRIX COMPONENTS (NEW BLOCK) ---
+
 // --- Main Component ---
 export default function SubProjectDetails({
   subTickets,
@@ -118,21 +334,22 @@ export default function SubProjectDetails({
   };
 
   const calculateSkuMetrics = (skus: SkuQty[]) => {
-    if (!Array.isArray(skus) || skus.length === 0) {
-      return {
-        skuCount: 0,
-        totalQty: 0,
-      };
-    }
-
-    const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
-    const skuCount = skus.length; // Since 'skus' is an array of unique sku_id/qty pairs
-
+  if (!Array.isArray(skus) || skus.length === 0) {
     return {
-      skuCount,
-      totalQty,
+      skuCount: 0,
+      totalQty: 0,
     };
+  }
+  
+  const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
+  const skuCount = skus.length; // Since 'skus' is an array of unique sku_id/qty pairs
+
+  return {
+    skuCount,
+    totalQty,
   };
+};
+
 
   const handleEditSkus = (ticket: TicketBifurcation) => {
     setSelectedTicketId(ticket.project_id);
@@ -224,6 +441,12 @@ export default function SubProjectDetails({
           </div>
         </CardContent>
       </Card>
+
+      <ProjectSkuMatrix 
+        mainTicket={mainTicket} 
+        allUsers={allUsers} 
+        skuLookup={skuLookup}
+    />
 
       {/* Subtickets Table */}
       <div className="mt-8">
@@ -331,32 +554,29 @@ export default function SubProjectDetails({
                         {new Date(ticket.deadline_date).toLocaleDateString()}
                       </TableCell>
                       <TableCell>
-                        {(() => {
-                          const metrics = calculateSkuMetrics(ticket.skus);
-                          return (
-                            <div className="flex flex-col space-y-2">
-                              {/* SKU Count */}
-                              <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
-                                <span className="text-gray-600 dark:text-gray-400">
-                                  SKU Count:
-                                </span>
-                                <span className="text-gray-900 dark:text-gray-100 font-semibold">
-                                  {metrics.skuCount}
-                                </span>
-                              </div>
 
-                              {/* Total Qty */}
-                              <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
-                                <span className="text-gray-600 dark:text-gray-400">
-                                  Total Qty:
-                                </span>
-                                <span className="text-gray-900 dark:text-gray-100 font-semibold">
-                                  {metrics.totalQty}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })()}
+                        {(() => {
+    const metrics = calculateSkuMetrics(ticket.skus);
+    return (
+      <div className="flex flex-col space-y-2">
+        {/* SKU Count */}
+        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+          <span className="text-gray-600 dark:text-gray-400">SKU Count:</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">
+            {metrics.skuCount}
+          </span>
+        </div>
+
+        {/* Total Qty */}
+        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+          <span className="text-gray-600 dark:text-gray-400">Total Qty:</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">
+            {metrics.totalQty}
+          </span>
+        </div>
+      </div>
+    );
+  })()}
                       </TableCell>
 
                       {/* SKU / Qty */}

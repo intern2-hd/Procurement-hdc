@@ -195,7 +195,6 @@ def update_ticket_skus(user_id, user_role, ticket_id):
     try:
         data = request.get_json()
         skus_data = data.get("skus")
-
         if not isinstance(skus_data, list):
             return APIResponse.respond({"message": "Invalid SKUs data format"}, 400)
 
@@ -230,7 +229,6 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             if sku_id in current_sku_map:
                 # 3a. UPDATE Existing SKU
                 existing_sku = current_sku_map[sku_id]
-
                 # Only update qty and uom. Completion_qty remains untouched.
                 if existing_sku.qty != qty:
                     existing_sku.qty = qty
