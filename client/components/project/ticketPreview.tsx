@@ -98,6 +98,13 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
         order: "asc",
     });
 
+  const [sortConfig, setSortConfig] = useState<{
+    field: SortField;
+    order: SortOrder;
+  }>({
+    field: "deadline_date", // Default sort
+    order: "asc",
+  });
 
   const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
   const [editingCompletionSkus, setEditingCompletionSkus] = useState<
@@ -445,7 +452,6 @@ const handleSort = (field: SortField) => {
       <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
           Total Tickets: {filteredTickets.length}
       </div>
-    </div>
 
     {/* Table Section */}
     <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
