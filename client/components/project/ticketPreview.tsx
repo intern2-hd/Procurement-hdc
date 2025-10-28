@@ -37,6 +37,25 @@ interface TicketPreviewProps {
 interface StatusUpdateBody {
   status: string;
 }
+const isOverdue = (
+  deadlineDateString: string | null | undefined,
+  status: string | null | undefined,
+): boolean => {
+  if (!deadlineDateString) return false;
+
+  const deadline = new Date(deadlineDateString);
+  const today = new Date();
+
+  // Set the time of both dates to midnight for a fair day-to-day comparison
+  deadline.setHours(0, 0, 0, 0);
+  today.setHours(0, 0, 0, 0);
+
+  // Check if the ticket is open (not completed or cancelled)
+  const isOpen = !["Completed", "Cancelled"].includes(status || "");
+
+  // Deadline passed AND the ticket is still open
+  return isOpen && deadline.getTime() < today.getTime();
+};
 
 const formatDate = (dateString: string | null | undefined): string => {
   if (!dateString) return "N/A";
@@ -545,7 +564,13 @@ export default function TicketPreview({
                       </div>
                     </td>
 
-                    <td className="px-4 py-4">
+                    <td
+                      className={`px-4 py-4 ${
+                        isOverdue(ticket.deadline_date, ticket.status)
+                          ? "text-red-600 dark:text-red-400 font-bold" // Applied overdue styling
+                          : ""
+                      }`}
+                    >
                       {formatDate(ticket.deadline_date)}
                     </td>
 
