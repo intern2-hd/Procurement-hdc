@@ -1,4 +1,4 @@
-import { ChangeEvent, FC, useState, useEffect, useRef } from "react";
+import { ChangeEvent, useCallback, FC, useState, useEffect, useRef } from "react";
 import {
   Dialog,
   DialogTrigger,
@@ -257,6 +257,89 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
 
   const [showCamera, setShowCamera] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const imagePreviewRef = useRef<HTMLDivElement>(null);
+  const [showPasteMessage, setShowPasteMessage] = useState(false);
+
+  // Use useCallback for handlePaste
+  const handlePaste = useCallback(
+    (event: ClipboardEvent) => {
+      if (!event.clipboardData || !event.clipboardData.files) {
+        return;
+      }
+
+      const files = event.clipboardData.files;
+      const imageFiles = Array.from(files).filter((file) =>
+        file.type.startsWith("image/"),
+      );
+
+      if (imageFiles.length > 0) {
+        console.log(`Pasted ${imageFiles.length} image(s)`);
+        event.preventDefault();
+        handleImageChange({
+          target: {
+            files: imageFiles,
+          },
+        } as any);
+        toast.success(`${imageFiles.length} image(s) pasted!`);
+        setShowPasteMessage(false); // Hide the message after pasting
+      }
+    },
+    [handleImageChange],
+  );
+
+  const handleDragOver = useCallback((event: DragEvent) => {
+    event.preventDefault();
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent) => {
+      event.preventDefault();
+
+      if (!event.dataTransfer?.files) {
+        return;
+      }
+
+      const files = event.dataTransfer.files;
+      const imageFiles = Array.from(files).filter((file) =>
+        file.type.startsWith("image/"),
+      );
+
+      if (imageFiles.length > 0) {
+        console.log(`Dropped ${imageFiles.length} image(s)`);
+        handleImageChange({
+          target: {
+            files: imageFiles,
+          },
+        } as any);
+        toast.success(`${imageFiles.length} image(s) dropped!`);
+      }
+    },
+    [handleImageChange],
+  );
+
+  // Function to handle focusing on the image preview area
+  const handleImageAreaClick = () => {
+    setShowPasteMessage(true);
+    imagePreviewRef.current?.focus();
+  };
+
+  // useEffect to add and remove paste listener based on focus
+  useEffect(() => {
+    const currentRef = imagePreviewRef.current; // Store the current ref
+    if (currentRef) {
+      currentRef.addEventListener("paste", handlePaste);
+      currentRef.addEventListener("focus", () => setShowPasteMessage(true));
+      currentRef.addEventListener("blur", () => setShowPasteMessage(false));
+    }
+
+    return () => {
+      if (currentRef) {
+        currentRef.removeEventListener("paste", handlePaste);
+        currentRef.removeEventListener("focus", () => setShowPasteMessage(true));
+        currentRef.removeEventListener("blur", () => setShowPasteMessage(false));
+      }
+    };
+  }, [handlePaste]);
 
   useEffect(() => {
     if (showCamera) {
@@ -276,6 +359,52 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
       stopCamera();
     }
   }, [showCamera]);
+
+  // useEffect(() => {
+  //   // This function will handle the paste event
+  //   const handlePaste = (event: ClipboardEvent) => {
+  //     // Check if clipboard data or files are available
+  //     if (!event.clipboardData || !event.clipboardData.files) {
+  //       return;
+  //     }
+
+  //     const files = event.clipboardData.files;
+
+  //     // Filter for files that are images
+  //     const imageFiles = Array.from(files).filter(file =>
+  //       file.type.startsWith('image/')
+  //     );
+
+  //     // If we found any images...
+  //     if (imageFiles.length > 0) {
+  //       console.log(`Pasted ${imageFiles.length} image(s)`);
+
+  //       // Stop the browser from its default paste (like pasting text)
+  //       event.preventDefault();
+
+  //       // REUSE your existing image handler!
+  //       // We simulate the 'event' object it expects.
+  //       handleImageChange({
+  //         target: {
+  //           files: imageFiles
+  //         }
+  //       } as any); // Use 'as any' to satisfy the ChangeEvent type
+
+  //       toast.success(`${imageFiles.length} image(s) pasted!`);
+  //     }
+  //   };
+
+  //   // Only add the listener if the dialog is open
+  //   if (open) {
+  //     document.addEventListener("paste", handlePaste);
+  //   }
+
+  //   // Cleanup: remove the listener when the dialog closes or component re-renders
+  //   return () => {
+  //     document.removeEventListener("paste", handlePaste);
+  //   };
+
+  // }, [open, handleImageChange]);
 
   const stopCamera = () => {
     if (videoRef.current && videoRef.current.srcObject) {
@@ -468,7 +597,14 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
             <div className="col-span-1 px-4 md:px-6 py-4 md:border-l space-y-4">
               <div className="space-y-4">
                 {imagePreviews.length > 0 ? (
-                  <div className="relative w-full">
+                  <div
+                    className="relative w-full"
+                    ref={imagePreviewRef}
+                    onDrop={handleDrop}
+                    onDragOver={handleDragOver}
+                    onClick={handleImageAreaClick}
+                    tabIndex={0}
+                  >
                     <Carousel>
                       <CarouselContent>
                         {imagePreviews.map((preview, index) => (
@@ -490,10 +626,27 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         </>
                       )}
                     </Carousel>
+                    {showPasteMessage && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-white rounded-xl">
+                        Paste image here
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <div className="flex items-center justify-center h-48 bg-muted rounded-md">
+                  <div
+                    className="flex items-center justify-center h-48 bg-muted rounded-md relative"
+                    ref={imagePreviewRef}
+                    onDrop={handleDrop}
+                    onDragOver={handleDragOver}
+                    onClick={handleImageAreaClick}
+                    tabIndex={0} // Make the div focusable
+                  >
                     <p className="text-muted-foreground">No images available</p>
+                    {showPasteMessage && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-white rounded-md">
+                        Paste image here
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="pt-2">
@@ -703,7 +856,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>
+          <Button onClick={handleSave} disabled={isSubmitting}>
             {isSubmitting ? (
               <>
                 <FaSpinner className="animate-spin mr-2" />

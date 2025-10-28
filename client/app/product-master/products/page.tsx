@@ -558,9 +558,22 @@ function ProductsPage() {
       selectedImages.current = [];
       setImagePreviews([]);
       await loadInitialData();
-    } catch (error) {
-      toast.error("Failed to save product, BOM data, or images");
+    } catch (error: any) {
       console.error("Error saving product or images:", error);
+      let errorMessage = "Failed to save product. Please try again.";
+      // Check for the pattern you use in your file upload
+      if (error && error.body && typeof error.body.message === "string") {
+        errorMessage = error.body.message;
+      } else if (
+        error &&
+        typeof error.message === "string" &&
+        error.message.length > 0
+      ) {
+        // This will catch "Barcode or SKU already exists."
+        errorMessage = error.message;
+      }
+
+      toast.error(errorMessage);
       setIsSubmitting(false);
     }
   };
