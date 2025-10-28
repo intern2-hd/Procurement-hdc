@@ -48,8 +48,9 @@ export default function AddInvoiceForm({
   useEffect(() => {
     const fetchInvoices = async () => {
       try {
-        const res =
-          await ProcurementPoProcessingInvoiceService.getPoInvoice(order_number);
+        const res = await ProcurementPoProcessingInvoiceService.getPoInvoice(
+          order_number
+        );
         setInvoices(res);
       } catch (err) {
         console.error("Failed to fetch invoices:", err);
@@ -103,7 +104,9 @@ export default function AddInvoiceForm({
                   {format(new Date(item.due_on), "yyyy-MM-dd")}
                 </td>
                 <td className="py-2 px-3 border">{item.overdue}</td>
-                <td className="py-2 px-3 border">{item.is_open ? "Yes" : "No"}</td>
+                <td className="py-2 px-3 border">
+                  {item.is_open ? "Yes" : "No"}
+                </td>
                 <td className="py-2 px-3 border">{item.rate}</td>
                 <td className="py-2 px-3 border">{item.value}</td>
               </tr>
@@ -137,6 +140,7 @@ export default function AddInvoiceForm({
                 <span className="text-sm text-gray-600 block">
                   Uploaded By: {inv.invoice_uploaded_by_email}
                 </span>
+
                 <div className="mt-2">
                   <a
                     href={inv.download_url}
@@ -146,6 +150,7 @@ export default function AddInvoiceForm({
                     Download
                   </a>
                 </div>
+
                 {/* Editable fields */}
                 <div className="mt-4 space-y-3">
                   {/* GRN Number */}

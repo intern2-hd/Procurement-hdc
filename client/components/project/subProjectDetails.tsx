@@ -334,21 +334,22 @@ export default function SubProjectDetails({
   };
 
   const calculateSkuMetrics = (skus: SkuQty[]) => {
-    if (!Array.isArray(skus) || skus.length === 0) {
-      return {
-        skuCount: 0,
-        totalQty: 0,
-      };
-    }
-
-    const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
-    const skuCount = skus.length; // Since 'skus' is an array of unique sku_id/qty pairs
-
+  if (!Array.isArray(skus) || skus.length === 0) {
     return {
-      skuCount,
-      totalQty,
+      skuCount: 0,
+      totalQty: 0,
     };
+  }
+  
+  const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
+  const skuCount = skus.length; // Since 'skus' is an array of unique sku_id/qty pairs
+
+  return {
+    skuCount,
+    totalQty,
   };
+};
+
 
   const handleEditSkus = (ticket: TicketBifurcation) => {
     setSelectedTicketId(ticket.project_id);
@@ -553,32 +554,29 @@ export default function SubProjectDetails({
                         {new Date(ticket.deadline_date).toLocaleDateString()}
                       </TableCell>
                       <TableCell>
-                        {(() => {
-                          const metrics = calculateSkuMetrics(ticket.skus);
-                          return (
-                            <div className="flex flex-col space-y-2">
-                              {/* SKU Count */}
-                              <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
-                                <span className="text-gray-600 dark:text-gray-400">
-                                  SKU Count:
-                                </span>
-                                <span className="text-gray-900 dark:text-gray-100 font-semibold">
-                                  {metrics.skuCount}
-                                </span>
-                              </div>
 
-                              {/* Total Qty */}
-                              <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
-                                <span className="text-gray-600 dark:text-gray-400">
-                                  Total Qty:
-                                </span>
-                                <span className="text-gray-900 dark:text-gray-100 font-semibold">
-                                  {metrics.totalQty}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })()}
+                        {(() => {
+    const metrics = calculateSkuMetrics(ticket.skus);
+    return (
+      <div className="flex flex-col space-y-2">
+        {/* SKU Count */}
+        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+          <span className="text-gray-600 dark:text-gray-400">SKU Count:</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">
+            {metrics.skuCount}
+          </span>
+        </div>
+
+        {/* Total Qty */}
+        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+          <span className="text-gray-600 dark:text-gray-400">Total Qty:</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">
+            {metrics.totalQty}
+          </span>
+        </div>
+      </div>
+    );
+  })()}
                       </TableCell>
 
                       {/* SKU / Qty */}
