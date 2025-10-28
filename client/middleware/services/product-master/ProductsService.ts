@@ -170,7 +170,7 @@ export class ProductsService {
       url: "/product/create",
       body: body,
       errors: {
-        403: `Barcode or SKU already exists.`,
+        409: `Barcode or SKU already exists.`,
         500: `Internal server error.`,
       },
     });

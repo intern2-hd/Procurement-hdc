@@ -32,12 +32,15 @@ interface TicketPreviewProps {
 interface StatusUpdateBody {
     status: string;
 }
-const isOverdue = (deadlineDateString: string | null | undefined, status: string | null | undefined): boolean => {
+const isOverdue = (
+  deadlineDateString: string | null | undefined,
+  status: string | null | undefined,
+): boolean => {
   if (!deadlineDateString) return false;
-  
+
   const deadline = new Date(deadlineDateString);
   const today = new Date();
-  
+
   // Set the time of both dates to midnight for a fair day-to-day comparison
   deadline.setHours(0, 0, 0, 0);
   today.setHours(0, 0, 0, 0);
@@ -46,7 +49,7 @@ const isOverdue = (deadlineDateString: string | null | undefined, status: string
   const isOpen = !["Completed", "Cancelled"].includes(status || "");
 
   // Deadline passed AND the ticket is still open
-  return isOpen && (deadline.getTime() < today.getTime());
+  return isOpen && deadline.getTime() < today.getTime();
 };
 
 const formatDate = (dateString: string | null | undefined): string => {
@@ -483,19 +486,202 @@ const isSaving = statusUpdating === tickets.project_id;
             ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
             : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
         }`}
-    >
-      {isSaving && (
-        <option value={ticket.status}>
-          {ticket.status} (Saving...)
-        </option>
-      )}
+                        >
+                          {isSaving && (
+                            <option value={ticket.status}>
+                              {ticket.status} (Saving...)
+                            </option>
+                          )}
 
-      {!isSaving &&
-        ownerStatuses.map((status) => (
-          <option key={status} value={status}>
-            {status}
-          </option>
-        ))}
+                          {!isSaving &&
+                            ownerStatuses.map((status) => (
+                              <option key={status} value={status}>
+                                {status}
+                              </option>
+                            ))}
+                        </select>
+
+                        {/* ▼ Dropdown arrow icon */}
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M19 9l-7 7-7-7"
+                          />
+                        </svg>
+                      </div>
+                    </td>
+
+                    <td
+                      className={`px-4 py-4 ${
+                        isOverdue(ticket.deadline_date, ticket.status)
+                          ? "text-red-600 dark:text-red-400 font-bold" // Applied overdue styling
+                          : ""
+                      }`}
+                    >
+                      {formatDate(ticket.deadline_date)}
+                    </td>
+
+                    <td className="px-6 py-4 text-sm font-semibold min-w-[160px] align-top">
+                      {/* Calculate metrics and display */}
+                      {(() => {
+                        const metrics = calculateSkuMetrics(ticket.skus);
+                        return (
+                          <div className="flex flex-col space-y-2">
+                            {/* SKU Count */}
+                            <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+                              <span className="text-gray-600 dark:text-gray-400">
+                                SKU Count:
+                              </span>
+                              <span className="text-gray-900 dark:text-gray-100 font-semibold">
+                                {metrics.skuCount}
+                              </span>
+                            </div>
+
+                            {/* Total Qty */}
+                            <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+                              <span className="text-gray-600 dark:text-gray-400">
+                                Total Qty:
+                              </span>
+                              <span className="text-gray-900 dark:text-gray-100 font-semibold">
+                                {metrics.totalQty}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </td>
+
+                    {/* ✅ SKU/Qty column */}
+                    <td className="px-4 py-4 text-sm align-top min-w-[180px]">
+                      <div className="flex flex-col space-y-2">
+                        {/* Show the first SKU */}
+                        {ticket.skus.slice(0, 1).map((s, i) => (
+                          <div
+                            key={i}
+                            className="flex justify-between items-center rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs font-medium border border-gray-200 dark:border-gray-700"
+                          >
+                            <span className="text-gray-700 dark:text-gray-200 truncate">
+                              {skuLookup(s.sku_id)}
+                            </span>
+                            <span className="text-gray-900 dark:text-white font-semibold">
+                              {s.qty}
+                            </span>
+                          </div>
+                        ))}
+
+                        {/* 👁 View more SKUs */}
+                        {ticket.skus.length > 1 && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            className="text-blue-500 hover:text-blue-400 transition-all duration-150 text-xs self-start"
+                            onClick={() => {
+                              setViewSkus(ticket.skus);
+                              setViewTicketId(ticket.project_id);
+                              setSkuViewDialogOpen(true);
+                            }}
+                          >
+                            +{ticket.skus.length - 1} more
+                          </Button>
+                        )}
+
+                        {/* ✏️ Edit SKUs */}
+                        <button
+                          onClick={() => handleEditSkus(ticket)}
+                          className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
+                        >
+                          <Pencil size={14} /> Add SKUs
+                        </button>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-4 text-sm align-top min-w-[200px] text-purple-700 dark:text-purple-400">
+                      <div className="flex flex-col space-y-2">
+                        {/* Find SKUs with completion_qty set and show the first one */}
+                        {ticket.skus
+                          .filter((s) => s.completion_qty && s.completion_qty > 0)
+                          .slice(0, 1)
+                          .map((s, i) => (
+                            <div
+                              key={i}
+                              className="flex justify-between items-center rounded-md bg-purple-50/10 dark:bg-purple-900/20 px-2 py-1 text-xs font-medium border border-purple-200 dark:border-purple-800"
+                            >
+                              <span className="text-gray-700 dark:text-gray-200 truncate">
+                                {skuLookup(s.sku_id)}
+                              </span>
+                              <span className="text-purple-700 dark:text-purple-300 font-bold">
+                                {s.completion_qty}
+                              </span>
+                            </div>
+                          ))}
+
+                        {/* 👁 View more Completion SKUs button */}
+                        {ticket.skus.filter(
+                          (s) => s.completion_qty && s.completion_qty > 0,
+                        ).length > 0 && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            className="text-purple-500 hover:text-purple-400 transition-all duration-150 text-xs self-start"
+                            onClick={() => {
+                              // Filter and map the completion data for the view modal
+                              const completed = ticket.skus
+                                .filter(
+                                  (s) => s.completion_qty && s.completion_qty > 0,
+                                )
+                                .map((s) => ({
+                                  sku_id: s.sku_id,
+                                  qty: s.completion_qty || 0,
+                                  assigned_qty: s.assigned_qty || 0,
+                                }));
+
+                              setViewCompletionSkus(completed);
+                              setViewCompletionTicketId(ticket.project_id);
+                              setCompletionViewDialogOpen(true);
+                            }}
+                          >
+                            +
+                            {ticket.skus.filter(
+                              (s) => s.completion_qty && s.completion_qty > 0,
+                            ).length - 1}{" "}
+                            more
+                          </Button>
+                        )}
+
+                        {/* ✏️ Edit Completion Qty button */}
+                        <button
+                          onClick={() => handleEditCompletionSkus(ticket)}
+                          className="flex items-center gap-1 text-purple-600 hover:text-purple-500 transition-all duration-150 text-xs font-medium self-start mt-1"
+                        >
+                          <Pencil size={14} /> Add Completion Qty
+                        </button>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-4 truncate">{ticket.remarks || "—"}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td
+                    colSpan={9}
+                    className="px-4 py-4 text-center text-gray-400 italic"
+                  >
+                    No tickets match your search.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
 
       
     </select>
