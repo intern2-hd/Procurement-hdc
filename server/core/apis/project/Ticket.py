@@ -2,6 +2,10 @@ from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket
 
+from core.__init__ import socketio
+import logging
+
+
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.user.user import User
 from core import db
@@ -12,11 +16,40 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
+from core.models.Project.Notification_ticket import TicketNotification
 
 ticket_resources = Blueprint("ticket_resources", __name__)
 
 
 # Place this helper function either at the top of your file or in a separate helper module
+
+
+def get_user_email_by_id(user_id):
+    """Fetches the email address for a given user ID."""
+    try:
+        user = db.session.query(User).filter(User.id == user_id).first()
+        if user:
+            return user.email
+        return None
+    except Exception as e:
+        logging.error(f"Error fetching email for user ID {user_id}: {e}")
+        return None
+
+
+@socketio.on('join')
+def on_join(data):
+    """
+    Handles the 'join' event from the client and adds them to an email-based room.
+    
+    The client sends: { userId: 'utsavmodi281@gmail.com' }
+    """
+    # 🌟 CRITICAL FIX: Use the 'userId' (email) directly as the room name
+    room = data.get('userId') 
+    
+    if room:
+        on_join(room)
+        # This log confirms the client is now in the room named by their email
+        logging.info(f"Socket: Client {request.sid} joined email room: {room}")
 
 
 def get_available_sku_qty(parent_ticket_id, sku_id):
@@ -72,6 +105,7 @@ def ticket_creation(user_id, user_role):
     # ... (initial validation remains the same)
 
     created_tickets = []
+    notifications_to_emit = []
 
     try:
         for data in tickets_data:
@@ -114,11 +148,67 @@ def ticket_creation(user_id, user_role):
             # Note: No db.session.flush() is needed if we aren't creating TicketSku records here.
 
         # 3. Atomic Commit
+        # 2. FLUSH Session to get generated primary keys (Ticket.project_id)
+        # We need this ID for the notification payload
+        db.session.flush()
+
+        # 3. Prepare Socket Payload (No DB Save for Notification Model)
+        for ticket in created_tickets:
+            notification_title = f"New Ticket Assigned: {ticket.project_name}"
+            notification_message = f"Ticket #{ticket.project_id} (Type: {ticket.ticket_type}) requires your attention."
+            current_time = helpers.get_ist_now_datetime()
+
+            # Create Notification Ticket
+            notification_ticket = TicketNotification(
+                ticket_id=ticket.project_id,
+                recipient_id=ticket.owner_id,
+                sender_id=user_id,
+                event_type="TICKET_ASSIGNED",
+                title=notification_title,
+                message=notification_message,
+            )
+
+            db.session.add(notification_ticket)
+
+            # Prepare Real-Time Payload
+            notifications_to_emit.append({
+                'user_id': ticket.owner_id,
+                'id': ticket.project_id, # Use Ticket ID as the notification ID
+                'title': notification_title,
+                'message': notification_message,
+                'timestamp': current_time.isoformat(),
+                'read': False # Client will handle read state
+            })
+
+        # 4. Atomic Commit (Save all tickets)
         db.session.commit()
 
-        # 4. Respond
-        return APIResponse.respond(ticket_schema.dump(created_tickets, many=True), 200)
+        # 5. SocketIO Emission (The crucial step, AFTER commit)
+        for payload in notifications_to_emit:
+            # The room name must be specific to the user, e.g., 'user_5'
+            recipient_email = get_user_email_by_id(payload['user_id'])
+        
+        if recipient_email:
+            # The room name is now the email address, which matches the frontend's join ID
+            room_name = recipient_email 
+            
+            # Remove internal user_id before sending to client
+            del payload['user_id'] 
+            
+            # Send the event
+            socketio.emit(
+                event='new_notification',
+                data=payload,
+                room=room_name
+            )
+            logging.info(f"Emitted 'new_notification' for Ticket {payload['id']} to room: {room_name}")
+        else:
+            logging.warning(f"Could not find email for user ID {payload['user_id']}. Notification skipped.")
 
+
+    # 6. Respond
+        return APIResponse.respond(ticket_schema.dump(created_tickets, many=True), 200)
+    
     except HDCoError as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -679,3 +769,91 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@ticket_resources.route("/send-owner-reminers",methods=["POST"],strict_slashes=False)
+def send_owner_reminders():
+    """
+    Identifies 'Open' or 'In-Progress' tickets with deadlines, groups them by owner,
+    and triggers a reminder notification for each owner.
+    """
+    try:
+
+        action_statuses = ["New", "In-Progress"]
+
+        today = helpers.get_ist_now_datetime().date()
+
+        tickets_for_actions = (db.session.query(Ticket).filter(Ticket.status.in_(action_statuses), Ticket.deadline_date.isnot(None)).all())
+
+
+        reminder_tickets = []
+        for ticket in tickets_for_actions:
+            if ticket.deadline_date and ticket.deadline_date < today:
+                reminder_tickets.append(ticket)
+
+
+        if not reminder_tickets:
+            return APIResponse.respond({"No overdue or urgent tickets found for reminders."}, 200)  
+
+
+
+
+        owner_tickets_map = {}
+
+        for ticket in reminder_tickets:
+            owner_id = ticket.owner_id
+
+            ticket_data = {
+                "project_id": ticket.project_id,
+                "project_name": ticket.project_name,
+                "status": ticket.status,
+                "deadline_date": str(ticket.deadline_date), # Convert date to string for JSON/logging
+                
+            }
+            
+            if owner_id not in owner_tickets_map:
+                owner_tickets_map[owner_id] = []
+            
+            owner_tickets_map[owner_id].append(ticket_data)      
+
+
+
+        sent_notifications = []
+
+        for owner_id, tickets_list in owner_tickets_map.items():
+            owner_user = db.session.get(User, owner_id)
+            if not owner_user or not owner_user.email:
+                print(f"Warning: Owner ID {owner_id} not found or has no email.")
+                continue
+                
+            owner_email = owner_user.email
+            
+            # --- CALL THE NEW ASYNC HELPER ---
+            # IMPORTANT: Ensure 'send_ticket_reminder_email' is imported from 'helpers'
+            helpers.send_ticket_reminder_email(
+                owner_email=owner_email,
+                tickets_list=tickets_list
+            )
+            # Since the email is sent in the background, the API response is immediate.
+            
+            sent_notifications.append({
+                "owner_id": owner_id,
+                "owner_email": owner_email,
+                "ticket_count": len(tickets_list),
+                "status": "Notification Triggered (Async)"
+            })
+            
+            print(f"Reminder triggered (async) for {owner_email} with {len(tickets_list)} tickets.")
+
+        return APIResponse.respond(
+            {
+                "message": "Ticket owner reminders processed successfully.",
+                "owners_notified": len(owner_tickets_map),
+                "total_tickets_urgent": len(reminder_tickets),
+                "notifications": sent_notifications,
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)        

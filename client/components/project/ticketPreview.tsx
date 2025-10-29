@@ -32,10 +32,12 @@ interface TicketPreviewProps {
 interface StatusUpdateBody {
     status: string;
 }
+
 const isOverdue = (
   deadlineDateString: string | null | undefined,
   status: string | null | undefined,
 ): boolean => {
+
   if (!deadlineDateString) return false;
 
   const deadline = new Date(deadlineDateString);
@@ -700,11 +702,15 @@ const isSaving = statusUpdating === tickets.project_id;
   </div>
 </td>
 
-                  <td className={`px-4 py-4 ${
-                      isOverdue(ticket.deadline_date, ticket.status)
-                        ? "text-red-600 dark:text-red-400 font-bold" // Applied overdue styling
-                        : ""
-                    }`}>{formatDate(ticket.deadline_date)}</td>
+                    <td
+                      className={`px-4 py-4 ${
+                        isOverdue(ticket.deadline_date, ticket.status)
+                          ? "text-red-600 dark:text-red-400 font-bold" // Applied overdue styling
+                          : ""
+                      }`}
+                    >
+                      {formatDate(ticket.deadline_date)}
+                    </td>
 
                   <td className="px-6 py-4 text-sm font-semibold min-w-[160px] align-top">
   {/* Calculate metrics and display */}

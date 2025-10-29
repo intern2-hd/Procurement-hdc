@@ -112,23 +112,23 @@ const QtyMatrixCell: React.FC<{
   const progress = totalRequired > 0 ? completed / totalRequired : 0;
   const isDeadlinePassed = new Date() > new Date(deadline) && progress < 1;
 
-  let borderColor = "border-red-600";
-  let bgColor = "bg-red-400";
+  let borderColor = "border-yellow-600";
+  let bgColor = "bg-yellow-400";
 
   if (progress >= 1) {
     borderColor = "border-green-600";
     bgColor = "bg-green-500";
   } else if (progress > 0.5) {
-    borderColor = "border-yellow-600";
-    bgColor = "bg-yellow-400";
+    borderColor = "border-blue-600";
+    bgColor = "bg-blue-400";
   } else if (progress > 0) {
     borderColor = "border-orange-600";
     bgColor = "bg-orange-400";
   }
 
   if (isDeadlinePassed && progress < 1) {
-    borderColor = "border-purple-800";
-    bgColor = "bg-purple-600";
+    borderColor = "border-red-800";
+    bgColor = "bg-red-600";
   }
 
   return (
@@ -293,7 +293,7 @@ const ProjectSkuMatrix: React.FC<{
       </div>
 
       <p className="text-xs text-gray-500 mt-3 text-right">
-        Color legend: 🟢 Completed | 🟡 In Progress | 🔴 Pending | 🟣 Overdue
+        Color legend: 🟢 Completed | 🔵 In Progress | 🟡 Pending | 🔴 Overdue
       </p>
     </div>
   );

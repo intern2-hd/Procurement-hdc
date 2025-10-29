@@ -52,6 +52,14 @@ def get_today_date():
     return ist_now.strftime("%Y-%m-%d")
 
 
+def get_ist_now_datetime():
+    """Returns the current IST time as a datetime object for comparison."""
+    india_timezone = pytz.timezone("Asia/Kolkata")
+    ist_now = datetime.now(pytz.utc).astimezone(india_timezone)
+    # NOTE: Return the object itself, not a formatted string
+    return ist_now
+
+
 def get_utc_now():
     """Returns the current UTC time as a datetime object."""
     return datetime.now(timezone.utc)
@@ -89,6 +97,32 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
                 recipients.append(permanent)
             else:
                 recipients = [recipients, permanent]
+
+        msg = Message(subject=subject, recipients=recipients, sender=sender or None)
+
+        if body:
+            msg.body = body
+        if html:
+            msg.html = html
+
+        print("📧 Preparing to send email...")
+        with mail.connect() as conn:
+
+            conn.send(msg)
+
+        print("✅ Email sent successfully")
+        return True
+    except Exception as e:
+        print(f"Email sending failed: {e}")
+        return False
+
+
+
+def send_email_ticket(subject, recipients, body=None, html=None, sender=None):
+    try:
+        mail = setup_mail()  # ✅ get configured Mail instance
+
+        
 
         msg = Message(subject=subject, recipients=recipients, sender=sender or None)
 
@@ -166,6 +200,78 @@ def send_email_on_Grn_creation(subject, recipients, invoice_data):
         return True
     except Exception as e:
         print(f"Email sending failed on invoice creation: {e}")
+        return False
+    
+    # in ticket section use for reminder main to owner_id to email
+
+def build_reminder_html(tickets_list):
+    """Generates the HTML table body for the reminder email."""
+    html = f"""
+    <p>Dear Ticket Owner,</p>
+    <p>The following **{len(tickets_list)}** tickets assigned to you are marked as **OVERDUE** or **New/In-Progress** with an approaching deadline. Please take immediate action to update their status or complete the required tasks.</p>
+    <table border="1" cellpadding="5" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+        <thead>
+            <tr style="background-color: #f2f2f2;">
+                <th style="padding: 8px;">Ticket ID</th>
+                <th style="padding: 8px;">Project Name</th>
+                <th style="padding: 8px;">Current Status</th>
+                <th style="padding: 8px; color: red;">Deadline Date</th>
+                
+            </tr>
+        </thead>
+        <tbody>
+    """
+    for ticket in tickets_list:
+        # Highlight overdue rows
+        row_style = 'background-color: #ffe6e6;' if ticket.get("urgency") == "OVERDUE" else ''
+        html += f"""
+            <tr style="{row_style}">
+                <td style="padding: 8px; text-align: center;">{ticket.get('project_id')}</td>
+                <td style="padding: 8px;">{ticket.get('project_name')}</td>
+                <td style="padding: 8px; text-align: center;">{ticket.get('status')}</td>
+                <td style="padding: 8px; text-align: center;">{ticket.get('deadline_date')}</td>
+                
+            </tr>
+        """
+    html += """
+        </tbody>
+    </table>
+    <br>
+    <p>Thanks for your prompt attention. Tech Team - HDC.</p>
+    """
+    return html    
+
+
+
+def send_ticket_reminder_email(owner_email, tickets_list):
+    """
+    Constructs and sends an urgent ticket reminder email in a background thread.
+    
+    :param owner_email: The email address of the ticket owner (string).
+    :param tickets_list: List of urgent ticket dictionaries.
+    """
+    try:
+        subject = f"🚨 Urgent Action Required: {len(tickets_list)} Tickets Are OVERDUE or Approaching Deadline"
+        
+        # Construct the email body
+        html_body = build_reminder_html(tickets_list)
+
+        # Use the existing 'send_email' function
+        success = send_email_ticket(
+            subject=subject,
+            recipients=[owner_email],
+            html=html_body
+        )
+        
+        if success:
+            print(f"✅ Background reminder email sent to {owner_email}")
+        else:
+            print(f"❌ Background reminder email FAILED for {owner_email}")
+            
+        return success
+    
+    except Exception as e:
+        print(f"Error in async email task for {owner_email}: {e}")
         return False
 
 
