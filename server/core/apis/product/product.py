@@ -39,10 +39,10 @@ def create(user_id, user_role):
 
     if Product.get_by_barcode(barcode) and barcode != None:
         return APIResponse.respond(
-            {"message": f"Barcode: {barcode} already exists"}, 403
+            {"message": f"Barcode: {barcode} already exists"}, 409
         )
     elif Product.get_by_sku(sku):
-        return APIResponse.respond({"message": f"sku: {sku} already exists"}, 403)
+        return APIResponse.respond({"message": f"sku: {sku} already exists"}, 409)
     try:
         # List of valid columns to dynamically set
         model_fields = {

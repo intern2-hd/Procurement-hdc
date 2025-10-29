@@ -442,11 +442,11 @@ export default function SubProjectDetails({
         </CardContent>
       </Card>
 
-      <ProjectSkuMatrix 
-        mainTicket={mainTicket} 
-        allUsers={allUsers} 
+      <ProjectSkuMatrix
+        mainTicket={mainTicket}
+        allUsers={allUsers}
         skuLookup={skuLookup}
-    />
+      />
 
       {/* Subtickets Table */}
       <div className="mt-8">
