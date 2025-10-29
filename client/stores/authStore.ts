@@ -5,6 +5,7 @@ import tokenService from "@/middleware/services/TokenService"; // Ensure this pa
 
 type User = {
   email?: string;
+  id?: number;
   // password?: string; // Usually don't store password in state
   role?: number;
   // Add other relevant non-sensitive user fields if needed
