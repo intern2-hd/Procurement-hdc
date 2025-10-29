@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+// ScrollArea, Bell, and BellOff are no longer needed here, removed from imports
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -11,7 +12,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 import { ThemeToggle } from "./ui/theme-toggle";
-import { Menu, Search, LogOut } from "lucide-react";
+import { Menu, Search, LogOut } from "lucide-react"; // Only keeping necessary icons
 import useSearchStore from "@/stores/searchStore";
 import useStore from "@/stores/authStore";
 import Link from "next/link";
@@ -25,13 +26,19 @@ import {
   dashboardNavLinks,
   procurementNavLinks,
 } from "@/config/permissions";
+// import { io } from "socket.io-client"; // SocketIO logic should move to NotificationDialog
 
-// CHANGED: Define a type for our new link structure for better code safety.
+// NEW: Import your dedicated notification component
+import {NotificationDialog} from "./ui/notificationDialog"; 
+
+// Define types for better safety
 type NavLink = {
   name: string;
   url: string;
   roles: number[];
 };
+
+
 
 export function Navigation() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
@@ -46,6 +53,8 @@ export function Navigation() {
   const pathname = usePathname();
 
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
+  
+
 
   useEffect(() => {
     if (searchTerm) {
@@ -57,6 +66,8 @@ export function Navigation() {
   useEffect(() => {
     setInputValue(searchTerm);
   }, [searchTerm]);
+
+  
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newValue = e.target.value;
@@ -74,6 +85,7 @@ export function Navigation() {
       }
     }
   };
+  
   const handleLogout = async () => {
     const success = await logout();
     setLogoutDialogOpen(false);
@@ -82,6 +94,8 @@ export function Navigation() {
     } else {
       router.push("/auth/vendor");
     }
+    // Note: If you keep socket in Navigation, re-add disconnect here. 
+    // If you move it to NotificationDialog, you may not need it here.
   };
 
   // Determine which contextual navbar to show.
@@ -106,8 +120,6 @@ export function Navigation() {
         }
       >
         {links.map((link) => {
-          // The new access check: is the user's role in the link's 'roles' array?
-          // We also include role 7 as a special admin role that sees everything.
           const hasAccess = role !== undefined && link.roles.includes(role);
 
           if (hasAccess) {
@@ -154,7 +166,6 @@ export function Navigation() {
           <>
             {/* Desktop Navbar */}
             <div className="hidden md:flex items-center space-x-6">
-              {/* If we are in a section, show its links; otherwise, show the main links */}
               {contextualNavLinks.length > 0
                 ? renderNavbar(contextualNavLinks)
                 : renderNavbar(mainNavLinks)}
@@ -193,6 +204,11 @@ export function Navigation() {
                   />
                 </div>
               </div>
+              
+              {/* --- NEW: Use the dedicated NotificationDialog component --- */}
+              <NotificationDialog />
+              {/* -------------------------------------------------------- */}
+              
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button

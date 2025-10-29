@@ -58,6 +58,7 @@ from core.apis.project.Ticket import ticket_resources
 from core.apis.dashboard.sales import sales_resources
 
 from core.apis.project.SubProject import subProject_resources
+from core.apis.project.TicketNotification import ticketNotification_resources
 
 
 ALL_API_ROUTES = [
@@ -101,4 +102,5 @@ ALL_API_ROUTES = [
     (subProject_resources,"/project/subproject"),
     
     (sales_resources, "/sales"),
+    (ticketNotification_resources,"/project/ticket-notification"),
 ]
