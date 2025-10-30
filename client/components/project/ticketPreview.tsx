@@ -12,6 +12,7 @@ import SkuQtyEditor from "./SkuQtyEditor";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
 import { Product, ProductsService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { toast } from "sonner";
 
 interface SkuQty {
   sku_id: number;
@@ -101,6 +102,10 @@ export default function TicketPreview({ tickets, allUsers, onRefresh }: TicketPr
     const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
     const [viewCompletionSkus, setViewCompletionSkus] = useState<SkuCompletionQty[]>([]);
     const [viewCompletionTicketId, setViewCompletionTicketId] = useState<number | null>(null);
+
+    const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
+    const [viewRemarks, setViewRemarks] = useState<string | null>(null);
+
 
 
     
@@ -463,7 +468,7 @@ const isSaving = statusUpdating === tickets.project_id;
                   </td>
                   <td className="px-4 py-4  dark:text-blue-400">#{ticket.project_id}</td>
                   <td className="px-4 py-4 dark:text-purple-500">{ticket.ticket_type || "General"} </td>
-                  <td className="px-4 py-4 text-red-500 dark:text-red-500">{ticket.project_name || "N/A"}</td>
+                  <td className="px-4 py-4 text-gray-800 dark:text-gray-400">{ticket.project_name || "N/A"}</td>
                   <td className="px-4 py-4  dark:text-gray-400">{ownerLookup(ticket.requester_id, allUsers)}</td>
                   <td className="px-4 py-4">{ownerLookup(ticket.owner_id, allUsers)}</td>
                   <td className="px-4 py-4 ">{formatDate(ticket.created_at)}</td>
@@ -650,7 +655,27 @@ const isSaving = statusUpdating === tickets.project_id;
 </td>
 
 
-                  <td className="px-4 py-4 truncate">{ticket.remarks || "—"}</td>
+                  {/* REMARKS COLUMN: Interactive and readable */}
+<td className="px-4 py-4 text-gray-800 dark:text-gray-400 max-w-[220px] align-top">
+  {ticket.remarks ? (
+    <div className="group relative">
+      <p
+        className="text-sm text-gray-800 dark:text-gray-400 line-clamp-2 leading-snug cursor-pointer hover:text-blue-400 transition-colors"
+        onClick={() => {
+          setViewRemarks(ticket.remarks);
+          setRemarksDialogOpen(true);
+        }}
+        title="Click to expand"
+      >
+        {ticket.remarks}
+      </p>
+     
+    </div>
+  ) : (
+    <span className="text-gray-500 text-sm italic">No remarks</span>
+  )}
+</td>
+
                 </tr>
               ))
             ) : (
@@ -730,6 +755,38 @@ const isSaving = statusUpdating === tickets.project_id;
             </DialogFooter>
         </DialogContent>
     </Dialog>
+
+    {/* Full Remarks Modal */}
+<Dialog open={remarksDialogOpen} onOpenChange={setRemarksDialogOpen}>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
+    <DialogTitle className="text-base font-semibold text-blue-600 dark:text-blue-400 mb-2">
+      Full Remarks
+    </DialogTitle>
+    <div className="max-h-[300px] overflow-y-auto bg-gray-50 dark:bg-gray-800 rounded-md p-4 text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap">
+      {viewRemarks}
+    </div>
+    <DialogFooter className="pt-4 flex justify-between">
+      <Button
+        variant="ghost"
+        onClick={() => {
+          navigator.clipboard.writeText(viewRemarks || "");
+          toast.success("Copied to clipboard!");
+        }}
+        className="text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        Copy
+      </Button>
+      <Button
+        variant="secondary"
+        onClick={() => setRemarksDialogOpen(false)}
+        className="bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
 
 
 

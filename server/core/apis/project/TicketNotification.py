@@ -71,7 +71,7 @@ def mark_as_read(user_id, user_role, notification_id):
     try:
         notification = (
             db.session.query(TicketNotification)
-            .filter(TicketNotification.ticket_id == notification_id, TicketNotification.recipient_id == user_id)
+            .filter(TicketNotification.id == notification_id, TicketNotification.recipient_id == user_id)
             .first()
         )
 
@@ -92,7 +92,7 @@ def mark_as_read(user_id, user_role, notification_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@ticketNotification_resources.route("/notification/mark-all-as-read", methods=["PATCH"], strict_slashes=False)
+@ticketNotification_resources.route("/mark-all-as-read", methods=["PATCH"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def mark_all_notifications_as_read(user_id, user_role):
