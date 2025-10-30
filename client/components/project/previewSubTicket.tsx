@@ -51,6 +51,12 @@ const formatDate = (dateString: string | null | undefined): string => {
   }
 };
 
+const truncateText = (text: string | null | undefined, maxLength: number = 100): string => {
+    if (!text) return "—";
+    if (text.length <= maxLength) return text;
+    return text.substring(0, maxLength) + '...';
+};
+
 export default function PreviewSubTicket({
   parentTicket,
   subTickets,
@@ -94,6 +100,10 @@ export default function PreviewSubTicket({
   const [activeFilter, setActiveFilter] = useState<"open" | "closed" | "All">(
     "open",
   );
+
+  const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
+  const [viewRemarks, setViewRemarks] = useState<string | null>(null);
+
 
   const openStatuses = ["New", "In-Progress"];
   const closedStatuses = ["Completed", "Cancelled"];
@@ -581,9 +591,25 @@ export default function PreviewSubTicket({
                       </div>
                     </td>
 
-                    <td className="px-4 py-4 text-gray-300">
-                      {ticket.remarks || "—"}
-                    </td>
+                    <td className="px-4 py-4 text-gray-400 dark:text-gray-400 text-sm max-w-[220px] align-top">
+  {ticket.remarks ? (
+    <div className="group relative">
+      <p
+        className="text-sm text-gray-400 dark:text-gray-300 line-clamp-2 leading-snug cursor-pointer hover:text-blue-400 transition-colors"
+        onClick={() => {
+          setViewRemarks(ticket.remarks);
+          setRemarksDialogOpen(true);
+        }}
+        title="Click to expand"
+      >
+        {ticket.remarks}
+      </p>
+      
+    </div>
+  ) : (
+    <span className="text-gray-500 text-sm italic">No remarks</span>
+  )}
+</td>
                   </tr>
                 );
               })}
@@ -660,6 +686,38 @@ export default function PreviewSubTicket({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Full Remarks Modal */}
+<Dialog open={remarksDialogOpen} onOpenChange={setRemarksDialogOpen}>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
+    <DialogTitle className="text-base font-semibold text-blue-600 dark:text-blue-400 mb-2">
+      Full Remarks
+    </DialogTitle>
+    <div className="max-h-[300px] overflow-y-auto bg-gray-50 dark:bg-gray-800 rounded-md p-4 text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap">
+      {viewRemarks}
+    </div>
+    <DialogFooter className="pt-4 flex justify-between">
+      <Button
+        variant="ghost"
+        onClick={() => {
+          navigator.clipboard.writeText(viewRemarks || "");
+          toast.success("Copied to clipboard!");
+        }}
+        className="text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800"
+      >
+        Copy
+      </Button>
+      <Button
+        variant="secondary"
+        onClick={() => setRemarksDialogOpen(false)}
+        className="bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
 
       <SkuQtyEditor
         open={skuDialogOpen}
