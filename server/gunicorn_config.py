@@ -1,31 +1,30 @@
-# Number of CPU cores
-workers = 3  # Using a small number of workers for minimal CPU usage
+# gunicorn.conf.py
 
-# Worker class for asynchronous, non-blocking behavior
-worker_class = (
-    "gevent"  # Gevent for better performance under concurrency (or use 'eventlet')
-)
+# CPU cores: 0.5 on Render → 1 worker only
+workers = 2
 
-# Maximum number of simultaneous clients per worker
-worker_connections = 750  # Set a high connection limit per worker
+# Async worker for WebSocket support (Socket.IO)
+worker_class = "gevent"
 
-# Set timeout (to avoid workers being stuck in case of long-running requests)
-timeout = 120  # 90 seconds timeout
-keepalive = 5
+# Each worker can handle many concurrent socket clients
+worker_connections = 1000
 
-# Set the bind address (default is 127.0.0.1:8000, can be customized)
+# Timeout: keep slightly higher to tolerate DB or network lag
+timeout = 90
+graceful_timeout = 60
+keepalive = 10
+
+# Bind to all interfaces on port 8000 (Render default)
 bind = "0.0.0.0:8000"
 
-# Limit the number of requests a worker will handle before being restarted (to prevent memory leaks)
-max_requests = 1000
-max_requests_jitter = (
-    50  # Randomize max_requests slightly to avoid all workers being restarted at once
-)
+# Prevent memory leaks by recycling workers occasionally
+max_requests = 400
+max_requests_jitter = 30
 
-# Log configuration (you can redirect logs as needed)
+# Logging
 accesslog = "-"
 errorlog = "-"
 loglevel = "info"
 
-# Enable graceful worker restart on receipt of SIGQUIT signal
-graceful_timeout = 90
+# Preload app disabled — avoids large shared memory footprint
+preload_app = False
