@@ -35,6 +35,7 @@ app = Flask(__name__)
 
 
 socketio = SocketIO(app, cors_allowed_origins="*", message_queue=os.getenv("REDIS_URL"))
+socketio = SocketIO(app, cors_allowed_origins="*", message_queue=os.getenv("REDIS_URL"))
 
 
 # logging config
@@ -109,6 +110,8 @@ try:
 except Exception as e:
     redis = None
     logging.error(f"Redis connection failed: {e}")
+
+# task_queue = Queue("default", connection=redis)
 
 # task_queue = Queue("default", connection=redis)
 
