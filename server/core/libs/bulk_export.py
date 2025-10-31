@@ -72,7 +72,8 @@ def _export_with_single_query():
             STRING_AGG(DISTINCT t.name, ',') as tag_names,
             STRING_AGG(DISTINCT t.owners, ',') as tag_owners,
             STRING_AGG(DISTINCT f.name, ',') as fabric_names,
-            STRING_AGG(DISTINCT v.name, ',') as preferred_vendors
+            STRING_AGG(DISTINCT v.name, ',') as preferred_vendors,
+            STRING_AGG(DISTINCT proc_types.name, ',') as procurement_types
         FROM products p
         LEFT JOIN brands b ON p.brand = b.id
         LEFT JOIN classifications c ON p.classification = c.id
@@ -86,6 +87,8 @@ def _export_with_single_query():
         LEFT JOIN fabrics f ON pf.fabric_id = f.id
         LEFT JOIN product_preferred_vendors ppv ON p.id = ppv.product_id
         LEFT JOIN users v ON ppv.vendor_id = v.id
+        LEFT JOIN product_procurement_types ppt ON p.id = ppt.product_id
+        LEFT JOIN procurement_types proc_types ON ppt.procurement_type_id = proc_types.id
         GROUP BY
         p.id,
         p.sku,
@@ -165,6 +168,7 @@ def _export_with_single_query():
         "tag_owners",
         "fabrics",
         "preferred_vendors",
+        "procurement_types",
         "color",
         "size",
         "hsn",
@@ -218,6 +222,7 @@ def _export_with_single_query():
                 row.tag_owners or "",
                 row.fabric_names or "",
                 row.preferred_vendors or "",
+                row.procurement_types or "",
                 row.color or "",
                 row.size or "",
                 row.hsn or "",
