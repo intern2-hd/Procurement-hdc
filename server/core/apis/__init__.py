@@ -20,6 +20,7 @@ from core.apis.product.image import product_image_resources
 from core.apis.product.product import product_resources
 from core.apis.product.size import product_size_resources
 from core.apis.product.tag import product_tag_resources
+from core.apis.product.procurementType import procurement_type_resources
 from core.apis.user.role import user_role_resources
 from core.apis.user.user import user_resources
 
@@ -75,6 +76,7 @@ ALL_API_ROUTES = [
     (product_tag_resources, "/product/tag"),
     (product_classification_resources, "/product/classification"),
     (product_barcode_resources, "/product/barcode"),
+    (procurement_type_resources, "/product/procurement-type"),
     (mr_resources, "/procurement/mr"),
     (mr_type_resources, "/procurement/mr-type"),
     (mr_reason_resources, "/procurement/mr-reason"),
@@ -99,8 +101,7 @@ ALL_API_ROUTES = [
     (ticket_resources, "/project/ticket"),
     (profitability_dashboard_bp, "/api/dashboard"),
     (reliability_dashboard_bp, "/api/dashboard"),
-    (subProject_resources,"/project/subproject"),
-    
+    (subProject_resources, "/project/subproject"),
     (sales_resources, "/sales"),
-    (ticketNotification_resources,"/project/ticket-notification"),
+    (ticketNotification_resources, "/project/ticket-notification"),
 ]

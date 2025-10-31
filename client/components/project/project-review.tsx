@@ -300,7 +300,6 @@ export default function ProjectReview({
       });
       return { sku: skuRow, ticketProgress: rowData };
     });
-
     return { skusAsRows, matrixData };
   }, [userTickets, skuMap]);
 

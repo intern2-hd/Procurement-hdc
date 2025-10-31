@@ -31,7 +31,6 @@ class TypeEnum(enum.Enum):
     finished_goods = "Finished Goods"
     raw_material = "Raw Material"
     packaging = "Packaging"
-    in_house = "In-house"
     semi_finished = "Semi Finished"
 
 
@@ -43,6 +42,44 @@ class ProductValueEnum(str, enum.Enum):
 class ProductUtilizationEnum(str, enum.Enum):
     HIGH = "HIGH"
     LOW = "LOW"
+
+
+class ProcurementType(db.Model):
+    __tablename__ = "procurement_types"
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    name = db.Column(db.String(100), unique=True, nullable=False)
+
+    @classmethod
+    def get_by_name(cls, name):
+        return cls.query.filter(cls.name == name).first()
+
+
+class ProductProcurementType(db.Model):
+    __tablename__ = "product_procurement_types"
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    product_id = db.Column(
+        db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+    procurement_type_id = db.Column(
+        db.Integer,
+        db.ForeignKey("procurement_types.id", ondelete="CASCADE"),
+        index=True,
+    )
+    added_on = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+
+    product = db.relationship("Product", back_populates="procurement_type_links")
+    procurement_type = db.relationship("ProcurementType", backref="product_links")
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "product_id", "procurement_type_id", name="unique_product_procurement_type"
+        ),
+    )
+
+    @classmethod
+    def get_by_procurement_type(cls, procurement_type_id):
+        """Retrives m2m relations with procurement_type_id"""
+        return cls.query.filter(cls.procurement_type_id == procurement_type_id).all()
 
 
 class ProductFabric(db.Model):
@@ -150,6 +187,11 @@ class Product(db.Model):
         "ProductPreferredVendor", back_populates="product", cascade="all, delete-orphan"
     )
     preferred_vendors = association_proxy("preferred_vendor_links", "vendor")
+
+    procurement_type_links = db.relationship(
+        "ProductProcurementType", back_populates="product", cascade="all, delete-orphan"
+    )
+    procurement_types = association_proxy("procurement_type_links", "procurement_type")
 
     color = db.Column(db.String(100), nullable=True)
     size = db.Column(db.Integer, db.ForeignKey(Size.id), nullable=True)

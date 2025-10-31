@@ -39,6 +39,7 @@ import { ProductBrand } from "@/middleware/models/product-master/ProductBrand";
 import { HsnCode } from "@/middleware/models/product-master/HsnCode";
 import { ProductClassification } from "@/middleware/models/product-master/ProductClassification";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
+import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
 import { ImagePlus, Check, X, Camera } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
 import { ProductBombingSku } from "@/middleware/services/product-master/ProductBomingService";
@@ -142,6 +143,7 @@ interface ProductFormDialogProps {
   fields: FormFieldConfig[];
   isSubmitting: boolean;
   allVendors: User[];
+  procurementTypes: ProcurementType[];
 }
 
 const MessageAlert = ({ message }) => {
@@ -193,6 +195,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   bombingMessage,
   isLoadingSkus, // Add the isLoadingSkus prop here
   allVendors,
+  procurementTypes,
 }) => {
   const role = useStore((state) => state.user?.role);
   const [allTags, setAllTags] = useState<ProductTag[]>([]);
@@ -228,7 +231,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     { id: "finished_goods", name: "Finished Goods" },
     { id: "raw_material", name: "Raw Material" },
     { id: "packaging", name: "Packaging" },
-    { id: "in_house", name: "In-house" },
     { id: "semi_finished", name: "Semi Finished(WIP)" },
   ];
   const priorityOptions = [
@@ -750,6 +752,31 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     )
                   }
                   placeholder="Select preferred vendors..."
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Procurement Types</Label>
+                <MultiSelect
+                  options={procurementTypes.map((type) => ({
+                    value: String(type.id),
+                    label: type.name,
+                  }))}
+                  selected={
+                    formState.procurement_type_ids?.map((id: number) => {
+                      const type = procurementTypes.find((t) => t.id === id);
+                      return {
+                        value: String(id),
+                        label: type ? type.name : "",
+                      };
+                    }) ?? []
+                  }
+                  onChange={(selected) =>
+                    handleFormChange(
+                      "procurement_type_ids",
+                      selected.map((s) => Number(s.value)),
+                    )
+                  }
+                  placeholder="Select procurement types..."
                 />
               </div>
               {[

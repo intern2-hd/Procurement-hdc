@@ -38,6 +38,8 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from sqlalchemy import update
 from sqlalchemy.sql import text
 
+# from core import task_queue
+
 from .schemas import mr_schema, mrs_schema
 
 mr_resources = Blueprint("mr_resources", __name__)
@@ -45,6 +47,8 @@ mr_resources = Blueprint("mr_resources", __name__)
 
 def send_mr_email_in_background(**kwargs):
     """Sends the MR creation email in a background thread."""
+    from core import app
+
     with app.app_context():
         try:
             logging.info(f"Starting to send MR email for mrid: {kwargs.get('mrid')}")
@@ -380,6 +384,7 @@ def create(user_id, user_role):
             kwargs=email_args,
         )
         thread.start()
+        # task_queue.enqueue(send_mr_email_in_background, **email_args)
 
         logging.info(
             f"Successfully created MR with ID: {mrid}. Email sending initiated in background."

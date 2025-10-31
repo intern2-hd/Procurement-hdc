@@ -1,7 +1,7 @@
 # gunicorn.conf.py
 
 # CPU cores: 0.5 on Render → 1 worker only
-workers = 1
+workers = 2
 
 # Async worker for WebSocket support (Socket.IO)
 worker_class = "gevent"
@@ -18,7 +18,7 @@ keepalive = 10
 bind = "0.0.0.0:8000"
 
 # Prevent memory leaks by recycling workers occasionally
-max_requests = 500
+max_requests = 400
 max_requests_jitter = 30
 
 # Logging
