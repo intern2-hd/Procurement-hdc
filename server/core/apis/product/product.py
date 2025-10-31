@@ -4,7 +4,13 @@ from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.libs.api import require_api_key, require_stock_upload_api_key
-from core.models.product.product import Product, ProductFabric, ProductTag, TypeEnum
+from core.models.product.product import (
+    Product,
+    ProductFabric,
+    ProductTag,
+    TypeEnum,
+    ProductProcurementType,
+)
 from core.models.product.tag import Tag
 from flask import Blueprint, request, url_for
 
@@ -76,10 +82,17 @@ def create(user_id, user_role):
         for tid in tag_ids:
             db.session.add(ProductTag(product_id=product.id, tag_id=tid))
 
-        # Handle Many-to-Many: Preferred Vendors
+            # Handle Many-to-Many: Preferred Vendors
         vendor_ids = payload.get("preferred_vendor_ids", [])
         for vid in vendor_ids:
             db.session.add(ProductPreferredVendor(product_id=product.id, vendor_id=vid))
+
+        # Handle Many-to-Many: Procurement Types
+        procurement_type_ids = payload.get("procurement_type_ids", [])
+        for pt_id in procurement_type_ids:
+            db.session.add(
+                ProductProcurementType(product_id=product.id, procurement_type_id=pt_id)
+            )
 
         db.session.commit()
         cache.clear()
@@ -154,6 +167,17 @@ def edit(user_id, user_role):
                     ProductPreferredVendor(product=product, vendor=v) for v in vendors
                 ]
         db.session.add_all(new_links)
+
+        if "procurement_type_ids" in payload:
+            from core.models.product.product import ProcurementType
+
+            procurement_types = ProcurementType.query.filter(
+                ProcurementType.id.in_(payload["procurement_type_ids"])
+            ).all()
+            product.procurement_type_links = [
+                ProductProcurementType(procurement_type=pt) for pt in procurement_types
+            ]
+
         db.session.commit()
         cache.clear()
         return APIResponse.respond(product_schema.dump(product), 200)
@@ -193,6 +217,9 @@ def get(user_id, user_role):
             return APIResponse.respond({"message": "Product does not exist"}, 403)
         product_data = product_schema.dump(product)
         product_data["preferred_vendor_ids"] = [v.id for v in product.preferred_vendors]
+        product_data["procurement_type_ids"] = [
+            pt.id for pt in product.procurement_types
+        ]
         privileged_roles = [1, 7]
 
         # Check if the current user's role is NOT in the privileged list

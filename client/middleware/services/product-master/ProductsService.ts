@@ -160,6 +160,10 @@ export class ProductsService {
     description?: string;
     remark?: string;
     asp?: number;
+    fabricIds?: Array<number>;
+    tagIds?: Array<number>;
+    preferred_vendor_ids?: Array<number>;
+    procurement_type_ids?: Array<number>;
   }): CancelablePromise<{
     id?: number;
     name?: string;
@@ -289,6 +293,10 @@ export class ProductsService {
     description?: string;
     remark?: string;
     asp?: number;
+    fabricIds?: Array<number>;
+    tagIds?: Array<number>;
+    preferred_vendor_ids?: Array<number>;
+    procurement_type_ids?: Array<number>;
   }): CancelablePromise<{
     message?: string;
   }> {

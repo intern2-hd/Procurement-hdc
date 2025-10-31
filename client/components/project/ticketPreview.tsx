@@ -37,6 +37,7 @@ interface TicketPreviewProps {
 interface StatusUpdateBody {
   status: string;
 }
+
 const isOverdue = (
   deadlineDateString: string | null | undefined,
   status: string | null | undefined,

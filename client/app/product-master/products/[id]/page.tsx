@@ -30,6 +30,7 @@ import {
   ProductClassificationsService,
   ProductsImageService,
   UsersService,
+  ProcurementTypesService,
   // Added to fetch BOM data
 } from "@/middleware";
 import {
@@ -64,6 +65,7 @@ import { Combobox } from "@/components/ui/combobox";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { ProductFabric } from "@/middleware/models/product-master/ProductFabric";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
+import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
 import { useProductDropdownStore } from "@/stores/dropdownStore";
 import { ProductSize } from "@/middleware/models/product-master/ProductSize";
 import {
@@ -116,6 +118,7 @@ const productSchema = z.object({
   fabricIds: z.array(z.number()).nullable().optional(),
   tagIds: z.array(z.number()).nullable().optional(),
   preferred_vendor_ids: z.array(z.number()).optional(),
+  procurement_type_ids: z.array(z.number()).optional(),
   owner: z.string().nullable().optional(),
   unit_of_measure: z.string().nullable().optional(),
   material: z.string().nullable().optional(),
@@ -267,6 +270,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [loading, setLoading] = useState(true);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [allVendors, setAllVendors] = useState<User[]>([]);
+  const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
   const [dropdownsLoading, setDropdownsLoading] = useState(true);
 
   // New state to hold product bombing data
@@ -505,11 +509,12 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     }
 
     try {
-      const [cats, szs, fabs, vendors] = await Promise.all([
+      const [cats, szs, fabs, vendors, procurementTypes] = await Promise.all([
         ProductCategoriesService.getProductCategories(),
         ProductSizesService.getSizes(),
         ProductFabricsService.getProductFabrics(),
         UsersService.getAllVendors(), // Fetch vendors
+        ProcurementTypesService.getProcurementTypes(),
       ]);
       setCategories(cats);
       setBrands(globalbrands);
@@ -518,6 +523,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       setClassifications(globalclassifications);
       setFabrics(fabs);
       setAllVendors(vendors); // Set vendors
+      setProcurementTypes(procurementTypes);
     } catch (error) {
       console.error("Failed to load dropdowns", error);
       toast.error("Failed to load form options.");
@@ -887,6 +893,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
           // 2. Map the vendor objects to an array of IDs for the form state.
           preferred_vendor_ids:
             productData.preferred_vendors?.map((vendor: any) => vendor.id) || [],
+          procurement_type_ids:
+            productData.procurement_types?.map((type: any) => type.id) || [],
         };
 
         // 3. Set both states just ONCE with the complete object.
@@ -960,6 +968,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         tagIds: selectedTags,
         owner: selectedOwner,
         preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
+        procurement_type_ids: formState.procurement_type_ids ?? [],
       };
 
       // 2. Validate the sanitized data
@@ -987,6 +996,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         ...updated,
         preferred_vendor_ids:
           updated.preferred_vendors?.map((vendor: any) => vendor.id) || [],
+        procurement_type_ids:
+          updated.procurement_types?.map((type: any) => type.id) || [],
       };
 
       // 6. Update local state with the correctly structured object
@@ -1425,6 +1436,45 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     );
                   })()
                   // --- END: NEW DISPLAY LOGIC ---
+                )}
+              </div>
+              <div className="space-y-2">
+                <Label className="font-semibold">Procurement Types:</Label>
+                {isEditing ? (
+                  <MultiSelect
+                    options={procurementTypes.map((type) => ({
+                      value: String(type.id),
+                      label: type.name,
+                    }))}
+                    selected={
+                      formState.procurement_type_ids?.map((id: number) => {
+                        const type = procurementTypes.find((t) => t.id === id);
+                        return {
+                          value: String(id),
+                          label: type ? type.name : "",
+                        };
+                      }) ?? []
+                    }
+                    onChange={(selected) =>
+                      handleChange(
+                        "procurement_type_ids",
+                        selected.map((s) => Number(s.value)),
+                      )
+                    }
+                    placeholder="Select procurement types..."
+                  />
+                ) : (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {(product?.procurement_types || []).length > 0 ? (
+                      product.procurement_types.map((type: any) => (
+                        <Badge key={type.id} variant="secondary">
+                          {type.name}
+                        </Badge>
+                      ))
+                    ) : (
+                      <p className="text-muted-foreground">N/A</p>
+                    )}
+                  </div>
                 )}
               </div>
               <div className="space-y-2">
