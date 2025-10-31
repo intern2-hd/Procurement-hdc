@@ -10,8 +10,8 @@ worker_class = "gevent"
 worker_connections = 1000
 
 # Timeout: keep slightly higher to tolerate DB or network lag
-timeout = 90
-graceful_timeout = 60
+timeout = 120
+graceful_timeout = 90
 keepalive = 10
 
 # Bind to all interfaces on port 8000 (Render default)
@@ -27,4 +27,4 @@ errorlog = "-"
 loglevel = "info"
 
 # Preload app disabled — avoids large shared memory footprint
-preload_app = False
+# preload_app = False
