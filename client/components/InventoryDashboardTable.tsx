@@ -1,8 +1,15 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { CheckCircle2, XCircle, AlertCircle, HelpCircle } from "lucide-react";
-
+import {
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  HelpCircle,
+  Hash,
+  LayoutGrid,
+} from "lucide-react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -54,6 +61,10 @@ interface DashboardData {
 interface InventoryDashboardTableProps {
   data: DashboardData[];
   endDate: Date;
+  viewMode: "icons" | "numbers";
+  setViewMode: React.Dispatch<React.SetStateAction<"icons" | "numbers">>;
+  isViewChanging: boolean;
+  setIsViewChanging: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 const STORAGE_KEY = "inventory-dashboard-visible-columns";
@@ -74,6 +85,10 @@ const getLast30Days = (endDate: Date) => {
 export const InventoryDashboardTable = ({
   data,
   endDate,
+  viewMode,
+  setViewMode,
+  isViewChanging,
+  setIsViewChanging,
 }: InventoryDashboardTableProps) => {
   const dateColumns = getLast30Days(endDate);
 
@@ -172,22 +187,66 @@ export const InventoryDashboardTable = ({
         if (!metric) {
           return <span className="text-muted-foreground">-</span>;
         }
-        return (
-          <TooltipProvider delayDuration={100}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>{getStatusIcon(metric)}</span>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>Stock: {metric.available_stock}</p>
-                <p>
-                  Min: {metric.min_stock} / Max: {metric.max_stock}
-                </p>
-                <p>DRR: {metric.sales_rate}</p>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        );
+        if (viewMode === "icons") {
+          // This is your original code for showing icons
+          return (
+            <TooltipProvider delayDuration={100}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span>{getStatusIcon(metric)}</span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>Stock: {metric.available_stock}</p>
+                  <p>
+                    Min: {metric.min_stock} / Max: {metric.max_stock}
+                  </p>
+                  {/* I added formatting here to make it a clean number */}
+                  <p>DRR: {Number(metric.sales_rate).toFixed(2)}</p>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          );
+        } else {
+          // --- THIS IS THE NEW "NUMBERS" VIEW ---
+          // It now shows the stock value.
+          const stock = metric.available_stock;
+          const drr = Number(metric.sales_rate);
+
+          return (
+            <TooltipProvider delayDuration={100}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  {/* We now display the stock value.
+                        We'll also add the same icon coloring as a background
+                        to keep the visual warning.
+                      */}
+                  <span
+                    className={`text-sm cursor-default p-1 rounded font-medium ${
+                      stock === 0
+                        ? "text-muted-foreground"
+                        : stock < metric.min_stock
+                          ? "text-destructive"
+                          : stock > metric.max_stock
+                            ? "text-yellow-600" // Using 600 for better text visibility
+                            : "text-green-600" // Using 600 for better text visibility
+                    }`}
+                  >
+                    {/* Display the stock number */}
+                    {typeof stock === "number" ? stock : "-"}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {/* The tooltip still shows all details */}
+                  <p>Stock: {stock}</p>
+                  <p>
+                    Min: {metric.min_stock} / Max: {metric.max_stock}
+                  </p>
+                  <p>DRR: {isNaN(drr) ? "N/A" : drr.toFixed(2)}</p>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          );
+        }
       },
     })),
   ];
@@ -210,7 +269,30 @@ export const InventoryDashboardTable = ({
 
   return (
     <div>
-      <div className="mb-4 text-right">
+      <div className="flex justify-end items-center gap-4 mb-4">
+        {/* This is the new Toggle Button */}
+        <Tabs
+          value={viewMode}
+          onValueChange={(value: string) => {
+            if (isViewChanging) return; // Prevents clicks while changing
+            setIsViewChanging(true); // Set loading state
+            setViewMode(value as "icons" | "numbers");
+          }}
+          className="w-[200px]" // Give it a fixed width
+        >
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="icons" disabled={isViewChanging}>
+              {/* <LayoutGrid className="h-4 w-4 mr-2" /> */}
+              Status
+            </TabsTrigger>
+            <TabsTrigger value="numbers" disabled={isViewChanging}>
+              {/* <Hash className="h-4 w-4 mr-2" /> */}
+              Stock
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        {/* This is your existing "Select Columns" button */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline">Select Columns</Button>

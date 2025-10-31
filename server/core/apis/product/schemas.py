@@ -3,7 +3,7 @@ from core.models.product.brand import Brand
 from core.models.product.classification import Classification
 from core.models.product.fabric import Fabric
 from core.models.product.hsn import hsnCode
-from core.models.product.product import Product, ProductTag
+from core.models.product.product import Product, ProductTag, ProcurementType
 from core.models.product.size import Size
 from core.models.product.tag import Tag
 from core.models.user.user import User
@@ -14,6 +14,15 @@ from core.models.product.bombing import ProductBombing
 class VendorSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = User
+        load_instance = True
+
+    id = ma.auto_field()
+    name = ma.auto_field()
+
+
+class ProcurementTypeSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = ProcurementType
         load_instance = True
 
     id = ma.auto_field()
@@ -43,6 +52,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     fabrics = ma.auto_field()
     tags = ma.auto_field()
     preferred_vendors = ma.Nested(VendorSchema, many=True)
+    procurement_types = ma.Nested(ProcurementTypeSchema, many=True)
 
     color = ma.auto_field()
     size = ma.auto_field()

@@ -234,6 +234,8 @@ const InventoryDashboardPage = () => {
   }>({ isOpen: false, title: "", items: [] });
   const [isModalLoading, setIsModalLoading] = useState(false);
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"icons" | "numbers">("icons");
+  const [isViewChanging, setIsViewChanging] = useState(false);
 
   const handleFilterChange = (
     field: keyof typeof filterSelections,
@@ -339,6 +341,10 @@ const InventoryDashboardPage = () => {
     };
     fetchCollectionsForOwner();
   }, [filterSelections.owner_name, isLoadingFilters]);
+
+  useEffect(() => {
+    setIsViewChanging(false);
+  }, [viewMode]);
 
   // --- Main Data Fetching Effect (with Independent Fetches) ---
   useEffect(() => {
@@ -670,6 +676,17 @@ const InventoryDashboardPage = () => {
           )}
         </div>
       )}
+      {/* <div className="flex justify-end mb-4">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() =>
+            setViewMode((prev) => (prev === "icons" ? "numbers" : "icons"))
+          }
+        >
+          {viewMode === "icons" ? "Stock" : "Status"}
+        </Button>
+      </div> */}
       {/* Table and Pagination */}
       {isLoading && currentData.length === 0 ? (
         <div className="flex justify-center items-center h-64">
@@ -677,7 +694,14 @@ const InventoryDashboardPage = () => {
         </div>
       ) : currentData.length > 0 ? (
         <>
-          <InventoryDashboardTable data={currentData} endDate={selectedEndDate} />
+          <InventoryDashboardTable
+            data={currentData}
+            endDate={selectedEndDate}
+            viewMode={viewMode}
+            setViewMode={setViewMode}
+            isViewChanging={isViewChanging}
+            setIsViewChanging={setIsViewChanging}
+          />
           {pagination && (
             <div className="flex items-center justify-between mt-4">
               <p className="text-sm text-muted-foreground">
