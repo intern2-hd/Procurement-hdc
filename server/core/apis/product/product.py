@@ -171,12 +171,29 @@ def edit(user_id, user_role):
         if "procurement_type_ids" in payload:
             from core.models.product.product import ProcurementType
 
-            procurement_types = ProcurementType.query.filter(
-                ProcurementType.id.in_(payload["procurement_type_ids"])
-            ).all()
-            product.procurement_type_links = [
-                ProductProcurementType(procurement_type=pt) for pt in procurement_types
-            ]
+            new_procurement_type_ids = payload["procurement_type_ids"]
+
+            # --- THE FIX ---
+            # 1. Delete all existing procurement links for this product
+            ProductProcurementType.query.filter_by(product_id=product.id).delete()
+
+            # 2. Create and add the new links
+            new_procurement_links = []
+            if new_procurement_type_ids:
+                # 3. Get the ProcurementType objects to link
+                procurement_types = ProcurementType.query.filter(
+                    ProcurementType.id.in_(new_procurement_type_ids)
+                ).all()
+
+                # 4. Create the new association objects
+                new_procurement_links = [
+                    ProductProcurementType(product=product, procurement_type=pt)
+                    for pt in procurement_types
+                ]
+
+            # 5. Add them all to the session
+            db.session.add_all(new_procurement_links)
+            # --- END OF FIX ---
 
         db.session.commit()
         cache.clear()
