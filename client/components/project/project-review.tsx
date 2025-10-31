@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useMemo, useState, useEffect, useCallback } from "react";
 import {
   Eye,
   CheckCircle,
@@ -10,9 +10,16 @@ import {
   ChevronDown,
   ChevronUp,
   BarChart3,
+  RotateCcw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Product } from "@/middleware";
+
+// NOTE: Assuming Product type is defined in a separate file or can be mocked if not strictly needed for this file.
+interface Product {
+  id: number;
+  sku: string;
+  // Add other necessary Product properties if known
+}
 
 // ---------------- Type Definitions ----------------
 interface SkuDetail {
@@ -58,6 +65,8 @@ const getStatusColor = (status: string) => {
       return "bg-gray-400";
     case "raised":
       return "bg-yellow-600";
+    case "cancelled":
+      return "bg-red-700"; // Added color for Cancelled
     default:
       return "bg-gray-500";
   }
@@ -79,39 +88,62 @@ const calculateRatioProgress = (qty: number, completion_qty: number): number => 
   return Math.min(100, Math.round((completion_qty / qty) * 100));
 };
 
+// **Helper to extract email prefix**
+const getEmailPrefix = (email: string): string => {
+  const parts = email.split("@");
+  return parts.length > 0 ? parts[0] : email;
+};
+
+// **Available statuses for the filter**
+const STATUS_OPTIONS = ["Default", "New", "In-Progress", "Completed", "Cancelled", "Raised"];
+
 // ---------------- Small Components ----------------
 const ProgressCircle = ({
   completed,
   total,
+  isOverdue, // 💡 NEW PROP
 }: {
   completed: number;
   total: number;
+  isOverdue: boolean; // 💡 NEW PROP TYPE
 }) => {
   const percentage = calculateRatioProgress(total, completed);
-  const color =
-    percentage === 100
-      ? "#10B981"
-      : percentage > 0
-      ? "#3B82F6"
-      : "#EF4444";
+  
+  // 💡 CUSTOM COLOR LOGIC: Prioritize Overdue (Red)
+  let color = "#EF4444"; // Default red (Tailwind red-500)
+  
+  if (isOverdue) {
+      color = "#EF4444"; // Force Red for Overdue
+  } else if (percentage >= 100) {
+    color = "#10B981"; // Green (Completed)
+  } else if (percentage >= 75) {
+    color = "#3B82F6"; // Blue (High Progress)
+  } else if (percentage >= 25) {
+    color = "#F59E0B"; // Amber (Medium Progress)
+  } else {
+    color = "#0c0808ff"; // Default to a dark color for very low/zero progress (and not overdue)
+  }
+
+  // Text color logic updated to include overdue check
+  const centerTextColor = isOverdue
+    ? "text-red-700 dark:text-red-400"
+    : percentage === 100
+    ? "text-green-700 dark:text-green-400"
+    : percentage >0
+    ? "text-blue-700 dark:text-blue-400"
+    : "text-gray-700 dark:text-gray-400";
+
 
   return (
     <div
       className="relative w-16 h-16 rounded-full flex items-center justify-center"
       style={{
+        // Uses the calculated 'color' variable
         background: `conic-gradient(${color} ${percentage}%, #E5E7EB ${percentage}%)`,
       }}
     >
       <div className="absolute w-14 h-14 bg-white dark:bg-gray-800 rounded-full flex items-center justify-center border border-gray-200 dark:border-gray-700">
-        <span
-          className={`font-semibold ${
-            percentage === 100
-              ? "text-green-700 dark:text-green-400"
-              : percentage > 0
-              ? "text-blue-700 dark:text-blue-400"
-              : "text-red-700 dark:text-red-400"
-          }`}
-        >
+        <span className={`font-semibold ${centerTextColor}`}>
           {completed}/{total}
         </span>
       </div>
@@ -171,7 +203,13 @@ export default function ProjectReview({
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
-  const [showMatrix, setShowMatrix] = useState<boolean>(false);
+  const [showMatrix, setShowMatrix] = useState<boolean>(true);
+  const [selectedStatus, setSelectedStatus] = useState<string>("Default");
+
+  const handleViewTicket = useCallback((ticket: TicketBifurcation) => {
+    const url = `/project-house/sub_project/${ticket.project_id}`;
+    window.open(url, "_blank");
+  }, []);
 
   const skuMap = useMemo(() => {
     return new Map(allskus.map((s) => [s.id, s.sku]));
@@ -179,26 +217,57 @@ export default function ProjectReview({
 
   const userTickets = useMemo(() => {
     if (!selectedUserId) return [];
-    return tickets.filter((t) => {
+
+    const startTimestamp = startDate ? new Date(startDate).getTime() : 0;
+    const endTimestamp = endDate
+      ? new Date(endDate).setHours(23, 59, 59, 999)
+      : Infinity;
+
+    let filtered = tickets.filter((t) => {
+      // Filter 1: By User
       if (t.owner_id !== selectedUserId) return false;
-      const d = new Date(t.deadline_date).getTime();
-      const after = startDate ? d >= new Date(startDate).getTime() : true;
-      const before = endDate ? d <= new Date(endDate).getTime() : true;
-      return after && before;
+
+      // Filter 2: By Date Range (using deadline_date)
+      const deadlineTimestamp = new Date(t.deadline_date).getTime();
+      const after = deadlineTimestamp >= startTimestamp;
+      const before = deadlineTimestamp <= endTimestamp;
+      if (!(after && before)) return false;
+
+      // Filter 3: By Status
+      if (selectedStatus === "Default") {
+        // Default View: Show only New and In-Progress for maximum actionability
+        const status = t.status.toLowerCase();
+        return status === "new" || status === "in-progress" || status === "raised";
+      } else {
+        // User has selected a specific status (e.g., Completed)
+        return t.status.toLowerCase() === selectedStatus.toLowerCase();
+      }
     });
-  }, [selectedUserId, tickets, startDate, endDate]);
+
+    // 2. SORTING: Sort by nearest deadline (ascending order)
+    filtered.sort((a, b) => {
+      const dateA = new Date(a.deadline_date).getTime();
+      const dateB = new Date(b.deadline_date).getTime();
+      return dateA - dateB;
+    });
+
+    return filtered;
+  }, [selectedUserId, tickets, startDate, endDate, selectedStatus]);
 
   const selectedUser = allUsers.find((u) => u.id === selectedUserId);
 
   const stats = useMemo(() => {
-    const now = new Date();
+    const now = new Date().getTime();
+
     return userTickets.reduce(
       (a, t) => {
         a.total++;
         const s = t.status.toLowerCase();
         if (s === "completed") a.completed++;
         else if (s === "in-progress") a.inProgress++;
-        if (s !== "completed" && new Date(t.deadline_date) < now) a.overdue++;
+
+        const deadlineTimestamp = new Date(t.deadline_date).getTime();
+        if (s !== "completed" && deadlineTimestamp < now) a.overdue++;
         return a;
       },
       { completed: 0, inProgress: 0, overdue: 0, total: 0 }
@@ -206,18 +275,20 @@ export default function ProjectReview({
   }, [userTickets]);
 
   const skuProgressMatrix = useMemo(() => {
-    const allUniqueSkus = new Map<number, SkuDetail>();
+    const uniqueSkus = new Map<number, SkuDetail>();
     userTickets.forEach((t) =>
       t.skus.forEach((sku) => {
-        if (!allUniqueSkus.has(sku.sku_id)) {
-          allUniqueSkus.set(sku.sku_id, {
+        if (!uniqueSkus.has(sku.sku_id)) {
+          uniqueSkus.set(sku.sku_id, {
             ...sku,
             sku: skuMap.get(sku.sku_id) || sku.sku,
           });
         }
       })
     );
-    const skusAsRows = Array.from(allUniqueSkus.values());
+
+    const skusAsRows = Array.from(uniqueSkus.values());
+
     const matrixData = skusAsRows.map((skuRow) => {
       const rowData: Record<number, { qty: number; completion_qty: number }> =
         {};
@@ -229,12 +300,14 @@ export default function ProjectReview({
       });
       return { sku: skuRow, ticketProgress: rowData };
     });
+
     return { skusAsRows, matrixData };
   }, [userTickets, skuMap]);
 
   const resetFilters = () => {
     setStartDate("");
     setEndDate("");
+    setSelectedStatus("Default");
   };
 
   return (
@@ -250,19 +323,39 @@ export default function ProjectReview({
         </label>
         <select
           value={selectedUserId || ""}
-          onChange={(e) => setSelectedUserId(Number(e.target.value))}
+          // Set to null if value is empty string, otherwise convert to number
+          onChange={(e) => setSelectedUserId(Number(e.target.value) || null)} 
           className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500"
         >
           <option value="">-- Select User --</option>
           {allUsers.map((user) => (
             <option key={user.id} value={user.id}>
-              {user.name} ({user.email})
+              {user.name} ({getEmailPrefix(user.email)})
             </option>
           ))}
         </select>
-
+        
+        {/* **STATUS FILTER** */}
+        <label className="font-semibold text-gray-700 dark:text-gray-300">
+          Status:
+        </label>
+        <select
+          value={selectedStatus}
+          onChange={(e) => setSelectedStatus(e.target.value)}
+          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500"
+        >
+          {STATUS_OPTIONS.map((status) => (
+            <option key={status} value={status}>
+              {status}
+            </option>
+          ))}
+        </select>
+        
+        {/* Date Filters */}
         <div className="flex flex-wrap items-center gap-3 ml-auto">
-          <label className="text-sm text-gray-600 dark:text-gray-400">From:</label>
+          <label className="text-sm text-gray-600 dark:text-gray-400">
+            From:
+          </label>
           <input
             type="date"
             value={startDate}
@@ -276,12 +369,12 @@ export default function ProjectReview({
             onChange={(e) => setEndDate(e.target.value)}
             className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm"
           />
-          {(startDate || endDate) && (
+          {(startDate || endDate || selectedStatus !== "Default") && (
             <button
               onClick={resetFilters}
-              className="px-3 py-1 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-md text-sm hover:bg-gray-300 dark:hover:bg-gray-600 transition"
+              className="px-3 py-1 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-md text-sm hover:bg-gray-300 dark:hover:bg-gray-600 transition flex items-center gap-1"
             >
-              Reset
+              <RotateCcw className="w-3 h-3" /> Reset
             </button>
           )}
         </div>
@@ -297,7 +390,7 @@ export default function ProjectReview({
             transition={{ duration: 0.3 }}
           >
             <h2 className="text-2xl font-semibold text-gray-800 dark:text-gray-200 mb-4">
-              Metrics for {selectedUser.name}
+              Metrics for <span className="text-blue-600 dark:text-blue-400">{selectedUser.name}</span>
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               <StatCard title="Total Projects" value={stats.total} color="border-blue-500" icon={Folder} />
@@ -327,7 +420,7 @@ export default function ProjectReview({
                         "ID",
                         "Project",
                         "Status",
-                        "Deadline",
+                        "Deadline", 
                         "Progress",
                         "Updated",
                         "Actions",
@@ -344,17 +437,19 @@ export default function ProjectReview({
                   <tbody>
                     {userTickets.map((ticket) => {
                       const progress = calculateProgress(ticket.skus);
+                      // 💡 CALCULATE IS OVERDUE HERE for the main table
                       const isOverdue =
-                        new Date(ticket.deadline_date) < new Date() &&
+                        new Date(ticket.deadline_date).getTime() < new Date().getTime() &&
                         ticket.status.toLowerCase() !== "completed";
 
-                      // Progress bar color based on % (smooth transition)
                       const progressColor =
                         progress >= 90
                           ? "bg-green-500"
                           : progress >= 50
                           ? "bg-blue-500"
                           : "bg-yellow-500";
+                      
+                      const rowColor = isOverdue ? "bg-red-50 dark:bg-red-950" : ""; // Optional: highlight overdue rows
 
                       return (
                         <motion.tr
@@ -366,7 +461,7 @@ export default function ProjectReview({
                             scale: 1.01,
                             backgroundColor: "rgba(243,244,246,0.3)",
                           }}
-                          className="transition-all duration-200 border-b dark:border-gray-700 last:border-none"
+                          className={`transition-all duration-200 border-b dark:border-gray-700 last:border-none ${rowColor}`}
                         >
                           <td className="px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300">
                             {ticket.project_id}
@@ -433,7 +528,7 @@ export default function ProjectReview({
 
                 {userTickets.length === 0 && (
                   <div className="text-center text-gray-500 dark:text-gray-400 py-10">
-                    No tickets found.
+                    No tickets found for the selected user, status, or date range.
                   </div>
                 )}
               </div>
@@ -473,7 +568,7 @@ export default function ProjectReview({
                   <div className="bg-white dark:bg-gray-800 mt-6 p-6 rounded-xl shadow border dark:border-gray-700">
                     {skuProgressMatrix.matrixData.length === 0 ? (
                       <div className="text-center text-gray-500 dark:text-gray-400 py-10">
-                        No SKU data available.
+                        No SKU data available for these tickets.
                       </div>
                     ) : (
                       <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
@@ -504,12 +599,24 @@ export default function ProjectReview({
                                 </td>
                                 {userTickets.map((ticket) => {
                                   const progress = row.ticketProgress[ticket.project_id];
+                                  
+                                  // 💡 CALCULATE IS OVERDUE HERE for the SKU matrix
+                                  const now = new Date().getTime(); 
+                                  const deadlineTime = new Date(ticket.deadline_date).getTime();
+                                  
+                                  const isTicketOverdue =
+                                      // Condition A: Deadline is in the past
+                                      deadlineTime < now && 
+                                      // Condition B: Ticket is not marked as completed
+                                      ticket.status.toLowerCase() !== "completed"; 
+
                                   return (
                                     <td key={ticket.project_id} className="px-2 py-2 text-center">
                                       {progress.qty > 0 ? (
                                         <ProgressCircle
                                           completed={progress.completion_qty}
                                           total={progress.qty}
+                                          isOverdue={isTicketOverdue} // Pass the calculated overdue status
                                         />
                                       ) : (
                                         <span className="text-gray-400">-</span>
