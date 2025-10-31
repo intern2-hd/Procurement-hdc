@@ -195,12 +195,26 @@ def bulk_import_products(user_id: int, _user_role):
         logger.info(f"Import {import_id}: Reading file {file.filename}")
         df = _read_file_to_dataframe(file)
         logger.info(f"Import {import_id}: Validating dataframe with {len(df)} rows")
-        df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col = (
-            _validate_and_prepare_dataframe(df, import_id)
-        )
+        (
+            df,
+            col_map,
+            tags_col,
+            tag_owners_col,
+            fabrics_col,
+            preferred_vendors_col,
+            procurement_types_col,
+        ) = _validate_and_prepare_dataframe(df, import_id)
         logger.info(f"Import {import_id}: Processing {len(df)} products in batches")
         processed = _process_products_in_batches(
-            (df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col),
+            (
+                df,
+                col_map,
+                tags_col,
+                tag_owners_col,
+                fabrics_col,
+                preferred_vendors_col,
+                procurement_types_col,
+            ),
             user_id,
             import_id,
         )
