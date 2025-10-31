@@ -31,7 +31,6 @@ class TypeEnum(enum.Enum):
     finished_goods = "Finished Goods"
     raw_material = "Raw Material"
     packaging = "Packaging"
-    in_house = "In-house"
     semi_finished = "Semi Finished"
 
 
@@ -70,6 +69,12 @@ class ProductProcurementType(db.Model):
 
     product = db.relationship("Product", back_populates="procurement_type_links")
     procurement_type = db.relationship("ProcurementType", backref="product_links")
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "product_id", "procurement_type_id", name="unique_product_procurement_type"
+        ),
+    )
 
     @classmethod
     def get_by_procurement_type(cls, procurement_type_id):
