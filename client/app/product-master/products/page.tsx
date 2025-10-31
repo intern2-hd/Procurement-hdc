@@ -21,6 +21,7 @@ import {
   ProductFabricsService,
   ProductTagsService,
   UsersService,
+  ProcurementTypesService,
 } from "@/middleware";
 import { User } from "@/middleware/models/User";
 
@@ -34,6 +35,7 @@ import { ProductCategory } from "@/middleware/models/product-master/ProductCateg
 import { ProductFabric } from "@/middleware/models/product-master/ProductFabric";
 import { HsnCode } from "@/middleware/models/product-master/HsnCode";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
+import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
 
 import { nullable, z } from "zod";
 import { toast } from "sonner";
@@ -104,6 +106,7 @@ const ProductSchema = z.object({
   available_stock: z.number().nullable().optional(),
   daily_run_rate: z.number().nullable().optional(),
   preferred_vendor_ids: z.array(z.number()).optional(),
+  procurement_type_ids: z.array(z.number()).optional(),
 });
 
 type ProductForm = z.infer<typeof ProductSchema>; // Define ProductForm type
@@ -155,6 +158,7 @@ function ProductsPage() {
   const [fabrics, setFabrics] = useState<ProductFabric[]>([]);
   const [tags, setTags] = useState<ProductTag[]>([]);
   const [allVendors, setAllVendors] = useState<User[]>([]);
+  const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
 
   const [bombingSkus, setBombingSkus] = useState<ProductBombingSku[]>([]);
   const [bombingMessage, setBombingMessage] = useState<MessageState | null>(null);
@@ -250,6 +254,12 @@ function ProductsPage() {
       initialValue: [],
     },
     {
+      name: "procurement_type_ids",
+      label: "Procurement Types",
+      type: "array",
+      initialValue: [],
+    },
+    {
       name: "vendor_lead_time",
       label: "Vendor lead time",
       type: "number",
@@ -332,17 +342,27 @@ function ProductsPage() {
   const loadAllDropdownData = useCallback(async () => {
     // setDropdownsLoading(true);
     try {
-      const [cats, brs, szs, hsn, cls, fabs, productTagsResponse, vendors] =
-        await Promise.all([
-          ProductCategoriesService.getProductCategories(),
-          ProductBrandsService.getBrands(),
-          ProductSizesService.getSizes(),
-          HsnCodesService.getCodes(),
-          ProductClassificationsService.getClassifications(),
-          ProductFabricsService.getProductFabrics(),
-          ProductTagsService.getProductTags(),
-          UsersService.getAllVendors(),
-        ]);
+      const [
+        cats,
+        brs,
+        szs,
+        hsn,
+        cls,
+        fabs,
+        productTagsResponse,
+        vendors,
+        procurementTypes,
+      ] = await Promise.all([
+        ProductCategoriesService.getProductCategories(),
+        ProductBrandsService.getBrands(),
+        ProductSizesService.getSizes(),
+        HsnCodesService.getCodes(),
+        ProductClassificationsService.getClassifications(),
+        ProductFabricsService.getProductFabrics(),
+        ProductTagsService.getProductTags(),
+        UsersService.getAllVendors(),
+        ProcurementTypesService.getProcurementTypes(),
+      ]);
 
       setCategories(cats);
       setBrands(brs);
@@ -351,6 +371,7 @@ function ProductsPage() {
       setClassification(cls);
       setFabrics(fabs);
       setAllVendors(vendors);
+      setProcurementTypes(procurementTypes);
       if (productTagsResponse && Array.isArray(productTagsResponse.tags)) {
         setTags(productTagsResponse.tags);
       } else {
@@ -797,6 +818,7 @@ function ProductsPage() {
               isLoadingSkus={isLoadingSkus}
               bombingMessage={bombingMessage}
               allVendors={allVendors}
+              procurementTypes={procurementTypes}
             />
             {/* Dialog of Print Labels */}
             <Dialog
