@@ -921,7 +921,7 @@ export default function EditPRForm({
                     if (!imageUrls) return null;
 
                     return (
-                      <div className="flex flex-row items-center gap-4">
+                      <div className="flex flex-row justify-start items-start gap-4">
                         {/* Inventory Section */}
                         {inventoryData ? (
                           <>
@@ -1085,13 +1085,13 @@ export default function EditPRForm({
                                       mrDataMap[currentSkuId].map((mr, idx) => (
                                         <div
                                           key={idx}
-                                          className="flex justify-between items-center px-3 py-2 text-sm"
+                                          className="flex justify-between items-center px-3 py-1 text-sm"
                                         >
-                                          <div className="grid grid-cols-10 gap-20 w-full">
+                                          <div className="grid grid-cols-9 gap-20 w-full">
                                             <span>
                                               <b>POID:</b> {mr.id}
                                             </span>
-                                            <span className="col-span-2">
+                                            <span className="col-span-1">
                                               <b>Vendor:</b>{" "}
                                               {mr.vendor_name ??
                                                 `ID: ${mr.vendor_code}`}
@@ -1106,7 +1106,7 @@ export default function EditPRForm({
                                             <span>
                                               <b>Date:</b> {mr.date}
                                             </span>
-                                            <span className="col-span-1">
+                                            <span>
                                               <b>Status:</b>{" "}
                                               {mr.is_open ? (
                                                 <span className="font-semibold text-green-600 dark:text-green-400">
