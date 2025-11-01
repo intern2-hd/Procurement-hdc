@@ -823,11 +823,11 @@ export default function AddPRForm({
                             ) : mrHistory[currentSku]?.length > 0 ? (
                               mrHistory[currentSku].map((mr, idx) => (
                                 <div key={idx} className="px-3 py-2 text-sm">
-                                  <div className="grid grid-cols-9 gap-20 w-full">
+                                  <div className="grid grid-cols-10 gap-20 w-full">
                                     <span>
                                       <b>POID:</b> {mr.id}
                                     </span>
-                                    <span>
+                                    <span className="col-span-2">
                                       <b>Vendor:</b>{" "}
                                       {mr.vendor_name ?? `ID: ${mr.vendor_code}`}
                                     </span>

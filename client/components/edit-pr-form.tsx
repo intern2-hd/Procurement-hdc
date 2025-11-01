@@ -579,37 +579,63 @@ export default function EditPRForm({
 
   const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
 
-  useEffect(() => {
-    async function fetchAllMR() {
-      const newMrDataMap: Record<number, MR[]> = {};
-      const newLoadingMap: Record<number, boolean> = {};
+  // useEffect(() => {
+  //   async function fetchAllMR() {
+  //     const newMrDataMap: Record<number, MR[]> = {};
+  //     const newLoadingMap: Record<number, boolean> = {};
 
-      for (const skuItem of updateSkuBifurcation) {
-        const skuId = Number(skuItem.skuid);
-        if (!skuId) continue;
+  //     for (const skuItem of updateSkuBifurcation) {
+  //       const skuId = Number(skuItem.skuid);
+  //       if (!skuId) continue;
 
-        try {
-          newLoadingMap[skuId] = true;
+  //       try {
+  //         newLoadingMap[skuId] = true;
 
-          // Make sure your service returns MR[]
-          const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
-          newMrDataMap[skuId] = mrArray;
-        } catch (error) {
-          console.error(`Error fetching MR for SKU ${skuId}: `, error);
-          newMrDataMap[skuId] = [];
-        } finally {
-          newLoadingMap[skuId] = false;
-        }
-      }
+  //         // Make sure your service returns MR[]
+  //         const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
+  //         newMrDataMap[skuId] = mrArray;
+  //       } catch (error) {
+  //         console.error(`Error fetching MR for SKU ${skuId}: `, error);
+  //         newMrDataMap[skuId] = [];
+  //       } finally {
+  //         newLoadingMap[skuId] = false;
+  //       }
+  //     }
 
-      setMrDataMap(newMrDataMap);
-      setLoadingMrMap(newLoadingMap);
+  //     setMrDataMap(newMrDataMap);
+  //     setLoadingMrMap(newLoadingMap);
+  //   }
+
+  //   if (updateSkuBifurcation.length > 0) {
+  //     fetchAllMR();
+  //   }
+  // }, [updateSkuBifurcation]);
+
+  // ... inside your EditPRForm component, near your other state definitions ...
+
+  const fetchMrDataForRow = async (skuId: number, index: number) => {
+    // 1. If we already have the data, just open the panel
+    if (mrDataMap[skuId]) {
+      setOpenMRIndex(openMRIndex === index ? null : index);
+      return;
     }
 
-    if (updateSkuBifurcation.length > 0) {
-      fetchAllMR();
+    // 2. Set loading state *for this row* and open the panel
+    setLoadingMrMap((prev) => ({ ...prev, [skuId]: true }));
+    setOpenMRIndex(index);
+
+    try {
+      // 3. Fetch the data
+      const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
+      setMrDataMap((prev) => ({ ...prev, [skuId]: mrArray || [] }));
+    } catch (error) {
+      console.error(`Error fetching MR for SKU ${skuId}: `, error);
+      setMrDataMap((prev) => ({ ...prev, [skuId]: [] })); // Set empty on error
+    } finally {
+      // 4. Turn off loading for this row
+      setLoadingMrMap((prev) => ({ ...prev, [skuId]: false }));
     }
-  }, [updateSkuBifurcation]);
+  };
 
   const [isCarouselOpen, setIsCarouselOpen] = useState(false);
   const [carouselImages, setCarouselImages] = useState<string[]>([]);
@@ -895,7 +921,7 @@ export default function EditPRForm({
                     if (!imageUrls) return null;
 
                     return (
-                      <div className="flex flex-row items-center gap-4">
+                      <div className="flex flex-row justify-start items-start gap-4">
                         {/* Inventory Section */}
                         {inventoryData ? (
                           <>
@@ -1000,9 +1026,23 @@ export default function EditPRForm({
                               variant="ghost"
                               size="icon"
                               type="button"
-                              onClick={() =>
-                                setOpenMRIndex(openMRIndex === index ? null : index)
-                              }
+                              onClick={() => {
+                                // Get the current SKU's ID right here
+                                const currentSku = form.watch(
+                                  `sku_bifurcation.${index}.sku`,
+                                );
+                                const currentSkuId = skuLookup[currentSku]?.id;
+
+                                if (openMRIndex === index) {
+                                  setOpenMRIndex(null); // Just close it if it's already open
+                                } else if (currentSkuId) {
+                                  fetchMrDataForRow(currentSkuId, index); // Fetch data for this row
+                                } else {
+                                  // No SKU ID, just open to show the "No SKU ID" message
+                                  console.warn("No SKU ID to fetch MR data for.");
+                                  setOpenMRIndex(index);
+                                }
+                              }}
                             >
                               <Eye className="w-4 h-4" />
                             </Button>
@@ -1045,13 +1085,13 @@ export default function EditPRForm({
                                       mrDataMap[currentSkuId].map((mr, idx) => (
                                         <div
                                           key={idx}
-                                          className="flex justify-between items-center px-3 py-2 text-sm"
+                                          className="flex justify-between items-center px-3 py-1 text-sm"
                                         >
                                           <div className="grid grid-cols-9 gap-20 w-full">
                                             <span>
                                               <b>POID:</b> {mr.id}
                                             </span>
-                                            <span>
+                                            <span className="col-span-1">
                                               <b>Vendor:</b>{" "}
                                               {mr.vendor_name ??
                                                 `ID: ${mr.vendor_code}`}
@@ -1066,7 +1106,7 @@ export default function EditPRForm({
                                             <span>
                                               <b>Date:</b> {mr.date}
                                             </span>
-                                            <span className="col-span-1">
+                                            <span>
                                               <b>Status:</b>{" "}
                                               {mr.is_open ? (
                                                 <span className="font-semibold text-green-600 dark:text-green-400">

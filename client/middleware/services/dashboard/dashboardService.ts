@@ -169,6 +169,24 @@ export class DashboardService {
     });
   }
 
+  public static exportInventoryToCsv(filters: BaseFilters): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/inventory/items/export",
+      query: {
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
+      },
+      // This is the correct way, matching the working ProductsService
+      mediaType: "blob",
+    });
+  }
+
   // --- NEW: Profitability Methods ---
   public static getProfitabilityItems(
     filters: ProfitabilityPaginationFilters,

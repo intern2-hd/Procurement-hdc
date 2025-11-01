@@ -23,6 +23,8 @@ from core.models.product.product import (
     ProductValueEnum,
     ProductUtilizationEnum,
     ProductPreferredVendor,
+    ProductProcurementType,
+    ProcurementType,
 )
 from core.models.user.user import User
 from core.models.product.size import Size
@@ -193,12 +195,26 @@ def bulk_import_products(user_id: int, _user_role):
         logger.info(f"Import {import_id}: Reading file {file.filename}")
         df = _read_file_to_dataframe(file)
         logger.info(f"Import {import_id}: Validating dataframe with {len(df)} rows")
-        df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col = (
-            _validate_and_prepare_dataframe(df, import_id)
-        )
+        (
+            df,
+            col_map,
+            tags_col,
+            tag_owners_col,
+            fabrics_col,
+            preferred_vendors_col,
+            procurement_types_col,
+        ) = _validate_and_prepare_dataframe(df, import_id)
         logger.info(f"Import {import_id}: Processing {len(df)} products in batches")
         processed = _process_products_in_batches(
-            (df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col),
+            (
+                df,
+                col_map,
+                tags_col,
+                tag_owners_col,
+                fabrics_col,
+                preferred_vendors_col,
+                procurement_types_col,
+            ),
             user_id,
             import_id,
         )
@@ -280,6 +296,9 @@ def _validate_and_prepare_dataframe(
     preferred_vendors_col = (
         "preferred_vendors" if "preferred_vendors" in df.columns else None
     )
+    procurement_types_col = (
+        "procurement_types" if "procurement_types" in df.columns else None
+    )
     keep_cols = list(col_map.values())
     if tags_col:
         keep_cols.append(tags_col)
@@ -289,7 +308,8 @@ def _validate_and_prepare_dataframe(
         keep_cols.append(fabrics_col)
     if preferred_vendors_col:  # Add this
         keep_cols.append(preferred_vendors_col)
-
+    if procurement_types_col:
+        keep_cols.append(procurement_types_col)
     df = df[keep_cols].dropna(subset=[col_map["sku"]])
 
     # Validate MRP for new SKUs
@@ -305,7 +325,15 @@ def _validate_and_prepare_dataframe(
         mapped_columns=len(col_map),
     )
 
-    return df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col
+    return (
+        df,
+        col_map,
+        tags_col,
+        tag_owners_col,
+        fabrics_col,
+        preferred_vendors_col,
+        procurement_types_col,
+    )
 
 
 def _validate_mrp_for_new_skus(df: pd.DataFrame, col_map: Dict, import_id: str):
@@ -537,7 +565,15 @@ def _create_column_mapping(df_cols, model_cols):
 
 
 def _process_products_in_batches(df_tup, user_id, import_id):
-    df, col_map, tags_col, tag_owners_col, fabrics_col, preferred_vendors_col = df_tup
+    (
+        df,
+        col_map,
+        tags_col,
+        tag_owners_col,
+        fabrics_col,
+        preferred_vendors_col,
+        procurement_types_col,
+    ) = df_tup
     BATCH = 100
     total, processed = len(df), 0
     _audit(
@@ -573,6 +609,7 @@ def _process_products_in_batches(df_tup, user_id, import_id):
             tag_owners_col,
             fabrics_col,
             preferred_vendors_col,
+            procurement_types_col,
             user_id,
             import_id,
             batch_num,
@@ -606,6 +643,7 @@ def _process_batch(
     tag_owners_col,
     fabrics_col,
     preferred_vendors_col,
+    procurement_types_col,
     user_id,
     import_id,
     batch_num,
@@ -615,6 +653,7 @@ def _process_batch(
     sku_tags_data: Dict[str, List[Tuple[str, Optional[str]]]] = {}
     sku_fabrics: Dict[str, List[str]] = {}
     sku_vendors: Dict[str, List[str]] = {}
+    sku_procurement_types: Dict[str, List[str]] = {}
 
     skus = [row.get(col_map["sku"]) for row in rows]
     existing_skus = {
@@ -658,12 +697,17 @@ def _process_batch(
             vendor_list = _extract_list_values(row.get(preferred_vendors_col, ""))
             if vendor_list:
                 sku_vendors[sku] = vendor_list
+        if procurement_types_col and procurement_types_col in row:
+            procurement_list = _extract_list_values(row.get(procurement_types_col, ""))
+            if procurement_list:
+                sku_procurement_types[sku] = procurement_list
 
     if payload:
         inserted, updated = _save_products(payload, import_id)
         _process_product_tags(sku_tags_data, user_id, import_id)
         _process_product_fabrics(sku_fabrics, import_id)
         _process_product_vendors(sku_vendors, import_id)
+        _process_product_procurement_types(sku_procurement_types, import_id)
         _audit(
             "batch_saved",
             import_id=import_id,
@@ -673,6 +717,85 @@ def _process_batch(
             user_id=user_id,
         )
     return len(payload)
+
+
+def _process_product_procurement_types(
+    sku_procurement_types: Dict[str, List[str]], import_id: str
+):
+    """
+    (This is a copy of _process_product_vendors)
+    """
+    if not sku_procurement_types:
+        return
+
+    _audit(
+        "procurement_type_processing_start",
+        import_id=import_id,
+        sku_count=len(sku_procurement_types),
+    )
+
+    for sku, type_names in sku_procurement_types.items():
+        prod = Product.get_by_sku(sku)
+        if not prod:
+            logger.debug(
+                "SKU %s not found for procurement type processing [Import: %s]",
+                sku,
+                import_id,
+            )
+            continue
+        _create_and_link_procurement_types(prod, type_names, import_id)
+
+
+def _create_and_link_procurement_types(
+    prod: Product, type_names: List[str], import_id: str
+) -> int:
+    """
+    (This is a copy of _create_and_link_vendors)
+    Uses 'delete-all-then-re-add' logic.
+    Assumes type_names are the names/strings from the 'procurement_types' table (e.g., "Make to Order")
+    """
+    # First, clear existing procurement type relationships for this product
+    prod.procurement_type_links.clear()
+    db.session.flush()
+
+    if not type_names:
+        db.session.commit()
+        return 0
+
+    # Find all matching procurement types in one query
+    existing_types = (
+        db.session.query(ProcurementType)
+        .filter(ProcurementType.name.in_(type_names))
+        .all()
+    )
+    type_map = {pt.name: pt for pt in existing_types}
+
+    types_linked = 0
+    for name in type_names:
+        proc_type = type_map.get(name)
+        if proc_type:
+            # Create a new link
+            link = ProductProcurementType(
+                product_id=prod.id, procurement_type_id=proc_type.id
+            )
+            db.session.add(link)
+            types_linked += 1
+        else:
+            logger.warning(
+                "Procurement Type '%s' not found for SKU %s [Import: %s]",
+                name,
+                prod.sku,
+                import_id,
+            )
+
+    db.session.commit()
+    logger.debug(
+        "Linked %d procurement types to SKU %s [Import: %s]",
+        types_linked,
+        prod.sku,
+        import_id,
+    )
+    return types_linked
 
 
 def _prepare_product_data(

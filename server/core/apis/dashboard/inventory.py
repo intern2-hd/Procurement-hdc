@@ -656,3 +656,145 @@ def get_inventory_items_by_status(user_id, user_role):
         )
 
     return APIResponse.respond({"items": data}, 200)
+
+
+@inventory_dashboard_bp.route("/inventory/items/export", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+def export_inventory_items_csv(user_id, user_role):
+    """
+    Exports filtered inventory items to a CSV file.
+    """
+    import io
+    import csv
+    from flask import Response
+    import datetime
+
+    # FIX: Get the end_date_str for the filename. It was not defined in this scope.
+    end_date_str = request.args.get("end_date") or datetime.date.today().strftime(
+        "%Y-%m-%d"
+    )
+
+    base_filtered_query, start_date, end_date = _get_filtered_products_query()
+
+    # Reuse subqueries from the main items endpoint for consistency
+    metrics_cte = (
+        select(
+            ProductDailyMetrics.product_id,
+            func.jsonb_agg(
+                func.jsonb_build_object(
+                    "date",
+                    ProductDailyMetrics.date,
+                    "available_stock",
+                    ProductDailyMetrics.available_stock,
+                ).op("ORDER BY")(ProductDailyMetrics.date.desc())
+            ).label("daily_metrics_json"),
+        )
+        .where(ProductDailyMetrics.date.between(start_date, end_date))
+        .group_by(ProductDailyMetrics.product_id)
+        .cte("metrics_cte")
+    )
+    avg_rate_subquery = (
+        db.session.query(
+            ProductDailyMetrics.product_id,
+            func.avg(cast(ProductDailyMetrics.sales_rate, Float)).label(
+                "average_run_rate"
+            ),
+        )
+        .filter(ProductDailyMetrics.date.between(start_date, end_date))
+        .group_by(ProductDailyMetrics.product_id)
+        .subquery()
+    )
+
+    tag_alias = aliased(Tag)
+
+    # Build the final query WITHOUT pagination
+    full_query = (
+        db.session.query(
+            Product.sku,
+            Product.name,
+            Product.value,
+            Product.utilization,
+            tag_alias.owners.label("owner_name"),
+            tag_alias.name.label("collection_name"),
+            avg_rate_subquery.c.average_run_rate,
+            metrics_cte.c.daily_metrics_json,
+        )
+        .outerjoin(Product.tag_links)
+        .outerjoin(tag_alias, ProductTag.tag)
+        .outerjoin(metrics_cte, Product.id == metrics_cte.c.product_id)
+        .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
+        .filter(
+            Product.id.in_(base_filtered_query.with_entities(Product.id).subquery())
+        )
+    )
+
+    # Apply the same sorting
+    full_query = full_query.order_by(
+        case(
+            (Product.value == ProductValueEnum.HIGH, 1),
+            (Product.value == ProductValueEnum.LOW, 2),
+            else_=3,
+        ),
+        case(
+            (Product.utilization == ProductUtilizationEnum.HIGH, 1),
+            (Product.utilization == ProductUtilizationEnum.LOW, 2),
+            else_=3,
+        ),
+        avg_rate_subquery.c.average_run_rate.desc().nullslast(),
+    )
+
+    results = full_query.all()
+
+    # Generate CSV in-memory
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    # Write headers
+    headers = [
+        "SKU",
+        "Name",
+        "Value",
+        "Utilization",
+        "Owner",
+        "Collection",
+        f"Avg Run Rate ({start_date.strftime('%b %d')} - {end_date.strftime('%b %d')})",
+    ]
+    # Add a header for each of the last 7 days
+    for i in range(7):
+        day = end_date - datetime.timedelta(days=i)
+        headers.append(f"{day.strftime('%b %d')}")
+    writer.writerow(headers)
+
+    # Write data rows
+    for row in results:
+        # Prepare stock data for the last 7 days
+        stock_by_date = {
+            m["date"]: m["available_stock"] for m in (row.daily_metrics_json or [])
+        }
+        stock_row_values = []
+        for i in range(7):
+            day = end_date - datetime.timedelta(days=i)
+            stock_row_values.append(stock_by_date.get(day.isoformat(), ""))
+
+        writer.writerow(
+            [
+                row.sku,
+                row.name,
+                row.value.value if row.value else "N/A",
+                row.utilization.value if row.utilization else "N/A",
+                row.owner_name or "N/A",
+                row.collection_name or "N/A",
+                f"{float(row.average_run_rate or 0.0):.2f}",
+                *stock_row_values,
+            ]
+        )
+
+    output.seek(0)
+    return Response(
+        output,
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f"attachment;filename=inventory_dashboard_export_{end_date_str}.csv"
+        },
+    )
