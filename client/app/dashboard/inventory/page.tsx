@@ -236,6 +236,39 @@ const InventoryDashboardPage = () => {
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"icons" | "numbers">("icons");
   const [isViewChanging, setIsViewChanging] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+
+  const handleExport = async () => {
+    setIsExporting(true);
+    const queryParams = {
+      ...appliedFilters,
+      search_term: searchTerm,
+      // No pagination params for export
+    };
+
+    try {
+      // Step 1: Fetch the raw response data, which is not a Blob yet.
+      const responseData = await DashboardService.exportInventoryToCsv(queryParams);
+
+      // Step 2: Create a new Blob from the raw response data.
+      const blob = new Blob([responseData], { type: "text/csv" });
+
+      // Step 3: Create the download link.
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `inventory-export-${new Date().toISOString().split("T")[0]}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Failed to export inventory:", error);
+      toast.error("An error occurred while exporting the data.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const handleFilterChange = (
     field: keyof typeof filterSelections,
@@ -492,7 +525,22 @@ const InventoryDashboardPage = () => {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold mb-4">Inventory Dashboard</h1>
+      <div className="flex justify-between mb-4">
+        <h1 className="text-2xl font-bold mb-4">Inventory Dashboard</h1>
+        <Button
+          type="button"
+          onClick={handleExport}
+          disabled={
+            isLoading ||
+            isOneDayScorecardLoading ||
+            isSevenDayScorecardLoading ||
+            isThirtyDayScorecardLoading ||
+            isExporting
+          }
+        >
+          {isExporting ? "Exporting..." : "Export Data"}
+        </Button>
+      </div>
       <form
         onSubmit={handleApplyFilters}
         className="flex items-end flex-wrap gap-4 mb-4 p-4 border rounded-lg bg-card"
