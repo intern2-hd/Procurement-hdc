@@ -763,7 +763,7 @@ def export_inventory_items_csv(user_id, user_role):
     # Add a header for each of the last 7 days
     for i in range(7):
         day = end_date - datetime.timedelta(days=i)
-        headers.append(f"Stock on {day.strftime('%b %d')}")
+        headers.append(f"{day.strftime('%b %d')}")
     writer.writerow(headers)
 
     # Write data rows
