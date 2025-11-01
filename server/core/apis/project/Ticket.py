@@ -247,6 +247,8 @@ def list_all(user_id, user_role):
                 "status": t.status,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
+                "start_date": t.start_date,
+                "completion_date": t.completion_date,
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": t.sub_tickets.count() > 0,
@@ -486,6 +488,8 @@ def get_all_sub_tickets(
                 "status": ticket.status,
                 "created_at": ticket.created_at,
                 "updated_at": ticket.updated_at,
+                "start_date": ticket.start_date,
+                "completion_date": ticket.completion_date,
                 "skus": [],  # Initialize the SKUs array
             }
 
@@ -578,9 +582,18 @@ def update_ticket_status(user_id, user_role, ticket_id):
         #     return APIResponse.respond({"message": "Forbidden: Only the ticket owner or an administrator can update the status."}, 403)
 
         # 4. Update the Ticket fields
+        previous_status = ticket.status
         ticket.status = new_status
         ticket.updated_by = user_id
         # 'updated_at' should be handled automatically by onupdate in the model definition
+
+        if new_status == "In-Progress" and ticket.start_date is None:
+            ticket.start_date = helpers.get_ist_now()
+            print(ticket.start_date)
+
+        if new_status in ["Completed", "Cancelled"] and ticket.completion_date is None:
+            ticket.completion_date = helpers.get_ist_now()
+            print(ticket.completion_date)
 
         # 5. Commit the changes to the database
         db.session.commit()
@@ -705,6 +718,8 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
             "updated_at": main_ticket.updated_at,
             "sub_tickets": [],  # Initialize array for children
             "skus": [],
+            "start_date": main_ticket.start_date,
+            "completion_date": main_ticket.completion_date,
         }
 
         main_ticket_skus = (
@@ -742,6 +757,8 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "created_at": sub.created_at,
                 "updated_at": sub.updated_at,
                 "skus": [],
+                "start_date": sub.start_date,
+                "completion_date": sub.completion_date,
             }
 
             sub_tickets_skus = (
