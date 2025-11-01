@@ -775,7 +775,7 @@ def export_inventory_items_csv(user_id, user_role):
         stock_row_values = []
         for i in range(7):
             day = end_date - datetime.timedelta(days=i)
-            stock_row_values.append(stock_by_date.get(day.isoformat(), "N/A"))
+            stock_row_values.append(stock_by_date.get(day.isoformat(), ""))
 
         writer.writerow(
             [
