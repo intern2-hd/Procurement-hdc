@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import SkuQtyEditor from "./SkuQtyEditor";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 
 // --- Interfaces ---
 interface TicketAndSubTickets {
@@ -321,6 +322,15 @@ export default function SubProjectDetails({
   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
+  const formatDate = (dateString: string | null | undefined): string => {
+  if (!dateString) return "N/A";
+  try {
+    return new Date(dateString).toLocaleDateString("en-GB");
+  } catch {
+    return dateString;
+  }
+};
+
   const skuLookup = (skuId: number) => {
     const product = allSkus.find((p) => p.id === skuId);
     return product?.sku || `SKU#${skuId}`;
@@ -430,13 +440,28 @@ export default function SubProjectDetails({
             <p className="text-sm text-gray-400">Deadline</p>
             <p className="text-lg font-semibold text-gray-500 flex items-center">
               <Clock className="h-4 w-4 mr-1 text-red-500" />
-              {new Date(mainTicket.deadline_date).toLocaleDateString()}
+              {formatDate(mainTicket.deadline_date)}
             </p>
           </div>
           <div className="md:col-span-3">
             <p className="text-sm text-gray-400">Remarks</p>
             <p className="text-base italic text-gray-700 dark:text-gray-300">
               {mainTicket.remarks || "No remarks provided."}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-sm text-gray-400">Start-date</p>
+            <p className="text-lg font-semibold text-gray-500 flex items-center">
+              <Clock className="h-4 w-4 mr-1 text-red-500" />
+              {formatDate(mainTicket.start_date)}
+            </p>
+          </div>
+          <div>
+            <p className="text-sm text-gray-400">Completion-date</p>
+            <p className="text-lg font-semibold text-gray-500 flex items-center">
+              <Clock className="h-4 w-4 mr-1 text-red-500" />
+              {formatDate(mainTicket.completion_date)}
             </p>
           </div>
         </CardContent>
@@ -484,6 +509,8 @@ export default function SubProjectDetails({
                   <TableHead>SKU / Qty</TableHead>
                   <TableHead>Completion Qty</TableHead>
                   <TableHead>Remarks</TableHead>
+                  <TableHead>Start-date</TableHead>
+                  <TableHead>Completion-Date</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -551,7 +578,7 @@ export default function SubProjectDetails({
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        {new Date(ticket.deadline_date).toLocaleDateString()}
+                        {formatDate(ticket.deadline_date)}
                       </TableCell>
                       <TableCell>
 
@@ -642,6 +669,12 @@ export default function SubProjectDetails({
 
                       <TableCell className="text-gray-500 dark:text-gray-300 italic">
                         {ticket.remarks || "—"}
+                      </TableCell>
+                      <TableCell>
+                        {formatDate(ticket.start_date)}
+                      </TableCell>
+                      <TableCell>
+                        {formatDate(ticket.completion_date)}
                       </TableCell>
                     </TableRow>
                   );

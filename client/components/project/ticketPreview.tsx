@@ -452,7 +452,8 @@ export default function TicketPreview({
 
       {/* Table Section */}
       <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
-        <div className="overflow-x-auto rounded-xl shadow-sm">
+        <div className="overflow-x-auto max-w-full scrollbar-thin dark:scrollbar-thumb-gray-700 scrollbar-thumb-gray-300">
+
           <table className="min-w-full text-sm">
             <thead className="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
               <tr>
@@ -481,6 +482,8 @@ export default function TicketPreview({
                   Completion Qty
                 </th>
                 <th className="px-6 py-3 text-left">Remarks</th>
+                <th className= "px-6 py-3 text-left">Start_date</th>
+                <th className="px-6 py-3 text-left">Completion_date</th>
               </tr>
             </thead>
 
@@ -737,6 +740,8 @@ export default function TicketPreview({
                         </span>
                       )}
                     </td>
+                    <td className="px-4 py-4 ">{formatDate(ticket.start_date)}</td>
+                    <td className="px-4- py-4">{formatDate(ticket.completion_date)}</td>
                   </tr>
                 ))
               ) : (

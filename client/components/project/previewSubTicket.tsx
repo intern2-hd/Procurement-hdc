@@ -357,6 +357,8 @@ export default function PreviewSubTicket({
                   "SKU / Qty",
                   "Completion Qty",
                   "Remarks",
+                  "Start_Date",
+                  "Completion_Date"
                 ].map((h) => (
                   <th key={h} className="px-6 py-3 text-left font-semibold">
                     {h}

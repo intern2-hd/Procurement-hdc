@@ -577,14 +577,38 @@ export default function ProjectReview({
                               <th className="sticky left-0 bg-gray-100 dark:bg-gray-700 px-4 py-2 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-[150px] z-20 shadow-md">
                                 SKU Name
                               </th>
-                              {userTickets.map((ticket) => (
-                                <th
-                                  key={ticket.project_id}
-                                  className="px-4 py-2 text-center text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-[120px]"
-                                >
-                                  {ticket.project_name}
-                                </th>
-                              ))}
+                              {userTickets.map((ticket) => {
+                                // Calculate overdue status for styling the header
+                                const now = new Date().getTime(); 
+                                const deadlineTime = new Date(ticket.deadline_date).getTime();
+                                
+                                const isTicketOverdue =
+                                    deadlineTime < now && 
+                                    ticket.status.toLowerCase() !== "completed";
+
+                                const deadlineText = new Date(ticket.deadline_date).toLocaleDateString();
+
+                                return (
+                                  <th
+                                    key={ticket.project_id}
+                                    className={`px-4 py-2 text-center text-xs font-semibold uppercase tracking-wider w-[120px] ${
+                                        isTicketOverdue
+                                            ? 'text-red-600 dark:text-red-400 font-bold ' // Overdue style
+                                            : 'text-gray-600 dark:text-gray-300' // Default style
+                                    }`}
+                                  >
+                                    {/* Project Name */}
+                                    <span className="truncate block max-w-full" title={ticket.project_name}>
+                                        {ticket.project_name}
+                                    </span>
+                                    <br/>
+                                    {/* Deadline Date */}
+                                    <span className="font-normal text-[10px]">
+                                        {deadlineText}
+                                    </span>
+                                  </th>
+                                );
+                              })}
                             </tr>
                           </thead>
                           <tbody>
