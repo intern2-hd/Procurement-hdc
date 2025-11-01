@@ -27,4 +27,4 @@ errorlog = "-"
 loglevel = "info"
 
 # Preload app disabled — avoids large shared memory footprint
-# preload_app = False
+preload_app = False
