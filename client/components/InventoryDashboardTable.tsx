@@ -56,6 +56,9 @@ interface DashboardData {
     sales_rate: string;
   }[];
   highest_daily_run_rate?: string;
+  category_code: string;
+  subcategory_code: string;
+  procurement_types: string[];
 }
 
 interface InventoryDashboardTableProps {
@@ -138,6 +141,21 @@ export const InventoryDashboardTable = ({
     },
     { key: "owner_name", label: "Owner" },
     { key: "collection_name", label: "Collection" },
+    {
+      key: "category_code",
+      label: "Category",
+    },
+    {
+      key: "subcategory_code",
+      label: "Subcategory",
+    },
+    {
+      key: "procurement_types",
+      label: "Procurement Type",
+      // We add a render function to join the array into a nice string
+      render: (product: DashboardData) =>
+        product.procurement_types?.join(", ") || "N/A",
+    },
     {
       key: "average_run_rate",
       label: "Avg DRR",

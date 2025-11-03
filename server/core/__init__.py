@@ -19,12 +19,6 @@ from rq import Queue
 from flask_socketio import SocketIO, join_room, disconnect
 
 
-from flask_socketio import SocketIO,join_room,disconnect
-
-
-
-
-
 # Load environment variables from .env file
 
 load_dotenv(override=True)
@@ -40,7 +34,6 @@ cache = Cache(
 app = Flask(__name__)
 
 
-socketio = SocketIO(app, cors_allowed_origins="*", message_queue=os.getenv("REDIS_URL"))
 socketio = SocketIO(app, cors_allowed_origins="*", message_queue=os.getenv("REDIS_URL"))
 
 
