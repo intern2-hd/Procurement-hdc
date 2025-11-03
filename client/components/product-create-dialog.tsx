@@ -757,7 +757,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
               <div className="space-y-2">
                 <Label>Procurement Types</Label>
                 <MultiSelect
-                  options={procurementTypes.map((type) => ({
+                  options={(procurementTypes ?? []).map((type) => ({
                     value: String(type.id),
                     label: type.name,
                   }))}

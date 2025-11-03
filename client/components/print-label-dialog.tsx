@@ -208,7 +208,7 @@ export function PrintLabelDialog({
 
                         // Changing Barcode on changing barcode type
                         const updatedBarcodes = [...barcodes];
-                        if (value === "amazon") {
+                        if (value === "amazon" || value === "FBA_UAE") {
                           updatedBarcodes[index] = allProducts[index].fnsku || "";
                         } else {
                           updatedBarcodes[index] = allProducts[index].barcode || "";
@@ -223,6 +223,8 @@ export function PrintLabelDialog({
                         <SelectItem value="general">General</SelectItem>
                         <SelectItem value="amazon">Amazon</SelectItem>
                         <SelectItem value="inventory">Inventory</SelectItem>
+                        <SelectItem value="FBA_UAE">FBA - UAE</SelectItem>
+
                       </SelectContent>
                     </Select>
                   </TableCell>

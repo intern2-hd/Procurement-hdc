@@ -153,6 +153,7 @@ const ProjectSkuMatrix: React.FC<{
   allUsers: User[];
   skuLookup: (skuId: number) => string;
 }> = ({ mainTicket, allUsers, skuLookup }) => {
+  
   // Columns (main + subtickets)
   const columns = useMemo(() => {
     const mainCol = {
@@ -182,14 +183,22 @@ const ProjectSkuMatrix: React.FC<{
       string,
       Record<number, { qty: number; completion_qty: number; deadline: string }>
     > = {};
-    const allSkusSet = new Set<string>();
+    const allSkus = new Map<string, string | null>(); // Map<SKU Name, Image URL>
 
     const processSkus = (ticket: TicketAndSubTickets) => {
       const ticketId = ticket.project_id;
       const deadline = ticket.deadline_date;
       (ticket.skus || []).forEach((sku) => {
         const skuName = sku.sku_name || skuLookup(sku.sku_id);
-        allSkusSet.add(skuName);
+        
+        // ✅ FIX: Assume image_url is directly on the sku object from the ticket
+        // Use 'as any' to bypass strict type checking if image_url isn't on the type definition
+        const imageUrl = (sku as any).image_url; 
+        
+        if (!allSkus.has(skuName)) {
+            allSkus.set(skuName, imageUrl || null);
+        }
+
         if (!dataMap[skuName]) dataMap[skuName] = {};
         dataMap[skuName][ticketId] = {
           qty: sku.qty,
@@ -202,11 +211,16 @@ const ProjectSkuMatrix: React.FC<{
     processSkus(mainTicket);
     (mainTicket.sub_tickets || []).forEach(processSkus);
 
-    return { dataMap, uniqueSkuNames: Array.from(allSkusSet).sort() };
-  }, [mainTicket, skuLookup]);
+    return { 
+      dataMap, 
+      uniqueSkus: Array.from(allSkus.entries())
+        .map(([name, imageUrl]) => ({ name, imageUrl } as UniqueSku))
+        .sort((a, b) => a.name.localeCompare(b.name)) 
+    };
+  }, [mainTicket, skuLookup]); 
 
-  const { dataMap, uniqueSkuNames } = cellData;
-  if (uniqueSkuNames.length === 0) return null;
+  const { dataMap, uniqueSkus } = cellData;
+  if (uniqueSkus.length === 0) return null;
 
   return (
     <div className="mt-10">
@@ -257,17 +271,32 @@ const ProjectSkuMatrix: React.FC<{
 
           {/* Body */}
           <TableBody>
-            {uniqueSkuNames.map((skuName) => (
+            {uniqueSkus.map((sku) => (
               <TableRow
-                key={skuName}
+                key={sku.name}
                 className="hover:bg-gray-50 dark:hover:bg-gray-800 transition"
               >
+                {/* 💡 RENDER: SKU Name Column with Image and Placeholder Logic */}
                 <TableCell className="sticky left-0 bg-gray-100 dark:bg-gray-900 p-2 font-semibold text-gray-900 dark:text-gray-100 border-r">
-                  {skuName}
+                  <div className="flex items-center gap-2">
+                    {sku.imageUrl ? (
+                      <img
+                        src={sku.imageUrl}
+                        alt={sku.name}
+                        className="w-6 h-6 rounded object-cover flex-shrink-0 border border-gray-300 dark:border-gray-700"
+                      />
+                    ) : (
+                      // Placeholder icon for SKUs without an image URL
+                      <div className="w-6 h-6 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
+                      </div>
+                    )}
+                    {sku.name}
+                  </div>
                 </TableCell>
 
                 {columns.map((col) => {
-                  const data = dataMap[skuName]?.[col.id];
+                  const data = dataMap[sku.name]?.[col.id];
                   return (
                     <TableCell
                       key={col.id}

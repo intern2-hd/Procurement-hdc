@@ -6,6 +6,7 @@ from core.libs.barcode import (
     draw_amazon_label,
     draw_general_label,
     draw_inventory_label,
+    draw_FBA_UAE_label,
     mm_to_points,
 )
 from core.libs.exceptions import HDCoError
@@ -82,6 +83,20 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )
+            elif barcodetype[i] == "FBA_UAE":
+                draw_FBA_UAE_label(
+                    c,
+                    width,
+                    height,
+                    product_name=productName[i],
+                    sku=sku[i],
+                    barcode_data=barcode[i],
+                    copies=quantity[i],
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
+
+             
 
         c.save()
 
