@@ -18,6 +18,7 @@ import { motion, AnimatePresence } from "framer-motion";
 interface Product {
   id: number;
   sku: string;
+  image_url: string;
   // Add other necessary Product properties if known
 }
 
@@ -612,44 +613,68 @@ export default function ProjectReview({
                             </tr>
                           </thead>
                           <tbody>
-                            {skuProgressMatrix.matrixData.map((row) => (
-                              <tr
-                                key={row.sku.sku_id}
-                                className="border-b dark:border-gray-700 last:border-none hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-                              >
-                                <td className="sticky left-0 bg-white dark:bg-gray-800 px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 w-[150px] z-10 shadow-sm">
-                                  {row.sku.sku}
-                                </td>
-                                {userTickets.map((ticket) => {
-                                  const progress = row.ticketProgress[ticket.project_id];
-                                  
-                                  // 💡 CALCULATE IS OVERDUE HERE for the SKU matrix
-                                  const now = new Date().getTime(); 
-                                  const deadlineTime = new Date(ticket.deadline_date).getTime();
-                                  
-                                  const isTicketOverdue =
-                                      // Condition A: Deadline is in the past
-                                      deadlineTime < now && 
-                                      // Condition B: Ticket is not marked as completed
-                                      ticket.status.toLowerCase() !== "completed"; 
+  {skuProgressMatrix.matrixData.map((row) => {
+    // 💡 1. Find the full product object to get the image URL
+    const productDetails = allskus.find(s => s.id === row.sku.sku_id); 
+    const imageUrl = productDetails?.image_url;
+    const hasImage = !!imageUrl;
 
-                                  return (
-                                    <td key={ticket.project_id} className="px-2 py-2 text-center">
-                                      {progress.qty > 0 ? (
-                                        <ProgressCircle
-                                          completed={progress.completion_qty}
-                                          total={progress.qty}
-                                          isOverdue={isTicketOverdue} // Pass the calculated overdue status
-                                        />
-                                      ) : (
-                                        <span className="text-gray-400">-</span>
-                                      )}
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            ))}
-                          </tbody>
+    return (
+      <tr
+        key={row.sku.sku_id}
+        className="border-b dark:border-gray-700 last:border-none hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+      >
+        {/* 💡 MODIFIED: SKU Name Table Cell with Image */}
+        <td className="sticky left-0 bg-white dark:bg-gray-800 px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 w-[150px] z-10 shadow-sm">
+          <div className="flex items-center gap-3">
+            {hasImage ? (
+              <img
+                src={imageUrl}
+                alt={row.sku.sku}
+                // Tailwind classes for a small, rounded image
+                className="w-8 h-8 rounded object-cover border dark:border-gray-600 flex-shrink-0" 
+              />
+            ) : (
+              // Placeholder when no image is available
+              <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                <Folder className="w-4 h-4" /> 
+              </div>
+            )}
+            {/* SKU Text */}
+            <span className="truncate max-w-[100px]">{row.sku.sku}</span>
+          </div>
+        </td>
+        {/* End of SKU Name Table Cell */}
+
+        {userTickets.map((ticket) => {
+          const progress = row.ticketProgress[ticket.project_id];
+          
+          // 💡 CALCULATE IS OVERDUE HERE for the SKU matrix
+          const now = new Date().getTime(); 
+          const deadlineTime = new Date(ticket.deadline_date).getTime();
+          
+          const isTicketOverdue =
+            deadlineTime < now && 
+            ticket.status.toLowerCase() !== "completed"; 
+
+          return (
+            <td key={ticket.project_id} className="px-2 py-2 text-center">
+              {progress.qty > 0 ? (
+                <ProgressCircle
+                  completed={progress.completion_qty}
+                  total={progress.qty}
+                  isOverdue={isTicketOverdue}
+                />
+              ) : (
+                <span className="text-gray-400">-</span>
+              )}
+            </td>
+          );
+        })}
+      </tr>
+    );
+  })}
+</tbody>
                         </table>
                       </div>
                     )}

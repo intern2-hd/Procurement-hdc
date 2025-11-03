@@ -769,19 +769,42 @@ export default function TicketPreview({
             </DialogTitle>
 
             <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-              {viewSkus.map((s, i) => (
-                <div
-                  key={i}
-                  className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
-                >
-                  <span className="text-gray-700 dark:text-gray-200 truncate">
-                    {skuLookup(s.sku_id)}
-                  </span>
-                  <span className="text-gray-900 dark:text-white font-semibold">
-                    {s.qty}
-                  </span>
-                </div>
-              ))}
+              {viewSkus.map((s, i) => {
+    // 💡 1. Find the full product object to get the image URL
+    // This assumes 'allskus' is an array of product objects available in scope
+    const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+    const imageUrl = productDetails?.image_url;
+    const hasImage = !!imageUrl;
+
+    return (
+      <div
+        key={i}
+        className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+      >
+        <div className="flex items-center gap-3">
+          {hasImage ? (
+            <img
+              src={imageUrl}
+              alt={skuLookup(s.sku_id)} // Use SKU Name as alt text
+              className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0"
+            />
+          ) : (
+            // Placeholder when no image is available (optional)
+            <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+              {/* Assuming you have a basic icon component like Folder or Package */}
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
+            </div>
+          )}
+          <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+            {skuLookup(s.sku_id)}
+          </span>
+        </div>
+        <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
+          Qty: {s.qty}
+        </span>
+      </div>
+    );
+  })}
             </div>
 
             <DialogFooter className="pt-4">

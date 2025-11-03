@@ -135,6 +135,54 @@ def draw_inventory_label(c, width, height, sku, barcode_data, copies=1, x_offset
 
         c.showPage()
 
+def draw_FBA_UAE_label(c, width, height, product_name, sku, barcode_data, copies=1, x_offset=6, y_offset=4):
+    from reportlab.graphics.barcode.code128 import Code128
+    
+    padding = mm_to_points(2)
+    inner_w = width - padding*2
+    
+    tiny = 6
+    small = 8
+    font = "Helvetica"
+    font_bold = "Helvetica-Bold"
+
+    # helper
+    def compress_name_1line(name: str) -> str:
+        # first 25 alphabates + ... + last 25 alphabates
+        # (amazon fnsku label style)
+        if len(name) <= 55:
+            return name
+        first25 = name[:25]
+        last25  = name[-25:]
+        return f"{first25} ... {last25}"
+
+    for _ in range(copies):
+
+        # BARCODE (bigger, long like screenshot)
+        barcode = Code128(barcode_data, barHeight=mm_to_points(6), barWidth=0.99)
+        bc_x = (width - barcode.width)/2
+        bc_y = height - y_offset - padding - mm_to_points(10)
+        barcode.drawOn(c, bc_x, bc_y)
+
+        # FNSKU text
+        c.setFont(font_bold, small)
+        c.drawCentredString(width/2, bc_y - 9, barcode_data)
+
+        # PRODUCT NAME compressed 1 line
+        one_line_name = compress_name_1line(product_name)
+        name_y = bc_y - 20
+        c.setFont("Helvetica", 7.2)
+        c.drawCentredString(width/2, name_y, one_line_name)
+
+        # default NEW line
+        c.setFont("Helvetica", 8)
+        c.drawCentredString(width/6.5, name_y - 8, "New")
+
+        c.showPage()
+
+
+
+
 
 
 def clean_barcode(value):
