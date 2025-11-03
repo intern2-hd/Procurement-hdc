@@ -22,6 +22,9 @@ class InventoryDashboardSchema(ma.Schema):
     daily_metrics = fields.Raw()
     highest_daily_run_rate = fields.Float(allow_none=True)
     highest_daily_run_rate_date = fields.Str(allow_none=True)
+    category_code = fields.Str(allow_none=True)
+    subcategory_code = fields.Str(allow_none=True)
+    procurement_types = fields.List(fields.Str(), allow_none=True)
 
 
 inventory_dashboard_list_schema = InventoryDashboardSchema(many=True)
