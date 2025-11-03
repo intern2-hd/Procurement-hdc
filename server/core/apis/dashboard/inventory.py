@@ -11,8 +11,12 @@ from core.models.product.product import (
     ProductTag,
     ProductValueEnum,
     ProductUtilizationEnum,
+    ProductProcurementType,
+    ProcurementType,
 )
 from core.models.product.tag import Tag
+from core.models.product.category.category import productCategory
+from core.models.product.category.sub_category import productSubCategory
 from core.models.product.daily_metrics import ProductDailyMetrics
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.libs.response import APIResponse
@@ -25,6 +29,7 @@ inventory_dashboard_bp = Blueprint("inventory_dashboard_bp", __name__)
 
 
 # --- REFACTORED HELPER FUNCTION (FROM YOUR 'AFTER' CODE) ---
+# --- REFACTORED HELPER FUNCTION (CORRECTED) ---
 def _get_filtered_products_query():
     """
     Returns the base filtered query object for products and the date range.
@@ -45,6 +50,16 @@ def _get_filtered_products_query():
     value = request.args.get("value", type=str)
     utilization = request.args.get("utilization", type=str)
     search_term = request.args.get("search_term", type=str)
+
+    # --- NEW FILTERS: Get values from request ---
+    category_id = request.args.get("category_id", type=int)
+    subcategory_id = request.args.get("subcategory_id", type=int)
+
+    # This handles the array from the frontend multiselect.
+    procurement_type_ids = request.args.getlist("procurement_type_ids[]", type=int)
+    if not procurement_type_ids:
+        procurement_type_ids = request.args.getlist("procurement_type_ids", type=int)
+    # --- END NEW FILTERS ---
 
     if search_term:
         search_pattern = f"%{search_term}%"
@@ -69,6 +84,27 @@ def _get_filtered_products_query():
             base_product_query = base_product_query.filter(Tag.id == collection_id)
         if owner_name:
             base_product_query = base_product_query.filter(Tag.owners == owner_name)
+
+    # --- NEW FILTERS: Apply to the query (CORRECTED) ---
+
+    # 1. Procurement Type (Many-to-Many Join)
+    if procurement_type_ids:
+        base_product_query = base_product_query.join(
+            ProductProcurementType, Product.id == ProductProcurementType.product_id
+        ).filter(ProductProcurementType.procurement_type_id.in_(procurement_type_ids))
+
+    # 2. Category (Direct Column)
+    if category_id:
+        # Corrected: Your model uses 'category'
+        base_product_query = base_product_query.filter(Product.category == category_id)
+
+    # 3. Subcategory (Direct Column)
+    if subcategory_id:
+        # Corrected: Your model uses 'sub_category'
+        base_product_query = base_product_query.filter(
+            Product.sub_category == subcategory_id
+        )
+    # --- END NEW FILTERS ---
 
     status_filter = request.args.get("status_filter", type=str)
     status_date_str = request.args.get("status_date", type=str)
@@ -463,6 +499,8 @@ def get_inventory_items(user_id, user_role):
     )
 
     tag_alias = aliased(Tag)
+    category_alias = aliased(productCategory)
+    subcategory_alias = aliased(productSubCategory)
 
     # 5. Build the final paginated query from scratch.
     # We use OUTERJOINs to ensure we get all products, even those without tags.
@@ -476,6 +514,8 @@ def get_inventory_items(user_id, user_role):
             metrics_cte.c.daily_metrics_json,
             tag_alias.owners.label("owner_name"),
             tag_alias.name.label("collection_name"),
+            category_alias.code.label("category_code"),
+            subcategory_alias.code.label("subcategory_code"),
         )
         .outerjoin(Product.tag_links)
         .outerjoin(tag_alias, ProductTag.tag)
@@ -484,6 +524,8 @@ def get_inventory_items(user_id, user_role):
         .outerjoin(
             highest_rate_subquery, Product.id == highest_rate_subquery.c.product_id
         )
+        .outerjoin(category_alias, Product.category == category_alias.id)
+        .outerjoin(subcategory_alias, Product.sub_category == subcategory_alias.id)
         .filter(Product.id.in_(filtered_product_ids_subquery))  # The critical filter
     )
 
@@ -516,7 +558,10 @@ def get_inventory_items(user_id, user_role):
         daily_metrics_json,
         owner_name,
         collection_name,
+        category_code,
+        subcategory_code,
     ) in paginated_results.items:
+        proc_types = [pt.name for pt in product.procurement_types]
         data_for_schema.append(
             {
                 "id": product.id,
@@ -536,6 +581,9 @@ def get_inventory_items(user_id, user_role):
                 "highest_daily_run_rate_date": (
                     highest_run_rate_date.isoformat() if highest_run_rate_date else None
                 ),
+                "category_code": category_code or "N/A",
+                "subcategory_code": subcategory_code or "N/A",
+                "procurement_types": proc_types,
             }
         )
 
@@ -670,7 +718,6 @@ def export_inventory_items_csv(user_id, user_role):
     from flask import Response
     import datetime
 
-    # FIX: Get the end_date_str for the filename. It was not defined in this scope.
     end_date_str = request.args.get("end_date") or datetime.date.today().strftime(
         "%Y-%m-%d"
     )
@@ -707,6 +754,9 @@ def export_inventory_items_csv(user_id, user_role):
     )
 
     tag_alias = aliased(Tag)
+    # --- NEW: Alias category and subcategory models ---
+    category_alias = aliased(productCategory)
+    subcategory_alias = aliased(productSubCategory)
 
     # Build the final query WITHOUT pagination
     full_query = (
@@ -719,13 +769,43 @@ def export_inventory_items_csv(user_id, user_role):
             tag_alias.name.label("collection_name"),
             avg_rate_subquery.c.average_run_rate,
             metrics_cte.c.daily_metrics_json,
+            # --- NEW: Select new columns ---
+            category_alias.code.label("category_code"),
+            subcategory_alias.code.label("subcategory_code"),
+            # Use string_agg to combine multiple procurement types into one string
+            func.string_agg(ProcurementType.name, ", ").label("procurement_types"),
         )
         .outerjoin(Product.tag_links)
         .outerjoin(tag_alias, ProductTag.tag)
         .outerjoin(metrics_cte, Product.id == metrics_cte.c.product_id)
         .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
+        # --- NEW: Add all joins ---
+        .outerjoin(category_alias, Product.category == category_alias.id)
+        .outerjoin(subcategory_alias, Product.sub_category == subcategory_alias.id)
+        .outerjoin(
+            ProductProcurementType,
+            Product.id == ProductProcurementType.product_id,
+        )
+        .outerjoin(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
+        )
         .filter(
             Product.id.in_(base_filtered_query.with_entities(Product.id).subquery())
+        )
+        # --- NEW: Group by all non-aggregated columns ---
+        .group_by(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.value,
+            Product.utilization,
+            tag_alias.owners,
+            tag_alias.name,
+            avg_rate_subquery.c.average_run_rate,
+            metrics_cte.c.daily_metrics_json,
+            category_alias.code,
+            subcategory_alias.code,
         )
     )
 
@@ -754,13 +834,15 @@ def export_inventory_items_csv(user_id, user_role):
     headers = [
         "SKU",
         "Name",
-        "Value",
-        "Utilization",
         "Owner",
         "Collection",
+        "Category",  # --- NEW ---
+        "Subcategory",  # --- NEW ---
+        "Procurement Type",  # --- NEW ---
+        "Value",
+        "Utilization",
         f"Avg Run Rate ({start_date.strftime('%b %d')} - {end_date.strftime('%b %d')})",
     ]
-    # Add a header for each of the last 7 days
     for i in range(7):
         day = end_date - datetime.timedelta(days=i)
         headers.append(f"{day.strftime('%b %d')}")
@@ -781,10 +863,13 @@ def export_inventory_items_csv(user_id, user_role):
             [
                 row.sku,
                 row.name,
-                row.value.value if row.value else "N/A",
-                row.utilization.value if row.utilization else "N/A",
                 row.owner_name or "N/A",
                 row.collection_name or "N/A",
+                row.category_code or "N/A",
+                row.subcategory_code or "N/A",
+                row.procurement_types or "N/A",
+                row.value.value if row.value else "N/A",
+                row.utilization.value if row.utilization else "N/A",
                 f"{float(row.average_run_rate or 0.0):.2f}",
                 *stock_row_values,
             ]

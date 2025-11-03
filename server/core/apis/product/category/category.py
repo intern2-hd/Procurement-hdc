@@ -2,7 +2,7 @@ from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.models.product.category import productCategory, productSubCategory
-from core import db
+from core import db, cache
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from .schemas import product_category_schema, product_categories_schema
@@ -30,6 +30,8 @@ def create(user_id, user_role):
         )
         db.session.add(product_category)
         db.session.commit()
+        cache.delete("all-category")
+        cache.delete("all-subcategory")
         return APIResponse.respond(product_category_schema.dump(product_category), 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
@@ -55,6 +57,8 @@ def edit(user_id, user_role):
         )
         db.session.execute(prdouct_category_update)
         db.session.commit()
+        cache.delete("all-category")
+        cache.delete("all-subcategory")
         return APIResponse.respond(
             {"message": "Product category updated successfully"},
             code=200,
@@ -85,6 +89,8 @@ def delete(user_id, user_role):
             )
         db.session.delete(product_category)
         db.session.commit()
+        cache.delete("all-category")
+        cache.delete("all-subcategory")
         return APIResponse.respond(
             {"message": f"product category: {product_category.code} is deleted"}, 200
         )
@@ -94,6 +100,7 @@ def delete(user_id, user_role):
 
 @product_category_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
+@cache.cached(timeout=900, key_prefix="all-category")
 def list_category(user_id, user_role):
     """List add product categories."""
     try:

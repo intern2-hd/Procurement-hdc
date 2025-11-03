@@ -11,13 +11,23 @@ import {
   ThumbsUp,
   Activity,
 } from "lucide-react";
-import { DashboardService, ProductTagsService } from "@/middleware";
+import {
+  DashboardService,
+  ProductCategoriesService,
+  ProductSubCategoriesService,
+  ProductTagsService,
+  ProcurementTypesService,
+} from "@/middleware";
+import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
+import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
+import { ProductSubCategory } from "@/middleware/models/product-master/ProductSubCategory";
 import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { InventoryDashboardTable } from "@/components/InventoryDashboardTable";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
+import { MultiSelect } from "@/components/ui/multi-select";
 import {
   Select,
   SelectContent,
@@ -37,6 +47,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Combobox } from "@/components/ui/combobox";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
@@ -219,6 +230,9 @@ const InventoryDashboardPage = () => {
     utilization: "HIGH",
     owner_name: "",
     collection_id: "",
+    procurement_type_ids: [] as number[],
+    category_id: "",
+    subcategory_id: "",
   });
   const [appliedFilters, setAppliedFilters] = useState({
     ...filterSelections,
@@ -227,6 +241,9 @@ const InventoryDashboardPage = () => {
   const [productTypes, setProductTypes] = useState<string[]>([]);
   const [owners, setOwners] = useState<string[]>([]);
   const [collections, setCollections] = useState<ProductTag[]>([]);
+  const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [subcategories, setSubcategories] = useState<ProductSubCategory[]>([]);
   const [modalData, setModalData] = useState<{
     isOpen: boolean;
     title: string;
@@ -272,13 +289,16 @@ const InventoryDashboardPage = () => {
 
   const handleFilterChange = (
     field: keyof typeof filterSelections,
-    value: string,
+    value: string | string[],
   ) => {
-    const finalValue = value === "all" ? "" : value;
+    const finalValue = Array.isArray(value) ? value : value === "all" ? "" : value;
     setFilterSelections((prev) => {
       const newSelections = { ...prev, [field]: finalValue };
       if (field === "owner_name") {
         newSelections.collection_id = "";
+      }
+      if (field === "category_id") {
+        newSelections.subcategory_id = ""; // Reset subcategory when category changes
       }
       return newSelections;
     });
@@ -337,14 +357,26 @@ const InventoryDashboardPage = () => {
   useEffect(() => {
     const fetchDropdownData = async () => {
       try {
-        const [types, ownerList, allCollections] = await Promise.all([
+        const [
+          types,
+          ownerList,
+          allCollections,
+          procurementTypesData,
+          categoriesData,
+        ] = await Promise.all([
           ProductTagsService.getProductTypes(),
           ProductTagsService.getAllOwners(),
           ProductTagsService.getProductTags(),
+          ProcurementTypesService.getProcurementTypes(),
+          ProductCategoriesService.getProductCategories(),
         ]);
         setProductTypes(types);
         setOwners(ownerList);
         setCollections(allCollections.tags);
+        setProcurementTypes(procurementTypesData);
+        console.log("categoriesData:", categoriesData);
+        setCategories(categoriesData);
+        console.log("categories:", categories);
       } catch (error) {
         console.error("Failed to fetch filter data:", error);
       } finally {
@@ -376,6 +408,27 @@ const InventoryDashboardPage = () => {
   }, [filterSelections.owner_name, isLoadingFilters]);
 
   useEffect(() => {
+    if (isLoadingFilters) return;
+    const fetchSubcategories = async () => {
+      if (filterSelections.category_id) {
+        try {
+          const subcategoriesData =
+            await ProductSubCategoriesService.postProductSubCategories(
+              Number(filterSelections.category_id),
+            );
+          setSubcategories(subcategoriesData);
+        } catch (error) {
+          console.error("Failed to fetch subcategories:", error);
+          setSubcategories([]);
+        }
+      } else {
+        setSubcategories([]);
+      }
+    };
+    fetchSubcategories();
+  }, [filterSelections.category_id, isLoadingFilters]);
+
+  useEffect(() => {
     setIsViewChanging(false);
   }, [viewMode]);
 
@@ -390,6 +443,13 @@ const InventoryDashboardPage = () => {
       page: currentPage,
       collection_id: appliedFilters.collection_id
         ? Number(appliedFilters.collection_id)
+        : undefined,
+      procurement_type_ids: appliedFilters.procurement_type_ids,
+      category_id: appliedFilters.category_id
+        ? Number(appliedFilters.category_id)
+        : undefined,
+      subcategory_id: appliedFilters.subcategory_id
+        ? Number(appliedFilters.subcategory_id)
         : undefined,
     };
 
@@ -459,6 +519,13 @@ const InventoryDashboardPage = () => {
           collection_id: appliedFilters.collection_id
             ? Number(appliedFilters.collection_id)
             : undefined,
+          procurement_type_ids: appliedFilters.procurement_type_ids,
+          category_id: appliedFilters.category_id
+            ? Number(appliedFilters.category_id)
+            : undefined,
+          subcategory_id: appliedFilters.subcategory_id
+            ? Number(appliedFilters.subcategory_id)
+            : undefined,
         };
         try {
           const result = await DashboardService.getInventoryItems(queryParams);
@@ -482,6 +549,13 @@ const InventoryDashboardPage = () => {
           page: currentPage - 1, // Fetch the previous page
           collection_id: appliedFilters.collection_id
             ? Number(appliedFilters.collection_id)
+            : undefined,
+          procurement_type_ids: appliedFilters.procurement_type_ids,
+          category_id: appliedFilters.category_id
+            ? Number(appliedFilters.category_id)
+            : undefined,
+          subcategory_id: appliedFilters.subcategory_id
+            ? Number(appliedFilters.subcategory_id)
             : undefined,
         };
         try {
@@ -671,6 +745,65 @@ const InventoryDashboardPage = () => {
               {collections.map((col) => (
                 <SelectItem key={col.id} value={String(col.id)}>
                   {col.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {/* Procurement Type */}
+        <div className="flex flex-col space-y-2">
+          <Label>Procurement Type</Label>
+          <MultiSelect
+            options={procurementTypes.map((type) => ({
+              value: String(type.id),
+              label: type.name,
+            }))}
+            selected={filterSelections.procurement_type_ids.map((id) => {
+              const type = procurementTypes.find((t) => t.id === id);
+              return { value: String(id), label: type?.name || String(id) };
+            })}
+            onChange={(selectedOptions) =>
+              handleFilterChange(
+                "procurement_type_ids",
+                selectedOptions.map((opt) => Number(opt.value)),
+              )
+            }
+            placeholder="All Types"
+            className="w-[180px]"
+          />
+        </div>
+        {/* Category */}
+        <div className="flex flex-col space-y-2">
+          <Label>Category</Label>
+          <Combobox
+            options={categories.map((cat) => ({
+              value: String(cat.id),
+              label: cat.code,
+            }))}
+            onChange={(value) => handleFilterChange("category_id", value)}
+            value={filterSelections.category_id}
+            placeholder="All Categories"
+            searchPlaceholder="Search categories..."
+            emptyMessage="No category found."
+            widthClass="w-[180px]"
+          />
+        </div>
+        {/* Subcategory */}
+        <div className="flex flex-col space-y-2">
+          <Label>Subcategory</Label>
+          <Select
+            onValueChange={(value) => handleFilterChange("subcategory_id", value)}
+            value={filterSelections.subcategory_id || "all"}
+            disabled={!filterSelections.category_id}
+          >
+            <SelectTrigger className="w-[180px]">
+              <SelectValue placeholder="All Subcategories" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Subcategories</SelectItem>
+              {subcategories.map((subcat) => (
+                <SelectItem key={subcat.id} value={String(subcat.id)}>
+                  {subcat.code}
                 </SelectItem>
               ))}
             </SelectContent>
