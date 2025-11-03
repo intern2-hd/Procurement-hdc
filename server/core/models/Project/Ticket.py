@@ -66,6 +66,10 @@ class Ticket(db.Model):
         nullable=False,
     )
 
+    start_date = db.Column(db.DateTime(), nullable=True)
+    completion_date = db.Column(db.DateTime(), nullable=True)
+
+
     # Relationships (Existing fields)
     sku = db.relationship("Product")
     requester = db.relationship("User", foreign_keys=[requester_id])

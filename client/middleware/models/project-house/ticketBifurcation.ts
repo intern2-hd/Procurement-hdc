@@ -18,5 +18,7 @@ export type TicketBifurcation = {
     created_at: string;         // ISO date string
     updated_by: number;         // User ID
     updated_at: string; 
-    skus: string[];             // ISO date string
+    skus: string[];  
+    start_date: string;
+    completion_date?: string;           // ISO date string
 };

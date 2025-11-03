@@ -357,6 +357,8 @@ export default function PreviewSubTicket({
                   "SKU / Qty",
                   "Completion Qty",
                   "Remarks",
+                  "Start_Date",
+                  "Completion_Date"
                 ].map((h) => (
                   <th key={h} className="px-6 py-3 text-left font-semibold">
                     {h}
@@ -366,13 +368,18 @@ export default function PreviewSubTicket({
             </thead>
             <tbody className="divide-y divide-gray-800">
               {filteredTickets.map((ticket) => {
+                   console.log(`Ticket #${ticket.project_id}: Start Date: ${ticket.start_date}, Completion Date: ${ticket.completion_date}`);
+
                 const metrics = calculateSkuMetrics(ticket.skus);
                 return (
+                  
                   <tr
                     key={ticket.project_id}
                     className="hover:bg-gray-800/60 transition-all duration-150"
+                    
                   >
                     <td className="px-4 py-4">
+                      
                       <Link
                         href={`/project-house/sub_project/${ticket.project_id}`}
                         className="text-blue-400 hover:text-blue-300"
@@ -495,6 +502,7 @@ export default function PreviewSubTicket({
                     <td className="px-4 py-4">
                       <div className="space-y-1">
                         {ticket.skus.slice(0, 1).map((s, i) => (
+                          
                           <div
                             key={i}
                             className="flex justify-between items-center text-xs bg-gray-800/60 px-2 py-1 rounded-md"
@@ -610,6 +618,13 @@ export default function PreviewSubTicket({
     <span className="text-gray-500 text-sm italic">No remarks</span>
   )}
 </td>
+
+<td className="px-4 py-4">
+                      {formatDate(ticket.start_date)}
+                    </td>
+                    <td className="px-4 py-4">
+                      {formatDate(ticket.completion_date)}
+                    </td>
                   </tr>
                 );
               })}
@@ -620,32 +635,62 @@ export default function PreviewSubTicket({
 
       {/* View SKUs Modal */}
       <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-        <DialogContent className="bg-gray-900 border border-gray-700 text-gray-100 rounded-xl">
-          <DialogTitle className="text-lg font-semibold text-gray-100 mb-2">
-            SKUs for Ticket #{viewTicketId}
-          </DialogTitle>
-          <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
-            {viewSkus.map((s, i) => (
-              <div
-                key={i}
-                className="flex justify-between bg-gray-800 px-3 py-2 rounded-md text-sm"
-              >
-                <span>{skuLookup(s.sku_id)}</span>
-                <span className="font-semibold">{s.qty}</span>
-              </div>
-            ))}
+  <DialogContent className="bg-gray-900 border border-gray-700 text-gray-100 rounded-xl">
+    <DialogTitle className="text-lg font-semibold text-gray-100 mb-2">
+      SKUs for Ticket #{viewTicketId}
+      {/* Optional: Add total count here if you like */}
+      {/* <span className="text-sm text-gray-500 ml-2">(Total: {viewSkus.length})</span> */}
+    </DialogTitle>
+    <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+      {viewSkus.map((s, i) => {
+        // 💡 1. Find the full product object to get the image URL
+        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+        const imageUrl = productDetails?.image_url;
+        const hasImage = !!imageUrl;
+
+        return (
+          <div
+            key={i}
+            className="flex justify-between items-center bg-gray-800 px-3 py-2 rounded-md text-sm"
+          >
+            {/* 💡 MODIFIED: Flex container for Image and SKU Name */}
+            <div className="flex items-center gap-3">
+              {hasImage ? (
+                <img
+                  src={imageUrl}
+                  alt={skuLookup(s.sku_id)} // Use SKU Name as alt text
+                  className="w-8 h-8 rounded object-cover border border-gray-600 flex-shrink-0"
+                />
+              ) : (
+                // Placeholder when no image is available
+                <div className="w-8 h-8 rounded bg-gray-700 flex items-center justify-center text-gray-400 text-xs flex-shrink-0">
+                  {/* Using a simple SVG icon for placeholder */}
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
+                </div>
+              )}
+              <span className="text-gray-100 truncate font-medium">
+                {skuLookup(s.sku_id)}
+              </span>
+            </div>
+            {/* Quantity */}
+            <span className="font-semibold text-white flex-shrink-0">
+              Qty: {s.qty}
+            </span>
           </div>
-          <DialogFooter className="pt-4">
-            <Button
-              variant="secondary"
-              onClick={() => setSkuViewDialogOpen(false)}
-              className="bg-gray-800 text-gray-200 hover:bg-gray-700 w-full"
-            >
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        );
+      })}
+    </div>
+    <DialogFooter className="pt-4">
+      <Button
+        variant="secondary"
+        onClick={() => setSkuViewDialogOpen(false)}
+        className="bg-gray-800 text-gray-200 hover:bg-gray-700 w-full"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
 
       <Dialog
         open={completionViewDialogOpen}
