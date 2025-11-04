@@ -2,7 +2,7 @@ from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.models.product.category.sub_category import productSubCategory
-from core import db
+from core import db, cache
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from .schemas import product_sub_category_schema, product_sub_categories_schema
@@ -31,6 +31,7 @@ def create(user_id, user_role):
         )
         db.session.add(product_sub_category)
         db.session.commit()
+        cache.delete("all-subcategory")
         return APIResponse.respond(
             product_sub_category_schema.dump(product_sub_category), 200
         )
@@ -60,6 +61,7 @@ def edit(user_id, user_role):
         )
         db.session.execute(prdouct_category_update)
         db.session.commit()
+        cache.delete("all-subcategory")
         return APIResponse.respond(
             {"message": "Product sub category updated successfully"}, 200
         )
@@ -81,6 +83,7 @@ def delete(user_id, user_role):
             return APIResponse.respond({"message": "Product does not exist"}, 403)
         db.session.delete(product_sub_category)
         db.session.commit()
+        cache.delete("all-subcategory")
         return APIResponse.respond(
             {"message": f"product sub category: {product_sub_category.id} is deleted"},
             200,
@@ -91,6 +94,7 @@ def delete(user_id, user_role):
 
 @product_sub_category_resources.route("/all", methods=["POST"], strict_slashes=False)
 @check_jwt
+@cache.cached(timeout=900, key_prefix="all-subcategory")
 def all_sub_category(user_id, user_role):
     """List all product sub-categories."""
     try:

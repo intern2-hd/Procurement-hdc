@@ -91,6 +91,9 @@ interface BaseFilters {
   owner_name?: string;
   collection_id?: number;
   search_term?: string;
+  procurement_type_ids?: number[];
+  category_id?: number;
+  subcategory_id?: number;
 }
 
 interface PaginationFilters extends BaseFilters {
@@ -125,6 +128,9 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+        procurement_type_ids: filters.procurement_type_ids || undefined,
+        category_id: filters.category_id || undefined,
+        subcategory_id: filters.subcategory_id || undefined,
       },
     });
   }
@@ -143,6 +149,9 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+        procurement_type_ids: filters.procurement_type_ids || undefined,
+        category_id: filters.category_id || undefined,
+        subcategory_id: filters.subcategory_id || undefined,
       },
     });
   }
@@ -162,6 +171,9 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+        procurement_type_ids: filters.procurement_type_ids || undefined,
+        category_id: filters.category_id || undefined,
+        subcategory_id: filters.subcategory_id || undefined,
         // ...plus the two new filters for the modal
         status_filter: filters.status_filter,
         status_date: filters.status_date,
@@ -181,6 +193,9 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+        procurement_type_ids: filters.procurement_type_ids || undefined,
+        category_id: filters.category_id || undefined,
+        subcategory_id: filters.subcategory_id || undefined,
       },
       // This is the correct way, matching the working ProductsService
       mediaType: "blob",
