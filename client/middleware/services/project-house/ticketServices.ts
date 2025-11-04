@@ -133,4 +133,17 @@ public static updateTicketStatus(ticketId: number, body: StatusUpdateBody): Canc
         });
     }
 
+    public static updateTicketStartDate(ticket_id:number,body:{start_date:string}): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: `/project/ticket/start-date/${ticket_id}`,
+            body: body,
+            errors: {
+                403: `Forbidden: Token missing or invalid.`,
+                404: `Ticket not found.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
 }

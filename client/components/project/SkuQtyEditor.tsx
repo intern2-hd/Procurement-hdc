@@ -1,6 +1,7 @@
+// SkuQtyEditor.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -20,7 +21,11 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Check, ChevronsUpDown, Minus, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Product } from "@/middleware";
+import { toast } from "sonner"; // adjust if you use another toast lib
+import * as XLSX from "xlsx";
+
+import type { Product } from "@/middleware";
+import { set } from "date-fns";
 
 interface SkuQty {
   sku_id: number;
@@ -30,7 +35,7 @@ interface SkuQty {
 interface SkuQtyEditorProps {
   open: boolean;
   onClose: () => void;
-  allSkus: Product[];
+  allSkus: Product[]; // product must have { id, sku, unit_of_measure, image_url } at least
   initialValues?: SkuQty[];
   onSave: (values: SkuQty[]) => void;
 }
@@ -42,85 +47,206 @@ export default function SkuQtyEditor({
   initialValues = [],
   onSave,
 }: SkuQtyEditorProps) {
-  const [items, setItems] = useState<SkuQty[]>(initialValues.map(item => ({...item})));
-    const [openRow, setOpenRow] = useState<number | null>(null);
+  const [items, setItems] = useState<SkuQty[]>(
+    initialValues.map((item) => ({ ...item }))
+  );
+  const [openRow, setOpenRow] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-    // 🌟 Improvement 1: Sync local state with initialValues when dialog opens
-    useEffect(() => {
-        if (open) {
-            // Ensure deep copy to prevent mutating props
-            setItems(initialValues.map(item => ({...item})));
-        }
-    }, [open, initialValues]);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // sync with initialValues whenever dialog opens
+  useEffect(() => {
+    if (open) {
+      setItems(initialValues.map((item) => ({ ...item })));
+    }
+  }, [open, initialValues]);
+
+  const addRow = () => {
+    const defaultSkuId = allSkus.length > 0 ? allSkus[0].id : 0;
+    setItems([...items, { sku_id: defaultSkuId || 0, qty: 1 }]);
+  };
+
+  const updateRow = (index: number, field: keyof SkuQty, value: any) => {
+    const updated = [...items];
+    updated[index] = { ...updated[index], [field]: value };
+    setItems(updated);
+  };
+
+  const removeRow = (index: number) =>
+    setItems(items.filter((_, i) => i !== index));
+
+  const handleSave = async () => {
+  const validItems = items.filter((i)=> i.qty>0 && i.sku_id>0);
+  if(validItems.length === 0){
+    toast.error("No valid SKUs to save.")
+    return;
+  }
+  setSaving(true);
+  try{
+    await onSave(validItems); // if onSave returns promise
+    onClose();
+  } finally{
+    setSaving(false);
+  }
+};
 
 
-    const addRow = () => {
-        const defaultSkuId = allSkus.length > 0 ? allSkus[0].id : 0;
-        
-        // Use 0 if allSkus is empty, but generally, we want the user to select one.
-        // It's better to start with an explicit 0 (or a placeholder) if we have no default.
-        setItems([...items, { sku_id: defaultSkuId || 0, qty: 1 }]); 
-    };
+  const handleCancel = () => {
+    setItems(initialValues.map((item) => ({ ...item })));
+    onClose();
+  };
 
-    const updateRow = (index: number, field: keyof SkuQty, value: any) => {
-        const updated = [...items];
-        updated[index] = { ...updated[index], [field]: value };
-        setItems(updated);
-    };
+  const getSkuLabel = (id: number) => {
+    if (!id || id === 0) {
+      return "Select a SKU...";
+    }
+    const sku = allSkus.find((s) => s.id === id);
+    return sku ? `${sku.sku}${sku.unit_of_measure ? ` (${sku.unit_of_measure})` : ""}` : `Unknown SKU #${id}`;
+  };
 
-    const removeRow = (index: number) =>
-        setItems(items.filter((_, i) => i !== index));
+  // -------- FILE PARSING (xlsx/csv) ----------
+  // Expect headers: sku, qty (case-insensitive)
+  // Behavior: append parsed rows to items; skip unknown skus and invalid qty; show toast for skipped rows
+  const handleBulkFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
 
-    const handleSave = () => {
-        // 🌟 Improvement 3: Filter out items with quantity 0 or unselected SKUs (sku_id = 0)
-        const validItems = items.filter(item => 
-            item.qty > 0 && item.sku_id > 0
-        );
-        
-        onSave(validItems);
-        onClose();
-    };
+  setBulkLoading(true);
 
-    const handleCancel = () => {
-        // Reset the state to the synchronized initial values upon cancel
-        setItems(initialValues.map(item => ({...item}))); 
-        onClose(); 
-    };
+  try {
+    const buffer = await file.arrayBuffer();
+    const wb = XLSX.read(buffer, { type: "array" });
+    const firstSheetName = wb.SheetNames[0];
+    const ws = wb.Sheets[firstSheetName];
+    const rawJson = XLSX.utils.sheet_to_json<Record<string, any>>(ws, {
+      defval: "",
+      raw: false,
+    });
 
-    const getSkuLabel = (id: number) => {
-        // 🌟 Improvement 2: Clear label for unselected or invalid SKUs
-        if (!id || id === 0) {
-            return "Select a SKU...";
-        }
-        const sku = allSkus.find((s) => s.id === id);
-        return sku ? `${sku.sku} (${sku.unit_of_measure})` : `Unknown SKU #${id}`;
-    };
+    if (!rawJson || rawJson.length === 0) {
+      toast.error("Uploaded file is empty or invalid.");
+      return;
+    }
+
+    let addedCount = 0;
+    const skippedRows: number[] = [];
+
+    for (let i = 0; i < rawJson.length; i++) {
+      const row = rawJson[i];
+
+      const lowerKeys = Object.keys(row).reduce<Record<string, any>>((acc, k) => {
+        acc[k.toLowerCase().trim()] = row[k];
+        return acc;
+      }, {});
+
+      const skuKey = Object.keys(lowerKeys).find((k) =>
+        ["sku", "sku code", "skucode", "sku_id", "product_sku", "item"].includes(k)
+      );
+
+      const qtyKey = Object.keys(lowerKeys).find((k) =>
+        ["qty", "quantity", "qnty", "qty required", "required qty"].includes(k)
+      );
+
+      const skuTextRaw = skuKey ? lowerKeys[skuKey] : null;
+      const qtyRaw = qtyKey ? lowerKeys[qtyKey] : null;
+
+      if (!skuTextRaw || !qtyRaw) {
+        skippedRows.push(i + 2);
+        continue;
+      }
+
+      const skuText = String(skuTextRaw).trim();
+      const qtyNum = Number(String(qtyRaw).trim());
+
+      if (!skuText || Number.isNaN(qtyNum) || qtyNum <= 0) {
+        skippedRows.push(i + 2);
+        continue;
+      }
+
+      const product = allSkus.find(
+        (p) => p.sku.trim().toLowerCase() === skuText.toLowerCase()
+      );
+      if (!product) {
+        skippedRows.push(i + 2);
+        continue;
+      }
+
+      addedCount++;
+      setItems((prev) => [...prev, { sku_id: product.id, qty: Math.floor(qtyNum) }]);
+    }
+
+    if (addedCount > 0) toast.success(`${addedCount} rows added.`);
+
+    if (skippedRows.length > 0) {
+      toast.warning(
+        `${skippedRows.length} rows ignored (Row numbers: ${skippedRows.join(", ")})`
+      );
+    }
+
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  } catch (err) {
+    console.error(err);
+    toast.error("Failed parsing file. Check sku and qty headers.");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  } finally {
+    setBulkLoading(false);
+  }
+};
+
+
+  // helper to render product image small
+  
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-white text-gray-900 dark:bg-gray-900 dark:text-white max-w-2xl">
-        <DialogTitle>Edit SKU / Qty</DialogTitle>
+      <DialogContent className="bg-white text-gray-900 dark:bg-gray-900 dark:text-white max-w-3xl">
+        <DialogTitle className="mb-2">Edit SKU / Qty</DialogTitle>
 
-        <div className="space-y-4">
+        <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
+          {items.length === 0 && (
+            <div className="text-sm text-gray-500 dark:text-gray-400">
+              No SKUs added yet. Use <strong>+ Add SKU</strong> or use <strong>Bulk Upload</strong>.
+            </div>
+          )}
+
           {items.map((item, index) => (
-            <div key={index} className="flex items-center space-x-4">
-              {/* Searchable SKU Combobox */}
+            <div
+              key={index}
+              className="flex items-center gap-3 p-2 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800 transition"
+            >
+              {/* SKU selector popover */}
               <Popover
                 open={openRow === index}
                 onOpenChange={(isOpen) => setOpenRow(isOpen ? index : null)}
               >
                 <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    role="combobox"
+                  <button
+                    className="flex items-center gap-2 w-64 text-left px-3 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md"
+                    aria-haspopup="listbox"
                     aria-expanded={openRow === index}
-                    className="w-56 justify-between bg-white text-gray-900 border-gray-300 dark:bg-gray-800 dark:text-white dark:border-gray-700"
                   >
-                    {getSkuLabel(item.sku_id)}
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                  </Button>
+                  
+                    <div className="flex-1 text-left">
+  <div className="text-sm font-medium">{getSkuLabel(item.sku_id)}</div>
+</div>
+
+
+                    <div className="flex-1">
+                      <div className="text-sm font-medium">
+                        {getSkuLabel(item.sku_id)}
+                      </div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                        {allSkus.find((p) => p.id === item.sku_id)?.brand || ""}
+                      </div>
+                    </div>
+
+                    <ChevronsUpDown className="h-4 w-4 opacity-60" />
+                  </button>
                 </PopoverTrigger>
-                <PopoverContent className="w-56 p-0 bg-gray-800 text-white border-gray-700">
+
+                <PopoverContent className="w-72 p-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
                   <Command>
                     <CommandInput placeholder="Search SKU..." />
                     <CommandList>
@@ -138,12 +264,22 @@ export default function SkuQtyEditor({
                             <Check
                               className={cn(
                                 "mr-2 h-4 w-4",
-                                sku.id === item.sku_id
-                                  ? "opacity-100"
-                                  : "opacity-0",
+                                sku.id === item.sku_id ? "opacity-100" : "opacity-0"
                               )}
                             />
-                            {sku.sku} ({sku.unit_of_measure})
+                            <div className="flex items-center gap-2">
+                              <img
+                                src={sku.image_url || ""}
+                                alt={sku.sku}
+                                className="w-6 h-6 rounded object-cover border dark:border-gray-700 flex-shrink-0"
+                              />
+                              <div className="text-sm">
+                                <div>{sku.sku}</div>
+                                <div className="text-xs text-gray-500 dark:text-gray-400">
+                                  {sku.unit_of_measure || ""}
+                                </div>
+                              </div>
+                            </div>
                           </CommandItem>
                         ))}
                       </CommandGroup>
@@ -152,9 +288,8 @@ export default function SkuQtyEditor({
                 </PopoverContent>
               </Popover>
 
-              {/* Quantity with + / – controls */}
-              {/* Quantity with + / – controls */}
-              <div className="flex items-center space-x-2">
+              {/* Qty controls */}
+              <div className="flex items-center gap-2">
                 <Button
                   size="icon"
                   variant="outline"
@@ -167,21 +302,19 @@ export default function SkuQtyEditor({
                 <Input
                   type="number"
                   min={1}
-                  value={item.qty === 0 ? "" : item.qty} // ✅ show empty when editing
+                  value={item.qty === 0 ? "" : item.qty}
                   onChange={(e) => {
                     const val = e.target.value;
-                    // Allow blank input while typing
                     if (val === "") {
                       updateRow(index, "qty", 0);
                     } else {
                       const num = Number(val);
-                      if (!isNaN(num)) updateRow(index, "qty", num);
+                      if (!Number.isNaN(num)) updateRow(index, "qty", num);
                     }
                   }}
                   onBlur={(e) => {
-                    // ✅ enforce min=1 only after leaving the field
                     const num = Number(e.target.value);
-                    updateRow(index, "qty", num < 1 || isNaN(num) ? 1 : num);
+                    updateRow(index, "qty", num < 1 || Number.isNaN(num) ? 1 : num);
                   }}
                   className="w-20 text-center"
                 />
@@ -196,27 +329,56 @@ export default function SkuQtyEditor({
                 </Button>
               </div>
 
-              {/* Remove Button */}
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => removeRow(index)}
-              >
+              <div className="flex-1" />
+
+              <Button variant="destructive" size="sm" onClick={() => removeRow(index)}>
                 Remove
               </Button>
             </div>
           ))}
 
-          <Button onClick={addRow} variant="outline" className="w-full">
-            + Add SKU
-          </Button>
+          <div className="flex gap-2">
+            <Button onClick={addRow} variant="outline" className="flex-1">
+              + Add SKU
+            </Button>
+
+            {/* Bulk upload */}
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleBulkFile}
+                className="hidden"
+                id="sku-bulk-file"
+              />
+              <label htmlFor="sku-bulk-file" className="block">
+                <Button
+  onClick={() => fileInputRef.current?.click()}
+  variant="ghost"
+  className="px-3"
+  disabled={bulkLoading}
+>
+  {bulkLoading ? "Uploading..." : "Upload file"}
+</Button>
+
+              </label>
+            </div>
+          </div>
+
+          <div className="text-xs text-gray-500 dark:text-gray-400">
+            File format: <strong>sku</strong> (string) and <strong>qty</strong> (number) columns required. Rows with unknown SKUs or invalid qty will be ignored and reported.
+          </div>
         </div>
 
-        <DialogFooter className="mt-6">
+        <DialogFooter className="mt-4 flex gap-2">
           <Button variant="outline" onClick={handleCancel}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>Save</Button>
+          <Button onClick={handleSave} disabled={saving || bulkLoading}>
+  {saving ? "Saving..." : "Save"}
+</Button>
+
         </DialogFooter>
       </DialogContent>
     </Dialog>

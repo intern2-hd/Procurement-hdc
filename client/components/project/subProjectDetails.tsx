@@ -40,6 +40,8 @@ interface TicketAndSubTickets {
   remarks: string;
   ticket_type: string;
   created_at: string;
+  completion_date: string;
+  start_date: string;
   skus: {
     sku_id: number;
     sku_name: string;
@@ -476,6 +478,12 @@ export default function SubProjectDetails({
             <p className="text-sm text-gray-400">Remarks</p>
             <p className="text-base italic text-gray-700 dark:text-gray-300">
               {mainTicket.remarks || "No remarks provided."}
+            </p>
+          </div>
+          <div className="md:col-span-3">
+            <p className="text-sm text-gray-500">Completion-Remarks</p>
+            <p className="text-base italic text-gray-700 dark:text-gray-300">
+              {mainTicket.status_remarks || "No remarks provided."}
             </p>
           </div>
 

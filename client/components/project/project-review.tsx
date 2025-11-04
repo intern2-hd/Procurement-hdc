@@ -627,39 +627,43 @@ export default function ProjectReview({
         className="border-b dark:border-gray-700 last:border-none hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
       >
         {/* 💡 MODIFIED: SKU Name Table Cell with Image */}
-        <td className="sticky left-0 bg-white dark:bg-gray-800 px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 w-[150px] z-10 shadow-sm">
-          <div className="flex items-center gap-3">
-            <TooltipProvider>
-  {hasImage ? (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <img
-          src={imageUrl}
-          alt={row.sku.sku}
-          className="w-12 h-12 rounded object-cover border dark:border-gray-600 flex-shrink-0 cursor-zoom-in"
-        />
-      </TooltipTrigger>
-      <TooltipContent side="right" className="p-1 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl">
-  <img
-    src={imageUrl}
-    alt={row.sku.sku}
-    className="w-[300px] h-auto rounded object-contain"
+        <td className="sticky left-0 bg-white dark:bg-gray-800 px-4 py-3 w-[180px] z-10 shadow-sm">
+  <div className="flex items-center gap-3">
 
-  />
-</TooltipContent>
+    <TooltipProvider>
+      {hasImage ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className="relative">
+              <img
+                src={imageUrl}
+                alt={row.sku.sku}
+                className="w-16 h-16 rounded-xl object-cover border dark:border-gray-600 cursor-zoom-in shadow-sm"
+              />
+            </div>
+          </TooltipTrigger>
+          <TooltipContent side="right" className="p-1 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl">
+            <img
+              src={imageUrl}
+              alt={row.sku.sku}
+              className="w-[350px] h-auto rounded object-contain"
+            />
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <div className="w-14 h-14 rounded-xl bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs border dark:border-gray-600">
+          <Folder className="w-6 h-6" />
+        </div>
+      )}
+    </TooltipProvider>
 
-    </Tooltip>
-  ) : (
-    <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
-      <Folder className="w-4 h-4" />
-    </div>
-  )}
-</TooltipProvider>
+    {/* SKU Text */}
+    <span className="text-sm font-medium text-gray-800 dark:text-gray-200 leading-5 line-clamp-2 max-w-[100px]">
+      {row.sku.sku}
+    </span>
+  </div>
+</td>
 
-            {/* SKU Text */}
-            <span className="truncate max-w-[100px]">{row.sku.sku}</span>
-          </div>
-        </td>
         {/* End of SKU Name Table Cell */}
 
         {userTickets.map((ticket) => {
