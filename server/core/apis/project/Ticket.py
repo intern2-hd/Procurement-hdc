@@ -249,6 +249,7 @@ def list_all(user_id, user_role):
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
                 "completion_date": t.completion_date,
+                "status_remarks": t.status_remarks,
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": t.sub_tickets.count() > 0,
@@ -407,6 +408,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "status": ticket.status,
             "created_at": ticket.created_at,
             "updated_at": ticket.updated_at,
+            "status_remarks": ticket.status_remarks,
             "skus": [],
             "completion_skus": [],
         }
@@ -490,6 +492,7 @@ def get_all_sub_tickets(
                 "updated_at": ticket.updated_at,
                 "start_date": ticket.start_date,
                 "completion_date": ticket.completion_date,
+                "status_remarks": ticket.status_remarks,
                 "skus": [],  # Initialize the SKUs array
             }
 
@@ -541,6 +544,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
         # 1. Get the new status from the request body
         data = request.json
         new_status = data.get("status")
+        remarks = data.get("status_remarks") 
 
         if not new_status or not isinstance(new_status, str):
             # Missing or invalid status value
@@ -585,6 +589,12 @@ def update_ticket_status(user_id, user_role, ticket_id):
         previous_status = ticket.status
         ticket.status = new_status
         ticket.updated_by = user_id
+
+# set dates logic below stays same
+
+# store remarks only if sent (FE not sending for New / InProgress)
+        if remarks and isinstance(remarks, str):
+            ticket.status_remarks = remarks
         # 'updated_at' should be handled automatically by onupdate in the model definition
 
         if new_status == "In-Progress" and ticket.start_date is None:
@@ -598,6 +608,8 @@ def update_ticket_status(user_id, user_role, ticket_id):
         # 5. Commit the changes to the database
         db.session.commit()
 
+        print(f"Previous Status: {previous_status}, New Status: {new_status}","remarks",remarks)
+
         # 6. Return a success response
         return APIResponse.respond(
             {
@@ -605,6 +617,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
             },
             200,
         )
+    
 
     except Exception as e:
         # Log the error and return a server error response
