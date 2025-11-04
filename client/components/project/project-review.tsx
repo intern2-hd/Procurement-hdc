@@ -13,6 +13,8 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
+
 
 // NOTE: Assuming Product type is defined in a separate file or can be mocked if not strictly needed for this file.
 interface Product {
@@ -627,19 +629,33 @@ export default function ProjectReview({
         {/* 💡 MODIFIED: SKU Name Table Cell with Image */}
         <td className="sticky left-0 bg-white dark:bg-gray-800 px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 w-[150px] z-10 shadow-sm">
           <div className="flex items-center gap-3">
-            {hasImage ? (
-              <img
-                src={imageUrl}
-                alt={row.sku.sku}
-                // Tailwind classes for a small, rounded image
-                className="w-8 h-8 rounded object-cover border dark:border-gray-600 flex-shrink-0" 
-              />
-            ) : (
-              // Placeholder when no image is available
-              <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
-                <Folder className="w-4 h-4" /> 
-              </div>
-            )}
+            <TooltipProvider>
+  {hasImage ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <img
+          src={imageUrl}
+          alt={row.sku.sku}
+          className="w-12 h-12 rounded object-cover border dark:border-gray-600 flex-shrink-0 cursor-zoom-in"
+        />
+      </TooltipTrigger>
+      <TooltipContent side="right" className="p-1 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl">
+  <img
+    src={imageUrl}
+    alt={row.sku.sku}
+    className="w-[300px] h-auto rounded object-contain"
+
+  />
+</TooltipContent>
+
+    </Tooltip>
+  ) : (
+    <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+      <Folder className="w-4 h-4" />
+    </div>
+  )}
+</TooltipProvider>
+
             {/* SKU Text */}
             <span className="truncate max-w-[100px]">{row.sku.sku}</span>
           </div>
