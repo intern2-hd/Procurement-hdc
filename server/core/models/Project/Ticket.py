@@ -69,6 +69,8 @@ class Ticket(db.Model):
     start_date = db.Column(db.DateTime(), nullable=True)
     completion_date = db.Column(db.DateTime(), nullable=True)
 
+    status_remarks = db.Column(db.String(500), nullable=True)
+
 
     # Relationships (Existing fields)
     sku = db.relationship("Product")
