@@ -20,5 +20,6 @@ export type TicketBifurcation = {
     updated_at: string; 
     skus: string[];  
     start_date: string;
-    completion_date?: string;           // ISO date string
+    completion_date?: string; 
+    status_remarks?: string;          // ISO date string
 };

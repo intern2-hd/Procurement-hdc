@@ -12,12 +12,15 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
 import SkuQtyEditor from "./SkuQtyEditor";
 import { Product, ProductsService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { toast } from "sonner";
 import useSearchStore from "@/stores/searchStore";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
+import { sub } from "date-fns";
+import StatusDialog from "./statusDialog";
 
 interface SkuQty {
   sku_id: number;
@@ -73,6 +76,11 @@ export default function PreviewSubTicket({
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
 
+   const [openStatusDialog,setOpenStatusDialog] = useState(false);
+    const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
+    const [activeTicket, setActiveTicket] = useState<TicketBifurcation | null>(null);
+    const [statusTickets, setStatusTickets] = useState<TicketBifurcation[]>(subTickets);
+
   // completion qty view state
   const [completionDialogOpen, setCompletionDialogOpen] = useState(false);
   const [editingCompletionSkus, setEditingCompletionSkus] = useState<
@@ -110,6 +118,13 @@ export default function PreviewSubTicket({
 
   const isSaving = statusUpdating === subTickets.project_id;
 
+  const openStatusDialogForTicket = (ticket: TicketBifurcation) => {
+    setActiveTicketId(ticket.project_id);
+    setActiveTicket(ticket);
+    setOpenStatusDialog(true);
+  };
+
+
   const ownerLookup = (id: number, allUsers: User[]) => {
     const user = allUsers.find((u) => u.id === id);
     if (user?.name) return user.name;
@@ -145,7 +160,7 @@ export default function PreviewSubTicket({
     const normalizedSearch = searchTerm.toLowerCase();
 
     // 1. Apply Search Filter
-    let workingTickets = subTickets.filter((ticket) => {
+    let workingTickets = statusTickets.filter((ticket) => {
       if (!normalizedSearch) return true;
       const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
       const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
@@ -186,7 +201,7 @@ export default function PreviewSubTicket({
     });
 
     return workingTickets;
-  }, [subTickets, allUsers, searchTerm, activeFilter]);
+  }, [statusTickets, allUsers, searchTerm, activeFilter]);
 
   const skuLookup = (id: number) => {
     const sku = allSkus.find((s) => s.id === id);
@@ -221,6 +236,45 @@ export default function PreviewSubTicket({
         : [];
     setEditingSkus(arr);
     setSkuDialogOpen(true);
+  };
+
+  
+  
+    
+    
+  
+    
+  const statusSave = async (ticketId: number, status: string, remarks?: string) => {
+    // API body includes remarks when status = Completed/Cancelled
+    const body: any = { status };
+  
+    if (remarks) {
+      body.status_remarks = remarks;
+      console.log(body.status_remarks);
+    }
+  
+    const res = await TicketServices.updateTicketStatus(ticketId, body);
+  
+    // update local state here directly (no refresh)
+    setStatusTickets((prev) =>
+      prev.map((t) =>
+        t.project_id === ticketId
+          ? {
+              ...t,
+              status,
+              remarks: remarks ?? t.remarks,
+              // backend will set completion_date or start_date
+              // but since we don't refresh - we mimic changes locally
+              ...(status === "In-Progress" && !t.start_date
+                ? { start_date: new Date().toISOString() }
+                : {}),
+              ...(["Completed", "Cancelled"].includes(status) && !t.completion_date
+                ? { completion_date: new Date().toISOString() }
+                : {}),
+            }
+          : t
+      )
+    );
   };
 
   const handleEditCompletionSkus = (ticket: TicketBifurcation) => {
@@ -268,9 +322,12 @@ export default function PreviewSubTicket({
   const handleSaveSkus = async (values: SkuQty[]) => {
     if (!selectedTicketId) return;
     try {
-      await TicketServices.updateTicketSkus(selectedTicketId, values);
+     const res = await TicketServices.updateTicketSkus(selectedTicketId, values);
+     const updatedSkus = res.data?.data?.skus ?? values;
+
+     setStatusTickets(prev=>prev.map(t=>t.project_id===selectedTicketId?{...t,skus:updatedSkus}:t))
       toast.success("✅ SKUs updated successfully!");
-      await onRefresh();
+      
       setSkuDialogOpen(false);
     } catch (e) {
       console.error("❌ Error updating SKUs", e);
@@ -424,55 +481,22 @@ export default function PreviewSubTicket({
                     <td className="px-4 py-4">{formatDate(ticket.created_at)}</td>
 
                     <td className="px-4 py-4 text-center">
-                      <div className="relative inline-block w-[150px]">
-                        <select
-                          value={ticket.status}
-                          onChange={(e) =>
-                            handleUpdateStatus(ticket.project_id, e.target.value)
+                      <div
+                        className={`
+                          inline-flex items-center justify-center w-[150px] text-xs font-semibold rounded-full px-3 py-1.5 cursor-pointer border shadow-sm
+                          ${
+                            ticket.status === "Completed"
+                              ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
+                              : ticket.status === "In-Progress"
+                                ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
+                                : ticket.status === "Cancelled"
+                                  ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
+                                  : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
                           }
-                          disabled={isSaving}
-                          className={`w-full appearance-none text-xs font-semibold rounded-full px-3 py-1.5 pr-8 cursor-pointer border shadow-sm transition-all duration-150
-        ${
-          isSaving
-            ? "bg-gray-300 dark:bg-gray-800 text-gray-500 cursor-not-allowed border-gray-400"
-            : ticket.status === "Completed"
-              ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
-              : ticket.status === "In-Progress"
-                ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
-                : ticket.status === "Cancelled"
-                  ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
-                  : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
-        }`}
-                        >
-                          {isSaving && (
-                            <option value={ticket.status}>
-                              {ticket.status} (Saving...)
-                            </option>
-                          )}
-
-                          {!isSaving &&
-                            ownerStatuses.map((status) => (
-                              <option key={status} value={status}>
-                                {status}
-                              </option>
-                            ))}
-                        </select>
-
-                        {/* ▼ Dropdown arrow icon */}
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M19 9l-7 7-7-7"
-                          />
-                        </svg>
+                        `}
+                        onClick={() => openStatusDialogForTicket(ticket)}
+                      >
+                        {ticket.status}
                       </div>
                     </td>
 
@@ -634,16 +658,14 @@ export default function PreviewSubTicket({
       )}
 
       {/* View SKUs Modal */}
-      <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
+   <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
   <DialogContent className="bg-gray-900 border border-gray-700 text-gray-100 rounded-xl">
     <DialogTitle className="text-lg font-semibold text-gray-100 mb-2">
       SKUs for Ticket #{viewTicketId}
-      {/* Optional: Add total count here if you like */}
-      {/* <span className="text-sm text-gray-500 ml-2">(Total: {viewSkus.length})</span> */}
     </DialogTitle>
+
     <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
       {viewSkus.map((s, i) => {
-        // 💡 1. Find the full product object to get the image URL
         const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
         const imageUrl = productDetails?.image_url;
         const hasImage = !!imageUrl;
@@ -653,26 +675,39 @@ export default function PreviewSubTicket({
             key={i}
             className="flex justify-between items-center bg-gray-800 px-3 py-2 rounded-md text-sm"
           >
-            {/* 💡 MODIFIED: Flex container for Image and SKU Name */}
             <div className="flex items-center gap-3">
+
               {hasImage ? (
-                <img
-                  src={imageUrl}
-                  alt={skuLookup(s.sku_id)} // Use SKU Name as alt text
-                  className="w-8 h-8 rounded object-cover border border-gray-600 flex-shrink-0"
-                />
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-8 h-8 rounded object-cover border border-gray-600 flex-shrink-0 cursor-zoom-in"
+                      />
+                    </TooltipTrigger>
+
+                    <TooltipContent side="right" className="p-2 bg-gray-900 border border-gray-700 rounded-xl shadow-xl">
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-[450px] h-auto rounded object-contain"
+                      />
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               ) : (
-                // Placeholder when no image is available
                 <div className="w-8 h-8 rounded bg-gray-700 flex items-center justify-center text-gray-400 text-xs flex-shrink-0">
-                  {/* Using a simple SVG icon for placeholder */}
                   <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
                 </div>
               )}
+
               <span className="text-gray-100 truncate font-medium">
                 {skuLookup(s.sku_id)}
               </span>
             </div>
-            {/* Quantity */}
+
             <span className="font-semibold text-white flex-shrink-0">
               Qty: {s.qty}
             </span>
@@ -680,6 +715,7 @@ export default function PreviewSubTicket({
         );
       })}
     </div>
+
     <DialogFooter className="pt-4">
       <Button
         variant="secondary"
@@ -692,45 +728,80 @@ export default function PreviewSubTicket({
   </DialogContent>
 </Dialog>
 
+
       <Dialog
-        open={completionViewDialogOpen}
-        onOpenChange={setCompletionViewDialogOpen}
-      >
-        <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-          <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
-            Completed SKUs for Ticket #{viewCompletionTicketId}
-            <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-              (Total: {viewCompletionSkus.length})
+  open={completionViewDialogOpen}
+  onOpenChange={setCompletionViewDialogOpen}
+>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+    <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
+      Completed SKUs for Ticket #{viewCompletionTicketId}
+      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+        (Total: {viewCompletionSkus.length})
+      </span>
+    </DialogTitle>
+
+    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+      {viewCompletionSkus.map((s, i) => {
+        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+        const imageUrl = productDetails?.image_url;
+        const hasImage = !!imageUrl;
+
+        return (
+          <div
+            key={i}
+            className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
+          >
+            <div className="flex items-center gap-3">
+              {hasImage ? (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-7 h-7 rounded object-cover border border-purple-400 dark:border-purple-500 cursor-zoom-in"
+                      />
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="p-2 bg-gray-900 border border-gray-700 rounded-xl shadow-xl">
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-[450px] h-auto rounded object-contain"
+                      />
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              ) : (
+                <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
+                </div>
+              )}
+              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                {skuLookup(s.sku_id)}
+              </span>
+            </div>
+
+            <span className="text-purple-700 dark:text-purple-300 font-semibold">
+              {s.qty}
             </span>
-          </DialogTitle>
-
-          <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-            {viewCompletionSkus.map((s, i) => (
-              <div
-                key={i}
-                className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
-              >
-                <span className="text-gray-700 dark:text-gray-200 truncate">
-                  {skuLookup(s.sku_id)}
-                </span>
-                <span className="text-purple-700 dark:text-purple-300 font-semibold">
-                  {s.qty}
-                </span>
-              </div>
-            ))}
           </div>
+        );
+      })}
+    </div>
 
-          <DialogFooter className="pt-4">
-            <Button
-              variant="secondary"
-              onClick={() => setCompletionViewDialogOpen(false)}
-              className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-            >
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+    <DialogFooter className="pt-4">
+      <Button
+        variant="secondary"
+        onClick={() => setCompletionViewDialogOpen(false)}
+        className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
 
       {/* Full Remarks Modal */}
 <Dialog open={remarksDialogOpen} onOpenChange={setRemarksDialogOpen}>
@@ -779,6 +850,18 @@ export default function PreviewSubTicket({
         onSave={handleSaveCompletionSkus} // Your handler to call the API
         dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
       />
+
+      <StatusDialog
+        open={openStatusDialog}
+        onOpenChange={setOpenStatusDialog}
+        ticketId={activeTicketId!}
+        currentStatus={activeTicket?.status as any}
+        deadline_date={activeTicket?.deadline_date}
+        completion_date={activeTicket?.completion_date}
+        status_remarks={activeTicket?.status_remarks}
+        onSave={statusSave}
+      />
+      
     </div>
   );
 }

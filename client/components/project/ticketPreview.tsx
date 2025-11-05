@@ -101,6 +101,10 @@ export default function TicketPreview({
   const openStatuses = ["New", "In-Progress"];
   const closedStatuses = ["Completed", "Cancelled"];
 
+  const [editingStartId, setEditingStartId] = useState<number | null>(null);
+  const [manualDate, setManualDate] = useState("");
+
+
   const [sortConfig, setSortConfig] = useState<{
     field: SortField;
     order: SortOrder;
@@ -304,6 +308,46 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
     }
   };
 
+  const saveStartDate = async (ticketId: number, date: string) => {
+  if (!date) {
+    toast.error("Please select a valid date.");
+    return;
+  }
+
+  try {
+    const res = await TicketServices.updateTicketStartDate(ticketId, { start_date: date });
+
+    // response must have updated start_date return from backend
+    const updatedStartDate = res.data?.data?.start_date || date;
+
+    setStatusTickets(prev =>
+      prev.map(t =>
+        t.project_id === ticketId ? { ...t, start_date: updatedStartDate } : t
+      )
+    );
+
+    toast.success(`✅ Start date updated successfully for Ticket #${ticketId}`);
+    setEditingStartId(null); // only here on success
+
+  } catch (err: any) {
+
+    console.error("Failed to update start date", err);
+
+    const msg =
+      err?.response?.data?.message ||
+      err?.message ||
+      "Failed to update start date. Try again.";
+
+    toast.error(msg);
+
+    // DO NOT reset editingStartId
+    // stay in edit mode so user can fix
+  }
+};
+
+
+
+
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
   const filteredTickets = React.useMemo(() => {
@@ -434,11 +478,22 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
   const handleSaveSkus = async (values: SkuQty[]) => {
     if (!selectedTicketId) return;
     try {
-      await TicketServices.updateTicketSkus(selectedTicketId, values);
-      await onRefresh();
-      setSkuDialogOpen(false);
+     const res = await TicketServices.updateTicketSkus(selectedTicketId,values);
+      const updatedSkus = res.data?.data?.skus ?? values;
+
+      setStatusTickets(prev =>
+      prev.map(t =>
+        t.project_id === selectedTicketId
+          ? { ...t, skus: updatedSkus }
+          : t
+      )
+    );
+
+    toast.success(`✅ SKUs updated for ticket #${selectedTicketId}`);
+    setSkuDialogOpen(false);
     } catch (error) {
       console.error("❌ Error updating SKUs", error);
+      toast.error("❌ Failed to update SKUs");
     }
   };
 
@@ -759,8 +814,38 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-4 ">{formatDate(ticket.start_date)}</td>
-                    <td className="px-4- py-4">{formatDate(ticket.completion_date)}</td>
+                    <td
+  className="px-4 py-4 cursor-pointer group"
+  onClick={() => setEditingStartId(ticket.project_id)}
+>
+  {editingStartId === ticket.project_id ? (
+    <input
+      type="date"
+      value={manualDate}
+      onChange={(e) => setManualDate(e.target.value)}
+      onBlur={() => saveStartDate(ticket.project_id, manualDate)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          saveStartDate(ticket.project_id, manualDate);
+        }
+        if (e.key === "Escape") {
+          setEditingStartId(null);
+        }
+      }}
+      className="border px-2 py-1 rounded text-sm bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 focus:ring-2 focus:ring-blue-500 outline-none"
+      autoFocus
+    />
+  ) : (
+    <div className="flex items-center gap-1 text-sm text-gray-800 dark:text-gray-200">
+      <span>{ticket.start_date ? formatDate(ticket.start_date) : "—"}</span>
+      <span className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-blue-500">
+        ✏️
+      </span>
+    </div>
+  )}
+</td>
+
+                    <td className="px-4- py-4" >{formatDate(ticket.completion_date)}</td>
                   </tr>
                 ))
               ) : (
@@ -850,44 +935,80 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
 
 
         <Dialog
-          open={completionViewDialogOpen}
-          onOpenChange={setCompletionViewDialogOpen}
-        >
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-            <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
-              Completed SKUs for Ticket #{viewCompletionTicketId}
-              <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-                (Total: {viewCompletionSkus.length})
-              </span>
-            </DialogTitle>
+  open={completionViewDialogOpen}
+  onOpenChange={setCompletionViewDialogOpen}
+>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+    <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
+      Completed SKUs for Ticket #{viewCompletionTicketId}
+      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+        (Total: {viewCompletionSkus.length})
+      </span>
+    </DialogTitle>
 
-            <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-              {viewCompletionSkus.map((s, i) => (
-                <div
-                  key={i}
-                  className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
-                >
-                  <span className="text-gray-700 dark:text-gray-200 truncate">
-                    {skuLookup(s.sku_id)}
-                  </span>
-                  <span className="text-purple-700 dark:text-purple-300 font-semibold">
-                    {s.qty}
-                  </span>
+    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+      {viewCompletionSkus.map((s, i) => {
+        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+        const imageUrl = productDetails?.image_url;
+        const hasImage = !!imageUrl;
+
+        return (
+          <div
+            key={i}
+            className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
+          >
+            <div className="flex items-center gap-3">
+              {hasImage ? (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-7 h-7 rounded object-cover border border-purple-400/60 dark:border-purple-500/60 flex-shrink-0 cursor-zoom-in"
+                      />
+                    </TooltipTrigger>
+
+                    <TooltipContent side="right" className="p-2 bg-gray-900 border border-gray-700 rounded-xl shadow-xl">
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-[450px] h-auto rounded object-contain"
+                      />
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              ) : (
+                <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
                 </div>
-              ))}
+              )}
+
+              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                {skuLookup(s.sku_id)}
+              </span>
             </div>
 
-            <DialogFooter className="pt-4">
-              <Button
-                variant="secondary"
-                onClick={() => setCompletionViewDialogOpen(false)}
-                className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-              >
-                Close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+            <span className="text-purple-700 dark:text-purple-300 font-semibold">
+              Qty: {s.qty}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+
+    <DialogFooter className="pt-4">
+      <Button
+        variant="secondary"
+        onClick={() => setCompletionViewDialogOpen(false)}
+        className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
 
         {/* Full Remarks Modal */}
         <Dialog open={remarksDialogOpen} onOpenChange={setRemarksDialogOpen}>

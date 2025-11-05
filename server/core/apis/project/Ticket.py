@@ -5,6 +5,8 @@ from core.models.Project.Ticket import Ticket
 from core.__init__ import socketio
 import logging
 
+from core.libs.helpers import datetime
+
 
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.user.user import User
@@ -733,6 +735,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
             "skus": [],
             "start_date": main_ticket.start_date,
             "completion_date": main_ticket.completion_date,
+            "status_remarks":main_ticket.status_remarks
         }
 
         main_ticket_skus = (
@@ -887,3 +890,31 @@ def send_owner_reminders():
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)        
+    
+@ticket_resources.route("/start-date/<int:ticket_id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1,2,3,4,5,7,9,10])
+def set_start_date(user_id, user_role, ticket_id):
+    try:
+        data = request.get_json()
+
+        new_start_date = data.get("start_date")
+        if not new_start_date:
+            return HDCoError.bad_request("Missing required 'start_date' field")
+
+        ticket = db.session.get(Ticket, ticket_id)
+        if not ticket:
+            return HDCoError.not_found("Ticket not found")
+
+        # convert string to python date
+        ticket.start_date = datetime.strptime(new_start_date, "%Y-%m-%d").date()
+        ticket.updated_by = user_id
+        ticket.updated_at = helpers.get_ist_now_datetime()
+
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Start date updated successfully", "ticket_id": ticket_id, "start_date": new_start_date}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e)
+
