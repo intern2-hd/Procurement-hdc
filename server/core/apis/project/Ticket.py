@@ -118,6 +118,7 @@ def ticket_creation(user_id, user_role):
             deadline_date = data.get("deadline_date")
             ticket_type = data.get("ticket_type")  # Capture ticket_type
             remarks = data.get("remarks")  # Ensure remarks is pulled from data
+            assigned_department = data.get("Assigned_department")
 
             # No SKU/Qty fields from the Ticket model are used/needed here
 
@@ -141,6 +142,7 @@ def ticket_creation(user_id, user_role):
                 deadline_date=deadline_date,
                 parent_id=parent_id,  # 🌟 ESSENTIAL: Assign parent_id
                 remarks=remarks,
+                assigned_department=assigned_department,
                 # Fields like sku_id, qty, uom are ignored here (as per your model structure)
             )
 
@@ -252,6 +254,7 @@ def list_all(user_id, user_role):
                 "start_date": t.start_date,
                 "completion_date": t.completion_date,
                 "status_remarks": t.status_remarks,
+                "assigned_department": t.assigned_department,
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": t.sub_tickets.count() > 0,
@@ -411,6 +414,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "created_at": ticket.created_at,
             "updated_at": ticket.updated_at,
             "status_remarks": ticket.status_remarks,
+            "assigned_department": ticket.assigned_department,
             "skus": [],
             "completion_skus": [],
         }
@@ -452,7 +456,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-# Assuming this code is within a Flask Blueprint or file that has access to db, Ticket, TicketSku, APIResponse, HDCoError, and User.
+
 
 
 @ticket_resources.route("/all-sub-tickets", methods=["GET"], strict_slashes=False)
@@ -495,6 +499,7 @@ def get_all_sub_tickets(
                 "start_date": ticket.start_date,
                 "completion_date": ticket.completion_date,
                 "status_remarks": ticket.status_remarks,
+                "assigned_department": ticket.assigned_department,
                 "skus": [],  # Initialize the SKUs array
             }
 
@@ -735,7 +740,8 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
             "skus": [],
             "start_date": main_ticket.start_date,
             "completion_date": main_ticket.completion_date,
-            "status_remarks":main_ticket.status_remarks
+            "status_remarks":main_ticket.status_remarks,
+            "assigned_department":main_ticket.assigned_department
         }
 
         main_ticket_skus = (
@@ -775,6 +781,8 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "skus": [],
                 "start_date": sub.start_date,
                 "completion_date": sub.completion_date,
+                "status_remarks":sub.status_remarks,
+                "assigned_department":sub.assigned_department
             }
 
             sub_tickets_skus = (

@@ -24,6 +24,17 @@ const TICKET_TYPES = [
   { label: "Customization", value: "Customization" },
 ];
 
+const DepartmentsTypes = [
+{label: "Sales",value:"Sales"},
+{label:"collection",value:"collection"},
+{label:"WH/Inventory",value:"WH/Inventory"},
+{label:"WH/Packaging",value:"WH/Packaging"},
+{label:"Production",value:"Production"},
+{label:"procurement",value:"procurement"},
+
+
+]
+
 // Schema
 const ticketFormSchema = z.object({
   tickets: z
@@ -35,6 +46,9 @@ const ticketFormSchema = z.object({
 
         deadline_date: z.string().optional(),
         remarks: z.string().optional(),
+        Assigned_department: z.string().optional(),
+
+
       })
     )
     .min(1, "At least one ticket is required"),
@@ -53,6 +67,9 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
           project_name: "",
           deadline_date: "",
           remarks: "",
+          Assigned_department:""
+
+
         },
       ],
     },
@@ -85,25 +102,26 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
 
   // Submit form
   const handleFormSubmit = async (data: TicketFormType) => {
-    console.log("Submitting tickets:", data); // Debug log
-    setIsSubmitting(true);
-    try {
-      // Backend usually expects { tickets: [...] }
-      const dataToSend = data.tickets; 
-await TicketServices.createTicket(dataToSend); // ✅ send array directly
+  setIsSubmitting(true);
 
+  try {
+    const payload = data.tickets;
+    await TicketServices.createTicket(payload);
 
-      toast.success("Ticket(s) created successfully!");
+    toast.success("✅ Tickets Created Successfully");
 
-      // Redirect after success
+    setTimeout(() => {
       window.location.href = "/project-house/Tickets";
-    } catch (error) {
-      console.error("Ticket creation failed:", error);
-      toast.error("Failed to create ticket. Please try again.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+    }, 600);
+
+  } catch (err) {
+    console.error(err);
+    toast.error("❌ Something went wrong. Please try again.");
+  } finally {
+    setIsSubmitting(false);
+  }
+};
+
 
 
 
@@ -213,6 +231,29 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
                 />
               </div>
 
+              <div>
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">Assign Department*</label>
+                <Controller
+name={`tickets.${index}.Assigned_department`}
+                control={form.control}
+                render={({ field }) => (
+                    <Combobox
+                      options={DepartmentsTypes}
+                      value={field.value || ""}
+                      onChange={field.onChange} // value is already string, no conversion needed
+                      placeholder="Select Type"
+                      className="w-full"
+                    />
+                  )}
+                
+                />
+                {form.formState.errors.tickets?.[index]?.Assigned_department && (
+                  <p className="text-red-500 text-xs mt-1">
+                    {form.formState.errors.tickets[index].Assigned_department?.message}
+                  </p>
+                )}
+                </div>
+
               {/* Remarks */}
               <div className="col-span-1 md:col-span-2">
                 <label className="block text-sm font-medium text-gray-900 dark:text-white">
@@ -231,6 +272,8 @@ await TicketServices.createTicket(dataToSend); // ✅ send array directly
                   )}
                 />
               </div>
+
+              
             </div>
 
             {/* Add/Remove Buttons */}

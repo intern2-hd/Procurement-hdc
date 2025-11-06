@@ -71,6 +71,8 @@ class Ticket(db.Model):
 
     status_remarks = db.Column(db.String(500), nullable=True)
 
+    assigned_department = db.Column(db.String(200),nullable=True)
+
 
     # Relationships (Existing fields)
     sku = db.relationship("Product")

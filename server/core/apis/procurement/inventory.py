@@ -72,6 +72,7 @@ def get_by_sku(user_id, user_role):
             return APIResponse.respond({"message": "No SKUs provided"}, 400)
 
         inventory = Inventory.get_by_skus(skus)
+        print(inventory,"inventory data by skus")
         if not inventory:
             return APIResponse.respond({"message": "No Inventory in Database"}, 204)
         return APIResponse.respond(inventorys_schema.dump(inventory), 200)
