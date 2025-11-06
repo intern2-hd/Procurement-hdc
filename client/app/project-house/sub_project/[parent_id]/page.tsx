@@ -45,6 +45,7 @@ export default function SubProjectDeatailsPage() {
       ]);
 
       setAllSkus(allSkusRes);
+      console.log("allSkusRes", allSkusRes);
       setAllUsers(usersRes);
       setTicketSubTickets(ticketDataRes);
 

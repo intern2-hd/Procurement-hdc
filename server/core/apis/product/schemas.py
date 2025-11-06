@@ -103,6 +103,7 @@ class SkuProductSchema(ma.SQLAlchemyAutoSchema):
     id = ma.auto_field()
     sku = ma.auto_field()
     unit_of_measure = ma.auto_field()
+    available_stock=ma.auto_field()
 
 
 # import these for creating dump dbs

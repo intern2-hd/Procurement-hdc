@@ -239,11 +239,6 @@ export default function PreviewSubTicket({
   };
 
   
-  
-    
-    
-  
-    
   const statusSave = async (ticketId: number, status: string, remarks?: string) => {
     // API body includes remarks when status = Completed/Cancelled
     const body: any = { status };
@@ -404,6 +399,7 @@ export default function PreviewSubTicket({
                   "ID",
                   "Parent ID",
                   "Ticket Type",
+                  "Department",
                   "Project Name",
                   "Requester",
                   "Owner",
@@ -465,6 +461,10 @@ export default function PreviewSubTicket({
 
                     <td className="px-4 py-4 text-gray-300">
                       {ticket.ticket_type || "N/A"}
+                    </td>
+
+                    <td className="px-4 py-4 text-gray-300">
+                      {ticket.assigned_department || "N/A"}
                     </td>
 
                     <td className="px-4 py-4 font-medium text-purple-400">

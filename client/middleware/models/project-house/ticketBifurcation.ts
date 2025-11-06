@@ -22,4 +22,5 @@ export type TicketBifurcation = {
     start_date: string;
     completion_date?: string; 
     status_remarks?: string;          // ISO date string
+    assigned_department?:string;
 };
