@@ -26,7 +26,9 @@ import * as XLSX from "xlsx";
 
 import type { Product } from "@/middleware";
 import { set } from "date-fns";
+
 import { useVirtualizer } from "@tanstack/react-virtual"
+
 
 
 interface SkuQty {
@@ -255,7 +257,7 @@ useEffect(() => {
                     aria-expanded={openRow === index}
                   >
                   
-                    
+
 
                     <div className="flex-1">
                       <div className="text-sm font-medium">
