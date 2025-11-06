@@ -571,6 +571,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                   ID {getSortIcon("project_id")}
                 </th>
                 <th className="px-6 py-3 text-left">Ticket Type</th>
+                <th className="px-6 py-3 text-left">Department</th>
                 <th className="px-6 py-3 text-left">Project Name</th>
                 <th className="px-6 py-3 text-left">Requester</th>
                 <th className="px-6 py-3 text-left">Owner</th>
@@ -614,6 +615,10 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                     <td className="px-4 py-4 dark:text-purple-500">
                       {ticket.ticket_type || "General"}{" "}
                     </td>
+                    <td className="px-4 py-4 dark-text-purple-500">
+                      {ticket.assigned_department || "N/A"}{" "}
+                      </td>
+
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">
                       {ticket.project_name || "N/A"}
                     </td>

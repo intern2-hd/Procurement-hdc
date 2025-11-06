@@ -1,7 +1,7 @@
 // SkuQtyEditor.tsx
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -26,6 +26,8 @@ import * as XLSX from "xlsx";
 
 import type { Product } from "@/middleware";
 import { set } from "date-fns";
+import { useVirtualizer } from "@tanstack/react-virtual"
+
 
 interface SkuQty {
   sku_id: number;
@@ -55,6 +57,31 @@ export default function SkuQtyEditor({
 
   const [bulkLoading, setBulkLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const parentRef = useRef<HTMLDivElement>(null);
+
+
+
+const [search, setSearch] = useState("");
+
+const filteredSkus = useMemo(() => {
+  if (!allSkus) return [];
+  if (!search) return allSkus;
+  return allSkus.filter(x => x.sku.toLowerCase().includes(search.toLowerCase()));
+}, [search, allSkus]);
+
+const rowVirtualizer = useVirtualizer({
+  count: filteredSkus.length,
+  getScrollElement: () => parentRef.current,
+  estimateSize: () => 36,
+});
+
+// this is the missing piece
+useEffect(() => {
+  rowVirtualizer.measure();        // <-- this fixes white screen on first open
+}, [filteredSkus, rowVirtualizer]);
+
+  
 
   // sync with initialValues whenever dialog opens
   useEffect(() => {
@@ -228,10 +255,7 @@ export default function SkuQtyEditor({
                     aria-expanded={openRow === index}
                   >
                   
-                    <div className="flex-1 text-left">
-  <div className="text-sm font-medium">{getSkuLabel(item.sku_id)}</div>
-</div>
-
+                    
 
                     <div className="flex-1">
                       <div className="text-sm font-medium">
@@ -246,46 +270,55 @@ export default function SkuQtyEditor({
                   </button>
                 </PopoverTrigger>
 
-                <PopoverContent className="w-72 p-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
-                  <Command>
-                    <CommandInput placeholder="Search SKU..." />
-                    <CommandList>
-                      <CommandEmpty>No SKU found.</CommandEmpty>
-                      <CommandGroup>
-                        {allSkus.map((sku) => (
-                          <CommandItem
-                            key={sku.id}
-                            value={sku.sku}
-                            onSelect={() => {
-                              updateRow(index, "sku_id", sku.id);
-                              setOpenRow(null);
-                            }}
-                          >
-                            <Check
-                              className={cn(
-                                "mr-2 h-4 w-4",
-                                sku.id === item.sku_id ? "opacity-100" : "opacity-0"
-                              )}
-                            />
-                            <div className="flex items-center gap-2">
-                              <img
-                                src={sku.image_url || ""}
-                                alt={sku.sku}
-                                className="w-6 h-6 rounded object-cover border dark:border-gray-700 flex-shrink-0"
-                              />
-                              <div className="text-sm">
-                                <div>{sku.sku}</div>
-                                <div className="text-xs text-gray-500 dark:text-gray-400">
-                                  {sku.unit_of_measure || ""}
-                                </div>
-                              </div>
-                            </div>
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
+                <PopoverContent className="w-72 p-0">
+  <Command shouldFilter={false}>   {/* important - disable command internal filter */}
+    <CommandInput
+      placeholder="Search SKU..."
+      value={search}
+      onValueChange={setSearch}
+    />
+
+    <div
+      ref={parentRef}
+      style={{ height: 300, overflow: 'auto' }}
+    >
+      <div
+        style={{
+          height: rowVirtualizer.getTotalSize(),
+          position: 'relative'
+        }}
+      >
+        {rowVirtualizer.getVirtualItems().map((v) => {
+          const sku = filteredSkus[v.index]; // IMPORTANT: create filteredSkus from search and allSkus
+          return (
+            <div
+              key={sku.id}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${v.start}px)`
+              }}
+            >
+              <CommandItem
+                value={sku.sku}
+                onSelect={() => {
+                  updateRow(index, "sku_id", sku.id);
+                  setOpenRow(null);
+                }}
+              >
+                <Check className={cn("mr-2 h-4 w-4", sku.id === item.sku_id ? "opacity-100" : "opacity-0")} />
+                {sku.sku}
+              </CommandItem>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  </Command>
+</PopoverContent>
+
               </Popover>
 
               {/* Qty controls */}
