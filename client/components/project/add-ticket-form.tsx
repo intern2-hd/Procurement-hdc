@@ -27,8 +27,8 @@ const TICKET_TYPES = [
 const DepartmentsTypes = [
 {label: "Sales",value:"Sales"},
 {label:"collection",value:"collection"},
-{label:"WH/Inventory",value:"WH/Inventory"},
-{label:"WH/Packaging",value:"WH/Packaging"},
+{label:"WH-Inventory",value:"WH-Inventory"},
+{label:"WH-Packaging",value:"WH-Packaging"},
 {label:"Production",value:"Production"},
 {label:"procurement",value:"procurement"},
 
@@ -241,7 +241,7 @@ name={`tickets.${index}.Assigned_department`}
                       options={DepartmentsTypes}
                       value={field.value || ""}
                       onChange={field.onChange} // value is already string, no conversion needed
-                      placeholder="Select Type"
+                      placeholder="Select Department"
                       className="w-full"
                     />
                   )}

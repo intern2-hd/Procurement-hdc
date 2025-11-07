@@ -44,6 +44,17 @@ public static getTickets(): CancelablePromise<any> {
     });
 }
 
+public static getAllTicketsSubTickets(): CancelablePromise<any>{
+    return __request(OpenAPI,{
+        method:'GET',
+        url:`/project/ticket/all-tickets-with-subtickets`,
+        errors: {
+            403: `Forbidden: Token missing or invalid.`,
+            500: `Internal server error.`,
+        }
+    })
+}
+
 public static updateTicketSkus(ticketId: number, values: SkuQty[]): CancelablePromise<any> {
     return __request(OpenAPI, {
         method: "PUT",
