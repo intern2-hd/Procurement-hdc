@@ -24,7 +24,7 @@ export default function ProjectReviewPage(){
        setIsLoading(true);
        try {
          const [ticketsRes, usersRes, allSkusRes] = await Promise.all([
-           TicketServices.getTickets(),
+           TicketServices.getAllTicketsSubTickets(),
            UsersService.getAllUser(),
            ProductsService.getAllProducts(),
 
