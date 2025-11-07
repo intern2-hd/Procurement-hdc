@@ -35,8 +35,8 @@ const TICKET_TYPES = [
 const DEPARTMENTS_TYPES = [
   { label: "Sales", value: "Sales" },
   { label: "Collection", value: "collection" },
-  { label: "WH/Inventory", value: "WH/Inventory" },
-  { label: "WH/Packaging", value: "WH/Packaging" },
+  { label: "WH-Inventory", value: "WH-Inventory" },
+  { label: "WH-Packaging", value: "WH-Packaging" },
   { label: "Production", value: "Production" },
   { label: "Procurement", value: "procurement" },
 ];

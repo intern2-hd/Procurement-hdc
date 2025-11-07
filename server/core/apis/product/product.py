@@ -256,7 +256,7 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
-# @cache.cached(timeout=900, key_prefix="all_products")
+@cache.cached(timeout=900, key_prefix="all_products")
 def list_all_products(user_id, user_role):
     """List all products."""
     try:
