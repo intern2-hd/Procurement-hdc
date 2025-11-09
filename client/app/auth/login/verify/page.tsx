@@ -1,5 +1,5 @@
 "use client";
-
+export const dynamic = "force-dynamic";
 import { useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import useStore from "@/stores/authStore";
@@ -12,7 +12,6 @@ export default function VerifyPage() {
   const searchParams = useSearchParams();
   const loginWithMagicLink = useStore((state) => state.loginWithMagicLink);
 
-  // Token from URL
   const magicToken = searchParams.get("token");
   const [error, setError] = useState<string | null>(null);
 
@@ -29,14 +28,12 @@ export default function VerifyPage() {
         await loginWithMagicLink(magicToken);
         toast.success("Login successful!");
 
-        // ✅ Get role after login
         const role = useStore.getState().user?.role;
 
-        // ✅ Redirect based on role
         if (role === 6) {
-          router.push("/procurement/rfqs/vendor"); // Vendor page
+          router.push("/procurement/rfqs/vendor");
         } else {
-          router.push("/"); // Default dashboard
+          router.push("/");
         }
       } catch (err: any) {
         setError(err.message || "An unknown error occurred.");
