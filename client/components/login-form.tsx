@@ -15,18 +15,19 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useStore from "@/stores/authStore";
 import { toast } from "sonner";
-
+import { UsersService } from "@/middleware";
 export function LoginForm({ className, ...props }: React.ComponentProps<"div">) {
   const router = useRouter();
   const login = useStore((state) => state.login);
   const token = useStore((state) => state.token);
   const [isLoading, setIsLoading] = useState(false);
+  const [loginMode, setLoginMode] = useState<"password" | "magicLink">("password");
   const [authRequest, setAuthRequest] = useState({
-    email: "",
+    identifier: "",
     password: "",
   });
 
-  const emailRef = useRef<HTMLInputElement>(null);
+  const identifierRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -37,14 +38,14 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
 
   // Focus and sync autofill values
   useEffect(() => {
-    emailRef.current?.focus();
+    identifierRef.current?.focus();
 
     // Wait for browser autofill
     setTimeout(() => {
-      const email = emailRef.current?.value || "";
+      const identifier = identifierRef.current?.value || "";
       const password = passwordRef.current?.value || "";
-      if (email || password) {
-        setAuthRequest({ email, password });
+      if (identifier || password) {
+        setAuthRequest({ identifier, password });
       }
     }, 100);
   }, []);
@@ -54,12 +55,12 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     setAuthRequest((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handlePasswordSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsLoading(true);
 
     try {
-      await login(authRequest.email, authRequest.password);
+      await login(authRequest.identifier, authRequest.password);
       const isValid = await useStore.getState().validationToken();
       if (isValid) {
         router.push("/");
@@ -71,61 +72,99 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     }
   };
 
+  const handleMagicLinkSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsLoading(true);
+
+    try {
+      // ✅ Use UsersService instead of fetch()
+      const response = await UsersService.postRequestMagicLink(
+        authRequest.identifier,
+      );
+
+      toast.success(response.message || "Magic link sent successfully");
+    } catch (error: any) {
+      console.error("Magic link error:", error);
+      toast.error(
+        error.message || "An error occurred while sending the magic link.",
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader>
           <CardTitle>Login</CardTitle>
-          <CardDescription />
+          {/* <CardDescription>
+            {loginMode === "password"
+              ? "Enter your email and password to log in."
+              : "Enter your email or phone number to receive a magic link."}
+          </CardDescription> */}
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSubmit}>
+          <form
+            onSubmit={
+              loginMode === "password"
+                ? handlePasswordSubmit
+                : handleMagicLinkSubmit
+            }
+          >
             <div className="flex flex-col gap-6">
               <div className="grid gap-3">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="identifier">Email or Phone Number</Label>
                 <Input
-                  id="email"
-                  ref={emailRef}
-                  type="email"
-                  name="email"
-                  placeholder="m@hairdramacompany.com"
+                  id="identifier"
+                  ref={identifierRef}
+                  type="text"
+                  name="identifier"
+                  placeholder="m@hairdramacompany.com or 9******59"
                   required
                   onChange={handleInputChange}
+                  value={authRequest.identifier}
                 />
               </div>
-              <div className="grid gap-3">
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  ref={passwordRef}
-                  type="password"
-                  name="password"
-                  required
-                  onChange={handleInputChange}
-                />
-              </div>
+
+              {loginMode === "password" && (
+                <div className="grid gap-3">
+                  <Label htmlFor="password">Password</Label>
+                  <Input
+                    id="password"
+                    ref={passwordRef}
+                    type="password"
+                    name="password"
+                    required
+                    onChange={handleInputChange}
+                    value={authRequest.password}
+                  />
+                </div>
+              )}
+
               <div className="flex flex-col gap-3">
                 <Button
                   type="submit"
                   className="w-full"
                   disabled={
-                    isLoading || !authRequest.email || !authRequest.password
+                    isLoading ||
+                    !authRequest.identifier ||
+                    (loginMode === "password" && !authRequest.password)
                   }
                 >
                   {isLoading ? (
-                    // IF LOADING: Show the Lottie Animation
                     <div className="flex justify-center items-center h-5">
                       <Lottie
                         animationData={loginAnimation}
                         loop={true}
-                        style={{ height: "75px" }} // Adjust height if needed
+                        style={{ height: "75px" }}
                       />
                     </div>
                   ) : (
-                    // IF NOT LOADING: Show the "Login" text and a static icon
                     <>
-                      <span>Login</span>
-                      {/* This is the static "person" icon */}
+                      <span>
+                        {loginMode === "password" ? "Login" : "Send Magic Link"}
+                      </span>
                       <svg
                         xmlns="http://www.w3.org/2000/svg"
                         width="16"
@@ -136,7 +175,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                         strokeWidth="2"
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        className="ml-2 opacity-75" // Added slight fade
+                        className="ml-2 opacity-75"
                       >
                         <path d="M10 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4" />
                         <path d="M17 16l4-4-4-4" />
@@ -146,6 +185,19 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                       </svg>
                     </>
                   )}
+                </Button>
+                <Button
+                  variant="link"
+                  type="button"
+                  onClick={() =>
+                    setLoginMode((prev) =>
+                      prev === "password" ? "magicLink" : "password",
+                    )
+                  }
+                >
+                  {loginMode === "password"
+                    ? "Use Magic Link instead"
+                    : "Login with password instead"}
                 </Button>
               </div>
             </div>

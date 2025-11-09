@@ -1,0 +1,176 @@
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+// 1. Define the data structure to match our NEW model
+export type OrderSku = {
+  extern_order_no: string;
+  sku: string;
+  total_qty?: number | null; // 🔹 Changed
+  open_qty?: number | null; // 🔹 Added
+  pending_qty?: number | null;
+  priority_flag?: boolean | null;
+  order_date?: string | null;
+  order_status?: string | null; // (e.g., 'Part Allocated')
+  line_status?: string | null; // 🔹 Added (e.g., 'Confirmed', 'Allocated')
+  customer_name?: string | null;
+  phone_number?: string | null;
+  ship_by_date?: string | null;
+  app_status: string; // 🔹 Renamed from master_status
+  updated_at?: string | null;
+};
+
+export type SkuSummary = {
+  sku: string;
+  available_qty: number;
+  days_gt_45: number;
+  days_30_45: number;
+  days_15_30: number;
+  days_7_15: number;
+  days_lt_7: number;
+  grand_total: number;
+  name?: string | null; // 🔹 ADD THIS
+  image_url?: string | null; // 🔹 ADD THIS
+};
+
+// 2. Define the payload for updating the status (simplified)
+export type UpdateStatusPayload = {
+  items: Array<{
+    extern_order_no: string;
+    sku: string; // 🔹 Key is now only 2 parts
+  }>;
+  new_status: "Pending" | "Closed"; // 🔹 Simplified status
+};
+
+export type UpdatePriorityPayload = {
+  items: Array<{
+    extern_order_no: string;
+    sku: string;
+  }>;
+  priority_flag: boolean;
+};
+
+// 3. Create the Service class
+export class OrderSkuService {
+  /**
+   * @returns OrderSku An array of all order SKU items
+   * @throws ApiError
+   */
+  public static getAllOrderSkus(): CancelablePromise<Array<OrderSku>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/project/orders/all", // Matches API route
+    });
+  }
+
+  /**
+   * @param file The file to upload
+   * @param fromDate The start date of the report (YYYY-MM-DD)
+   * @param toDate The end date of the report (YYYY-MM-DD)
+   * @returns any Success message
+   * @throws ApiError
+   */
+  public static postBulkOrderSkus(
+    file: File,
+    fromDate: string,
+    toDate: string,
+  ): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("from_date", fromDate);
+    formData.append("to_date", toDate);
+
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/project/orders/bulk",
+      body: formData,
+      // 🔹 REMOVED mediaType. Let the browser set it automatically.
+      errors: {
+        400: "Unsupported File Format or Bad Request (Missing Dates?)",
+        422: "Wrong File Structure / Missing Columns",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * @param requestBody The items to update and the new status
+   * @returns any Success message
+   * @throws ApiError
+   */
+  public static updateStatus(
+    // 🔹 Renamed
+    requestBody: UpdateStatusPayload,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/project/orders/update_status", // 🔹 Renamed API route
+      body: requestBody,
+      mediaType: "application/json",
+    });
+  }
+
+  /**
+   * @returns any The last upload time
+   * @throws ApiError
+   */
+  public static getLastUploadTime(): CancelablePromise<{
+    last_upload_time: string | null;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/project/orders/last_upload_time",
+    });
+  }
+
+  public static updatePriority(
+    requestBody: UpdatePriorityPayload,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/project/orders/update_priority",
+      body: requestBody,
+      mediaType: "application/json",
+    });
+  }
+  /**
+   * @param file The stock file to upload (.csv or .xlsx)
+   * @returns any Success message
+   * @throws ApiError
+   */
+  public static postStockUpload(file: File): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/project/orders/upload_stock", // ✅ matches backend route
+      body: formData,
+      errors: {
+        400: "File not uploaded or bad format",
+        422: "Missing required columns (SKU, Available Qty)",
+        500: "Internal Server Error during stock upload",
+      },
+    });
+  }
+
+  /**
+   * @returns any The last stock upload time
+   * @throws ApiError
+   */
+  public static getLastStockUploadTime(): CancelablePromise<{
+    last_stock_upload_time: string | null;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/project/orders/last_stock_upload_time", // ✅ backend route
+    });
+  }
+
+  public static getSkuSummary(): CancelablePromise<Array<SkuSummary>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/project/orders/summary", // Matches your new backend route
+    });
+  }
+}
