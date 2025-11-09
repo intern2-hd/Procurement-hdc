@@ -12,12 +12,15 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button";
 import SkuQtyEditor from "./SkuQtyEditor";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
 import { Product, ProductsService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { toast } from "sonner";
+import { set } from "date-fns";
+import StatusDialog from "./statusDialog";
 
 interface SkuQty {
   sku_id: number;
@@ -98,6 +101,10 @@ export default function TicketPreview({
   const openStatuses = ["New", "In-Progress"];
   const closedStatuses = ["Completed", "Cancelled"];
 
+  const [editingStartId, setEditingStartId] = useState<number | null>(null);
+  const [manualDate, setManualDate] = useState("");
+
+
   const [sortConfig, setSortConfig] = useState<{
     field: SortField;
     order: SortOrder;
@@ -125,6 +132,52 @@ export default function TicketPreview({
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [viewRemarks, setViewRemarks] = useState<string | null>(null);
+
+  const [openStatusDialog,setOpenStatusDialog] = useState(false);
+  const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
+  const [activeTicket, setActiveTicket] = useState<TicketBifurcation | null>(null);
+  const [statusTickets, setStatusTickets] = useState<TicketBifurcation[]>(tickets);
+
+  
+  
+
+  const openStatusDialogForTicket = (ticket: TicketBifurcation) => {
+  setActiveTicketId(ticket.project_id);
+  setActiveTicket(ticket);
+  setOpenStatusDialog(true);
+};
+const statusSave = async (ticketId: number, status: string, remarks?: string) => {
+  // API body includes remarks when status = Completed/Cancelled
+  const body: any = { status };
+
+  if (remarks) {
+    body.status_remarks = remarks;
+    console.log(body.status_remarks);
+  }
+
+  const res = await TicketServices.updateTicketStatus(ticketId, body);
+
+  // update local state here directly (no refresh)
+  setStatusTickets((prev) =>
+    prev.map((t) =>
+      t.project_id === ticketId
+        ? {
+            ...t,
+            status,
+            remarks: remarks ?? t.remarks,
+            // backend will set completion_date or start_date
+            // but since we don't refresh - we mimic changes locally
+            ...(status === "In-Progress" && !t.start_date
+              ? { start_date: new Date().toISOString() }
+              : {}),
+            ...(["Completed", "Cancelled"].includes(status) && !t.completion_date
+              ? { completion_date: new Date().toISOString() }
+              : {}),
+          }
+        : t
+    )
+  );
+};
 
   const skuLookup = (id: number) => {
     const sku = allSkus.find((s) => s.id === id);
@@ -228,6 +281,8 @@ export default function TicketPreview({
       );
     }
   };
+  
+
 
   const handleUpdateStatus = async (ticketId: number, status: string) => {
     setStatusUpdating(ticketId);
@@ -253,13 +308,53 @@ export default function TicketPreview({
     }
   };
 
+  const saveStartDate = async (ticketId: number, date: string) => {
+  if (!date) {
+    toast.error("Please select a valid date.");
+    return;
+  }
+
+  try {
+    const res = await TicketServices.updateTicketStartDate(ticketId, { start_date: date });
+
+    // response must have updated start_date return from backend
+    const updatedStartDate = res.data?.data?.start_date || date;
+
+    setStatusTickets(prev =>
+      prev.map(t =>
+        t.project_id === ticketId ? { ...t, start_date: updatedStartDate } : t
+      )
+    );
+
+    toast.success(`✅ Start date updated successfully for Ticket #${ticketId}`);
+    setEditingStartId(null); // only here on success
+
+  } catch (err: any) {
+
+    console.error("Failed to update start date", err);
+
+    const msg =
+      err?.response?.data?.message ||
+      err?.message ||
+      "Failed to update start date. Try again.";
+
+    toast.error(msg);
+
+    // DO NOT reset editingStartId
+    // stay in edit mode so user can fix
+  }
+};
+
+
+
+
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
   const filteredTickets = React.useMemo(() => {
     const normalizedSearch = searchTerm.toLowerCase();
 
     // 1. Apply Search Filter
-    let workingTickets = tickets.filter((ticket) => {
+     let workingTickets = statusTickets.filter((ticket) => {
       if (!normalizedSearch) return true;
       const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
       const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
@@ -310,7 +405,7 @@ export default function TicketPreview({
     });
 
     return workingTickets;
-  }, [tickets, allUsers, searchTerm, activeFilter, sortConfig]);
+  }, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
 
   const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
@@ -346,7 +441,7 @@ export default function TicketPreview({
       // 1. Fetch the LATEST detailed data for the ticket
       // This mirrors the logic in handleEditCompletionSkus
       const response = await TicketServices.getTicketById(ticket.project_id);
-      const detailedTicket = response; // Assuming this response contains the 'skus' array
+      const detailedTicket = response; 
 
       console.log("✅ Fetched detailed ticket for requested SKUs:", detailedTicket);
 
@@ -383,11 +478,22 @@ export default function TicketPreview({
   const handleSaveSkus = async (values: SkuQty[]) => {
     if (!selectedTicketId) return;
     try {
-      await TicketServices.updateTicketSkus(selectedTicketId, values);
-      await onRefresh();
-      setSkuDialogOpen(false);
+     const res = await TicketServices.updateTicketSkus(selectedTicketId,values);
+      const updatedSkus = res.data?.data?.skus ?? values;
+
+      setStatusTickets(prev =>
+      prev.map(t =>
+        t.project_id === selectedTicketId
+          ? { ...t, skus: updatedSkus }
+          : t
+      )
+    );
+
+    toast.success(`✅ SKUs updated for ticket #${selectedTicketId}`);
+    setSkuDialogOpen(false);
     } catch (error) {
       console.error("❌ Error updating SKUs", error);
+      toast.error("❌ Failed to update SKUs");
     }
   };
 
@@ -465,6 +571,7 @@ export default function TicketPreview({
                   ID {getSortIcon("project_id")}
                 </th>
                 <th className="px-6 py-3 text-left">Ticket Type</th>
+                <th className="px-6 py-3 text-left">Department</th>
                 <th className="px-6 py-3 text-left">Project Name</th>
                 <th className="px-6 py-3 text-left">Requester</th>
                 <th className="px-6 py-3 text-left">Owner</th>
@@ -508,6 +615,10 @@ export default function TicketPreview({
                     <td className="px-4 py-4 dark:text-purple-500">
                       {ticket.ticket_type || "General"}{" "}
                     </td>
+                    <td className="px-4 py-4 dark-text-purple-500">
+                      {ticket.assigned_department || "N/A"}{" "}
+                      </td>
+
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">
                       {ticket.project_name || "N/A"}
                     </td>
@@ -520,57 +631,25 @@ export default function TicketPreview({
                     <td className="px-4 py-4 ">{formatDate(ticket.created_at)}</td>
 
                     <td className="px-4 py-4 text-center">
-                      <div className="relative inline-block w-[150px]">
-                        <select
-                          value={ticket.status}
-                          onChange={(e) =>
-                            handleUpdateStatus(ticket.project_id, e.target.value)
-                          }
-                          disabled={isSaving}
-                          className={`w-full appearance-none text-xs font-semibold rounded-full px-3 py-1.5 pr-8 cursor-pointer border shadow-sm transition-all duration-150
-        ${
-          isSaving
-            ? "bg-gray-300 dark:bg-gray-800 text-gray-500 cursor-not-allowed border-gray-400"
-            : ticket.status === "Completed"
-              ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
-              : ticket.status === "In-Progress"
-                ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
-                : ticket.status === "Cancelled"
-                  ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
-                  : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
-        }`}
-                        >
-                          {isSaving && (
-                            <option value={ticket.status}>
-                              {ticket.status} (Saving...)
-                            </option>
-                          )}
+  <div
+    className={`
+      inline-flex items-center justify-center w-[150px] text-xs font-semibold rounded-full px-3 py-1.5 cursor-pointer border shadow-sm
+      ${
+        ticket.status === "Completed"
+          ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
+          : ticket.status === "In-Progress"
+            ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
+            : ticket.status === "Cancelled"
+              ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
+              : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
+      }
+    `}
+    onClick={() => openStatusDialogForTicket(ticket)}
+  >
+    {ticket.status}
+  </div>
+</td>
 
-                          {!isSaving &&
-                            ownerStatuses.map((status) => (
-                              <option key={status} value={status}>
-                                {status}
-                              </option>
-                            ))}
-                        </select>
-
-                        {/* ▼ Dropdown arrow icon */}
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M19 9l-7 7-7-7"
-                          />
-                        </svg>
-                      </div>
-                    </td>
 
                     <td
                       className={`px-4 py-4 ${
@@ -740,8 +819,38 @@ export default function TicketPreview({
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-4 ">{formatDate(ticket.start_date)}</td>
-                    <td className="px-4- py-4">{formatDate(ticket.completion_date)}</td>
+                    <td
+  className="px-4 py-4 cursor-pointer group"
+  onClick={() => setEditingStartId(ticket.project_id)}
+>
+  {editingStartId === ticket.project_id ? (
+    <input
+      type="date"
+      value={manualDate}
+      onChange={(e) => setManualDate(e.target.value)}
+      onBlur={() => saveStartDate(ticket.project_id, manualDate)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          saveStartDate(ticket.project_id, manualDate);
+        }
+        if (e.key === "Escape") {
+          setEditingStartId(null);
+        }
+      }}
+      className="border px-2 py-1 rounded text-sm bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 focus:ring-2 focus:ring-blue-500 outline-none"
+      autoFocus
+    />
+  ) : (
+    <div className="flex items-center gap-1 text-sm text-gray-800 dark:text-gray-200">
+      <span>{ticket.start_date ? formatDate(ticket.start_date) : "—"}</span>
+      <span className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-blue-500">
+        ✏️
+      </span>
+    </div>
+  )}
+</td>
+
+                    <td className="px-4- py-4" >{formatDate(ticket.completion_date)}</td>
                   </tr>
                 ))
               ) : (
@@ -760,104 +869,151 @@ export default function TicketPreview({
 
         {/* ✳️ View All SKUs Modal */}
         <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-            <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
-              All SKUs for Ticket #{viewTicketId}
-              <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-                (Total: {viewSkus.length})
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+    <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
+      All SKUs for Ticket #{viewTicketId}
+      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+        (Total: {viewSkus.length})
+      </span>
+    </DialogTitle>
+
+    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+      {viewSkus.map((s, i) => {
+        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+        const imageUrl = productDetails?.image_url;
+        const hasImage = !!imageUrl;
+
+        return (
+          <div
+            key={i}
+            className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+          >
+            <div className="flex items-center gap-3">
+              {hasImage ? (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0 cursor-zoom-in"
+                      />
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="p-2 bg-white dark:bg-gray-900 border dark:border-gray-700 rounded-xl shadow-xl">
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-[450px] h-auto rounded object-contain"
+                      />
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              ) : (
+                <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
+                </div>
+              )}
+
+              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                {skuLookup(s.sku_id)}
               </span>
-            </DialogTitle>
+            </div>
+            <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
+              Qty: {s.qty}
+            </span>
+          </div>
+        );
+      })}
+    </div>
 
-            <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-              {viewSkus.map((s, i) => {
-    // 💡 1. Find the full product object to get the image URL
-    // This assumes 'allskus' is an array of product objects available in scope
-    const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-    const imageUrl = productDetails?.image_url;
-    const hasImage = !!imageUrl;
-
-    return (
-      <div
-        key={i}
-        className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+    <DialogFooter className="pt-4">
+      <Button
+        variant="secondary"
+        onClick={() => setSkuViewDialogOpen(false)}
+        className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
       >
-        <div className="flex items-center gap-3">
-          {hasImage ? (
-            <img
-              src={imageUrl}
-              alt={skuLookup(s.sku_id)} // Use SKU Name as alt text
-              className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0"
-            />
-          ) : (
-            // Placeholder when no image is available (optional)
-            <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
-              {/* Assuming you have a basic icon component like Folder or Package */}
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
-            </div>
-          )}
-          <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-            {skuLookup(s.sku_id)}
-          </span>
-        </div>
-        <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
-          Qty: {s.qty}
-        </span>
-      </div>
-    );
-  })}
-            </div>
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
 
-            <DialogFooter className="pt-4">
-              <Button
-                variant="secondary"
-                onClick={() => setSkuViewDialogOpen(false)}
-                className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-              >
-                Close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
 
         <Dialog
-          open={completionViewDialogOpen}
-          onOpenChange={setCompletionViewDialogOpen}
-        >
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-            <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
-              Completed SKUs for Ticket #{viewCompletionTicketId}
-              <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-                (Total: {viewCompletionSkus.length})
-              </span>
-            </DialogTitle>
+  open={completionViewDialogOpen}
+  onOpenChange={setCompletionViewDialogOpen}
+>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+    <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
+      Completed SKUs for Ticket #{viewCompletionTicketId}
+      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+        (Total: {viewCompletionSkus.length})
+      </span>
+    </DialogTitle>
 
-            <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-              {viewCompletionSkus.map((s, i) => (
-                <div
-                  key={i}
-                  className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
-                >
-                  <span className="text-gray-700 dark:text-gray-200 truncate">
-                    {skuLookup(s.sku_id)}
-                  </span>
-                  <span className="text-purple-700 dark:text-purple-300 font-semibold">
-                    {s.qty}
-                  </span>
+    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+      {viewCompletionSkus.map((s, i) => {
+        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+        const imageUrl = productDetails?.image_url;
+        const hasImage = !!imageUrl;
+
+        return (
+          <div
+            key={i}
+            className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
+          >
+            <div className="flex items-center gap-3">
+              {hasImage ? (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-7 h-7 rounded object-cover border border-purple-400/60 dark:border-purple-500/60 flex-shrink-0 cursor-zoom-in"
+                      />
+                    </TooltipTrigger>
+
+                    <TooltipContent side="right" className="p-2 bg-gray-900 border border-gray-700 rounded-xl shadow-xl">
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-[450px] h-auto rounded object-contain"
+                      />
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              ) : (
+                <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
                 </div>
-              ))}
+              )}
+
+              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                {skuLookup(s.sku_id)}
+              </span>
             </div>
 
-            <DialogFooter className="pt-4">
-              <Button
-                variant="secondary"
-                onClick={() => setCompletionViewDialogOpen(false)}
-                className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-              >
-                Close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+            <span className="text-purple-700 dark:text-purple-300 font-semibold">
+              Qty: {s.qty}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+
+    <DialogFooter className="pt-4">
+      <Button
+        variant="secondary"
+        onClick={() => setCompletionViewDialogOpen(false)}
+        className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
 
         {/* Full Remarks Modal */}
         <Dialog open={remarksDialogOpen} onOpenChange={setRemarksDialogOpen}>
@@ -907,6 +1063,17 @@ export default function TicketPreview({
           onSave={handleSaveCompletionSkus} // Your handler to call the API
           dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
         />
+      <StatusDialog
+  open={openStatusDialog}
+  onOpenChange={setOpenStatusDialog}
+  ticketId={activeTicketId!}
+  currentStatus={activeTicket?.status as any}
+  deadline_date={activeTicket?.deadline_date}
+  completion_date={activeTicket?.completion_date}
+  status_remarks={activeTicket?.status_remarks}
+  onSave={statusSave}
+/>
+
       </div>
     </div>
   );

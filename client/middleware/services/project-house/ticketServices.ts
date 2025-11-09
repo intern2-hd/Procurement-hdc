@@ -44,6 +44,17 @@ public static getTickets(): CancelablePromise<any> {
     });
 }
 
+public static getAllTicketsSubTickets(): CancelablePromise<any>{
+    return __request(OpenAPI,{
+        method:'GET',
+        url:`/project/ticket/all-tickets-with-subtickets`,
+        errors: {
+            403: `Forbidden: Token missing or invalid.`,
+            500: `Internal server error.`,
+        }
+    })
+}
+
 public static updateTicketSkus(ticketId: number, values: SkuQty[]): CancelablePromise<any> {
     return __request(OpenAPI, {
         method: "PUT",
@@ -125,6 +136,19 @@ public static updateTicketStatus(ticketId: number, body: StatusUpdateBody): Canc
         return __request(OpenAPI,{
             method: 'GET',
             url: `/project/ticket/ticket-and-subtickets/${ticket_id}`,
+            errors: {
+                403: `Forbidden: Token missing or invalid.`,
+                404: `Ticket not found.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
+    public static updateTicketStartDate(ticket_id:number,body:{start_date:string}): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: `/project/ticket/start-date/${ticket_id}`,
+            body: body,
             errors: {
                 403: `Forbidden: Token missing or invalid.`,
                 404: `Ticket not found.`,
