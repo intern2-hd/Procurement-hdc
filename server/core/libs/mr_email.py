@@ -56,6 +56,20 @@ def po_release_mail(mrid, po_number, mremail, vendor_code, public_url):
     print(f"{mrid} - PO Release Email Sent!!!")
 
 
+def send_magic_link_email(email, magic_link_url):
+    mail = setup_mail()
+
+    mail_body = f"""
+    <h2>Hi User</h2>
+    <p>Click the link below to log in to your account. This link will expire in 15 minutes.</p>
+    <a href="{magic_link_url}">Click here to log in</a>
+    """
+    msg = Message("Login Link", recipients=[email], html=mail_body)
+    msg.subject = "One-Time Login Link"
+    mail.send(msg)
+    print(f"Magic link sent to - {email}")
+
+
 def mail_structure(
     mrid,
     mrowner,
@@ -252,7 +266,6 @@ def excelStructure(
             "Vendor Code",
             vendorcode,
             "MR Type",
-            
             mrtype,
             "Grn",
             grn,

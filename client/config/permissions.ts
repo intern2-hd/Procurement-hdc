@@ -88,9 +88,21 @@ export const projectNavLinks: NavLink[] = [
     url: "/project-house/Tickets",
     roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
-  {name: "Sub-Projects-Section", url: "/project-house/sub_project", roles: [1, 2, 3, 4, 5, 7]},
-  {name:"Project-Review",url:"/project-house/project-review",roles: [1, 2, 3, 4, 5, 7]}
-  
+  {
+    name: "Sub-Projects-Section",
+    url: "/project-house/sub_project",
+    roles: [1, 2, 3, 4, 5, 7],
+  },
+  {
+    name: "Project-Review",
+    url: "/project-house/project-review",
+    roles: [1, 2, 3, 4, 5, 7],
+  },
+  {
+    name: "Pendency-Orders",
+    url: "/project-house/pendency",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
 ];
 
 export const dashboardNavLinks: NavLink[] = [
