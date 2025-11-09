@@ -30,3 +30,4 @@ export { ProductTagsService } from "./services/product-master/ProductTagsService
 export { ProcurementTypesService } from "./services/product-master/ProcurementTypesService";
 export * from "./services/dashboard/dashboardService";
 export * from "./services/dashboard/SalesServices";
+export * from "./services/project-house/pendencyServices";

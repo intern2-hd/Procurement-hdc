@@ -1,0 +1,910 @@
+from core import db, cache
+from flask import Blueprint, request, jsonify
+from core.libs.response import APIResponse
+from core.libs.exceptions import HDCoError
+from core.libs.jwt import check_jwt
+from core.libs.user_helper import role_required
+from core.models.Project.pendency import OrderSku
+from core.models.app_settings import AppSettings
+from sqlalchemy import text, tuple_, func, or_
+import pandas as pd
+import tempfile
+import psutil
+import os
+import gc
+import re
+from datetime import datetime
+import pytz
+from core.models.product.product import Product
+
+
+pendency_resources = Blueprint("pendency_resources", __name__)
+
+# --- Allowed line statuses from sheet ---
+PENDENCY_LINE_STATUSES = [
+    "CONFIRMED",
+    "ALLOCATED",
+    "PART ALLOCATED",
+    "PARTIALLY ALLOCATED",
+    "PICK IN PROGRESS",
+    "PARTIALLY SHIPPED",
+]
+
+
+# --- Memory logger ---
+def log_memory_usage(label=""):
+    process = psutil.Process(os.getpid())
+    mem = process.memory_info().rss / (1024 * 1024)
+    print(f"[MEMORY] {label} - {mem:.2f} MB")
+
+
+# --- Formatters ---
+def format_date(value):
+    if pd.isna(value) or str(value).strip() == "":
+        return None
+    date_str = str(value).split(" ")[0]
+    try:
+        for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+            dt = pd.to_datetime(date_str, format=fmt, errors="coerce")
+            if pd.notna(dt):
+                return dt.date()
+        dt = pd.to_datetime(date_str, errors="coerce", dayfirst=True)
+        if pd.notna(dt):
+            return dt.date()
+    except Exception:
+        return None
+    return None
+
+
+def format_quantity(value):
+    if pd.isna(value) or str(value).strip() == "":
+        return 0
+    try:
+        return int(float(str(value).split(" ")[0]))
+    except (ValueError, TypeError):
+        return 0
+
+
+def normalize(v):
+    if isinstance(v, datetime):
+        return v.date()
+    return v
+
+
+# --- Save upload timestamp ---
+def _save_last_upload_time():
+    try:
+        key = "last_pendency_upload_time"
+        ist = pytz.timezone("Asia/Kolkata")
+        now_str = datetime.now(ist).isoformat()
+        setting = db.session.query(AppSettings).filter_by(setting_key=key).first()
+        if setting:
+            setting.setting_value = now_str
+        else:
+            db.session.add(AppSettings(setting_key=key, setting_value=now_str))
+        db.session.commit()
+        cache.delete(key)
+        cache.delete("pendency-summary")
+        cache.delete("all-pendency")
+        print("✅ Saved last SKU upload time.")
+    except Exception as e:
+        db.session.rollback()
+        print(f"⚠️ Error saving upload time: {e}")
+
+
+def _save_last_stock_upload_time():
+    try:
+        key = "last_stock_upload_time"
+        ist = pytz.timezone("Asia/Kolkata")
+        now_str = datetime.now(ist).isoformat()
+        setting = db.session.query(AppSettings).filter_by(setting_key=key).first()
+        if setting:
+            setting.setting_value = now_str
+        else:
+            db.session.add(AppSettings(setting_key=key, setting_value=now_str))
+        db.session.commit()
+        cache.delete(key)
+        cache.delete("pendency-summary")
+        cache.delete("all-pendency")
+        print("✅ Saved last stock upload time.")
+    except Exception as e:
+        db.session.rollback()
+        print(f"⚠️ Error saving stock upload time: {e}")
+
+
+# --- Bulk upload endpoint ---
+@pendency_resources.route("/bulk", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def bulk_upload(user_id, user_role):
+    log_memory_usage("Start Upload")
+
+    from_date_str = request.form.get("from_date")
+    to_date_str = request.form.get("to_date")
+
+    if not from_date_str or not to_date_str:
+        return APIResponse.respond({"message": "Missing from_date or to_date"}, 400)
+
+    try:
+        from_date = datetime.strptime(from_date_str, "%Y-%m-%d").date()
+        to_date = datetime.strptime(to_date_str, "%Y-%m-%d").date()
+    except ValueError as e:
+        return APIResponse.respond({"message": f"Invalid date: {e}"}, 400)
+
+    if "file" not in request.files:
+        return APIResponse.respond({"message": "File not uploaded"}, 400)
+
+    file = request.files["file"]
+    file_name = file.filename.lower()
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".tmp") as tmp:
+            file.save(tmp.name)
+            temp_path = tmp.name
+
+        header_check = validate_sku_fileheaders(temp_path, file_name)
+        if header_check:
+            return header_check
+
+        result = process_sku_excel(temp_path, file_name, from_date, to_date)
+        if result.status_code == 200:
+            _save_last_upload_time()
+        return result
+
+    except Exception as e:
+        db.session.rollback()
+        print(f"Error in bulk_upload: {e}")
+        return APIResponse.respond({"message": f"Unexpected error: {e}"}, 500)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+        gc.collect()
+
+
+# --- Validate headers ---
+def validate_sku_fileheaders(temp_file_path, file_name):
+    try:
+        if file_name.endswith(".xlsx"):
+            df_header = pd.read_excel(temp_file_path, header=0, nrows=1)
+        elif file_name.endswith(".csv"):
+            df_header = pd.read_csv(temp_file_path, header=0, nrows=1)
+        else:
+            return APIResponse.respond({"message": "Unsupported file format"}, 400)
+
+        if df_header.empty:
+            return APIResponse.respond({"message": "Empty file."}, 400)
+
+        HEADER_MAP = {
+            "externorderno": "extern_order_no",
+            "sku": "sku",
+            "order qty": "total_qty",
+            "open qty": "open_qty",
+            "orderdate": "order_date",
+            "status": "order_status",
+            "line status": "line_status",
+            "cutomer name": "customer_name",
+            "bill phone": "phone_number",
+            "ship by date": "ship_by_date",
+        }
+
+        def normalize_header(h):
+            h = re.sub(r"[\s_]+", " ", str(h).strip().lower())
+            return HEADER_MAP.get(h, h)
+
+        normalized = df_header.columns.astype(str).map(normalize_header).tolist()
+
+        expected = [
+            "extern_order_no",
+            "sku",
+            "total_qty",
+            "open_qty",
+            "order_date",
+            "order_status",
+            "line_status",
+            "customer_name",
+            "phone_number",
+            "ship_by_date",
+        ]
+
+        missing = [h for h in expected if h not in normalized]
+        if missing:
+            return APIResponse.respond(
+                {"message": f"Missing required columns: {', '.join(missing)}"}, 422
+            )
+
+        return None
+
+    except Exception as e:
+        return APIResponse.respond({"message": f"Header validation failed: {e}"}, 400)
+
+
+# --- Process and update database ---
+def process_sku_excel(temp_file_path, file_name, from_date, to_date):
+    try:
+        log_memory_usage("Reading file")
+
+        if file_name.endswith(".xlsx"):
+            df = pd.read_excel(temp_file_path, header=0)
+        elif file_name.endswith(".csv"):
+            df = pd.read_csv(temp_file_path, header=0, low_memory=False)
+        else:
+            return APIResponse.respond({"message": "Invalid file type"}, 400)
+
+        if df.empty:
+            return APIResponse.respond({"message": "No data in file"}, 400)
+
+        # --- Normalize Headers ---
+        HEADER_MAP = {
+            "externorderno": "extern_order_no",
+            "sku": "sku",
+            "order qty": "total_qty",
+            "open qty": "open_qty",
+            "orderdate": "order_date",
+            "status": "order_status",
+            "line status": "line_status",
+            "cutomer name": "customer_name",
+            "bill phone": "phone_number",
+            "ship by date": "ship_by_date",
+        }
+
+        def normalize_header(h):
+            h = re.sub(r"[\s_]+", " ", str(h).strip().lower())
+            return HEADER_MAP.get(h, h)
+
+        df.columns = df.columns.astype(str).map(normalize_header)
+
+        # --- Filter & Clean ---
+        df["line_status_norm"] = df["line_status"].astype(str).str.strip().str.upper()
+        df = df[df["line_status_norm"].isin(PENDENCY_LINE_STATUSES)].copy()
+
+        if df.empty:
+            return APIResponse.respond({"message": "No pending items found."}, 200)
+
+        df["extern_order_no"] = (
+            df["extern_order_no"].astype(str).str.strip().str.upper()
+        )
+        df["sku"] = df["sku"].astype(str).str.strip().str.upper()
+        df["total_qty"] = df["total_qty"].apply(format_quantity)
+        df["open_qty"] = df["open_qty"].apply(format_quantity)
+        df["order_date"] = df["order_date"].apply(format_date)
+        df["ship_by_date"] = df["ship_by_date"].apply(format_date)
+        df["order_status"] = df["order_status"].astype(str).fillna("N/A")
+        df["line_status"] = df["line_status"].astype(str).fillna("N/A")
+        df["customer_name"] = df["customer_name"].astype(str).fillna("")
+        df["phone_number"] = df["phone_number"].astype(str).fillna("")
+
+        # --- Group & Aggregate ---
+        grouped = df.groupby(["extern_order_no", "sku"])
+        aggregated = grouped.agg(
+            total_qty=("total_qty", "sum"),
+            open_qty=("open_qty", "sum"),
+            order_date=("order_date", "first"),
+            ship_by_date=("ship_by_date", "first"),
+            customer_name=("customer_name", "first"),
+            phone_number=("phone_number", "first"),
+            order_status=("order_status", lambda x: ", ".join(x.astype(str).unique())),
+            line_status=("line_status", lambda x: ", ".join(x.astype(str).unique())),
+        ).reset_index()
+
+        del df
+        gc.collect()
+
+        # --- Compare with DB ---
+        file_data_map = {
+            (r["extern_order_no"], r["sku"]): r for _, r in aggregated.iterrows()
+        }
+        all_file_keys = set(file_data_map.keys())
+        file_keys = list(all_file_keys)
+
+        db_records = (
+            db.session.query(OrderSku)
+            .filter(
+                or_(
+                    tuple_(OrderSku.extern_order_no, OrderSku.sku).in_(file_keys),
+                    OrderSku.app_status == "Pending",
+                )
+            )
+            .all()
+        )
+
+        db_data_map = {(r.extern_order_no, r.sku): r for r in db_records}
+        db_keys = set(db_data_map.keys())
+
+        # --- Find differences ---
+        keys_to_insert = all_file_keys - db_keys
+        potential_update_keys = all_file_keys & db_keys
+
+        rows_to_update = []
+        for key in potential_update_keys:
+            db_rec = db_data_map[key]
+            f = file_data_map[key]
+
+            if (
+                int(db_rec.total_qty or 0) != int(f["total_qty"])
+                or int(db_rec.open_qty or 0) != int(f["open_qty"])
+                or normalize(db_rec.order_date) != normalize(f["order_date"])
+                or normalize(db_rec.ship_by_date) != normalize(f["ship_by_date"])
+                or (db_rec.order_status or "").strip()
+                != (f["order_status"] or "").strip()
+                or (db_rec.line_status or "").strip()
+                != (f["line_status"] or "").strip()
+                or (db_rec.customer_name or "").strip()
+                != (f["customer_name"] or "").strip()
+                or (db_rec.phone_number or "").strip()
+                != (f["phone_number"] or "").strip()
+                or db_rec.app_status != "Pending"
+            ):
+                rows_to_update.append(
+                    {
+                        "extern_order_no": f["extern_order_no"],
+                        "sku": f["sku"],
+                        "total_qty": f["total_qty"],
+                        "open_qty": f["open_qty"],
+                        "order_date": f["order_date"],
+                        "ship_by_date": f["ship_by_date"],
+                        "order_status": f["order_status"],
+                        "line_status": f["line_status"],
+                        "customer_name": f["customer_name"],
+                        "phone_number": f["phone_number"],
+                        "app_status": "Pending",
+                    }
+                )
+
+        missing_keys = db_keys - all_file_keys
+        keys_to_close = []
+        for k in missing_keys:
+            rec = db_data_map[k]
+            if rec.app_status != "Pending" or not rec.order_date:
+                continue
+
+            # Normalize datetime to date for comparison
+            order_date = (
+                rec.order_date.date()
+                if isinstance(rec.order_date, datetime)
+                else rec.order_date
+            )
+
+            if from_date <= order_date <= to_date:
+                keys_to_close.append(k)
+
+        # --- Apply DB changes ---
+        if keys_to_insert:
+            rows_to_insert = []
+            for key in keys_to_insert:
+                f = file_data_map[key]
+                rows_to_insert.append(
+                    {
+                        "extern_order_no": f["extern_order_no"],
+                        "sku": f["sku"],
+                        "total_qty": f["total_qty"],
+                        "open_qty": f["open_qty"],
+                        "order_date": f["order_date"],
+                        "ship_by_date": f["ship_by_date"],
+                        "order_status": f["order_status"],
+                        "line_status": f["line_status"],
+                        "customer_name": f["customer_name"],
+                        "phone_number": f["phone_number"],
+                        "app_status": "Pending",
+                    }
+                )
+            db.session.bulk_insert_mappings(OrderSku, rows_to_insert)
+            print(f"Inserted {len(rows_to_insert)}")
+
+        if rows_to_update:
+            db.session.bulk_update_mappings(OrderSku, rows_to_update)
+            print(f"Updated {len(rows_to_update)}")
+
+        if keys_to_close:
+            db.session.query(OrderSku).filter(
+                tuple_(OrderSku.extern_order_no, OrderSku.sku).in_(list(keys_to_close))
+            ).update({"app_status": "Closed"}, synchronize_session=False)
+            print(f"Closed {len(keys_to_close)}")
+
+        db.session.commit()
+        log_memory_usage("Committed")
+
+        return APIResponse.respond(
+            {
+                "message": "File processed successfully",
+                "inserted": len(keys_to_insert),
+                "updated": len(rows_to_update),
+                "closed": len(keys_to_close),
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        print(f"Fatal: {e}")
+        log_memory_usage("Error rollback")
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@pendency_resources.route("/upload_stock", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def upload_stock(user_id, user_role):
+    """
+    Bulk update available_stock for products using SKU and Available Qty from uploaded file.
+    Fast single-SQL batch operation.
+    """
+    log_memory_usage("Start Stock Upload")
+
+    if "file" not in request.files:
+        return APIResponse.respond({"message": "No file was uploaded"}, 400)
+
+    file = request.files["file"]
+    file_name = file.filename.lower()
+
+    try:
+        # 1️⃣ Read file with only 2 columns
+        if file_name.endswith(".xlsx"):
+            df = pd.read_excel(file, usecols=["SKU", "Available Qty"])
+        elif file_name.endswith(".csv"):
+            df = pd.read_csv(file, usecols=["SKU", "Available Qty"])
+        else:
+            return APIResponse.respond({"message": "Unsupported file type"}, 400)
+
+        if df.empty:
+            return APIResponse.respond({"message": "Empty file."}, 400)
+
+        # 2️⃣ Normalize
+        df.columns = [c.strip().lower() for c in df.columns]
+        df.rename(
+            columns={"sku": "sku", "available qty": "available_qty"}, inplace=True
+        )
+        df["sku"] = df["sku"].astype(str).str.strip().str.upper()
+        df["available_qty"] = (
+            pd.to_numeric(df["available_qty"], errors="coerce").fillna(0).astype(int)
+        )
+
+        # 3️⃣ Group and aggregate
+        grouped = df.groupby("sku", as_index=False)["available_qty"].sum()
+
+        if grouped.empty:
+            return APIResponse.respond({"message": "No valid SKU data to process"}, 200)
+
+        all_skus = grouped["sku"].tolist()
+        total_uploaded = len(all_skus)
+
+        # 4️⃣ Find existing SKUs
+        existing_skus = set(
+            r[0]
+            for r in db.session.query(Product.sku)
+            .filter(Product.sku.in_(all_skus))
+            .all()
+        )
+
+        # Only update existing SKUs
+        grouped_existing = grouped[grouped["sku"].isin(existing_skus)]
+        updated_count = len(grouped_existing)
+        skipped_count = total_uploaded - updated_count
+
+        if updated_count == 0:
+            return APIResponse.respond(
+                {"message": "No matching SKUs found in products table"}, 200
+            )
+
+        # 5️⃣ Prepare tuples for SQL
+        update_tuples = [tuple(x) for x in grouped_existing.to_numpy()]  # [(sku, qty)]
+
+        # 6️⃣ Run the fast SQL UPDATE
+        sql_query = text(
+            """
+            UPDATE products AS p
+            SET available_stock = new_data.available_qty
+            FROM (VALUES %s) AS new_data(sku, available_qty)
+            WHERE p.sku = new_data.sku;
+        """
+        )
+
+        from psycopg2.extras import execute_values
+
+        with db.engine.connect() as conn:
+            with conn.begin():
+                execute_values(
+                    conn.connection.cursor(),
+                    sql_query.text,
+                    update_tuples,
+                    template=None,
+                    page_size=len(update_tuples),
+                )
+
+        # 7️⃣ Save upload timestamp
+        try:
+            key = "last_stock_upload_time"
+            now = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+            setting = db.session.query(AppSettings).filter_by(setting_key=key).first()
+            if setting:
+                setting.setting_value = now
+            else:
+                db.session.add(AppSettings(setting_key=key, setting_value=now))
+            db.session.commit()
+            cache.delete(key)
+            cache.delete("pendency-summary")
+            cache.delete("all-pendency")
+            print("✅ Saved last stock upload time.")
+        except Exception as e:
+            db.session.rollback()
+            print(f"⚠️ Failed to save last upload time: {e}")
+
+        return APIResponse.respond(
+            {
+                "message": "Stock upload successful",
+                "updated": updated_count,
+                "skipped": skipped_count,
+                "total_uploaded": total_uploaded,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        print(f"❌ Stock upload failed: {e}")
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+    """
+    Bulk update available_stock for products using SKU and Available Qty from uploaded file.
+    This version is fast (<3s for 10k+ rows) using a single SQL UPDATE.
+    """
+    log_memory_usage("Start Stock Upload")
+
+    if "file" not in request.files:
+        return APIResponse.respond({"message": "No file was uploaded"}, 400)
+
+    file = request.files["file"]
+    file_name = file.filename.lower()
+
+    try:
+        # 1️⃣ Read file quickly (2 columns only)
+        if file_name.endswith(".xlsx"):
+            df = pd.read_excel(file, usecols=["SKU", "Available Qty"])
+        elif file_name.endswith(".csv"):
+            df = pd.read_csv(file, usecols=["SKU", "Available Qty"])
+        else:
+            return APIResponse.respond({"message": "Unsupported file type"}, 400)
+
+        if df.empty:
+            return APIResponse.respond({"message": "Empty file."}, 400)
+
+        # 2️⃣ Normalize and clean
+        df.columns = [c.strip().lower() for c in df.columns]
+        df.rename(
+            columns={"sku": "sku", "available qty": "available_qty"}, inplace=True
+        )
+        df["sku"] = df["sku"].astype(str).str.strip().str.upper()
+        df["available_qty"] = (
+            pd.to_numeric(df["available_qty"], errors="coerce").fillna(0).astype(int)
+        )
+
+        # 3️⃣ Group by SKU and sum quantities
+        grouped = df.groupby("sku", as_index=False)["available_qty"].sum()
+
+        if grouped.empty:
+            return APIResponse.respond({"message": "No valid SKU data to process"}, 200)
+
+        # 4️⃣ Convert to tuples for bulk update
+        update_tuples = [tuple(x) for x in grouped.to_numpy()]  # [(sku, qty), ...]
+
+        # 5️⃣ Run fast SQL batch update
+        sql_query = text(
+            """
+            UPDATE products AS p
+            SET available_stock = new_data.available_qty
+            FROM (VALUES %s) AS new_data(sku, available_qty)
+            WHERE p.sku = new_data.sku;
+        """
+        )
+
+        from psycopg2.extras import execute_values
+
+        with db.engine.connect() as conn:
+            with conn.begin():
+                execute_values(
+                    conn.connection.cursor(),
+                    sql_query.text,
+                    update_tuples,
+                    template=None,
+                    page_size=len(update_tuples),
+                )
+
+        # 6️⃣ Save timestamp for last upload
+        try:
+            key = "last_stock_upload_time"
+            now = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+            setting = db.session.query(AppSettings).filter_by(setting_key=key).first()
+            if setting:
+                setting.setting_value = now
+            else:
+                db.session.add(AppSettings(setting_key=key, setting_value=now))
+            db.session.commit()
+            cache.delete(key)
+            cache.delete("pendency-summary")
+            cache.delete("all-pendency")
+            print("✅ Saved last stock upload time.")
+        except Exception as e:
+            db.session.rollback()
+            print(f"⚠️ Failed to save last upload time: {e}")
+
+        return APIResponse.respond(
+            {
+                "message": f"Stock upload successful.",
+                "updated": len(update_tuples),
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        print(f"❌ Stock upload failed: {e}")
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@pendency_resources.route(
+    "/last_stock_upload_time", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 9, 7, 10])
+def get_last_stock_upload_time(user_id, user_role):
+    """Retrieve last stock upload time."""
+
+    @cache.cached(timeout=3600, key_prefix="last_stock_upload_time")
+    def _get_last_stock_upload_time_from_db():
+        setting = (
+            db.session.query(AppSettings)
+            .filter_by(setting_key="last_stock_upload_time")
+            .first()
+        )
+        return setting.setting_value if setting else None
+
+    last_upload_time = _get_last_stock_upload_time_from_db()
+    return jsonify({"last_stock_upload_time": last_upload_time})
+
+
+@pendency_resources.route("/all", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@cache.cached(timeout=3600, key_prefix="all-pendency")
+def get_all_order_skus(user_id, user_role):
+    """Get all Order SKUs"""
+    try:
+        order_skus = OrderSku.get_all()
+        # 🔹 This dump matches our new Model
+        results = [
+            {
+                "extern_order_no": sku.extern_order_no,
+                "sku": sku.sku,
+                "total_qty": sku.total_qty,
+                "open_qty": sku.open_qty,
+                "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
+                "priority_flag": sku.priority_flag,
+                "order_date": sku.order_date.isoformat() if sku.order_date else None,
+                "order_status": sku.order_status,
+                "line_status": sku.line_status,
+                "customer_name": sku.customer_name,
+                "phone_number": sku.phone_number,
+                "ship_by_date": (
+                    sku.ship_by_date.isoformat() if sku.ship_by_date else None
+                ),
+                "app_status": sku.app_status,  # 🔹 Renamed
+            }
+            for sku in order_skus
+        ]
+        return APIResponse.respond(results, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@pendency_resources.route("/summary", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@cache.cached(timeout=3600, key_prefix="pendency-summary")
+def get_pendency_summary(user_id, user_role):
+    """
+    Get a SKU-wise summary of pending quantities, bucketed by age,
+    and joined with available stock.
+    """
+    try:
+        # Get table names from models for safety
+        order_sku_table = OrderSku.__tablename__
+        product_table = Product.__tablename__
+
+        # This query performs all the logic in the database:
+        # 1. Filters for app_status != 'Closed'
+        # 2. Groups by SKU
+        # 3. Sums open_qty into date buckets
+        # 4. Joins with products to get available_stock (aliased as available_qty)
+        # 5. Sorts by the buckets as requested
+        sql_query = text(
+            f"""
+            SELECT
+                p.sku,
+                COALESCE(prod.available_stock, NULL) AS available_qty,
+                prod.name,
+                prod.image_url,
+                SUM(CASE WHEN p.order_date < (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
+                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
+                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
+                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '7 days') THEN p.open_qty ELSE 0 END) AS "days_7_15",
+                SUM(CASE WHEN p.order_date > (NOW() - INTERVAL '7 days') THEN p.open_qty ELSE 0 END) AS "days_lt_7",
+                SUM(p.open_qty) AS "grand_total"
+            FROM
+                {order_sku_table} p
+            LEFT JOIN
+                {product_table} prod ON p.sku = prod.sku
+            WHERE
+                p.app_status != 'Closed'
+            GROUP BY
+                p.sku, prod.available_stock,prod.name,prod.image_url
+            ORDER BY
+                "days_gt_45" DESC,
+                "days_30_45" DESC,
+                "days_15_30" DESC,
+                "days_7_15" DESC,
+                "days_lt_7" DESC;
+        """
+        )
+
+        result = db.session.execute(sql_query).fetchall()
+
+        # Convert list of RowProxy objects to a list of dictionaries
+        summary_data = [row._asdict() for row in result]
+
+        return APIResponse.respond(summary_data, 200)
+
+    except Exception as e:
+        print(f"Error in get_pendency_summary: {e}")
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@pendency_resources.route(
+    "/update_status", methods=["PATCH"], strict_slashes=False  # 🔹 Renamed route
+)
+@check_jwt
+@role_required([1, 2, 3, 5, 4, 7, 9, 10])
+def update_status(user_id, user_role):
+    """
+    Manually update the app_status for one or more SKUs.
+    This is for manually closing old items.
+    """
+    data = request.get_json()
+    if not data or "items" not in data or "new_status" not in data:
+        return APIResponse.respond(
+            {
+                "message": "Invalid payload. Required: 'items' (list of keys) and 'new_status' (string)"
+            },
+            400,
+        )
+
+    items_to_update = data.get("items", [])
+    new_status = data.get("new_status")
+
+    if not items_to_update or not new_status:
+        return APIResponse.respond(
+            {"message": "Missing 'items' list or 'new_status'"}, 400
+        )
+
+    # 🔹 Valid statuses for our new app_status column
+    valid_statuses = ["Pending", "Closed"]  # Simplified
+    if new_status not in valid_statuses:
+        return APIResponse.respond(
+            {f"Invalid status. Must be one of: {', '.join(valid_statuses)}"},
+            400,
+        )
+
+    try:
+        # 🔹 Our key is now 2 parts
+        keys_to_update = [
+            (item["extern_order_no"].strip().upper(), item["sku"].strip().upper())
+            for item in items_to_update
+            if item.get("extern_order_no") and item.get("sku")
+        ]
+
+        if not keys_to_update:
+            return APIResponse.respond({"message": "No valid items to update"}, 400)
+
+        update_query = db.session.query(OrderSku).filter(
+            tuple_(
+                func.upper(func.trim(OrderSku.extern_order_no)),
+                func.upper(func.trim(OrderSku.sku)),
+            ).in_(keys_to_update)
+        )
+
+        updated_count = update_query.update(
+            {"app_status": new_status}, synchronize_session=False
+        )
+
+        db.session.commit()
+        cache.delete("pendency-summary")
+        cache.delete("all-pendency")
+        return APIResponse.respond(
+            {
+                "message": f"Successfully updated {updated_count} items to '{new_status}'"
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@pendency_resources.route("/update_priority", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def update_priority(user_id, user_role):
+    """
+    Batch update priority_flag for one or more pendency items.
+
+    """
+    data = request.get_json()
+    if not data or "items" not in data or "priority_flag" not in data:
+        return APIResponse.respond(
+            {"message": "Missing 'items' or 'priority_flag' in payload"}, 400
+        )
+
+    items = data["items"]
+    priority_flag = bool(data["priority_flag"])
+
+    if not isinstance(items, list) or not items:
+        return APIResponse.respond({"message": "Items must be a non-empty list"}, 400)
+
+    try:
+        # Extract valid keys
+        keys = [
+            (item["extern_order_no"].strip().upper(), item["sku"].strip().upper())
+            for item in items
+            if item.get("extern_order_no") and item.get("sku")
+        ]
+
+        if not keys:
+            return APIResponse.respond(
+                {"message": "No valid order/sku pairs found"}, 400
+            )
+
+        # Batch update
+        updated_count = (
+            db.session.query(OrderSku)
+            .filter(
+                tuple_(
+                    func.upper(func.trim(OrderSku.extern_order_no)),
+                    func.upper(func.trim(OrderSku.sku)),
+                ).in_(keys)
+            )
+            .update({"priority_flag": priority_flag}, synchronize_session=False)
+        )
+
+        db.session.commit()
+        cache.delete("all-pendency")
+
+        return APIResponse.respond(
+            {
+                "message": f"Successfully updated {updated_count} item(s)",
+                "priority_flag": priority_flag,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@pendency_resources.route("/last_upload_time", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 9, 7, 10])
+def get_last_sku_upload_time(user_id, user_role):
+    """API endpoint to retrieve the last SKU upload time, using caching."""
+
+    @cache.cached(timeout=3800, key_prefix="last_pendency_upload_time")
+    def _get_last_upload_time_from_db():
+        setting = (
+            db.session.query(AppSettings)
+            .filter_by(setting_key="last_pendency_upload_time")
+            .first()
+        )
+        return setting.setting_value if setting else None
+
+    last_upload_time = _get_last_upload_time_from_db()
+    return jsonify({"last_upload_time": last_upload_time})

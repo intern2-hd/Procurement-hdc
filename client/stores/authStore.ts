@@ -21,6 +21,9 @@ type AuthStore = {
   validationToken: () => Promise<boolean>;
   sendOTP: (phone: string) => Promise<void>;
   verifyOTP: (phone: string, otp: string) => Promise<void>;
+  loginWithToken: (token: string) => Promise<void>;
+  loginWithMagicLink: (magicToken: string) => Promise<void>;
+  clearAuth: () => void;
 };
 
 interface StoreState {
@@ -63,21 +66,24 @@ const useStore = create<AuthStore>()(
           console.log("Login error:", error);
           const message =
             error.response?.message || error.message || "Login failed";
-          set({
-            error: message,
-            loading: false,
-            token: null,
-            user: null,
-          });
+          get().clearAuth();
+          set({ error: message, loading: false });
           // Re-throw or handle the error appropriately in the component
           throw new Error(message);
         }
       },
 
+      clearAuth: () => {
+        // Immediately clear the persisted state from localStorage.
+        localStorage.removeItem("auth-storage");
+        // Clear the token from the tokenService.
+        tokenService.clearToken();
+        // Clear the state in memory.
+        set({ user: null, token: null, error: null, loading: false });
+      },
+
       logout: async (): Promise<boolean> => {
-        tokenService.clearToken(); // If tokenService manages token separately
-        // Persist middleware handles clearing the stored state automatically when set to null
-        set({ token: null, user: null, error: null, loading: false });
+        get().clearAuth();
         console.log("Logged out, state cleared.");
         return true;
       },
@@ -116,10 +122,64 @@ const useStore = create<AuthStore>()(
           console.error("Verify OTP error:", error);
           const message =
             error.response?.message || error.message || "OTP verification failed";
-          set({ error: message, loading: false, token: null, user: null });
+          get().clearAuth();
+          set({ error: message, loading: false });
           throw new Error(message);
         }
       },
+
+      loginWithMagicLink: async (magicToken: string) => {
+        set({ loading: true, error: null });
+        try {
+          // Exchange the magic link token for a real session JWT
+          const response = await UsersService.postVerifyMagicLink(magicToken);
+          const sessionToken = response?.token;
+
+          if (!sessionToken) {
+            throw new Error("Failed to get session from magic link.");
+          }
+
+          // Now, log in using the obtained session token
+          tokenService.token = sessionToken;
+          set({ token: sessionToken });
+
+          // Validate the new token and fetch user data
+          const isValid = await get().validationToken();
+          if (!isValid) {
+            throw new Error("The new session could not be validated.");
+          }
+
+          set({ loading: false });
+        } catch (error: any) {
+          const message = error.message || "Magic link verification failed.";
+          get().clearAuth();
+          set({ error: message, loading: false });
+          throw new Error(message);
+        }
+      },
+
+      loginWithToken: async (token: string) => {
+        set({ loading: true, error: null });
+        if (!token) {
+          set({ loading: false, error: "No token provided." });
+          return;
+        }
+        tokenService.token = token;
+        set({ token: token });
+        try {
+          const isValid = await get().validationToken();
+          if (!isValid) {
+            throw new Error("Session could not be validated.");
+          }
+          set({ loading: false });
+        } catch (error: any) {
+          const message = error.message || "Failed to login with token.";
+          get().clearAuth();
+          set({ error: message, loading: false });
+          throw new Error(message);
+        }
+      },
+
       validationToken: async (): Promise<boolean> => {
         // Renamed from autoLogin - this seems more descriptive
         // This function checks the token stored in state (hydrated by persist)
@@ -137,10 +197,8 @@ const useStore = create<AuthStore>()(
           if (!tokenService.isTokenValid(currentToken)) {
             // Assuming isTokenValid takes token
             console.log("Validation check: Token format invalid (local check).");
-            tokenService.clearToken();
+            get().clearAuth();
             set({
-              user: null,
-              token: null,
               loading: false,
               error: "Invalid token",
             });
@@ -161,10 +219,8 @@ const useStore = create<AuthStore>()(
 
             return true;
           } else {
-            tokenService.clearToken();
+            get().clearAuth();
             set({
-              user: null,
-              token: null,
               loading: false,
               error: "Token validation failed",
             });
@@ -174,8 +230,8 @@ const useStore = create<AuthStore>()(
           console.error("Token validation API error:", error);
           const message =
             error.response?.message || error.message || "Token validation failed";
-          tokenService.clearToken();
-          set({ user: null, token: null, loading: false, error: message });
+          get().clearAuth();
+          set({ loading: false, error: message });
           return false;
         }
       },

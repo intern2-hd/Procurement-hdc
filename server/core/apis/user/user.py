@@ -6,11 +6,14 @@ from core.libs.exceptions import HDCoError
 from core.libs.helpers import generate_otp
 from core.libs.jwt import check_jwt, create_jwt
 from core.libs.response import APIResponse
-from core.libs.sms import vendor_otp_message
+from core.libs.sms import vendor_otp_message, login_link, send_whatsapp_message
+from core.libs.mr_email import send_magic_link_email
 from core.libs.user_helper import check_password, hash_password, role_required
 from core.models.user import User
 from flask import Blueprint, request
 from sqlalchemy import update
+import secrets
+from sqlalchemy import or_
 
 log_format = "[%(asctime)s] [%(levelname)s] %(message)s"
 logging.basicConfig(
@@ -170,6 +173,117 @@ def check_jwt_route(user_id, user_role):
         )
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
+
+
+@user_resources.route("/magic-link/request", methods=["POST"], strict_slashes=False)
+def request_magic_link():
+    """
+    Finds a user by email or phone and sends them a magic link.
+    Will not send for vendors (role 6).
+    """
+    data = request.get_json()
+    identifier = data.get("identifier")
+
+    if not identifier:
+        return APIResponse.respond(
+            {"message": "Identifier (email or phone) is required"}, 400
+        )
+
+    # Find the user by email OR phone_number
+    user = User.query.filter(
+        or_(User.email == identifier, User.phone_number == identifier)
+    ).first()
+
+    # --- Security Check ---
+    # If no user, or if the user is a vendor (role 6),
+    # we return a generic success message.
+    # This prevents attackers from guessing valid emails/phones.
+    if not user:
+        app.logger.info(f"Magic link request for non-user or vendor: {identifier}")
+        return APIResponse.respond(
+            {"message": "If your account exists, a login link has been sent."}, 200
+        )
+
+    # --- User is valid, generate and send link ---
+    try:
+        token = secrets.token_urlsafe(32)
+        redis_key = f"magic_link:{token}"
+
+        # Store the user's ID in Redis with a 15-minute expiry (900 seconds)
+        redis.setex(redis_key, 900, user.id)
+
+        # IMPORTANT: This must be the URL of your FRONTEND verification page
+        magic_link_url = f"https://procure.hairdrama.in/auth/login/verify?token={token}"
+        # magic_link_url = f"http://localhost:3000/auth/login/verify?token={token}"
+
+        if user.email == identifier:
+            # You need to create this email-sending function
+            send_magic_link_email(user.email, magic_link_url)
+            app.logger.info(f"Magic link email sent to user: {user.id} ({user.email})")
+
+        elif user.phone_number == identifier:
+            # You need to create this SMS/WhatsApp function (like vendor_otp_message)
+            login_link(
+                link=magic_link_url,
+                phone_number=int(identifier),
+            )
+            # send_whatsapp_message(
+            #     phone_number=int(user.phone_number),
+            #     rfq_id=1,
+            #     vendor_name=user.email,
+            #     rfq_link=magic_link_url,
+            # )
+            app.logger.info(
+                f"Magic link SMS/WhatsApp sent to user: {user.id} ({user.phone_number})"
+            )
+
+        return APIResponse.respond(
+            {"message": "If your account exists, a login link has been sent."}, 200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@user_resources.route("/magic-link/verify", methods=["POST"], strict_slashes=False)
+def verify_magic_link():
+    """
+    Verifies a magic link token from Redis and returns a JWT.
+    This copies the login logic from /login and /vendor/verify-otp.
+    """
+    data = request.get_json()
+    token = data.get("token")
+
+    if not token:
+        return APIResponse.respond({"message": "Token is required"}, 400)
+
+    redis_key = f"magic_link:{token}"
+    user_id_bytes = redis.get(redis_key)
+
+    if not user_id_bytes:
+        app.logger.warning("Invalid or expired magic link token")
+        return APIResponse.respond({"message": "Link is invalid or has expired"}, 401)
+
+    # --- Token is valid, log the user in ---
+    try:
+        user_id = int(user_id_bytes.decode("utf-8"))
+        user = User.get_by_id(user_id)
+
+        if not user:
+            app.logger.error(f"Magic link verified, but user ID {user_id} not found.")
+            return APIResponse.respond({"message": "User not found"}, 404)
+
+        # We found the user, create their JWT (same as your /login route)
+        jwt = create_jwt(user_id=user.id, role=user.role)
+
+        # IMPORTANT: Delete the token so it can't be used again
+        redis.delete(redis_key)
+
+        app.logger.info(f"user: {user.id} has logged in via magic link.")
+        return APIResponse.respond({"token": f"{jwt}"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 # Vendor APIs

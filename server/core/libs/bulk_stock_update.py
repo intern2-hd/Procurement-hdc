@@ -86,7 +86,6 @@ def bulk_update_stock_levels():
             UPDATE products AS p SET
                 min_stock = new_data.min_stock,
                 max_stock = new_data.max_stock,
-                available_stock = new_data.available_stock,
                 daily_run_rate = new_data.daily_run_rate,
                 stock_updated_at = NOW()
             FROM (VALUES %s) AS new_data(sku, min_stock, max_stock, available_stock, daily_run_rate)
