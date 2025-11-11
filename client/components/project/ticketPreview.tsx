@@ -21,6 +21,8 @@ import { TicketServices } from "@/middleware/services/project-house/ticketServic
 import { toast } from "sonner";
 import { set } from "date-fns";
 import StatusDialog from "./statusDialog";
+import { formatDateGlobal } from '../ui/GlobalDateFormat';
+
 
 interface SkuQty {
   sku_id: number;
@@ -268,10 +270,30 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
         selectedCompletionTicketId,
         skusToSave,
       );
+      setStatusTickets(prev => 
+  prev.map(t => 
+    t.project_id === selectedCompletionTicketId
+      ? {
+          ...t,
+          skus: t.skus.map(sku => {
+            const updatedItem = skusToSave.find(x => x.sku_id === sku.sku_id);
+            if (updatedItem) {
+              return {
+                ...sku,
+                completion_qty: updatedItem.qty
+              }
+            }
+            return sku;
+          })
+        }
+      : t
+  )
+)
 
-      // 3. Close the dialog and refresh data
+      toast.success(`✅ SKUs updated for ticket #${selectedTicketId}`);
       setCompletionDialogOpen(false);
-      await onRefresh(); // Refresh the main table view
+      
+      
     } catch (error) {
       console.error("❌ Error saving completion SKUs:", error);
       alert(
@@ -628,7 +650,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                     <td className="px-4 py-4">
                       {ownerLookup(ticket.owner_id, allUsers)}
                     </td>
-                    <td className="px-4 py-4 ">{formatDate(ticket.created_at)}</td>
+                    <td className="px-4 py-4 ">{formatDateGlobal(ticket.created_at)}</td>
 
                     <td className="px-4 py-4 text-center">
   <div
@@ -658,7 +680,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                           : ""
                       }`}
                     >
-                      {formatDate(ticket.deadline_date)}
+                      {formatDateGlobal(ticket.deadline_date)}
                     </td>
 
                     <td className="px-6 py-4 text-sm font-semibold min-w-[160px] align-top">

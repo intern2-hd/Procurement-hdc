@@ -27,6 +27,17 @@ export default function AllSubTicketsPage() {
     const [allUsers, setAllUsers] = useState<User[]>([]);
     const [isLoading, setIsLoading] = useState(true);
 
+
+    useEffect(()=>{
+  const start = performance.now();
+
+  return ()=>{
+    const end = performance.now();
+    console.log("⏱ subProjectpage mount -> unmount", (end - start).toFixed(2), "ms");
+  }
+
+},[])
+
     const loadData = async () => {
         setIsLoading(true);
         try {

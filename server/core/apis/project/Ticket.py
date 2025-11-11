@@ -9,6 +9,7 @@ from core.libs.helpers import datetime
 
 
 from core.models.Project.Ticket_sku import TicketSku
+from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
 from flask import Blueprint, request
@@ -19,6 +20,8 @@ from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
 from core.models.Project.Notification_ticket import TicketNotification
+from sqlalchemy import func, cast, Integer
+from collections import defaultdict
 
 ticket_resources = Blueprint("ticket_resources", __name__)
 
@@ -1042,4 +1045,117 @@ def set_start_date(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(error=e)
+
+
+
+
+
+
+@ticket_resources.route("/sku-global-capacity", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_sku_global_capacity_with_details(user_id, user_role):
+    """
+    Calculates Net Available Capacity for ALL SKUs globally AND embeds the 
+    list of unfulfilled ticket commitments for each SKU.
+    """
+    try:
+        # 1. Main Query: Get ALL SKUs and their total commitments (Same as before)
+        # ... (This section remains unchanged as it uses Product and TicketSku)
+        ticket_commitments_subquery = db.session.query(
+            TicketSku.sku_id,
+            func.sum(cast(TicketSku.qty, Integer)).label("total_requested"),
+            func.sum(cast(TicketSku.completion_qty, Integer)).label("total_completed")
+        ).join(
+            # Join TicketSku to Ticket
+            Ticket, TicketSku.ticket_id == Ticket.project_id
+        ).filter(
+            # 🚨 CRITICAL FILTER: Only include tickets that are still open
+            Ticket.status.in_(["New", "In-Progress"]) 
+        ).group_by(TicketSku.sku_id).subquery()
+        
+        capacity_query = (db.session.query(
+            Product.id.label("id"),
+            Product.sku.label("sku"),
+            Product.available_stock.label("available_stock"),
+            func.coalesce(ticket_commitments_subquery.c.total_requested, 0).label("total_requested"),
+            func.coalesce(ticket_commitments_subquery.c.total_completed, 0).label("total_completed"),
+        ).outerjoin(
+            ticket_commitments_subquery,
+            Product.id == ticket_commitments_subquery.c.sku_id
+        )).all()
+        # ... (End of Main Query)
+
+        final_capacity_data = []
+
+        # 2. Iterate and Embed Details: Loop through the capacity data and fetch details
+        for row in capacity_query:
+            sku_id = row.id
+            total_requested = row.total_requested
+            total_completed = row.total_completed
+            available_stock = row.available_stock if row.available_stock is not None else 0
+
+            net_commitment = total_requested - total_completed
+            net_available_capacity = available_stock - net_commitment
+            
+            # --- NEW LOGIC: Fetch Commitment Details for the current SKU ---
+            
+            commitments_detail = []
+            
+            # Only fetch details if there's an actual unfulfilled commitment
+            if net_commitment > 0:
+                commitment_details_query = db.session.query(
+                    Ticket.project_id.label("ticket_id"),   
+                    Ticket.parent_id.label("parent_id"),
+                    Ticket.project_name.label("project_name"), 
+                    Ticket.deadline_date.label("deadline"), 
+                    Ticket.assigned_department.label("assigned_department"), 
+                    
+                    User.email.label("owner_name"), #
+                    TicketSku.qty.label("requested_qty"),
+                    TicketSku.completion_qty.label("completed_qty"),
+                ).join(
+                    Ticket, TicketSku.ticket_id == Ticket.project_id # ⬅️ Using Ticket.project_id for join
+                ).join(
+                    User, Ticket.owner_id == User.id # Link to User model
+                ).filter(
+                    TicketSku.sku_id == sku_id,
+                    Ticket.status.in_(["New", "In-Progress"])  
+                ).all()
+
+                for detail in commitment_details_query:
+                    
+                    commitments_detail.append({
+                        "ticket_id": detail.ticket_id,
+                        "parent_id": detail.parent_id,
+                        "project_name": detail.project_name,
+                        "owner_name": detail.owner_name, # ⬅️ Now a single name field
+                        "deadline": detail.deadline.strftime("%Y-%m-%d") if detail.deadline else "N/A",
+                        "assigned_department": detail.assigned_department,
+                        "requested_qty": detail.requested_qty,
+                        "completed_qty": detail.completed_qty
+                    })
+
+
+            
+
+
+            # 3. Append the final data structure
+            final_capacity_data.append({
+                "sku_id": sku_id,
+                "sku_name": row.sku,
+                "available_stock": available_stock,
+                "total_requested": total_requested,
+                "total_completed": total_completed,
+                "net_commitment": net_commitment,
+                "net_available_capacity": net_available_capacity,
+                "commitments_detail": commitments_detail,
+            })
+
+        return APIResponse.respond(final_capacity_data, 200) 
+        
+    except Exception as e:
+        print(f"Server Error in global capacity with details: {e}") 
+        return HDCoError.server_error(rollback_db=False, error=e)
+
 

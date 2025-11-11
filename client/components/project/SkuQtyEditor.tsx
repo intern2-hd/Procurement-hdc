@@ -29,6 +29,11 @@ import { set } from "date-fns";
 
 import { useVirtualizer } from "@tanstack/react-virtual"
 
+import { useGlobalCapacity } from "../ui/GlobalSkusCapacity";
+import CommitmentDetailDialog from "../project/CommitmentDetailDialog"
+
+import Image from "next/image";
+
 
 
 interface SkuQty {
@@ -43,6 +48,72 @@ interface SkuQtyEditorProps {
   initialValues?: SkuQty[];
   onSave: (values: SkuQty[]) => void;
 }
+
+
+interface SkuCapacityIndicatorProps {
+  skuId: number;
+  getSkuCapacity: (skuId: number) => { 
+    net_available_capacity: number; 
+    available_stock: number; 
+    total_completed: number;
+    total_requested: number;
+    
+    commitments_detail: any[]; 
+  } | null;
+  isCapacityLoading: boolean;
+  // 💡 MISSING: ADD THIS CLICK HANDLER PROP
+  onClick: (skuId: number) => void;
+}
+
+const SkuCapacityIndicator: React.FC<SkuCapacityIndicatorProps> = ({
+  skuId,
+  getSkuCapacity,
+  isCapacityLoading,
+  onClick
+}) => {
+  if (skuId === 0) return null;
+
+  if (isCapacityLoading) {
+    return (
+      <Button variant="ghost" size="sm" className="w-40 h-9 text-xs" disabled>
+        Loading details...
+      </Button>
+    );
+  }
+  
+  const data = getSkuCapacity(skuId);
+  if (!data) return null;
+  
+  const capacity = data.net_available_capacity;
+  const hasCommitments = data.commitments_detail && data.commitments_detail.length > 0;
+  
+  let buttonText = "View Commitments";
+  let buttonVariant: "outline" | "destructive" = "outline";
+  
+  if (capacity < 0) {
+    buttonText = "Overcommitted!";
+    buttonVariant = "destructive";
+  } else if (!hasCommitments) {
+      // If there are no open commitments, disable the button and show relevant text.
+      return (
+          <Button variant="outline" size="sm" className="w-40 h-9 text-xs opacity-60" disabled>
+              No Open Commitments
+          </Button>
+      );
+  }
+
+  // Button is enabled if there are commitments, regardless of capacity being positive/negative.
+  return (
+    <Button 
+      variant={buttonVariant}
+      size="sm"
+      className="w-40 h-9 text-xs" 
+      onClick={() => onClick(skuId)} // Triggers the dialog logic
+    >
+      {buttonText}
+    </Button>
+  );
+};
 
 export default function SkuQtyEditor({
   open,
@@ -61,6 +132,36 @@ export default function SkuQtyEditor({
   const [saving, setSaving] = useState(false);
 
   const parentRef = useRef<HTMLDivElement>(null);
+
+  const { getSkuCapacity, isLoading: isCapacityLoading } = useGlobalCapacity();
+
+  const [detailDialogOpen, setDetailDialogOpen] = useState(false);
+  const [currentSkuDetails, setCurrentSkuDetails] = useState<{
+  skuName: string;
+  // This will store the ENTIRE capacity object for the SKU
+  capacityData: { 
+    net_available_capacity: number; 
+    available_stock: number; 
+    total_completed: number;
+    total_requested: number;
+    commitments_detail: any[]; 
+  } | null;
+} | null>(null);
+
+  const handleOpenDetails = (skuId: number) => {
+    const capacityData = getSkuCapacity(skuId);
+    if (capacityData && capacityData.commitments_detail && capacityData.commitments_detail.length > 0) {
+      const skuLabel = getSkuLabel(skuId);
+      
+      setCurrentSkuDetails({
+        skuName: skuLabel.split('(')[0].trim(), // Get just the SKU code, removing (UOM)
+        capacityData: capacityData,
+      });
+      setDetailDialogOpen(true);
+    } else {
+      toast.info("No open commitments for this SKU.");
+    }
+  };
 
 
 
@@ -225,9 +326,6 @@ useEffect(() => {
 };
 
 
-  // helper to render product image small
-  
-
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="bg-white text-gray-900 dark:bg-gray-900 dark:text-white max-w-3xl">
@@ -250,6 +348,8 @@ useEffect(() => {
                 open={openRow === index}
                 onOpenChange={(isOpen) => setOpenRow(isOpen ? index : null)}
               >
+                               
+
                 <PopoverTrigger asChild>
                   <button
                     className="flex items-center gap-2 w-64 text-left px-3 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md"
@@ -257,7 +357,7 @@ useEffect(() => {
                     aria-expanded={openRow === index}
                   >
                   
-
+                      
 
                     <div className="flex-1">
                       <div className="text-sm font-medium">
@@ -322,6 +422,13 @@ useEffect(() => {
 </PopoverContent>
 
               </Popover>
+
+               <SkuCapacityIndicator
+    skuId={item.sku_id}
+    getSkuCapacity={getSkuCapacity}
+    isCapacityLoading={isCapacityLoading}
+    onClick={handleOpenDetails}
+  />
 
               {/* Qty controls */}
               <div className="flex items-center gap-2">
@@ -416,6 +523,18 @@ useEffect(() => {
 
         </DialogFooter>
       </DialogContent>
+
+{currentSkuDetails && currentSkuDetails.capacityData && (
+    <CommitmentDetailDialog
+        open={detailDialogOpen}
+        onClose={() => setDetailDialogOpen(false)}
+        skuName={currentSkuDetails.skuName}
+        
+        
+        fullCapacityData={currentSkuDetails.capacityData} 
+        data={currentSkuDetails.capacityData.commitments_detail} // Still pass commitments for convenience
+    />
+)}
     </Dialog>
   );
 }

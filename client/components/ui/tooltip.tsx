@@ -11,10 +11,14 @@ const Tooltip = TooltipPrimitive.Root
 
 const TooltipTrigger = TooltipPrimitive.Trigger
 
+// 💡 NEW: Export the Portal component
+const TooltipPortal = TooltipPrimitive.Portal
+
 const TooltipContent = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content>
 >(({ className, sideOffset = 4, ...props }, ref) => (
+  // Note: The portal is used in the consumer component (your table), not here.
   <TooltipPrimitive.Content
     ref={ref}
     sideOffset={sideOffset}
@@ -27,4 +31,5 @@ const TooltipContent = React.forwardRef<
 ))
 TooltipContent.displayName = TooltipPrimitive.Content.displayName
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider }
+// 💡 UPDATED EXPORT: Include TooltipPortal
+export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, TooltipPortal }
