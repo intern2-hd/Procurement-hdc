@@ -1,12 +1,10 @@
 "use client";
-// ⬇️ 1. Import useMemo and the search store
 import { useEffect, useMemo, useState } from "react";
-import useSearchStore from "@/stores/searchStore"; // ⬅️ ADD THIS
-
+import useSearchStore from "@/stores/searchStore";
 import {
   OrderSkuService,
-  SkuSummary,
-} from "@/middleware/services/project-house/pendencyServices"; // Adjust path
+  SkuSummary as SkuSummaryType,
+} from "@/middleware/services/project-house/pendencyServices";
 import {
   Table,
   TableBody,
@@ -14,7 +12,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@/components/ui/sticky-table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import { AlertCircle } from "lucide-react";
@@ -26,11 +24,11 @@ import {
 } from "@/components/ui/hover-card";
 
 export function SkuSummary() {
-  const [data, setData] = useState<SkuSummary[]>([]);
+  const [data, setData] = useState<SkuSummaryType[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  // ⬇️ 2. Get the searchTerm from your global store
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
+  // ✅ All hooks at top level — no conditional hooks
   useEffect(() => {
     async function fetchData() {
       try {
@@ -45,18 +43,39 @@ export function SkuSummary() {
       }
     }
     fetchData();
-  }, []); // Runs once on component mount
+  }, []);
 
-  // ⬇️ 3. Create a memoized, filtered list
+  // ✅ Always call useMemo before any return
   const filteredData = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    if (!term) {
-      return data; // If no search, return the full list
-    }
-    // Otherwise, filter the list by SKU
+    if (!term) return data;
     return data.filter((row) => row.sku.toLowerCase().includes(term));
-  }, [data, searchTerm]); // Re-runs only when data or searchTerm changes
+  }, [data, searchTerm]);
 
+  // ✅ Always call totals before return
+  const totals = useMemo(() => {
+    const total = {
+      days_gt_45: 0,
+      days_30_45: 0,
+      days_15_30: 0,
+      days_7_15: 0,
+      days_lt_7: 0,
+      grand_total: 0,
+      available_qty: 0,
+    };
+    filteredData.forEach((row) => {
+      total.days_gt_45 += row.days_gt_45 || 0;
+      total.days_30_45 += row.days_30_45 || 0;
+      total.days_15_30 += row.days_15_30 || 0;
+      total.days_7_15 += row.days_7_15 || 0;
+      total.days_lt_7 += row.days_lt_7 || 0;
+      total.grand_total += row.grand_total || 0;
+      total.available_qty += row.available_qty || 0;
+    });
+    return total;
+  }, [filteredData]);
+
+  // ✅ Now it's safe to conditionally return UI
   if (isLoading) {
     return (
       <div className="space-y-2 p-4">
@@ -66,7 +85,6 @@ export function SkuSummary() {
     );
   }
 
-  // ⬇️ 4. Check if the *filtered* list is empty
   if (filteredData.length === 0) {
     return (
       <div className="text-center p-8">
@@ -76,14 +94,12 @@ export function SkuSummary() {
   }
 
   return (
-    // This is the scrolling container
     <div
       className="border rounded-md overflow-y-auto relative mt-8"
       style={{ maxHeight: "70vh" }}
     >
       <Table>
         <TableHeader>
-          {/* ⬇️ 5. Sticky classes are MOVED from TableRow to each TableHead */}
           <TableRow>
             <TableHead className="font-bold sticky top-0 z-10 bg-background">
               SKU
@@ -111,8 +127,24 @@ export function SkuSummary() {
             </TableHead>
           </TableRow>
         </TableHeader>
+
         <TableBody>
-          {/* ⬇️ 6. Map over filteredData instead of data */}
+          <TableRow className="sticky top-[42px] z-10 bg-muted font-bold">
+            <TableHead>Total</TableHead>
+            <TableHead className="text-right text-destructive">
+              {totals.days_gt_45}
+            </TableHead>
+            <TableHead className="text-right text-orange-600">
+              {totals.days_30_45}
+            </TableHead>
+            <TableHead className="text-right">{totals.days_15_30}</TableHead>
+            <TableHead className="text-right">{totals.days_7_15}</TableHead>
+            <TableHead className="text-right">{totals.days_lt_7}</TableHead>
+            <TableHead className="text-right">{totals.grand_total}</TableHead>
+            <TableHead className="text-right text-primary">
+              {totals.available_qty}
+            </TableHead>
+          </TableRow>
           {filteredData.map((row) => (
             <TableRow key={row.sku} className="hover:bg-muted/50">
               <TableCell className="font-medium">
@@ -125,7 +157,7 @@ export function SkuSummary() {
                       <img
                         src={row.image_url}
                         alt={row.sku}
-                        className="h-60 w-60 object-cover text-center rounded-md"
+                        className="h-60 w-60 object-cover rounded-md"
                         onError={(e) => {
                           (e.target as HTMLImageElement).src =
                             "https://placehold.co/160x160/27272a/71717a?text=No+Image";
@@ -165,6 +197,7 @@ export function SkuSummary() {
               >
                 {row.days_30_45 > 0 ? row.days_30_45 : "-"}
               </TableCell>
+
               <TableCell
                 className={cn("text-right", row.days_15_30 > 0 && "font-medium")}
               >

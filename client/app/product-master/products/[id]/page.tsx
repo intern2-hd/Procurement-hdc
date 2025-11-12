@@ -1,9 +1,9 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
 import useStore from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
-import { differenceInDays, formatDistanceToNow, set } from "date-fns";
+import { differenceInDays, formatDistanceToNow } from "date-fns";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
@@ -83,8 +83,6 @@ import { FaSpinner } from "react-icons/fa";
 import BOMForm from "@/components/product-creation-boming";
 
 import imageCompression from "browser-image-compression";
-import { Loader2 } from "lucide-react"
-
 
 type MessageState = {
   type: "success" | "error";
@@ -274,6 +272,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [allVendors, setAllVendors] = useState<User[]>([]);
   const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
   const [dropdownsLoading, setDropdownsLoading] = useState(true);
+  const [showPasteMessage, setShowPasteMessage] = useState(false);
+  const imagePreviewRef = useRef<HTMLDivElement | null>(null);
 
   // New state to hold product bombing data
   const [productBombingData, setProductBombingData] =
@@ -299,10 +299,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     imageUrls: "",
   });
   const canEditOrDelete = role === 1 || role === 7 || role === 2;
-
-  const [bomLoading, setBomLoading] = useState(false);
-
-  const [editSaving, setEditSaving] = useState(false);
 
   useEffect(() => {
     const loadSkus = async () => {
@@ -491,6 +487,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const selectedPriority: any = priorityOptions.find(
     (p: any) => p.id == product?.priority,
   );
+  const [isDragging, setIsDragging] = useState(false);
 
   // as we have shopify urls and not local endpoints
   // const getFullImageUrl = (path: string) => `${OpenAPI.BASE}${path}`;
@@ -615,7 +612,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
             const file = new File([blob], `photo-${Date.now()}.jpg`, {
               type: "image/jpeg",
             });
-            handleFileSelect({ target: { files: [file] } } as any); // reuse existing handler
+            handleFiles([file]); // Use your new reusable handler // reuse existing handler
             stopCamera();
           }
         },
@@ -669,6 +666,48 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       type: "image/jpeg",
     });
   };
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+
+      const currentImageCount = productImages.length;
+      if (currentImageCount + files.length > 5) {
+        toast.error("You can upload up to 5 images per product");
+        return;
+      }
+
+      const maxSize = 5 * 1024 * 1024; // 5MB
+      if (files.some((file) => file.size > maxSize)) {
+        toast.error("Each file must be smaller than 5MB");
+        return;
+      }
+
+      // Filter for valid image types
+      const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+      if (imageFiles.length !== files.length) {
+        toast.error("Some files were not valid images and were ignored.");
+      }
+
+      if (imageFiles.length === 0) return;
+
+      // We should process and upload right away, or just set as preview?
+      // Your original code sets them as previews, so we'll stick to that.
+      try {
+        const processedFiles = await Promise.all(imageFiles.map(processImage));
+
+        // Append to existing selected files and previews
+        setSelectedFiles((prevFiles) => [...prevFiles, ...processedFiles]);
+        setImagePreviewUrls((prevUrls) => [
+          ...prevUrls,
+          ...processedFiles.map((file) => URL.createObjectURL(file)),
+        ]);
+      } catch (err) {
+        console.error("Error processing images:", err);
+        toast.error("There was an error processing your images.");
+      }
+    },
+    [productImages.length, processImage],
+  );
 
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
@@ -731,6 +770,26 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       setIsUploadingImages(false);
     }
   };
+  const handlePaste = useCallback(
+    (event: ClipboardEvent) => {
+      if (!event.clipboardData?.files) return;
+
+      const files = Array.from(event.clipboardData.files);
+      const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+
+      if (imageFiles.length > 0) {
+        event.preventDefault(); // Stop the browser from its default paste action
+        toast.success(`${imageFiles.length} image(s) pasted!`);
+
+        // Use your existing reusable 'handleFiles' function
+        handleFiles(imageFiles);
+
+        // Hide the "Paste here" message after success
+        setShowPasteMessage(false);
+      }
+    },
+    [handleFiles],
+  ); // This callback depends on your 'handleFiles' function
 
   const cancelImageSelection = () => {
     setSelectedFiles([]);
@@ -739,6 +798,34 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     // Clear the file input
     const fileInput = document.getElementById("image-upload") as HTMLInputElement;
     if (fileInput) fileInput.value = "";
+  };
+  const handleDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true); // Keep it true while dragging over
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length > 0) {
+      handleFiles(files);
+    }
   };
 
   const removeImagePreview = (index: number) => {
@@ -805,10 +892,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   // New function to load the BOM data
   const loadProductBombingData = async (productId: number) => {
-
-    
     try {
-      setBomLoading(true);
       const data = await ProductBomingService.getBomingByProductId(productId);
       setProductBombingData(data);
       console.log(data);
@@ -818,18 +902,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       toast.error(`Failed to load product BOM data: ${message}`);
       setProductBombingData([]);
     }
-    finally{
-      setBomLoading(false);
-    }
   };
-
-  {bomLoading && (
-  <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 py-3">
-      <Loader2 className="animate-spin w-5 h-5 text-primary" />
-      Loading BOM...
-  </div>
-)}
-
 
   // useEffect(() => {
   //   if (!id) return;
@@ -889,6 +962,38 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   //   fetchData();
   // }, [id]);
+  // Listen for paste events to upload images
+  // This useEffect binds the paste listener to your specific image div
+  useEffect(() => {
+    // Get the DOM element from the ref
+    const currentRef = imagePreviewRef.current;
+
+    // Type assertion to treat handlePaste as a generic EventListener
+    const pasteListener = handlePaste as EventListener;
+
+    const handleFocus = () => setShowPasteMessage(true);
+    const handleBlur = () => setShowPasteMessage(false);
+
+    if (currentRef) {
+      // Add the paste listener directly to this div
+      currentRef.addEventListener("paste", pasteListener);
+
+      // Show message on focus
+      currentRef.addEventListener("focus", handleFocus);
+
+      // Hide message on blur (when user clicks away)
+      currentRef.addEventListener("blur", handleBlur);
+    }
+
+    // Cleanup function to remove listeners
+    return () => {
+      if (currentRef) {
+        currentRef.removeEventListener("paste", pasteListener);
+        currentRef.removeEventListener("focus", handleFocus);
+        currentRef.removeEventListener("blur", handleBlur);
+      }
+    };
+  }, [handlePaste]); // This effect re-runs if handlePaste ever changes
 
   useEffect(() => {
     if (!id) return;
@@ -975,81 +1080,108 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     loadProductBombingData(id); // reset BOM data too
   };
 
-const handleSave = async () => {
-  try {
-    setEditSaving(true);
+  const handleSave = async () => {
+    try {
+      // 1. Sanitize formState to handle null/undefined
+      const sanitizedFormState = {
+        ...formState,
+        name: formState.name || "",
+        mrp: formState.mrp ?? 0,
+        cop: formState.cop ?? 0,
+        fabricIds: selectedFabrics,
+        tagIds: selectedTags,
+        owner: selectedOwner,
+        preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
+        procurement_type_ids: formState.procurement_type_ids ?? [],
+      };
 
-    const sanitizedFormState = {
-      ...formState,
-      name: formState.name || "",
-      mrp: formState.mrp ?? 0,
-      cop: formState.cop ?? 0,
-      fabricIds: selectedFabrics,
-      tagIds: selectedTags,
-      owner: selectedOwner,
-      preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
-      procurement_type_ids: formState.procurement_type_ids ?? [],
-    };
+      // 2. Validate the sanitized data
+      const parsedForm = productSchema.parse(sanitizedFormState);
 
-    const parsedForm = productSchema.parse(sanitizedFormState);
+      // 3. Adjust structure for backend compatibility
+      const adjustedForm = {
+        ...parsedForm,
+        brand: String(parsedForm.brand),
+        category: String(parsedForm.category),
+        sub_category: String(parsedForm.sub_category),
+        hsn: String(parsedForm.hsn),
+        classification: String(parsedForm.classification),
+        size: String(parsedForm.size),
+        status: String(parsedForm.status),
+        type: String(parsedForm.type),
+        priority: String(parsedForm.priority),
+        imageUrls: productImages,
+      };
 
-    const adjustedForm = {
-      ...parsedForm,
-      brand: String(parsedForm.brand),
-      category: String(parsedForm.category),
-      sub_category: String(parsedForm.sub_category),
-      hsn: String(parsedForm.hsn),
-      classification: String(parsedForm.classification),
-      size: String(parsedForm.size),
-      status: String(parsedForm.status),
-      type: String(parsedForm.type),
-      priority: String(parsedForm.priority),
-      imageUrls: productImages,
+      // 4. Update the product
+      const updated = await ProductsService.patchProductEdit(adjustedForm);
 
-      // ✅ THIS is the entire new contract
-      // backend handles - create / update / delete using ID differential internally
-      bombing: bombingFormState.bombingData
-    };
+      const updatedState = {
+        ...updated,
+        preferred_vendor_ids:
+          updated.preferred_vendors?.map((vendor: any) => vendor.id) || [],
+        procurement_type_ids:
+          updated.procurement_types?.map((type: any) => type.id) || [],
+      };
 
-    const updated = await ProductsService.patchProductEdit(adjustedForm);
-    console.log("Updated product response api call:", updated);
+      // 6. Update local state with the correctly structured object
+      setProduct(updatedState);
+      setFormState(updatedState);
 
-    await ProductBomingService.patchBomingEdit({
-  product_id: updated.id,
-  bombing: bombingFormState.bombingData
-});
+      // Reload related data
+      await loadProductFabrics(id);
+      await loadProductTags(id);
 
-    const updatedState = {
-      ...updated,
-      preferred_vendor_ids:
-        updated.preferred_vendors?.map((vendor: any) => vendor.id) || [],
-      procurement_type_ids:
-        updated.procurement_types?.map((type: any) => type.id) || [],
-    };
-    console.log("updatedStatekkkkk:", updatedState);
+      // 5. Save BOM data (update existing & create new)
+      // 5. Save BOM data (update existing & create new)
+      if (bombingFormState.bombingData.length > 0) {
+        for (const bomItem of bombingFormState.bombingData) {
+          if (bomItem.id) {
+            // Update existing BOM
+            const payload = {
+              id: bomItem.id,
+              unit_of_measure: bomItem.unit_of_measure,
+              quantity: bomItem.quantity,
+              skus: bomItem.sku,
+            };
+            console.log("PATCH BOM:", payload);
 
-    setProduct(updatedState);
-    setFormState(updatedState);
+            const data = await ProductBomingService.patchBomingEdit(payload);
+            // No .json() here
+            if (!data) throw new Error("BOM update failed");
+          } else {
+            // Create new BOM
+            const payload = {
+              product_id: updated.id,
+              skus: bomItem.sku,
+              unit_of_measure: bomItem.unit_of_measure,
+              quantity: bomItem.quantity,
+              image_url: bomItem.image_url,
+            };
+            console.log("POST BOM:", payload);
 
-    await loadProductFabrics(id);
-    await loadProductTags(id);
-    await loadProductBombingData(id); // <- reload new bom table
+            const data = await ProductBomingService.postProductionBoming(payload);
+            if (!data) throw new Error("BOM create failed");
+          }
+        }
+        await loadProductBombingData(id);
+      }
 
-    setIsEditing(false);
-    toast.success("Product and BOM saved successfully");
-  } catch (err: any) {
-    console.error("Failed to save product:", err);
-
-    if (err instanceof ZodError) {
-      toast.error("Validation failed. Please check the form for errors.");
-    } else {
-      toast.error(err.message || "Failed to save product");
+      // Exit edit mode
+      setIsEditing(false);
+      toast.success("Product and BOM saved successfully");
+    } catch (err: any) {
+      console.error("Failed to save product:", err);
+      if (err instanceof ZodError) {
+        toast.error("Validation failed. Please check the form for errors.");
+      } else {
+        toast.error(err.message || "Failed to save product");
+      }
     }
-  } finally {
-    setEditSaving(false);
-  }
-};
-
+  };
+  const handleImageAreaClick = () => {
+    imagePreviewRef.current?.focus();
+  };
 
   const handleDelete = async () => {
     try {
@@ -1125,10 +1257,7 @@ const handleSave = async () => {
         <div className="flex gap-2">
           {isEditing ? (
             <>
-              <Button onClick={handleSave} disabled={editSaving}>
-  {editSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Changes"}
-</Button>
-
+              <Button onClick={handleSave}>Save Changes</Button>
               <Button variant="outline" onClick={handleCancel}>
                 Cancel
               </Button>
@@ -1650,7 +1779,18 @@ const handleSave = async () => {
 
               {/* Image Management Panel - Only shown when editing */}
               {isEditing && showImageManager && (
-                <Card className="p-4 border-dashed border-2">
+                <Card
+                  ref={imagePreviewRef} // <-- 1. Add the ref
+                  tabIndex={0} // <-- 2. Make it focusable
+                  onClick={handleImageAreaClick} // <-- 3. Add click handler
+                  className={`relative p-4 border-dashed border-2 ${
+                    isDragging ? "border-primary bg-primary/10" : "border-border"
+                  } focus:outline-none focus:ring-2 focus:ring-primary`}
+                  onDragEnter={handleDragEnter}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                >
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <h4 className="font-semibold">Image Management</h4>
@@ -1682,7 +1822,9 @@ const handleSave = async () => {
                         multiple
                         accept="image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif"
                         capture="environment"
-                        onChange={handleFileSelect}
+                        onChange={(e) =>
+                          handleFiles(Array.from(e.target.files || []))
+                        }
                         className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
                         disabled={imageUrls.length >= 5}
                       />
@@ -1795,6 +1937,18 @@ const handleSave = async () => {
                       </div>
                     )}
                   </div>
+                  {isDragging && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-md z-10">
+                      <p className="font-semibold text-primary">Drop images here</p>
+                    </div>
+                  )}
+
+                  {/* 5. ADD THE NEW "PASTE" OVERLAY */}
+                  {showPasteMessage && !isDragging && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-white rounded-md z-10 pointer-events-none">
+                      <p className="font-semibold">Press Ctrl+V to paste image</p>
+                    </div>
+                  )}
                 </Card>
               )}
 
@@ -1903,68 +2057,65 @@ const handleSave = async () => {
       )}
 
       {/* New BOM Data Table Section */}
-      <Card className="mt-6 relative">
-  <CardHeader>
-    <CardTitle>Bill of Materials</CardTitle>
-  </CardHeader>
-
-  <CardContent className="relative min-h-[120px]">
-    {bomLoading ? (
-      <div className="absolute inset-0 flex items-center justify-center bg-white/50 dark:bg-black/40 backdrop-blur-sm z-50 rounded-xl">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    ) : isEditing ? (
-      <BOMForm
-        bomingSkus={bomingSkus}
-        bombingFormState={bombingFormState}
-        handleBombingFormChange={handleBombingFormChange}
-        isLoadingSkus={isLoadingSkus}
-        bombingMessage={bombingMessage}
-        handleSave={handleSave}
-      />
-    ) : productBombingData.length > 0 ? (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>SKU</TableHead>
-            <TableHead>Unit of Measure</TableHead>
-            <TableHead>Quantity</TableHead>
-            <TableHead>Images</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {productBombingData.map((item) => (
-            <TableRow key={item.sku}>
-              <TableCell>{item.sku}</TableCell>
-              <TableCell>{item.unit_of_measure}</TableCell>
-              <TableCell>{item.quantity}</TableCell>
-              <TableCell>
-                {item.image_url ? (
-                  <img
-                    src={item.image_url}
-                    alt={item.sku}
-                    className="w-12 h-12 object-cover cursor-pointer rounded-md"
-                    onClick={() => handleOpenCarousel(item.image_url)}
-                    onError={(e) => {
-                      e.currentTarget.src =
-                        "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
-                    }}
-                  />
-                ) : (
-                  <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
-                    N/A
-                  </div>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    ) : (
-      <p className="text-muted-foreground">No BOM found.</p>
-    )}
-  </CardContent>
-</Card>
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>Bill of Materials</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isEditing ? (
+            // Show editable BOM form
+            <BOMForm
+              bomingSkus={bomingSkus}
+              bombingFormState={bombingFormState}
+              handleBombingFormChange={handleBombingFormChange}
+              isLoadingSkus={isLoadingSkus}
+              bombingMessage={bombingMessage}
+              handleSave={handleSave}
+            />
+          ) : productBombingData.length > 0 ? (
+            // Show read-only BOM table
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>SKU</TableHead>
+                  <TableHead>Unit of Measure</TableHead>
+                  <TableHead>Quantity</TableHead>
+                  <TableHead>Images</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {productBombingData.map((item) => (
+                  <TableRow key={item.sku}>
+                    <TableCell>{item.sku}</TableCell>
+                    <TableCell>{item.unit_of_measure}</TableCell>
+                    <TableCell>{item.quantity}</TableCell>
+                    <TableCell>
+                      {item.image_url ? (
+                        <img
+                          src={item.image_url}
+                          alt={item.sku}
+                          className="w-12 h-12 object-cover cursor-pointer rounded-md"
+                          onClick={() => handleOpenCarousel(item.image_url)}
+                          onError={(e) => {
+                            e.currentTarget.src =
+                              "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+                          }}
+                        />
+                      ) : (
+                        <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
+                          N/A
+                        </div>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <p className="text-muted-foreground">No BOM found.</p>
+          )}
+        </CardContent>
+      </Card>
 
       <ImageBombingCarouselDialog
         open={isCarouselOpen}
