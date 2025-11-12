@@ -157,4 +157,15 @@ public static updateTicketStatus(ticketId: number, body: StatusUpdateBody): Canc
         });
     }
 
+    public static GlobalTicketSkus(): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: `/project/ticket/sku-global-capacity`,
+            errors: {
+                403: `Forbidden: Token missing or invalid.`,
+                500: `Internal server error.`,
+            },
+        });
+    }
+
 }

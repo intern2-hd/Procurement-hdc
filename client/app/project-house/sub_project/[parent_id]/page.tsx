@@ -27,6 +27,16 @@ export default function SubProjectDeatailsPage() {
     return NaN;
   }, [rawId]);
 
+  useEffect(()=>{
+  const start = performance.now();
+
+  return ()=>{
+    const end = performance.now();
+    console.log("⏱ subProjectDeatils mount -> unmount", (end - start).toFixed(2), "ms");
+  }
+
+},[])
+
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [allSkus, setAllSkus] = useState<Product[]>([]);
   const [ticketSubTickets, setTicketSubTickets] = useState<any[]>([]);
