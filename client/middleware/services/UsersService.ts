@@ -191,4 +191,43 @@ export class UsersService {
       },
     });
   }
+
+  /**
+   * Request a magic link to be sent via email or WhatsApp.
+   * <br/>
+   * @returns any Magic link sent successfully.
+   * @throws ApiError
+   */
+  public static postRequestMagicLink(identifier: string): CancelablePromise<any> {
+    // identifier can be email or phone number
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/user/magic-link/request",
+      body: { identifier },
+      errors: {
+        400: `Invalid input (missing email or phone).`,
+        404: `User not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Verify the magic link token and exchange it for a real JWT.
+   * <br/>
+   * @returns any Returns a valid JWT session token.
+   * @throws ApiError
+   */
+  public static postVerifyMagicLink(token: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/user/magic-link/verify",
+      body: { token },
+      errors: {
+        400: `Invalid or expired magic link token.`,
+        401: `Unauthorized.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 }

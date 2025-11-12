@@ -1,0 +1,468 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import useSearchStore from "@/stores/searchStore";
+import useStore from "@/stores/authStore";
+import { useRouter } from "next/navigation";
+import { withAuth } from "@/components/auth/withAuth";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
+// 🔹 Import our NEW dialog (adjust the path if needed)
+import { PendencyUploadDialog } from "@/components/ui/pendency-upload";
+import { toast } from "sonner";
+import { formatDistanceToNow, subDays } from "date-fns";
+import { ChevronDown } from "lucide-react";
+
+// 🔹 Import our new Service and Table
+import {
+  OrderSku,
+  OrderSkuService,
+} from "@/middleware/services/project-house/pendencyServices";
+import { PendencyTable } from "@/components/pendency-table";
+import { SkuSummary } from "@/components/sku-summary";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+type NestedOrderSku = OrderSku & {
+  subRows?: OrderSku[];
+};
+
+type AppTab = "Pending" | "Old Pendency" | "Closed" | "Summary";
+
+function PendencyOrdersPage() {
+  const searchTerm = useSearchStore((state) => state.searchTerm);
+  const validationToken = useStore((state) => state.validationToken);
+  const router = useRouter();
+
+  const [activeTab, setActiveTab] = useState<AppTab>("Pending");
+  const [isLoading, setIsLoading] = useState(true);
+  const [allSkus, setAllSkus] = useState<Array<OrderSku>>([]);
+  const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [lastStockUploadTime, setLastStockUploadTime] = useState<string | null>(
+    null,
+  );
+  const [stockDialogOpen, setStockDialogOpen] = useState(false);
+
+  // Main data loading function
+  const loadAllData = async () => {
+    const valid = await validationToken();
+    if (!valid) {
+      router.push("/auth/login");
+      return;
+    }
+
+    try {
+      setIsLoading(true);
+      const skus = await OrderSkuService.getAllOrderSkus();
+      setAllSkus(skus);
+    } catch (error) {
+      setAllSkus([]);
+      console.error(`Pendency Data Fetching Error: ${error}`);
+      toast.error("Failed to fetch pendency data.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Function to load the last upload time
+  const fetchLastUploadTime = async () => {
+    try {
+      const response = await OrderSkuService.getLastUploadTime();
+      setLastUploadTime(response.last_upload_time);
+    } catch (error) {
+      console.error("Error fetching last upload time:", error);
+      setLastUploadTime(null);
+    }
+  };
+  const fetchLastStockUploadTime = async () => {
+    try {
+      const response = await OrderSkuService.getLastStockUploadTime();
+      setLastStockUploadTime(response.last_stock_upload_time);
+    } catch (error) {
+      console.error("Error fetching last stock upload time:", error);
+      setLastStockUploadTime(null);
+    }
+  };
+
+  // Load data on page load
+  useEffect(() => {
+    loadAllData();
+    fetchLastUploadTime();
+    fetchLastStockUploadTime();
+  }, []);
+
+  // 🔹 This function now gets the dates from the dialog
+  const handleFileUpload = async (
+    file: File,
+    fromDateStr: string,
+    toDateStr: string,
+  ) => {
+    setIsLoading(true);
+    toast.info("File upload started. This may take a moment...");
+
+    try {
+      // 🔹 Call our new bulk upload service with dates
+      const res = await OrderSkuService.postBulkOrderSkus(
+        file,
+        fromDateStr,
+        toDateStr,
+      );
+      toast.success(res.message || "File uploaded successfully!", {
+        description: `Inserted: ${res.inserted}, Updated: ${res.updated}, Closed: ${res.closed}`,
+      });
+      // Refresh all data on the page
+      await loadAllData();
+      await fetchLastUploadTime();
+    } catch (err: any) {
+      console.error("Pendency Uploading Error: ", err);
+      if (err.status === 422) {
+        toast.error("Upload Failed: Wrong File Structure", {
+          description: err.body?.message,
+        });
+      } else if (err.status === 400) {
+        toast.error("Upload Failed: Bad Request", {
+          description: err.body?.message,
+        });
+      } else {
+        toast.error("Upload Failed", { description: err.message });
+      }
+    } finally {
+      setIsLoading(false);
+      setUploadDialogOpen(false); // This will be set by the dialog itself
+    }
+  };
+
+  const handleStockUpload = async (file: File) => {
+    setIsLoading(true);
+    toast.info("Stock upload started. Please wait...");
+
+    try {
+      const res = await OrderSkuService.postStockUpload(file);
+      toast.success(res.message || "Stock uploaded successfully!", {
+        description: `Updated: ${res.updated}, Skipped: ${res.skipped}`,
+      });
+      await fetchLastStockUploadTime();
+    } catch (err: any) {
+      console.error("Stock Upload Error: ", err);
+      if (err.status === 422) {
+        toast.error("Stock Upload Failed: Missing columns", {
+          description: err.body?.message,
+        });
+      } else if (err.status === 400) {
+        toast.error("Stock Upload Failed: Bad Request", {
+          description: err.body?.message,
+        });
+      } else {
+        toast.error("Stock Upload Failed", { description: err.message });
+      }
+    } finally {
+      setIsLoading(false);
+      setStockDialogOpen(false);
+    }
+  };
+
+  // 🔹 Bulk priority toggle
+  const handleUpdatePriority = async (priorityFlag: boolean) => {
+    const selectedKeys = Object.keys(rowSelection);
+    if (selectedKeys.length === 0) {
+      toast.info("Please select items from the table first.");
+      return;
+    }
+
+    const itemsToUpdate = selectedKeys.map((key) => {
+      const [extern_order_no, ...skuParts] = key.split("-");
+      const sku = skuParts.join("-");
+      return { extern_order_no, sku };
+    });
+
+    toast.info(
+      `Updating ${itemsToUpdate.length} items to ${
+        priorityFlag ? "Priority" : "Normal"
+      }...`,
+    );
+
+    try {
+      const res = await OrderSkuService.updatePriority({
+        items: itemsToUpdate,
+        priority_flag: priorityFlag,
+      });
+
+      toast.success(
+        res.message ||
+          `Successfully ${priorityFlag ? "marked" : "removed"} priority.`,
+      );
+      await loadAllData();
+      setRowSelection({});
+    } catch (err: any) {
+      console.error("Priority Update Error: ", err);
+      toast.error("Failed to update priority", { description: err.message });
+    }
+  };
+
+  // 🔹 This filters the data based on the selected tab and search term
+  // In PendencyOrdersPage.tsx
+
+  const { filteredData, counts } = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const ninetyDaysAgo = subDays(new Date(), 90);
+
+    // 1. Create the three filtered lists of SKUs first
+    const pendingSkus: OrderSku[] = [];
+    const oldPendencySkus: OrderSku[] = [];
+    const closedSkus: OrderSku[] = [];
+
+    allSkus.forEach((sku) => {
+      if (sku.app_status === "Closed") {
+        closedSkus.push(sku);
+      } else {
+        const orderDate = sku.order_date ? new Date(sku.order_date) : new Date();
+        if (orderDate < ninetyDaysAgo) {
+          oldPendencySkus.push(sku);
+        } else {
+          pendingSkus.push(sku);
+        }
+      }
+    });
+
+    // 2. Helper function to get unique order counts from a list
+    const getUniqueOrderCount = (skus: OrderSku[]) => {
+      // Use a Set to store only unique order numbers
+      const orderNumbers = new Set<string>();
+      skus.forEach((sku) => orderNumbers.add(sku.extern_order_no));
+      return orderNumbers.size; // Get the count of unique items
+    };
+
+    // 3. Get the correct counts for the tabs
+    const newCounts = {
+      Pending: getUniqueOrderCount(pendingSkus),
+      "Old Pendency": getUniqueOrderCount(oldPendencySkus),
+      Closed: getUniqueOrderCount(closedSkus),
+    };
+
+    // 4. Determine which list to show in the table based on activeTab
+    let dataFilteredByStatus: OrderSku[];
+    if (activeTab === "Pending") dataFilteredByStatus = pendingSkus;
+    else if (activeTab === "Old Pendency") dataFilteredByStatus = oldPendencySkus;
+    else dataFilteredByStatus = closedSkus;
+
+    // 5. Apply search term to the *active* list
+    const finalFilteredData = !term
+      ? dataFilteredByStatus
+      : dataFilteredByStatus.filter((sku) =>
+          [
+            sku.extern_order_no,
+            sku.sku,
+            sku.customer_name,
+            sku.order_status,
+            sku.line_status,
+          ].some((val) => val?.toLowerCase().includes(term)),
+        );
+
+    return { filteredData: finalFilteredData, counts: newCounts };
+  }, [allSkus, activeTab, searchTerm]);
+
+  const nestedData = useMemo(() => {
+    // Group all items by 'extern_order_no'
+    const groups: Record<string, OrderSku[]> = filteredData.reduce((acc, item) => {
+      const groupKey = item.extern_order_no;
+      if (!acc[groupKey]) {
+        acc[groupKey] = [];
+      }
+      acc[groupKey].push(item);
+      return acc;
+    }, {});
+    const groupedData = Object.values(groups).map(
+      (itemsInGroup): NestedOrderSku => {
+        const masterItem = itemsInGroup[0];
+        return {
+          ...masterItem,
+          subRows: itemsInGroup.slice(1),
+        };
+      },
+    );
+
+    return groupedData;
+  }, [filteredData]);
+
+  // 🔹 This function updates the app_status for the selected rows
+  const handleUpdateStatus = async (newStatus: "Pending" | "Closed") => {
+    const selectedKeys = Object.keys(rowSelection);
+    if (selectedKeys.length === 0) {
+      toast.info("Please select items from the table first.");
+      return;
+    }
+
+    const itemsToUpdate = selectedKeys.map((key) => {
+      const [extern_order_no, ...skuParts] = key.split("-");
+      const sku = skuParts.join("-");
+      return { extern_order_no, sku };
+    });
+
+    toast.info(`Updating ${itemsToUpdate.length} items to "${newStatus}"...`);
+
+    try {
+      const res = await OrderSkuService.updateStatus({
+        items: itemsToUpdate,
+        new_status: newStatus,
+      });
+      toast.success(res.message || "Status updated successfully!");
+      await loadAllData();
+      setRowSelection({});
+    } catch (err: any) {
+      console.error("Status Update Error: ", err);
+      toast.error("Failed to update status", { description: err.message });
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="p-4">
+        <div className="flex items-center justify-between gap-4 my-5">
+          <Skeleton className="h-10 w-48" />
+          <Skeleton className="h-10 w-96" />
+          <Skeleton className="h-10 w-64" />
+        </div>
+        <Skeleton className="h-96 w-full" />
+      </div>
+    );
+  }
+
+  // Main Page Content
+  return (
+    <div className="p-4">
+      <Tabs
+        value={activeTab}
+        defaultValue="Pending"
+        onValueChange={(value) => setActiveTab(value as AppTab)}
+        className="w-full mb-5"
+      >
+        <div className="flex items-center gap-4 my-5 justify-between">
+          <div className="flex items-center gap-4 mt-5">
+            <h2 className="text-3xl font-semibold">Pendency</h2>
+            <TabsList className="p-1">
+              <TabsTrigger value="Pending">Pending ({counts.Pending})</TabsTrigger>
+              <TabsTrigger value="Old Pendency">
+                Old Pendency ({counts["Old Pendency"]})
+              </TabsTrigger>
+              <TabsTrigger value="Closed">Closed ({counts.Closed})</TabsTrigger>
+              <TabsTrigger value="Summary">SKU Summary</TabsTrigger>
+            </TabsList>
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="flex flex-col items-end text-sm text-gray-500">
+              {lastUploadTime && (
+                <div>
+                  Pendency Updated{" "}
+                  {formatDistanceToNow(new Date(lastUploadTime), {
+                    addSuffix: true,
+                  })}
+                </div>
+              )}
+              {lastStockUploadTime && (
+                <div>
+                  Stock Updated{" "}
+                  {formatDistanceToNow(new Date(lastStockUploadTime), {
+                    addSuffix: true,
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-3">
+              <Button onClick={() => setUploadDialogOpen(true)}>
+                Upload Pendency
+              </Button>
+              <Button onClick={() => setStockDialogOpen(true)}>Upload Stock</Button>
+
+              {/* Existing pendency upload dialog */}
+              <PendencyUploadDialog
+                onUpload={handleFileUpload}
+                open={uploadDialogOpen}
+                setOpen={setUploadDialogOpen}
+              />
+
+              {/* New simple stock upload dialog */}
+              <PendencyUploadDialog
+                onUpload={(file) => handleStockUpload(file)}
+                open={stockDialogOpen}
+                setOpen={setStockDialogOpen}
+                hideDatePickers
+              />
+            </div>
+          </div>
+        </div>
+      </Tabs>
+
+      {activeTab === "Summary" ? (
+        <SkuSummary />
+      ) : (
+        <>
+          {/* 🔹 This is the action bar for updating status */}
+          <div className="flex items-center gap-2 mb-5">
+            <span className="text-sm text-muted-foreground">
+              {Object.keys(rowSelection).length} selected
+            </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  disabled={Object.keys(rowSelection).length === 0}
+                >
+                  Update Status <ChevronDown className="h-4 w-4 ml-2" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onClick={() => handleUpdateStatus("Pending")}>
+                  Move to Pending
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleUpdateStatus("Closed")}>
+                  Mark as Closed
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  disabled={Object.keys(rowSelection).length === 0}
+                >
+                  Update Priority <ChevronDown className="h-4 w-4 ml-2" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onClick={() => handleUpdatePriority(true)}>
+                  Mark as Priority
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleUpdatePriority(false)}>
+                  Remove Priority
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setRowSelection({})}
+              disabled={Object.keys(rowSelection).length === 0}
+            >
+              Clear Selection
+            </Button>
+          </div>
+
+          {/* 🔹 Our new data table */}
+          <PendencyTable
+            data={nestedData}
+            rowSelection={rowSelection}
+            setRowSelection={setRowSelection}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+export default withAuth(PendencyOrdersPage, [1, 2, 3, 4, 5, 7, 9, 10]);
