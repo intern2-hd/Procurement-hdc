@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
 import useStore from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
@@ -272,6 +272,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [allVendors, setAllVendors] = useState<User[]>([]);
   const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
   const [dropdownsLoading, setDropdownsLoading] = useState(true);
+  const [showPasteMessage, setShowPasteMessage] = useState(false);
+  const imagePreviewRef = useRef<HTMLDivElement | null>(null);
 
   // New state to hold product bombing data
   const [productBombingData, setProductBombingData] =
@@ -485,6 +487,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const selectedPriority: any = priorityOptions.find(
     (p: any) => p.id == product?.priority,
   );
+  const [isDragging, setIsDragging] = useState(false);
 
   // as we have shopify urls and not local endpoints
   // const getFullImageUrl = (path: string) => `${OpenAPI.BASE}${path}`;
@@ -609,7 +612,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
             const file = new File([blob], `photo-${Date.now()}.jpg`, {
               type: "image/jpeg",
             });
-            handleFileSelect({ target: { files: [file] } } as any); // reuse existing handler
+            handleFiles([file]); // Use your new reusable handler // reuse existing handler
             stopCamera();
           }
         },
@@ -663,6 +666,48 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       type: "image/jpeg",
     });
   };
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+
+      const currentImageCount = productImages.length;
+      if (currentImageCount + files.length > 5) {
+        toast.error("You can upload up to 5 images per product");
+        return;
+      }
+
+      const maxSize = 5 * 1024 * 1024; // 5MB
+      if (files.some((file) => file.size > maxSize)) {
+        toast.error("Each file must be smaller than 5MB");
+        return;
+      }
+
+      // Filter for valid image types
+      const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+      if (imageFiles.length !== files.length) {
+        toast.error("Some files were not valid images and were ignored.");
+      }
+
+      if (imageFiles.length === 0) return;
+
+      // We should process and upload right away, or just set as preview?
+      // Your original code sets them as previews, so we'll stick to that.
+      try {
+        const processedFiles = await Promise.all(imageFiles.map(processImage));
+
+        // Append to existing selected files and previews
+        setSelectedFiles((prevFiles) => [...prevFiles, ...processedFiles]);
+        setImagePreviewUrls((prevUrls) => [
+          ...prevUrls,
+          ...processedFiles.map((file) => URL.createObjectURL(file)),
+        ]);
+      } catch (err) {
+        console.error("Error processing images:", err);
+        toast.error("There was an error processing your images.");
+      }
+    },
+    [productImages.length, processImage],
+  );
 
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
@@ -725,6 +770,26 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       setIsUploadingImages(false);
     }
   };
+  const handlePaste = useCallback(
+    (event: ClipboardEvent) => {
+      if (!event.clipboardData?.files) return;
+
+      const files = Array.from(event.clipboardData.files);
+      const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+
+      if (imageFiles.length > 0) {
+        event.preventDefault(); // Stop the browser from its default paste action
+        toast.success(`${imageFiles.length} image(s) pasted!`);
+
+        // Use your existing reusable 'handleFiles' function
+        handleFiles(imageFiles);
+
+        // Hide the "Paste here" message after success
+        setShowPasteMessage(false);
+      }
+    },
+    [handleFiles],
+  ); // This callback depends on your 'handleFiles' function
 
   const cancelImageSelection = () => {
     setSelectedFiles([]);
@@ -733,6 +798,34 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     // Clear the file input
     const fileInput = document.getElementById("image-upload") as HTMLInputElement;
     if (fileInput) fileInput.value = "";
+  };
+  const handleDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true); // Keep it true while dragging over
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length > 0) {
+      handleFiles(files);
+    }
   };
 
   const removeImagePreview = (index: number) => {
@@ -869,6 +962,38 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   //   fetchData();
   // }, [id]);
+  // Listen for paste events to upload images
+  // This useEffect binds the paste listener to your specific image div
+  useEffect(() => {
+    // Get the DOM element from the ref
+    const currentRef = imagePreviewRef.current;
+
+    // Type assertion to treat handlePaste as a generic EventListener
+    const pasteListener = handlePaste as EventListener;
+
+    const handleFocus = () => setShowPasteMessage(true);
+    const handleBlur = () => setShowPasteMessage(false);
+
+    if (currentRef) {
+      // Add the paste listener directly to this div
+      currentRef.addEventListener("paste", pasteListener);
+
+      // Show message on focus
+      currentRef.addEventListener("focus", handleFocus);
+
+      // Hide message on blur (when user clicks away)
+      currentRef.addEventListener("blur", handleBlur);
+    }
+
+    // Cleanup function to remove listeners
+    return () => {
+      if (currentRef) {
+        currentRef.removeEventListener("paste", pasteListener);
+        currentRef.removeEventListener("focus", handleFocus);
+        currentRef.removeEventListener("blur", handleBlur);
+      }
+    };
+  }, [handlePaste]); // This effect re-runs if handlePaste ever changes
 
   useEffect(() => {
     if (!id) return;
@@ -1053,6 +1178,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         toast.error(err.message || "Failed to save product");
       }
     }
+  };
+  const handleImageAreaClick = () => {
+    imagePreviewRef.current?.focus();
   };
 
   const handleDelete = async () => {
@@ -1651,7 +1779,18 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
               {/* Image Management Panel - Only shown when editing */}
               {isEditing && showImageManager && (
-                <Card className="p-4 border-dashed border-2">
+                <Card
+                  ref={imagePreviewRef} // <-- 1. Add the ref
+                  tabIndex={0} // <-- 2. Make it focusable
+                  onClick={handleImageAreaClick} // <-- 3. Add click handler
+                  className={`relative p-4 border-dashed border-2 ${
+                    isDragging ? "border-primary bg-primary/10" : "border-border"
+                  } focus:outline-none focus:ring-2 focus:ring-primary`}
+                  onDragEnter={handleDragEnter}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                >
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <h4 className="font-semibold">Image Management</h4>
@@ -1683,7 +1822,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                         multiple
                         accept="image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif"
                         capture="environment"
-                        onChange={handleFileSelect}
+                        onChange={(e) =>
+                          handleFiles(Array.from(e.target.files || []))
+                        }
                         className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
                         disabled={imageUrls.length >= 5}
                       />
@@ -1796,6 +1937,18 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                       </div>
                     )}
                   </div>
+                  {isDragging && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-md z-10">
+                      <p className="font-semibold text-primary">Drop images here</p>
+                    </div>
+                  )}
+
+                  {/* 5. ADD THE NEW "PASTE" OVERLAY */}
+                  {showPasteMessage && !isDragging && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-white rounded-md z-10 pointer-events-none">
+                      <p className="font-semibold">Press Ctrl+V to paste image</p>
+                    </div>
+                  )}
                 </Card>
               )}
 

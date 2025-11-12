@@ -18,27 +18,38 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@/components/ui/sticky-table";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { OrderSku } from "@/middleware/services/project-house/pendencyServices";
 import { format } from "date-fns";
-import { ArrowUpDown, ChevronRight } from "lucide-react"; // We don't need ChevronDown
+import { ArrowUpDown, ChevronRight, Edit3 } from "lucide-react"; // We don't need ChevronDown
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
 
 // Props for our new table
 interface PendencyTableProps {
   data: OrderSku[];
   rowSelection: Record<string, boolean>;
   setRowSelection: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  onEditRemark: (row: OrderSku) => void;
+  onViewRemark: (remark: string) => void;
+  userRole?: number;
 }
 
-const customSortingFns = {
-  priorityFirst: (rowA: any, rowB: any, columnId: string) => {
-    const a = rowA.original.priority_flag ? 1 : 0;
-    const b = rowB.original.priority_flag ? 1 : 0;
-    if (a === b) return 0;
-    return b - a; // 1 means priority comes first
-  },
+const getGroupPriority = (row: any): number => {
+  // 1. Check the master row
+  const parentIsPriority = !!row.original.priority_flag;
+
+  // 2. Check all subRows
+  const subRows = (row.original as any).subRows ?? [];
+  const hasPrioritySubRow = subRows.some((sku: any) => !!sku.priority_flag);
+
+  // If parent OR any child is priority, return 1 (true)
+  return parentIsPriority || hasPrioritySubRow ? 1 : 0;
 };
 
 // 🔹 Define the columns for the table (MODIFIED)
@@ -120,6 +131,50 @@ export const columns: ColumnDef<OrderSku>[] = [
   // 2. --- PARENT-LEVEL COLUMNS ---
   // These columns ONLY show data for the parent row (depth 0).
   {
+    accessorKey: "order_date",
+    header: ({ column }) => (
+      <Button
+        variant="ghost"
+        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+      >
+        Order Date
+        <ArrowUpDown className="ml-2 h-4 w-4" />
+      </Button>
+    ),
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      if (row.depth > 0) return null;
+
+      const dateStr = row.getValue("order_date") as string;
+      const formattedDate = dateStr
+        ? format(new Date(dateStr), "MMM do, yyyy")
+        : "N/A";
+      return <div className="text-center">{formattedDate}</div>;
+    },
+    sortingFn: (rowA: any, rowB: any, columnId: string) => {
+      // 👇 USE THE HELPER
+      const priorityA = getGroupPriority(rowA);
+      const priorityB = getGroupPriority(rowB);
+
+      // If priority is different, sort by it
+      if (priorityA !== priorityB) {
+        return priorityB - priorityA;
+      }
+
+      // Otherwise, secondary sort by date
+      const dateA = rowA.original.order_date
+        ? new Date(rowA.original.order_date).getTime()
+        : 0;
+      const dateB = rowB.original.order_date
+        ? new Date(rowB.original.order_date).getTime()
+        : 0;
+
+      if (dateA === 0 && dateB !== 0) return 1;
+      if (dateA !== 0 && dateB === 0) return -1;
+      return dateA - dateB;
+    },
+  },
+  {
     accessorKey: "extern_order_no",
     header: ({ column }) => (
       <Button
@@ -177,48 +232,22 @@ export const columns: ColumnDef<OrderSku>[] = [
       return null;
     },
     sortingFn: (rowA: any, rowB: any, columnId: string) => {
-      const a = rowA.original.priority_flag ? 1 : 0;
-      const b = rowB.original.priority_flag ? 1 : 0;
-      if (a !== b) return b - a; // Priority true first
+      // 👇 USE THE NEW HELPER
+      const priorityA = getGroupPriority(rowA);
+      const priorityB = getGroupPriority(rowB);
 
-      // Secondary sort: order number
-      return rowA.original.extern_order_no.localeCompare(
-        rowB.original.extern_order_no,
-      );
+      // If priority is different, sort by it
+      if (priorityA !== priorityB) {
+        return priorityB - priorityA; // 1 (priority) comes before 0
+      }
+
+      // If priority is the same, sort by order number
+      const orderNoA = rowA.original.extern_order_no ?? "";
+      const orderNoB = rowB.original.extern_order_no ?? "";
+      return orderNoA.localeCompare(orderNoB);
     },
   },
-  {
-    accessorKey: "order_date",
-    header: ({ column }) => (
-      <Button
-        variant="ghost"
-        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-      >
-        Order Date
-        <ArrowUpDown className="ml-2 h-4 w-4" />
-      </Button>
-    ),
-    cell: ({ row }) => {
-      // ONLY show for parent rows
-      if (row.depth > 0) return null;
 
-      const dateStr = row.getValue("order_date") as string;
-      const formattedDate = dateStr
-        ? format(new Date(dateStr), "MMM do, yyyy")
-        : "N/A";
-      return <div className="text-center">{formattedDate}</div>;
-    },
-    sortingFn: (rowA: any, rowB: any, columnId: string) => {
-      const a = rowA.original.priority_flag ? 1 : 0;
-      const b = rowB.original.priority_flag ? 1 : 0;
-      if (a !== b) return b - a; // Priority true first
-
-      // Secondary sort: date
-      const dateA = new Date(rowA.original.order_date).getTime();
-      const dateB = new Date(rowB.original.order_date).getTime();
-      return dateA - dateB;
-    },
-  },
   {
     accessorKey: "order_status",
     header: "Order Status",
@@ -235,10 +264,37 @@ export const columns: ColumnDef<OrderSku>[] = [
     cell: ({ row }) => {
       const sku = row.getValue("sku") as string;
       const isPriority = row.original.priority_flag;
+      const imageUrl = row.original.image_url;
+      const productName = row.original.product_name;
+
       return (
         <div className="text-center">
-          {sku}
-          {isPriority && <span className="text-yellow-500 ml-1">★</span>}
+          <HoverCard>
+            <HoverCardTrigger asChild>
+              <span className="cursor-pointer font-medium inline-flex items-center">
+                {sku}
+                {isPriority && <span className="text-yellow-500 ml-1">★</span>}
+              </span>
+            </HoverCardTrigger>
+            <HoverCardContent className="w-68 text-center">
+              {imageUrl ? (
+                <img
+                  src={imageUrl}
+                  alt={sku}
+                  className="h-60 w-60 object-cover rounded-md mx-auto"
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src =
+                      "https://placehold.co/160x160/27272a/71717a?text=No+Image";
+                  }}
+                />
+              ) : (
+                <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md mx-auto">
+                  <p className="text-sm text-muted-foreground">No Image</p>
+                </div>
+              )}
+              <p className="mt-2 text-sm text-foreground">{productName || "—"}</p>
+            </HoverCardContent>
+          </HoverCard>
         </div>
       );
     },
@@ -266,6 +322,34 @@ export const columns: ColumnDef<OrderSku>[] = [
     cell: ({ row }) => {
       // ONLY show for child rows
       return <div className="text-center">{row.getValue("open_qty")}</div>;
+    },
+  },
+  {
+    accessorKey: "order_type",
+    header: "Order Type",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      return row.depth === 0 ? (
+        <div className="text-center">{row.getValue("order_type")}</div>
+      ) : null;
+    },
+  },
+  {
+    accessorKey: "order_amount",
+    header: "Order Amount",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      if (row.depth > 0) return null;
+
+      const amount = parseFloat(row.getValue("order_amount") || "0");
+      // Format to 2 decimal places
+      const formatted = new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR", // Or your local currency
+        minimumFractionDigits: 2,
+      }).format(amount);
+
+      return <div className="text-center">{formatted}</div>;
     },
   },
   {
@@ -321,6 +405,95 @@ export const columns: ColumnDef<OrderSku>[] = [
       return <div className="text-center">{formattedDate}</div>;
     },
   },
+
+  {
+    accessorKey: "ship_city",
+    header: "Ship City",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      return row.depth === 0 ? (
+        <div className="text-center">{row.getValue("ship_city")}</div>
+      ) : null;
+    },
+  },
+
+  {
+    accessorKey: "remarks",
+    header: "Remarks",
+    cell: ({ row, table }) => {
+      // 1. Get everything from meta, including the userRole
+      const { onEditRemark, onViewRemark, userRole } =
+        (table.options.meta as PendencyTableProps & { userRole?: number }) || {};
+
+      const remarkText = row.original.remarks || null;
+
+      // 2. Define who can edit (Your roles: 3 and 7)
+      const canEditRoles = [3, 7];
+      const canEdit = userRole && canEditRoles.includes(userRole);
+
+      // 3. Create ONE click handler
+      const handleCellClick = (e: React.MouseEvent) => {
+        e.stopPropagation(); // Don't un/select row
+
+        if (canEdit) {
+          // Roles 3 or 7: Open the EDIT dialog
+          if (onEditRemark) {
+            onEditRemark(row.original);
+          }
+        } else {
+          // All other roles: Open the VIEW dialog
+          if (onViewRemark && remarkText) {
+            onViewRemark(remarkText);
+          } else if (onViewRemark && !remarkText) {
+            // Optional: You could show a "No remark" toast
+          }
+        }
+      };
+
+      // 4. Display logic for "....."
+      let displayText: React.ReactNode = (
+        <span className="text-muted-foreground italic">No remark</span>
+      );
+      if (remarkText) {
+        displayText =
+          remarkText.length > 4 ? remarkText.slice(0, 4) + "....." : remarkText;
+      }
+
+      // 5. Simplified JSX. The whole cell is one button.
+      return (
+        <div
+          className="flex items-center justify-center text-center min-w-[150px] cursor-pointer"
+          onClick={handleCellClick} // 👈 Apply the single click handler
+          title={
+            canEdit
+              ? "Click to edit remark"
+              : remarkText
+                ? "Click to view remark"
+                : "No remark"
+          }
+        >
+          <span>{displayText}</span>
+
+          {/* Only show the Edit icon for roles that can edit */}
+          {canEdit && (
+            <Edit3 className="h-4 w-4 text-muted-foreground ml-2 shrink-0" />
+          )}
+        </div>
+      );
+    },
+  },
+  {
+    accessorKey: "remarks_updated_at",
+    header: "Remark Date",
+    cell: ({ row }) => {
+      // Show for ALL rows
+      const dateStr = row.getValue("remarks_updated_at") as string;
+      const formattedDate = dateStr
+        ? format(new Date(dateStr), "MMM d, h:mm a")
+        : ""; // Empty if no remark
+      return <div className="text-center min-w-[140px]">{formattedDate}</div>;
+    },
+  },
 ];
 
 // The main table component
@@ -329,39 +502,63 @@ export function PendencyTable({
   data,
   rowSelection,
   setRowSelection,
+  onEditRemark,
+  onViewRemark,
+  userRole,
 }: PendencyTableProps) {
   const [sorting, setSorting] = React.useState<SortingState>([
     { id: "extern_order_no", desc: false },
   ]);
   const [expanded, setExpanded] = React.useState<ExpandedState>({});
 
-  // ✅ Custom sort function registered correctly
-  const sortingFns = {
-    priorityFirst: (rowA: any, rowB: any, columnId: string) => {
-      const a = rowA.original.priority_flag ? 1 : 0;
-      const b = rowB.original.priority_flag ? 1 : 0;
-      if (a !== b) return b - a; // Priority true first
-      // fallback: order number compare
-      return rowA.original.extern_order_no.localeCompare(
-        rowB.original.extern_order_no,
-      );
-    },
-  };
+  // // ✅ Custom sort function registered correctly
+  // const sortingFns = {
+  //   priorityFirst: (rowA: any, rowB: any, columnId: string) => {
+  //     const a = rowA.original.priority_flag ? 1 : 0;
+  //     const b = rowB.original.priority_flag ? 1 : 0;
+  //     if (a !== b) return b - a; // Priority true first
+  //     // fallback: order number compare
+  //     return rowA.original.extern_order_no.localeCompare(
+  //       rowB.original.extern_order_no,
+  //     );
+  //   },
+  // };
+  const canSeeSensitive = userRole && [3, 4, 7].includes(userRole);
+
+  // Hide sensitive columns for others
+  const filteredColumns = React.useMemo(() => {
+    if (canSeeSensitive) return columns;
+    return columns.filter(
+      (col) =>
+        ![
+          "customer_name",
+          "phone_number",
+          "order_type",
+          "order_amount",
+          "ship_city",
+        ].includes(col.accessorKey as string),
+    );
+  }, [userRole]);
 
   const table = useReactTable({
     data,
-    columns,
+    columns: filteredColumns,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getExpandedRowModel: getExpandedRowModel(),
     getSubRows: (row) => (row as any).subRows,
-    sortingFns, // ✅ properly passed in
+    // sortingFns, // ✅ properly passed in
     onSortingChange: setSorting,
     onRowSelectionChange: setRowSelection,
     onExpandedChange: setExpanded,
     getRowId: (row) => `${row.extern_order_no}-${row.sku}`,
     enableSubRowSelection: true,
     autoResetExpanded: false,
+    meta: {
+      onEditRemark,
+      onViewRemark,
+      userRole,
+    },
     state: {
       sorting,
       rowSelection,
@@ -408,13 +605,16 @@ export function PendencyTable({
 
   return (
     <div className="w-full">
-      <div className="rounded-md border max-h-[70vh] overflow-y-auto">
+      <div className="rounded-md border  relative max-h-[70vh] overflow-auto">
         <Table className="min-w-full">
-          <TableHeader className="sticky top-0 bg-background z-10 shadow-sm">
+          <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
+              <TableRow key={headerGroup.id} className="shadow-sm">
                 {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id} className="text-center">
+                  <TableHead
+                    key={header.id}
+                    className="text-center sticky top-0 bg-background z-10"
+                  >
                     {header.isPlaceholder
                       ? null
                       : flexRender(
