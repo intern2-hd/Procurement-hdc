@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import useStore from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
-import { differenceInDays, formatDistanceToNow } from "date-fns";
+import { differenceInDays, formatDistanceToNow, set } from "date-fns";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
@@ -83,6 +83,8 @@ import { FaSpinner } from "react-icons/fa";
 import BOMForm from "@/components/product-creation-boming";
 
 import imageCompression from "browser-image-compression";
+import { Loader2 } from "lucide-react"
+
 
 type MessageState = {
   type: "success" | "error";
@@ -297,6 +299,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     imageUrls: "",
   });
   const canEditOrDelete = role === 1 || role === 7 || role === 2;
+
+  const [bomLoading, setBomLoading] = useState(false);
+
+  const [editSaving, setEditSaving] = useState(false);
 
   useEffect(() => {
     const loadSkus = async () => {
@@ -799,7 +805,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   // New function to load the BOM data
   const loadProductBombingData = async (productId: number) => {
+
+    
     try {
+      setBomLoading(true);
       const data = await ProductBomingService.getBomingByProductId(productId);
       setProductBombingData(data);
       console.log(data);
@@ -809,7 +818,18 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       toast.error(`Failed to load product BOM data: ${message}`);
       setProductBombingData([]);
     }
+    finally{
+      setBomLoading(false);
+    }
   };
+
+  {bomLoading && (
+  <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 py-3">
+      <Loader2 className="animate-spin w-5 h-5 text-primary" />
+      Loading BOM...
+  </div>
+)}
+
 
   // useEffect(() => {
   //   if (!id) return;
@@ -955,105 +975,81 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     loadProductBombingData(id); // reset BOM data too
   };
 
-  const handleSave = async () => {
-    try {
-      // 1. Sanitize formState to handle null/undefined
-      const sanitizedFormState = {
-        ...formState,
-        name: formState.name || "",
-        mrp: formState.mrp ?? 0,
-        cop: formState.cop ?? 0,
-        fabricIds: selectedFabrics,
-        tagIds: selectedTags,
-        owner: selectedOwner,
-        preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
-        procurement_type_ids: formState.procurement_type_ids ?? [],
-      };
+const handleSave = async () => {
+  try {
+    setEditSaving(true);
 
-      // 2. Validate the sanitized data
-      const parsedForm = productSchema.parse(sanitizedFormState);
+    const sanitizedFormState = {
+      ...formState,
+      name: formState.name || "",
+      mrp: formState.mrp ?? 0,
+      cop: formState.cop ?? 0,
+      fabricIds: selectedFabrics,
+      tagIds: selectedTags,
+      owner: selectedOwner,
+      preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
+      procurement_type_ids: formState.procurement_type_ids ?? [],
+    };
 
-      // 3. Adjust structure for backend compatibility
-      const adjustedForm = {
-        ...parsedForm,
-        brand: String(parsedForm.brand),
-        category: String(parsedForm.category),
-        sub_category: String(parsedForm.sub_category),
-        hsn: String(parsedForm.hsn),
-        classification: String(parsedForm.classification),
-        size: String(parsedForm.size),
-        status: String(parsedForm.status),
-        type: String(parsedForm.type),
-        priority: String(parsedForm.priority),
-        imageUrls: productImages,
-      };
+    const parsedForm = productSchema.parse(sanitizedFormState);
 
-      // 4. Update the product
-      const updated = await ProductsService.patchProductEdit(adjustedForm);
+    const adjustedForm = {
+      ...parsedForm,
+      brand: String(parsedForm.brand),
+      category: String(parsedForm.category),
+      sub_category: String(parsedForm.sub_category),
+      hsn: String(parsedForm.hsn),
+      classification: String(parsedForm.classification),
+      size: String(parsedForm.size),
+      status: String(parsedForm.status),
+      type: String(parsedForm.type),
+      priority: String(parsedForm.priority),
+      imageUrls: productImages,
 
-      const updatedState = {
-        ...updated,
-        preferred_vendor_ids:
-          updated.preferred_vendors?.map((vendor: any) => vendor.id) || [],
-        procurement_type_ids:
-          updated.procurement_types?.map((type: any) => type.id) || [],
-      };
+      // ✅ THIS is the entire new contract
+      // backend handles - create / update / delete using ID differential internally
+      bombing: bombingFormState.bombingData
+    };
 
-      // 6. Update local state with the correctly structured object
-      setProduct(updatedState);
-      setFormState(updatedState);
+    const updated = await ProductsService.patchProductEdit(adjustedForm);
+    console.log("Updated product response api call:", updated);
 
-      // Reload related data
-      await loadProductFabrics(id);
-      await loadProductTags(id);
+    await ProductBomingService.patchBomingEdit({
+  product_id: updated.id,
+  bombing: bombingFormState.bombingData
+});
 
-      // 5. Save BOM data (update existing & create new)
-      // 5. Save BOM data (update existing & create new)
-      if (bombingFormState.bombingData.length > 0) {
-        for (const bomItem of bombingFormState.bombingData) {
-          if (bomItem.id) {
-            // Update existing BOM
-            const payload = {
-              id: bomItem.id,
-              unit_of_measure: bomItem.unit_of_measure,
-              quantity: bomItem.quantity,
-              skus: bomItem.sku,
-            };
-            console.log("PATCH BOM:", payload);
+    const updatedState = {
+      ...updated,
+      preferred_vendor_ids:
+        updated.preferred_vendors?.map((vendor: any) => vendor.id) || [],
+      procurement_type_ids:
+        updated.procurement_types?.map((type: any) => type.id) || [],
+    };
+    console.log("updatedStatekkkkk:", updatedState);
 
-            const data = await ProductBomingService.patchBomingEdit(payload);
-            // No .json() here
-            if (!data) throw new Error("BOM update failed");
-          } else {
-            // Create new BOM
-            const payload = {
-              product_id: updated.id,
-              skus: bomItem.sku,
-              unit_of_measure: bomItem.unit_of_measure,
-              quantity: bomItem.quantity,
-              image_url: bomItem.image_url,
-            };
-            console.log("POST BOM:", payload);
+    setProduct(updatedState);
+    setFormState(updatedState);
 
-            const data = await ProductBomingService.postProductionBoming(payload);
-            if (!data) throw new Error("BOM create failed");
-          }
-        }
-        await loadProductBombingData(id);
-      }
+    await loadProductFabrics(id);
+    await loadProductTags(id);
+    await loadProductBombingData(id); // <- reload new bom table
 
-      // Exit edit mode
-      setIsEditing(false);
-      toast.success("Product and BOM saved successfully");
-    } catch (err: any) {
-      console.error("Failed to save product:", err);
-      if (err instanceof ZodError) {
-        toast.error("Validation failed. Please check the form for errors.");
-      } else {
-        toast.error(err.message || "Failed to save product");
-      }
+    setIsEditing(false);
+    toast.success("Product and BOM saved successfully");
+  } catch (err: any) {
+    console.error("Failed to save product:", err);
+
+    if (err instanceof ZodError) {
+      toast.error("Validation failed. Please check the form for errors.");
+    } else {
+      toast.error(err.message || "Failed to save product");
     }
-  };
+  } finally {
+    setEditSaving(false);
+  }
+};
+
 
   const handleDelete = async () => {
     try {
@@ -1129,7 +1125,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         <div className="flex gap-2">
           {isEditing ? (
             <>
-              <Button onClick={handleSave}>Save Changes</Button>
+              <Button onClick={handleSave} disabled={editSaving}>
+  {editSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Changes"}
+</Button>
+
               <Button variant="outline" onClick={handleCancel}>
                 Cancel
               </Button>
@@ -1904,65 +1903,68 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       )}
 
       {/* New BOM Data Table Section */}
-      <Card className="mt-6">
-        <CardHeader>
-          <CardTitle>Bill of Materials</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {isEditing ? (
-            // Show editable BOM form
-            <BOMForm
-              bomingSkus={bomingSkus}
-              bombingFormState={bombingFormState}
-              handleBombingFormChange={handleBombingFormChange}
-              isLoadingSkus={isLoadingSkus}
-              bombingMessage={bombingMessage}
-              handleSave={handleSave}
-            />
-          ) : productBombingData.length > 0 ? (
-            // Show read-only BOM table
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>SKU</TableHead>
-                  <TableHead>Unit of Measure</TableHead>
-                  <TableHead>Quantity</TableHead>
-                  <TableHead>Images</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {productBombingData.map((item) => (
-                  <TableRow key={item.sku}>
-                    <TableCell>{item.sku}</TableCell>
-                    <TableCell>{item.unit_of_measure}</TableCell>
-                    <TableCell>{item.quantity}</TableCell>
-                    <TableCell>
-                      {item.image_url ? (
-                        <img
-                          src={item.image_url}
-                          alt={item.sku}
-                          className="w-12 h-12 object-cover cursor-pointer rounded-md"
-                          onClick={() => handleOpenCarousel(item.image_url)}
-                          onError={(e) => {
-                            e.currentTarget.src =
-                              "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
-                          }}
-                        />
-                      ) : (
-                        <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
-                          N/A
-                        </div>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : (
-            <p className="text-muted-foreground">No BOM found.</p>
-          )}
-        </CardContent>
-      </Card>
+      <Card className="mt-6 relative">
+  <CardHeader>
+    <CardTitle>Bill of Materials</CardTitle>
+  </CardHeader>
+
+  <CardContent className="relative min-h-[120px]">
+    {bomLoading ? (
+      <div className="absolute inset-0 flex items-center justify-center bg-white/50 dark:bg-black/40 backdrop-blur-sm z-50 rounded-xl">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      </div>
+    ) : isEditing ? (
+      <BOMForm
+        bomingSkus={bomingSkus}
+        bombingFormState={bombingFormState}
+        handleBombingFormChange={handleBombingFormChange}
+        isLoadingSkus={isLoadingSkus}
+        bombingMessage={bombingMessage}
+        handleSave={handleSave}
+      />
+    ) : productBombingData.length > 0 ? (
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>SKU</TableHead>
+            <TableHead>Unit of Measure</TableHead>
+            <TableHead>Quantity</TableHead>
+            <TableHead>Images</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {productBombingData.map((item) => (
+            <TableRow key={item.sku}>
+              <TableCell>{item.sku}</TableCell>
+              <TableCell>{item.unit_of_measure}</TableCell>
+              <TableCell>{item.quantity}</TableCell>
+              <TableCell>
+                {item.image_url ? (
+                  <img
+                    src={item.image_url}
+                    alt={item.sku}
+                    className="w-12 h-12 object-cover cursor-pointer rounded-md"
+                    onClick={() => handleOpenCarousel(item.image_url)}
+                    onError={(e) => {
+                      e.currentTarget.src =
+                        "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+                    }}
+                  />
+                ) : (
+                  <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
+                    N/A
+                  </div>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    ) : (
+      <p className="text-muted-foreground">No BOM found.</p>
+    )}
+  </CardContent>
+</Card>
 
       <ImageBombingCarouselDialog
         open={isCarouselOpen}

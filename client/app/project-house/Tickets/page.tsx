@@ -22,6 +22,16 @@ export default function TicketsPageClient() {
   const [users, setUsers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  useEffect(()=>{
+  const start = performance.now();
+
+  return ()=>{
+    const end = performance.now();
+    console.log("⏱ TicketPage mount -> unmount", (end - start).toFixed(2), "ms");
+  }
+
+},[])
+
   const fetchTickets = async () => {
     setIsLoading(true);
     try {

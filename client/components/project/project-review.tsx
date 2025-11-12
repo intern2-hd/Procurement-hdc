@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
+import { TooltipPortal } from "@radix-ui/react-tooltip";
 
 // NOTE: Assuming Product type is defined in a separate file or can be mocked if not strictly needed for this file.
 interface Product {
@@ -752,12 +753,20 @@ export default function ProjectReview({
                                                 <table className="w-full border-collapse table-fixed">
                                                     <thead className="bg-gray-100 dark:bg-gray-700 sticky top-0 z-10">
                                                         <tr>
-                                                            <th className="sticky left-0 bg-gray-100 dark:bg-gray-700 px-4 py-2 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-[150px] z-20 shadow-md">
-                                                                SKU Name
-                                                            </th>
-                                                            <th className="px-4 py-2 text-center text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-[80px]">
+                                                            <th className="sticky left-0 bg-gray-100 dark:bg-gray-700 px-4 py-2 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-[150px] z-30 shadow-md">
+            SKU Name
+        </th>
+
+        {/* Stock - Starts where SKU Name ends (150px) */}
+        <th className="sticky left-[150px] bg-gray-100 dark:bg-gray-700 px-4 py-2 text-center text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-[80px] z-30 shadow-md border-l dark:border-gray-600">
             Stock
         </th>
+
+        {/* SKU Summary - Starts where Stock ends (150px + 80px = 230px) */}
+        <th className="sticky left-[230px] bg-gray-100 dark:bg-gray-700 px-4 py-2 text-center text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider w-[130px] z-30 shadow-md border-l dark:border-gray-600">
+            SKU Summary
+        </th>
+
                                                             {userTickets.map((ticket) => {
                                                                 // Calculate overdue status for styling the header
                                                                 const now = new Date().getTime(); 
@@ -786,6 +795,10 @@ export default function ProjectReview({
         {owner_name}
       </span>
 
+      <span className="font-semibold text-[10px] block text-blue-600 dark:text-blue-300 truncate">
+  {ticket.project_name}
+</span>
+
       {/* start date */}
       <span className="font-normal text-[10px] block">
         Start: {startText}
@@ -793,12 +806,12 @@ export default function ProjectReview({
 
       {/* deadline */}
       <span className="font-normal text-[10px] block">
-        Due: {deadlineText}
+        Deadline: {deadlineText}
       </span>
 
       {/* completion date */}
       <span className="font-normal text-[10px] block">
-        Done: {completionText}
+        End date: {completionText}
       </span>
 
     </th>
@@ -843,13 +856,18 @@ export default function ProjectReview({
                                                                                                 />
                                                                                             </div>
                                                                                         </TooltipTrigger>
-                                                                                        <TooltipContent side="right" className="p-1 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl">
-                                                                                            <img
-                                                                                                src={imageUrl}
-                                                                                                alt={row.sku.sku}
-                                                                                                className="w-[350px] h-auto rounded object-contain"
-                                                                                            />
-                                                                                        </TooltipContent>
+                                                                                        <TooltipPortal>
+                <TooltipContent 
+                    side="right" 
+                    className="p-1 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl"
+                >
+                    <img
+                        src={imageUrl}
+                        alt={row.sku.sku}
+                        className="w-[350px] h-auto rounded object-contain"
+                    />
+                </TooltipContent>
+            </TooltipPortal>
                                                                                     </Tooltip>
                                                                                 ) : (
                                                                                     <div className="w-14 h-14 rounded-xl bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs border dark:border-gray-600">
@@ -866,23 +884,12 @@ export default function ProjectReview({
                                                                     </td>
                                                                     
 
-                                                                         <td className="px-2 py-2 text-center w-[120px] bg-gray-50 dark:bg-gray-700/50 font-bold border-l dark:border-gray-600">
-                    {totalQty > 0 ? (
-                        <div className="flex flex-col items-center">
-                            <ProgressCircle
-                                completed={totalCompletionQty}
-                                total={totalQty}
-                                isOverdue={false} // Total row shouldn't be overdue based on a single ticket deadline
-                                availableStock={row.sku.available_stock || 0}
-                            />
-                            <div className="text-xs text-gray-600 dark:text-gray-300 mt-1">
-                                Total Progress
-                            </div>
-                        </div>
-                    ) : (
-                        <span className="text-gray-400">0 / 0</span>
-                    )}
-                </td>
+                                                                         <td className="sticky left-[150px] px-2 py-2 text-center w-[80px] bg-white dark:bg-gray-800 font-bold border-l dark:border-gray-600 z-20 shadow-sm">
+  {row.sku.available_stock ?? 0}
+</td>
+<td className="sticky left-[230px] px-2 py-2 text-center w-[130px] bg-white dark:bg-gray-800 font-bold border-l dark:border-gray-600 z-20 shadow-sm">    {totalCompletionQty} / {totalQty}
+</td>
+
 
                                                                     {userTickets.map((ticket) => {
                                                                         const progress = row.ticketProgress[ticket.project_id];

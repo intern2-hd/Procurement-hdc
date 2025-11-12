@@ -305,9 +305,29 @@ export default function PreviewSubTicket({
         selectedCompletionTicketId,
         skusToSave,
       );
-      toast.success("✅ Completion quantities updated successfully!");
-      await onRefresh();
-      setCompletionDialogOpen(false);
+
+      setStatusTickets(prev => 
+        prev.map(t => 
+          t.project_id === selectedCompletionTicketId
+            ? {
+                ...t,
+                skus: t.skus.map(sku => {
+                  const updatedItem = skusToSave.find(x => x.sku_id === sku.sku_id);
+                  if (updatedItem) {
+                    return {
+                      ...sku,
+                      completion_qty: updatedItem.qty
+                    }
+                  }
+                  return sku;
+                })
+              }
+            : t
+        )
+      )
+      
+            toast.success(`✅ SKUs Qty updated for ticket #${selectedTicketId}`);
+            setCompletionDialogOpen(false);
     } catch (e) {
       console.error("❌ Error updating completion SKUs", e);
       toast.error("Failed to update completion quantities.");
@@ -421,7 +441,7 @@ export default function PreviewSubTicket({
             </thead>
             <tbody className="divide-y divide-gray-800">
               {filteredTickets.map((ticket) => {
-                   console.log(`Ticket #${ticket.project_id}: Start Date: ${ticket.start_date}, Completion Date: ${ticket.completion_date}`);
+                   
 
                 const metrics = calculateSkuMetrics(ticket.skus);
                 return (
