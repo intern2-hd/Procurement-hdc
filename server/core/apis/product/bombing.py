@@ -89,35 +89,53 @@ def get_all_bombing(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def edit_bombing(user_id, user_role):
     payload = request.get_json()
-    record_id = payload.get("id")
 
     product_id = payload.get("product_id")
+    incoming_boming_list = payload.get("bombing", [])  # <-- FE final state
 
     try:
-        if record_id:
-            record = ProductBombing.get_by_id(record_id)
-            if not record:
-                return APIResponse.respond({"message": "No record found"}, 404)
-        else:
-            # if no id, create a new BOM
-            record = ProductBombing(
-                product_id=product_id,
-                skus=payload.get("skus"),
-                unit_of_measure=payload.get("unit_of_measure"),
-                quantity=payload.get("quantity", 0),
-                image_url=payload.get("image_url"),
-            )
-            db.session.add(record)
+        # fetch all existing for this product
+        existing = ProductBombing.query.filter_by(product_id=product_id).all()
+        existing_id_map = {row.id: row for row in existing}
 
-        # update fields regardless
-        record.unit_of_measure = payload.get("unit_of_measure", record.unit_of_measure)
-        record.quantity = payload.get("quantity", record.quantity)
+        incoming_ids = {item.get("id") for item in incoming_boming_list if item.get("id")}
+
+        # delete removed
+        for existing_id, existing_row in existing_id_map.items():
+            if existing_id not in incoming_ids:
+                db.session.delete(existing_row)
+
+        # update + create
+        for item in incoming_boming_list:
+            bom_id = item.get("id")
+            print("Processing item:", item)
+
+            if bom_id and bom_id in existing_id_map:
+                # UPDATE existing
+                record = existing_id_map[bom_id]
+                record.unit_of_measure = item.get("unit_of_measure", record.unit_of_measure)
+                record.quantity = item.get("quantity", record.quantity)
+                record.image_url = item.get("image_url", record.image_url)
+
+            else:
+                # CREATE new
+                new_row = ProductBombing(
+                    product_id=product_id,
+                    sku=item.get("sku"),
+                    unit_of_measure=item.get("unit_of_measure"),
+                    quantity=item.get("quantity", 0),
+                    image_url=item.get("image_url")
+                )
+                db.session.add(new_row)
 
         db.session.commit()
-        return APIResponse.respond(product_bombing_schema.dump(record), 200)
+        print("Updated all records:", existing_id_map)
+
+        return APIResponse.respond({"message": "BOM updated successfully"}, 200)
 
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
+
 
 
 @product_bombing_resource.route("/delete", methods=["DELETE"], strict_slashes=False)
