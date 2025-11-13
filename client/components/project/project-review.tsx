@@ -15,6 +15,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
 import { TooltipPortal } from "@radix-ui/react-tooltip";
+import { ProductsService } from "@/middleware";
 
 // NOTE: Assuming Product type is defined in a separate file or can be mocked if not strictly needed for this file.
 interface Product {
@@ -225,15 +226,29 @@ const Badge = ({ children, color }: any) => (
 export default function ProjectReview({
     tickets,
     allUsers,
-    allskus,
+    // allskus,
     onRefresh,
 }: ProjectReviewProps) {
     const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+    const [allSkus, setAllSkus] = useState<Product[]>([]);
     const [startDate, setStartDate] = useState<string>("");
     const [endDate, setEndDate] = useState<string>("");
     const [showMatrix, setShowMatrix] = useState<boolean>(true);
     const [selectedStatus, setSelectedStatus] = useState<string>("Default");
     const [selectedDepartment, setSelectedDepartment] = useState<string>("");
+
+
+    useEffect(() => {
+        const loadData = async () => {
+          try {
+            const [skus] = await Promise.all([ProductsService.getAllProducts()]);
+            setAllSkus(skus);
+          } catch (error) {
+            console.error("Error loading SKUs", error);
+          }
+        };
+        loadData();
+      }, []);
 
     const handleViewTicket = useCallback((ticket: TicketBifurcation) => {
         const url = `/project-house/sub_project/${ticket.project_id}`;
@@ -241,8 +256,8 @@ export default function ProjectReview({
     }, []);
 
     const skuMap = useMemo(() => {
-        return new Map(allskus.map((s) => [s.id, s.sku]));
-    }, [allskus]);
+        return new Map(allSkus.map((s) => [s.id, s.sku]));
+    }, [allSkus]);
 
     // 1. 🛠️ MODIFIED `userTickets` MEMO
     const userTickets = useMemo(() => {
@@ -405,7 +420,7 @@ export default function ProjectReview({
         userTickets.forEach((t) =>
             t.skus.forEach((sku) => {
                 if (!uniqueSkus.has(sku.sku_id)) {
-                  const productDetails = allskus.find(p => p.id === sku.sku_id);
+                  const productDetails = allSkus.find(p => p.id === sku.sku_id);
                     uniqueSkus.set(sku.sku_id, {
                         ...sku,
                         sku: skuMap.get(sku.sku_id) || productDetails?.name || sku.sku,
@@ -433,8 +448,8 @@ export default function ProjectReview({
     }, [userTickets, skuMap]);
 
     const resetFilters = () => {
-        setSelectedUserId(null); // Reset user selection
-        setSelectedDepartment(""); // Reset department selection
+        setSelectedUserId(null); 
+        setSelectedDepartment(""); 
         setStartDate("");
         setEndDate("");
         setSelectedStatus("Default");
@@ -822,7 +837,7 @@ export default function ProjectReview({
                                                     <tbody>
                                                         {skuProgressMatrix.matrixData.map((row) => {
                                                             // 💡 1. Find the full product object to get the image URL
-                                                            const productDetails = allskus.find(s => s.id === row.sku.sku_id); 
+                                                            const productDetails = allSkus.find(s => s.id === row.sku.sku_id); 
                                                             const imageUrl = productDetails?.image_url;
                                                             const hasImage = !!imageUrl;
 
