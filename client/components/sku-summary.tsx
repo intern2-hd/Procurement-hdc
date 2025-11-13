@@ -58,8 +58,8 @@ export function SkuSummary() {
       days_gt_45: 0,
       days_30_45: 0,
       days_15_30: 0,
-      days_7_15: 0,
-      days_lt_7: 0,
+      days_5_15: 0,
+      days_lt_5: 0,
       grand_total: 0,
       available_qty: 0,
     };
@@ -67,8 +67,8 @@ export function SkuSummary() {
       total.days_gt_45 += row.days_gt_45 || 0;
       total.days_30_45 += row.days_30_45 || 0;
       total.days_15_30 += row.days_15_30 || 0;
-      total.days_7_15 += row.days_7_15 || 0;
-      total.days_lt_7 += row.days_lt_7 || 0;
+      total.days_5_15 += row.days_5_15 || 0;
+      total.days_lt_5 += row.days_lt_5 || 0;
       total.grand_total += row.grand_total || 0;
       total.available_qty += row.available_qty || 0;
     });
@@ -114,10 +114,10 @@ export function SkuSummary() {
               15-30 days
             </TableHead>
             <TableHead className="text-right font-bold sticky top-0 z-10 bg-background">
-              7-15 days
+              5-15 days
             </TableHead>
             <TableHead className="text-right font-bold sticky top-0 z-10 bg-background">
-              &lt; 7 days
+              &lt; 5 days
             </TableHead>
             <TableHead className="text-right font-bold sticky top-0 z-10 bg-background">
               Grand Total
@@ -138,8 +138,8 @@ export function SkuSummary() {
               {totals.days_30_45}
             </TableHead>
             <TableHead className="text-right">{totals.days_15_30}</TableHead>
-            <TableHead className="text-right">{totals.days_7_15}</TableHead>
-            <TableHead className="text-right">{totals.days_lt_7}</TableHead>
+            <TableHead className="text-right">{totals.days_5_15}</TableHead>
+            <TableHead className="text-right">{totals.days_lt_5}</TableHead>
             <TableHead className="text-right">{totals.grand_total}</TableHead>
             <TableHead className="text-right text-primary">
               {totals.available_qty}
@@ -205,11 +205,11 @@ export function SkuSummary() {
               </TableCell>
 
               <TableCell className="text-right text-muted-foreground">
-                {row.days_7_15 > 0 ? row.days_7_15 : "-"}
+                {row.days_5_15 > 0 ? row.days_5_15 : "-"}
               </TableCell>
 
               <TableCell className="text-right text-muted-foreground">
-                {row.days_lt_7 > 0 ? row.days_lt_7 : "-"}
+                {row.days_lt_5 > 0 ? row.days_lt_5 : "-"}
               </TableCell>
 
               <TableCell className="text-right font-bold">

@@ -85,7 +85,8 @@ def _save_last_upload_time():
         db.session.commit()
         cache.delete(key)
         cache.delete("pendency-summary")
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
         print("✅ Saved last SKU upload time.")
     except Exception as e:
         db.session.rollback()
@@ -105,7 +106,8 @@ def _save_last_stock_upload_time():
         db.session.commit()
         cache.delete(key)
         cache.delete("pendency-summary")
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
         print("✅ Saved last stock upload time.")
     except Exception as e:
         db.session.rollback()
@@ -549,7 +551,8 @@ def upload_stock(user_id, user_role):
             db.session.commit()
             cache.delete(key)
             cache.delete("pendency-summary")
-            cache.delete("all-pendency")
+            cache.delete("all-pendency:sensitive")
+            cache.delete("all-pendency:non-sensitive")
             print("✅ Saved last stock upload time.")
         except Exception as e:
             db.session.rollback()
@@ -647,7 +650,8 @@ def upload_stock(user_id, user_role):
             db.session.commit()
             cache.delete(key)
             cache.delete("pendency-summary")
-            cache.delete("all-pendency")
+            cache.delete("all-pendency:sensitive")
+            cache.delete("all-pendency:non-sensitive")
             print("✅ Saved last stock upload time.")
         except Exception as e:
             db.session.rollback()
@@ -691,11 +695,23 @@ def get_last_stock_upload_time(user_id, user_role):
 @pendency_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
-@cache.cached(timeout=3600, key_prefix="all-pendency")
 def get_all_order_skus(user_id, user_role):
     """Get all Order SKUs"""
     try:
-        # 🔹 1. Join OrderSku with Products table directly
+        # 🔹 1. Determine role and create the cache key FIRST
+        can_view_sensitive = user_role in [5, 4, 7]
+
+        if can_view_sensitive:
+            cache_key = "all-pendency:sensitive"
+        else:
+            cache_key = "all-pendency:non-sensitive"
+
+        # 🔹 2. Check the cache with your new, role-specific key
+        cached_data = cache.get(cache_key)
+        if cached_data:
+            return APIResponse.respond(cached_data, 200)
+
+        # 🔹 3. CACHE MISS: Run your database query
         order_skus = (
             db.session.query(
                 OrderSku, Product.image_url, Product.name.label("product_name")
@@ -704,10 +720,7 @@ def get_all_order_skus(user_id, user_role):
             .all()
         )
 
-        # 🔹 2. Determine whether user can see sensitive fields
-        can_view_sensitive = user_role in [5, 4, 7]
-
-        # 🔹 3. Build results list efficiently
+        # 🔹 4. Build results list
         results = []
         for sku, image_url, product_name in order_skus:
             item = {
@@ -727,12 +740,11 @@ def get_all_order_skus(user_id, user_role):
                     if sku.remarks_updated_at
                     else None
                 ),
-                # 🔹 From products table
                 "image_url": image_url,
                 "product_name": product_name,
             }
 
-            # 🔹 Add sensitive fields only for allowed roles
+            # 🔹 Add sensitive fields (logic is already correct)
             if can_view_sensitive:
                 item.update(
                     {
@@ -746,8 +758,10 @@ def get_all_order_skus(user_id, user_role):
                         ),
                     }
                 )
-
             results.append(item)
+
+        # 🔹 5. Set the cache using your role-specific key before returning
+        cache.set(cache_key, results, timeout=3600)
 
         return APIResponse.respond(results, 200)
 
@@ -785,8 +799,8 @@ def get_pendency_summary(user_id, user_role):
                 SUM(CASE WHEN p.order_date < (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
                 SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
                 SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
-                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '7 days') THEN p.open_qty ELSE 0 END) AS "days_7_15",
-                SUM(CASE WHEN p.order_date > (NOW() - INTERVAL '7 days') THEN p.open_qty ELSE 0 END) AS "days_lt_7",
+                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
+                SUM(CASE WHEN p.order_date > (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
                 SUM(p.open_qty) AS "grand_total"
             FROM
                 {order_sku_table} p
@@ -800,8 +814,8 @@ def get_pendency_summary(user_id, user_role):
                 "days_gt_45" DESC,
                 "days_30_45" DESC,
                 "days_15_30" DESC,
-                "days_7_15" DESC,
-                "days_lt_7" DESC;
+                "days_5_15" DESC,
+                "days_lt_5" DESC;
         """
         )
 
@@ -876,7 +890,8 @@ def update_status(user_id, user_role):
 
         db.session.commit()
         cache.delete("pendency-summary")
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
         return APIResponse.respond(
             {
                 "message": f"Successfully updated {updated_count} items to '{new_status}'"
@@ -935,7 +950,8 @@ def update_priority(user_id, user_role):
         )
 
         db.session.commit()
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
 
         return APIResponse.respond(
             {
@@ -1015,7 +1031,8 @@ def update_remarks(user_id, user_role):
 
         db.session.commit()
         # Clear the cache so frontend sees new data
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
 
         return APIResponse.respond(
             {"message": f"Successfully updated remarks for {updated_count} item(s)"},
