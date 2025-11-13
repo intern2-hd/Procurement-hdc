@@ -7,6 +7,7 @@ import { ThemeProvider } from "next-themes";
 import { Navigation } from "@/components/navigation";
 import { Footer } from "@/components/footer";
 import { AuthProvider } from "@/components/auth-provider";
+import {Providers} from "@/components/ui/providers";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -30,12 +31,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           disableTransitionOnChange
         >
           <AuthProvider>
-            <Navigation />
+            <Providers>
+              <Navigation />
             <main className="flex-1">
               <div className="container mx-auto px-4 py-6">{children}</div>
             </main>
             <Footer />
             <Toaster />
+            </Providers>
           </AuthProvider>
         </ThemeProvider>
       </body>
