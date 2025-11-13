@@ -224,6 +224,7 @@ def request_magic_link():
         elif user.phone_number == identifier:
             # You need to create this SMS/WhatsApp function (like vendor_otp_message)
             login_link(
+                user=user.name,
                 link=magic_link_url,
                 phone_number=int(identifier),
             )
