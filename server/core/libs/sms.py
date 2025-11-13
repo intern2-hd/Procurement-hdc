@@ -33,13 +33,13 @@ def vendor_otp_message(otp, vendor_code, phone_number, stype="auth"):
         print("Error occurred: ", e)
 
 
-def login_link(link, phone_number, stype="auth"):
+def login_link(link, phone_number, stype="normal"):
     payload = {
         "user": user,
         "pass": password,
         "sender": sender,
         "phone": phone_number,
-        "text": "hairdramaco_notify_1108",
+        "text": "hairdramaco_util_001_1110",
         "priority": priority,
         "stype": stype,
         "params": f"{link}",

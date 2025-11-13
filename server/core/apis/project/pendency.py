@@ -186,6 +186,9 @@ def validate_sku_fileheaders(temp_file_path, file_name):
             "cutomer name": "customer_name",
             "bill phone": "phone_number",
             "ship by date": "ship_by_date",
+            "order type": "order_type",
+            "order amount": "order_amount",
+            "ship city": "ship_city",
         }
 
         def normalize_header(h):
@@ -205,6 +208,9 @@ def validate_sku_fileheaders(temp_file_path, file_name):
             "customer_name",
             "phone_number",
             "ship_by_date",
+            "order_type",
+            "order_amount",
+            "ship_city",
         ]
 
         missing = [h for h in expected if h not in normalized]
@@ -246,6 +252,9 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
             "cutomer name": "customer_name",
             "bill phone": "phone_number",
             "ship by date": "ship_by_date",
+            "order type": "order_type",
+            "order amount": "order_amount",
+            "ship city": "ship_city",
         }
 
         def normalize_header(h):
@@ -273,6 +282,11 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
         df["line_status"] = df["line_status"].astype(str).fillna("N/A")
         df["customer_name"] = df["customer_name"].astype(str).fillna("")
         df["phone_number"] = df["phone_number"].astype(str).fillna("")
+        df["order_type"] = df["order_type"].astype(str).fillna("")
+        df["order_amount"] = pd.to_numeric(df["order_amount"], errors="coerce").fillna(
+            0.0
+        )
+        df["ship_city"] = df["ship_city"].astype(str).fillna("")
 
         # --- Group & Aggregate ---
         grouped = df.groupby(["extern_order_no", "sku"])
@@ -285,6 +299,9 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
             phone_number=("phone_number", "first"),
             order_status=("order_status", lambda x: ", ".join(x.astype(str).unique())),
             line_status=("line_status", lambda x: ", ".join(x.astype(str).unique())),
+            order_type=("order_type", "first"),
+            order_amount=("order_amount", "first"),
+            ship_city=("ship_city", "first"),
         ).reset_index()
 
         del df
@@ -333,6 +350,9 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
                 != (f["customer_name"] or "").strip()
                 or (db_rec.phone_number or "").strip()
                 != (f["phone_number"] or "").strip()
+                or (db_rec.order_type or "").strip() != (f["order_type"] or "").strip()
+                or float(db_rec.order_amount or 0.0) != float(f["order_amount"])
+                or (db_rec.ship_city or "").strip() != (f["ship_city"] or "").strip()
                 or db_rec.app_status != "Pending"
             ):
                 rows_to_update.append(
@@ -348,6 +368,9 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
                         "customer_name": f["customer_name"],
                         "phone_number": f["phone_number"],
                         "app_status": "Pending",
+                        "order_type": f["order_type"],
+                        "order_amount": f["order_amount"],
+                        "ship_city": f["ship_city"],
                     }
                 )
 
@@ -386,6 +409,9 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
                         "customer_name": f["customer_name"],
                         "phone_number": f["phone_number"],
                         "app_status": "Pending",
+                        "order_type": f["order_type"],
+                        "order_amount": f["order_amount"],
+                        "ship_city": f["ship_city"],
                     }
                 )
             db.session.bulk_insert_mappings(OrderSku, rows_to_insert)
@@ -669,10 +695,22 @@ def get_last_stock_upload_time(user_id, user_role):
 def get_all_order_skus(user_id, user_role):
     """Get all Order SKUs"""
     try:
-        order_skus = OrderSku.get_all()
-        # 🔹 This dump matches our new Model
-        results = [
-            {
+        # 🔹 1. Join OrderSku with Products table directly
+        order_skus = (
+            db.session.query(
+                OrderSku, Product.image_url, Product.name.label("product_name")
+            )
+            .outerjoin(Product, OrderSku.sku == Product.sku)
+            .all()
+        )
+
+        # 🔹 2. Determine whether user can see sensitive fields
+        can_view_sensitive = user_role in [5, 4, 7]
+
+        # 🔹 3. Build results list efficiently
+        results = []
+        for sku, image_url, product_name in order_skus:
+            item = {
                 "extern_order_no": sku.extern_order_no,
                 "sku": sku.sku,
                 "total_qty": sku.total_qty,
@@ -682,16 +720,37 @@ def get_all_order_skus(user_id, user_role):
                 "order_date": sku.order_date.isoformat() if sku.order_date else None,
                 "order_status": sku.order_status,
                 "line_status": sku.line_status,
-                "customer_name": sku.customer_name,
-                "phone_number": sku.phone_number,
-                "ship_by_date": (
-                    sku.ship_by_date.isoformat() if sku.ship_by_date else None
+                "app_status": sku.app_status,
+                "remarks": sku.remarks,
+                "remarks_updated_at": (
+                    sku.remarks_updated_at.isoformat()
+                    if sku.remarks_updated_at
+                    else None
                 ),
-                "app_status": sku.app_status,  # 🔹 Renamed
+                # 🔹 From products table
+                "image_url": image_url,
+                "product_name": product_name,
             }
-            for sku in order_skus
-        ]
+
+            # 🔹 Add sensitive fields only for allowed roles
+            if can_view_sensitive:
+                item.update(
+                    {
+                        "customer_name": sku.customer_name,
+                        "phone_number": sku.phone_number,
+                        "order_type": sku.order_type,
+                        "order_amount": sku.order_amount,
+                        "ship_city": sku.ship_city,
+                        "ship_by_date": (
+                            sku.ship_by_date.isoformat() if sku.ship_by_date else None
+                        ),
+                    }
+                )
+
+            results.append(item)
+
         return APIResponse.respond(results, 200)
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -883,6 +942,83 @@ def update_priority(user_id, user_role):
                 "message": f"Successfully updated {updated_count} item(s)",
                 "priority_flag": priority_flag,
             },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@pendency_resources.route("/update_remarks", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])  # Use your roles
+def update_remarks(user_id, user_role):
+    """
+    Batch update remarks and timestamp for one or more pendency items.
+    """
+    data = request.get_json()
+
+    # Check for 'remarks' key. It can be a string or None/null.
+    if not data or "items" not in data or "remarks" not in data:
+        return APIResponse.respond(
+            {"message": "Missing 'items' or 'remarks' in payload"}, 400
+        )
+
+    items = data["items"]
+    new_remark = data["remarks"]  # This can be a string or null
+
+    # Get the current time in IST
+    # We set this *once* so all updated rows get the same timestamp
+    # ist = pytz.timezone("Asia/Kolkata")
+    # now_timestamp = datetime.now(ist)
+    now_timestamp = datetime.now(pytz.utc)
+
+    # If the remark is an empty string, treat it as null in the DB
+    if new_remark == "":
+        new_remark = None
+
+    # If remarks are being cleared, clear the timestamp too.
+    # If remarks are being set, set the timestamp.
+    update_data = {
+        "remarks": new_remark,
+        "remarks_updated_at": now_timestamp if new_remark else None,
+    }
+
+    if not isinstance(items, list) or not items:
+        return APIResponse.respond({"message": "Items must be a non-empty list"}, 400)
+
+    try:
+        # Extract valid keys
+        keys = [
+            (item["extern_order_no"].strip().upper(), item["sku"].strip().upper())
+            for item in items
+            if item.get("extern_order_no") and item.get("sku")
+        ]
+
+        if not keys:
+            return APIResponse.respond(
+                {"message": "No valid order/sku pairs found"}, 400
+            )
+
+        # Batch update
+        updated_count = (
+            db.session.query(OrderSku)
+            .filter(
+                tuple_(
+                    func.upper(func.trim(OrderSku.extern_order_no)),
+                    func.upper(func.trim(OrderSku.sku)),
+                ).in_(keys)
+            )
+            .update(update_data, synchronize_session=False)
+        )
+
+        db.session.commit()
+        # Clear the cache so frontend sees new data
+        cache.delete("all-pendency")
+
+        return APIResponse.respond(
+            {"message": f"Successfully updated remarks for {updated_count} item(s)"},
             200,
         )
 

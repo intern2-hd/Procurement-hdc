@@ -18,6 +18,13 @@ export type OrderSku = {
   ship_by_date?: string | null;
   app_status: string; // 🔹 Renamed from master_status
   updated_at?: string | null;
+  order_type?: string | null;
+  order_amount?: number | null;
+  ship_city?: string | null;
+  remarks?: string | null;
+  remarks_updated_at?: string | null;
+  image_url?: string | null;
+  product_name?: string | null;
 };
 
 export type SkuSummary = {
@@ -48,6 +55,14 @@ export type UpdatePriorityPayload = {
     sku: string;
   }>;
   priority_flag: boolean;
+};
+export type UpdateRemarksPayload = {
+  items: Array<{
+    extern_order_no: string;
+    sku: string;
+  }>;
+  // The new remark text, or null to clear it
+  remarks: string | null;
 };
 
 // 3. Create the Service class
@@ -171,6 +186,22 @@ export class OrderSkuService {
     return __request(OpenAPI, {
       method: "GET",
       url: "/project/orders/summary", // Matches your new backend route
+    });
+  }
+  /**
+   * @param requestBody The items to update and the new remark text
+   * @returns any Success message
+   * @throws ApiError
+   */
+  public static updateRemarks(
+    requestBody: UpdateRemarksPayload,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      // This is the new API route we will create next
+      url: "/project/orders/update_remarks",
+      body: requestBody,
+      mediaType: "application/json",
     });
   }
 }

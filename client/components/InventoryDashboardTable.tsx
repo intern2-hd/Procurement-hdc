@@ -341,7 +341,7 @@ export const InventoryDashboardTable = ({
         </DropdownMenu>
       </div>
 
-      <div className="rounded-md border overflow-auto">
+      <div className="rounded-md relative border overflow-auto">
         <Table>
           <TableHeader>
             <TableRow>

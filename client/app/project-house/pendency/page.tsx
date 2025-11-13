@@ -1,4 +1,5 @@
 "use client";
+import * as React from "react";
 import { useEffect, useMemo, useState } from "react";
 import useSearchStore from "@/stores/searchStore";
 import useStore from "@/stores/authStore";
@@ -11,7 +12,14 @@ import { Button } from "@/components/ui/button";
 import { PendencyUploadDialog } from "@/components/ui/pendency-upload";
 import { toast } from "sonner";
 import { formatDistanceToNow, subDays } from "date-fns";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Edit3 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { RemarksDialog } from "@/components/ui/remarks-dialog";
 
 // 🔹 Import our new Service and Table
 import {
@@ -47,6 +55,14 @@ function PendencyOrdersPage() {
     null,
   );
   const [stockDialogOpen, setStockDialogOpen] = useState(false);
+  const [isRemarksDialogOpen, setIsRemarksDialogOpen] = useState(false);
+  const userRole = useStore((state) => state.user?.role);
+  // This state will hold the item(s) to be updated
+  const [remarkUpdateData, setRemarkUpdateData] = useState<{
+    items: { extern_order_no: string; sku: string }[];
+    initialValue: string | null;
+  } | null>(null);
+  const [viewRemark, setViewRemark] = React.useState<string | null>(null);
 
   // Main data loading function
   const loadAllData = async () => {
@@ -95,6 +111,120 @@ function PendencyOrdersPage() {
     fetchLastUploadTime();
     fetchLastStockUploadTime();
   }, []);
+
+  const handleEditRemark = (clickedRow: OrderSku) => {
+    const selectedKeys = Object.keys(rowSelection);
+    const hasSelection = selectedKeys.length > 0;
+
+    if (hasSelection) {
+      // CASE A: User has a selection. Update ALL selected rows.
+      const itemsToUpdate = selectedKeys.map((key) => {
+        const [extern_order_no, ...skuParts] = key.split("-");
+        const sku = skuParts.join("-");
+        return { extern_order_no, sku };
+      });
+
+      setRemarkUpdateData({
+        items: itemsToUpdate,
+        initialValue: "", // Start blank for bulk update
+      });
+    } else {
+      // CASE B: User has NO selection. Update ONLY the row they clicked.
+      setRemarkUpdateData({
+        items: [
+          { extern_order_no: clickedRow.extern_order_no, sku: clickedRow.sku },
+        ],
+        initialValue: clickedRow.remarks || null, // Use existing remark
+      });
+    }
+
+    setIsRemarksDialogOpen(true); // Open the dialog
+  };
+  // const openBulkRemarkDialog = () => {
+  //   const selectedKeys = Object.keys(rowSelection);
+  //   if (selectedKeys.length === 0) {
+  //     toast.info("Please select at least one item.");
+  //     return;
+  //   }
+
+  //   const itemsToUpdate = selectedKeys.map((key) => {
+  //     const [extern_order_no, ...skuParts] = key.split("-");
+  //     const sku = skuParts.join("-");
+  //     return { extern_order_no, sku };
+  //   });
+
+  //   setRemarkUpdateData({
+  //     items: itemsToUpdate,
+  //     initialValue: "", // For bulk, always start with a blank slate
+  //   });
+  //   setIsRemarksDialogOpen(true);
+  // };
+
+  // // This is passed to the Table (for SINGLE row)
+  // const openSingleRemarkDialog = (row: OrderSku) => {
+  //   setRemarkUpdateData({
+  //     items: [{ extern_order_no: row.extern_order_no, sku: row.sku }],
+  //     initialValue: row.remarks || null, // Pass existing remark
+  //   });
+  //   setIsRemarksDialogOpen(true);
+  // };
+
+  // This is called when the dialog "Save" button is clicked
+  // In handleSaveRemarks...
+  const handleSaveRemarks = async (remarks: string) => {
+    if (!remarkUpdateData) return;
+
+    toast.info(`Updating remarks for ${remarkUpdateData.items.length} item(s)...`);
+
+    // 1. Get the new remark text (or null)
+    const newRemarkText = remarks.trim() === "" ? null : remarks.trim();
+
+    try {
+      const res = await OrderSkuService.updateRemarks({
+        items: remarkUpdateData.items,
+        remarks: newRemarkText,
+      });
+
+      toast.success(res.message || "Remarks updated successfully!");
+
+      // 2. Get the new "updated at" time (from response or generate it)
+      const newUpdatedAt = res.updated_at || new Date().toISOString();
+
+      // 3. Create a quick lookup Set for the items we just updated
+      const updatedKeys = new Set(
+        remarkUpdateData.items.map((item) => `${item.extern_order_no}-${item.sku}`),
+      );
+
+      // 4. Manually update the 'allSkus' state
+      setAllSkus((prevSkus) =>
+        prevSkus.map((sku) => {
+          // Create the unique key for this SKU
+          const skuKey = `${sku.extern_order_no}-${sku.sku}`;
+
+          // Check if this is one of the SKUs we just updated
+          if (updatedKeys.has(skuKey)) {
+            // It is! Return a *new* object with the updated remarks
+            return {
+              ...sku,
+              remarks: newRemarkText,
+              remarks_updated_at: newUpdatedAt,
+            };
+          }
+
+          // It's not. Return the *exact same* object
+          return sku;
+        }),
+      );
+
+      // 5. Clear selection and close dialog
+      setRowSelection({});
+      setIsRemarksDialogOpen(false); // Close dialog on success
+      setRemarkUpdateData(null); // Clear update data
+    } catch (err: any) {
+      console.error("Remarks Update Error: ", err);
+      toast.error("Failed to update remarks", { description: err.message });
+    }
+  };
 
   // 🔹 This function now gets the dates from the dialog
   const handleFileUpload = async (
@@ -196,7 +326,26 @@ function PendencyOrdersPage() {
         res.message ||
           `Successfully ${priorityFlag ? "marked" : "removed"} priority.`,
       );
-      await loadAllData();
+      const updatedKeys = new Set(
+        itemsToUpdate.map((item) => `${item.extern_order_no}-${item.sku}`),
+      );
+      setAllSkus((prevSkus) =>
+        prevSkus.map((sku) => {
+          const skuKey = `${sku.extern_order_no}-${sku.sku}`;
+
+          // If this is an item we just updated...
+          if (updatedKeys.has(skuKey)) {
+            // ...return a NEW object with the changed priority
+            return {
+              ...sku,
+              priority_flag: priorityFlag,
+            };
+          }
+
+          // ...otherwise, return the original object
+          return sku;
+        }),
+      );
       setRowSelection({});
     } catch (err: any) {
       console.error("Priority Update Error: ", err);
@@ -207,87 +356,63 @@ function PendencyOrdersPage() {
   // 🔹 This filters the data based on the selected tab and search term
   // In PendencyOrdersPage.tsx
 
-  const { filteredData, counts } = useMemo(() => {
+  const { groupedData, counts } = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     const ninetyDaysAgo = subDays(new Date(), 90);
 
-    // 1. Create the three filtered lists of SKUs first
-    const pendingSkus: OrderSku[] = [];
-    const oldPendencySkus: OrderSku[] = [];
-    const closedSkus: OrderSku[] = [];
+    const pending: OrderSku[] = [];
+    const oldPendency: OrderSku[] = [];
+    const closed: OrderSku[] = [];
 
-    allSkus.forEach((sku) => {
-      if (sku.app_status === "Closed") {
-        closedSkus.push(sku);
-      } else {
-        const orderDate = sku.order_date ? new Date(sku.order_date) : new Date();
-        if (orderDate < ninetyDaysAgo) {
-          oldPendencySkus.push(sku);
-        } else {
-          pendingSkus.push(sku);
-        }
-      }
-    });
+    for (const sku of allSkus) {
+      if (sku.app_status === "Closed") closed.push(sku);
+      else if (new Date(sku.order_date) < ninetyDaysAgo) oldPendency.push(sku);
+      else pending.push(sku);
+    }
 
-    // 2. Helper function to get unique order counts from a list
-    const getUniqueOrderCount = (skus: OrderSku[]) => {
-      // Use a Set to store only unique order numbers
-      const orderNumbers = new Set<string>();
-      skus.forEach((sku) => orderNumbers.add(sku.extern_order_no));
-      return orderNumbers.size; // Get the count of unique items
-    };
-
-    // 3. Get the correct counts for the tabs
+    const getUniqueOrders = (list: OrderSku[]) =>
+      new Set(list.map((i) => i.extern_order_no)).size;
     const newCounts = {
-      Pending: getUniqueOrderCount(pendingSkus),
-      "Old Pendency": getUniqueOrderCount(oldPendencySkus),
-      Closed: getUniqueOrderCount(closedSkus),
+      Pending: getUniqueOrders(pending),
+      "Old Pendency": getUniqueOrders(oldPendency),
+      Closed: getUniqueOrders(closed),
     };
 
-    // 4. Determine which list to show in the table based on activeTab
-    let dataFilteredByStatus: OrderSku[];
-    if (activeTab === "Pending") dataFilteredByStatus = pendingSkus;
-    else if (activeTab === "Old Pendency") dataFilteredByStatus = oldPendencySkus;
-    else dataFilteredByStatus = closedSkus;
+    const activeList =
+      activeTab === "Old Pendency"
+        ? oldPendency
+        : activeTab === "Closed"
+          ? closed
+          : pending;
 
-    // 5. Apply search term to the *active* list
-    const finalFilteredData = !term
-      ? dataFilteredByStatus
-      : dataFilteredByStatus.filter((sku) =>
+    const filtered = term
+      ? activeList.filter((sku) =>
           [
             sku.extern_order_no,
             sku.sku,
             sku.customer_name,
             sku.order_status,
             sku.line_status,
-          ].some((val) => val?.toLowerCase().includes(term)),
-        );
+          ].some((v) => v?.toLowerCase().includes(term)),
+        )
+      : activeList;
 
-    return { filteredData: finalFilteredData, counts: newCounts };
+    // Group by order no once
+    const grouped = Object.values(
+      filtered.reduce(
+        (acc, item) => {
+          (acc[item.extern_order_no] ||= []).push(item);
+          return acc;
+        },
+        {} as Record<string, OrderSku[]>,
+      ),
+    ).map((items) => ({
+      ...items[0],
+      subRows: items.slice(1),
+    }));
+
+    return { groupedData: grouped, counts: newCounts };
   }, [allSkus, activeTab, searchTerm]);
-
-  const nestedData = useMemo(() => {
-    // Group all items by 'extern_order_no'
-    const groups: Record<string, OrderSku[]> = filteredData.reduce((acc, item) => {
-      const groupKey = item.extern_order_no;
-      if (!acc[groupKey]) {
-        acc[groupKey] = [];
-      }
-      acc[groupKey].push(item);
-      return acc;
-    }, {});
-    const groupedData = Object.values(groups).map(
-      (itemsInGroup): NestedOrderSku => {
-        const masterItem = itemsInGroup[0];
-        return {
-          ...masterItem,
-          subRows: itemsInGroup.slice(1),
-        };
-      },
-    );
-
-    return groupedData;
-  }, [filteredData]);
 
   // 🔹 This function updates the app_status for the selected rows
   const handleUpdateStatus = async (newStatus: "Pending" | "Closed") => {
@@ -311,13 +436,35 @@ function PendencyOrdersPage() {
         new_status: newStatus,
       });
       toast.success(res.message || "Status updated successfully!");
-      await loadAllData();
+      const updatedKeys = new Set(
+        itemsToUpdate.map((item) => `${item.extern_order_no}-${item.sku}`),
+      );
+
+      setAllSkus((prevSkus) =>
+        prevSkus.map((sku) => {
+          const skuKey = `${sku.extern_order_no}-${sku.sku}`;
+
+          // If this is an item we just updated...
+          if (updatedKeys.has(skuKey)) {
+            // ...return a NEW object with the changed status
+            return {
+              ...sku,
+              app_status: newStatus,
+            };
+          }
+
+          // ...otherwise, return the original object
+          return sku;
+        }),
+      );
       setRowSelection({});
     } catch (err: any) {
       console.error("Status Update Error: ", err);
       toast.error("Failed to update status", { description: err.message });
     }
   };
+  const memoHandleEditRemark = React.useCallback(handleEditRemark, [rowSelection]);
+  const memoHandleViewRemark = React.useCallback(setViewRemark, []);
 
   if (isLoading) {
     return (
@@ -443,6 +590,13 @@ function PendencyOrdersPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            {/* <Button
+              variant="outline"
+              disabled={Object.keys(rowSelection).length === 0}
+              onClick={openBulkRemarkDialog}
+            >
+              Update Remarks <Edit3 className="h-4 w-4 ml-2" />
+            </Button> */}
             <Button
               variant="outline"
               size="sm"
@@ -455,10 +609,32 @@ function PendencyOrdersPage() {
 
           {/* 🔹 Our new data table */}
           <PendencyTable
-            data={nestedData}
+            data={groupedData}
             rowSelection={rowSelection}
             setRowSelection={setRowSelection}
+            onEditRemark={memoHandleEditRemark}
+            onViewRemark={memoHandleViewRemark}
+            userRole={userRole}
           />
+          {remarkUpdateData && (
+            <RemarksDialog
+              open={isRemarksDialogOpen}
+              setOpen={setIsRemarksDialogOpen}
+              initialValue={remarkUpdateData.initialValue}
+              onSubmit={handleSaveRemarks}
+            />
+          )}
+
+          <Dialog open={!!viewRemark} onOpenChange={() => setViewRemark(null)}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Full Remark</DialogTitle>
+              </DialogHeader>
+              <div className="py-4 text-sm whitespace-pre-wrap max-h-[60vh] overflow-y-auto">
+                {viewRemark}
+              </div>
+            </DialogContent>
+          </Dialog>
         </>
       )}
     </div>
