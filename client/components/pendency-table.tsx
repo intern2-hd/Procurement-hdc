@@ -428,7 +428,7 @@ export const columns: ColumnDef<OrderSku>[] = [
       const remarkText = row.original.remarks || null;
 
       // 2. Define who can edit (Your roles: 3 and 7)
-      const canEditRoles = [3, 7];
+      const canEditRoles = [5, 7];
       const canEdit = userRole && canEditRoles.includes(userRole);
 
       // 3. Create ONE click handler
@@ -523,7 +523,7 @@ export function PendencyTable({
   //     );
   //   },
   // };
-  const canSeeSensitive = userRole && [3, 4, 7].includes(userRole);
+  const canSeeSensitive = userRole && [5, 4, 7].includes(userRole);
 
   // Hide sensitive columns for others
   const filteredColumns = React.useMemo(() => {
