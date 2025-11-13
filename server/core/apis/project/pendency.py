@@ -705,7 +705,7 @@ def get_all_order_skus(user_id, user_role):
         )
 
         # 🔹 2. Determine whether user can see sensitive fields
-        can_view_sensitive = user_role in [3, 4, 7]
+        can_view_sensitive = user_role in [5, 4, 7]
 
         # 🔹 3. Build results list efficiently
         results = []
