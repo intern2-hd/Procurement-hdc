@@ -325,99 +325,6 @@ export const columns: ColumnDef<OrderSku>[] = [
     },
   },
   {
-    accessorKey: "order_type",
-    header: "Order Type",
-    cell: ({ row }) => {
-      // ONLY show for parent rows
-      return row.depth === 0 ? (
-        <div className="text-center">{row.getValue("order_type")}</div>
-      ) : null;
-    },
-  },
-  {
-    accessorKey: "order_amount",
-    header: "Order Amount",
-    cell: ({ row }) => {
-      // ONLY show for parent rows
-      if (row.depth > 0) return null;
-
-      const amount = parseFloat(row.getValue("order_amount") || "0");
-      // Format to 2 decimal places
-      const formatted = new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR", // Or your local currency
-        minimumFractionDigits: 2,
-      }).format(amount);
-
-      return <div className="text-center">{formatted}</div>;
-    },
-  },
-  {
-    accessorKey: "customer_name",
-    header: "Customer Name",
-    cell: ({ row }) => {
-      // ONLY show for parent rows
-      return row.depth === 0 ? (
-        <div className="text-center">{row.getValue("customer_name")}</div>
-      ) : null;
-    },
-  },
-  {
-    accessorKey: "phone_number",
-    header: "Phone Number",
-    cell: ({ row }) => {
-      // ONLY show for parent rows
-      if (row.depth === 0) {
-        const fullNumber = row.getValue("phone_number") as string;
-
-        // Check if the number is a string and starts with "91"
-        if (typeof fullNumber === "string" && fullNumber.startsWith("91")) {
-          // Return the number starting from the 3rd character
-          return <div>{fullNumber.slice(2)}</div>;
-        }
-
-        // Otherwise, return the original number
-        return <div>{fullNumber}</div>;
-      }
-      return null;
-    },
-  },
-
-  {
-    accessorKey: "ship_by_date",
-    header: ({ column }) => (
-      <Button
-        variant="ghost"
-        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-      >
-        Ship By Date
-        <ArrowUpDown className="ml-2 h-4 w-4" />
-      </Button>
-    ),
-    cell: ({ row }) => {
-      // ONLY show for parent rows
-      if (row.depth > 0) return null;
-
-      const dateStr = row.getValue("ship_by_date") as string;
-      const formattedDate = dateStr
-        ? format(new Date(dateStr), "MMM do, yyyy")
-        : "N/A";
-      return <div className="text-center">{formattedDate}</div>;
-    },
-  },
-
-  {
-    accessorKey: "ship_city",
-    header: "Ship City",
-    cell: ({ row }) => {
-      // ONLY show for parent rows
-      return row.depth === 0 ? (
-        <div className="text-center">{row.getValue("ship_city")}</div>
-      ) : null;
-    },
-  },
-
-  {
     accessorKey: "remarks",
     header: "Remarks",
     cell: ({ row, table }) => {
@@ -492,6 +399,97 @@ export const columns: ColumnDef<OrderSku>[] = [
         ? format(new Date(dateStr), "MMM d, h:mm a")
         : ""; // Empty if no remark
       return <div className="text-center min-w-[140px]">{formattedDate}</div>;
+    },
+  },
+  {
+    accessorKey: "ship_by_date",
+    header: ({ column }) => (
+      <Button
+        variant="ghost"
+        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+      >
+        Ship By Date
+        <ArrowUpDown className="ml-2 h-4 w-4" />
+      </Button>
+    ),
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      if (row.depth > 0) return null;
+
+      const dateStr = row.getValue("ship_by_date") as string;
+      const formattedDate = dateStr
+        ? format(new Date(dateStr), "MMM do, yyyy")
+        : "N/A";
+      return <div className="text-center">{formattedDate}</div>;
+    },
+  },
+  {
+    accessorKey: "order_type",
+    header: "Order Type",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      return row.depth === 0 ? (
+        <div className="text-center">{row.getValue("order_type")}</div>
+      ) : null;
+    },
+  },
+  {
+    accessorKey: "order_amount",
+    header: "Order Amount",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      if (row.depth > 0) return null;
+
+      const amount = parseFloat(row.getValue("order_amount") || "0");
+      // Format to 2 decimal places
+      const formatted = new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR", // Or your local currency
+        minimumFractionDigits: 2,
+      }).format(amount);
+
+      return <div className="text-center">{formatted}</div>;
+    },
+  },
+  {
+    accessorKey: "customer_name",
+    header: "Customer Name",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      return row.depth === 0 ? (
+        <div className="text-center">{row.getValue("customer_name")}</div>
+      ) : null;
+    },
+  },
+  {
+    accessorKey: "phone_number",
+    header: "Phone Number",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      if (row.depth === 0) {
+        const fullNumber = row.getValue("phone_number") as string;
+
+        // Check if the number is a string and starts with "91"
+        if (typeof fullNumber === "string" && fullNumber.startsWith("91")) {
+          // Return the number starting from the 3rd character
+          return <div>{fullNumber.slice(2)}</div>;
+        }
+
+        // Otherwise, return the original number
+        return <div>{fullNumber}</div>;
+      }
+      return null;
+    },
+  },
+
+  {
+    accessorKey: "ship_city",
+    header: "Ship City",
+    cell: ({ row }) => {
+      // ONLY show for parent rows
+      return row.depth === 0 ? (
+        <div className="text-center">{row.getValue("ship_city")}</div>
+      ) : null;
     },
   },
 ];

@@ -33,8 +33,8 @@ export type SkuSummary = {
   days_gt_45: number;
   days_30_45: number;
   days_15_30: number;
-  days_7_15: number;
-  days_lt_7: number;
+  days_5_15: number;
+  days_lt_5: number;
   grand_total: number;
   name?: string | null; // 🔹 ADD THIS
   image_url?: string | null; // 🔹 ADD THIS
