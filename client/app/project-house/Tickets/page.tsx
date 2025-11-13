@@ -1,12 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import TicketRowGroup from "@/components/project/ticketPreview";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { UsersService } from "@/middleware";
-// NOTE: Removed unused 'promise' import from zod
 
-// Create a simple Skeleton Loader Component for demonstration
 const TicketsSkeleton = () => (
   <div className="container mx-auto py-8 px-4">
     <div className="animate-pulse space-y-4">
@@ -18,44 +16,43 @@ const TicketsSkeleton = () => (
 );
 
 export default function TicketsPageClient() {
-  const [tickets, setTickets] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  // 🧠 Fetch tickets
+  const {
+    data: ticketsRes,
+    isLoading: isTicketsLoading,
+    refetch: refetchTickets,
+  } = useQuery({
+    queryKey: ["tickets"],
+    queryFn: () => TicketServices.getTickets(),
+    staleTime: 1000 * 60 * 2, // 2 min cache
+  });
 
-  useEffect(()=>{
-  const start = performance.now();
+  // 👥 Fetch users separately in parallel (cached)
+  const {
+    data: usersRes,
+    isLoading: isUsersLoading,
+    refetch: refetchUsers,
+  } = useQuery({
+    queryKey: ["users"],
+    queryFn: () => UsersService.getAllUser(),
+    staleTime: 1000 * 60 * 5, // 5 min cache
+  });
 
-  return ()=>{
-    const end = performance.now();
-    console.log("⏱ TicketPage mount -> unmount", (end - start).toFixed(2), "ms");
-  }
-
-},[])
-
-  const fetchTickets = async () => {
-    setIsLoading(true);
-    try {
-      const [ticketsRes, usersRes] = await Promise.all([
-        TicketServices.getTickets(),
-        UsersService.getAllUser()
-      ]);
-      console.log("✅ Tickets fetched:", ticketsRes);
-      setTickets(ticketsRes.data || ticketsRes || []);
-      setUsers(usersRes.data || usersRes || []);
-    } catch (err) {
-      console.error("Failed to fetch tickets/users", err);
-      setTickets([]);
-      setUsers([]);
-    } finally {
-      setIsLoading(false);
-    }
+  // 🔄 Refresh handler
+  const handleRefresh = async () => {
+    await Promise.all([refetchTickets(), refetchUsers()]);
   };
 
-  useEffect(() => {
-    fetchTickets();
-  }, []);
+  if (isTicketsLoading || isUsersLoading) return <TicketsSkeleton />;
 
-  if (isLoading) return <TicketsSkeleton />;
+  const tickets = ticketsRes?.data || ticketsRes || [];
+  const users = usersRes?.data || usersRes || [];
 
-  return <TicketRowGroup  tickets={tickets} allUsers={users} onRefresh={fetchTickets} />;
+  return (
+    <TicketRowGroup
+      tickets={tickets}
+      allUsers={users}
+      onRefresh={handleRefresh}
+    />
+  );
 }
