@@ -572,6 +572,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     setIsCarouselOpen(true);
   };
 
+  const handleImageAreaClick = () => {
+    imagePreviewRef.current?.focus();
+  };
+
   // web cameara images
   const [showCamera, setShowCamera] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
