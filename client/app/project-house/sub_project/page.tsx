@@ -1,91 +1,91 @@
-// app/project-house/sub-tickets/page.tsx
 "use client";
 
-import { useEffect, useState } from "react";
-// We can reuse PreviewSubTicket, but rename it locally for clarity in this context
+import { useQuery } from "@tanstack/react-query";
 import PreviewSubTicket from "@/components/project/previewSubTicket"; 
-import { TicketServices } from '@/middleware/services/project-house/ticketServices';
-import { User } from "@/middleware/models/User";
-import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
+import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { UsersService } from "@/middleware";
-import { Loader2 } from 'lucide-react';
+import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
+import { User } from "@/middleware/models/User";
 
-// Re-use the skeleton for loading
+// Skeleton Loader
 const TicketsSkeleton = () => (
-    <div className="container mx-auto py-8 px-4">
-        <div className="animate-pulse space-y-4">
-            <div className="h-10 bg-gray-700 rounded w-full"></div>
-            <div className="h-40 bg-gray-700 rounded w-full"></div>
-        </div>
+  <div className="container mx-auto py-8 px-4">
+    <div className="animate-pulse space-y-4">
+      <div className="h-10 bg-gray-700 rounded w-full"></div>
+      <div className="h-40 bg-gray-700 rounded w-full"></div>
     </div>
+  </div>
 );
 
 export default function AllSubTicketsPage() {
-    
-    // We fetch ALL sub-tickets, not just one parent's children
-    const [allSubTickets, setAllSubTickets] = useState<TicketBifurcation[]>([]); 
-    const [allUsers, setAllUsers] = useState<User[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
+  // 🧠 1️⃣ Fetch Sub-Tickets (with caching)
+  const {
+    data: subTicketsRes,
+    isLoading: isSubTicketsLoading,
+    refetch: refetchSubTickets,
+  } = useQuery({
+    queryKey: ["subTickets"],
+    queryFn: async () => {
+      const start = performance.now();
+      const res = await TicketServices.getSubTickets();
+      console.log(
+        "⏱ /sub-tickets API time:",
+        (performance.now() - start).toFixed(2),
+        "ms"
+      );
+      return res;
+    },
+    staleTime: 1000 * 60 * 5, // 5 mins cache
+  });
 
+  // 👥 2️⃣ Fetch Users (cached globally)
+  const {
+    data: usersRes,
+    isLoading: isUsersLoading,
+    refetch: refetchUsers,
+  } = useQuery({
+    queryKey: ["users"],
+    queryFn: () => UsersService.getAllUser(),
+    staleTime: 1000 * 60 * 10, // cache users longer
+  });
 
-    useEffect(()=>{
-  const start = performance.now();
+  // 🔄 3️⃣ Manual Refresh Handler
+  const handleRefresh = async () => {
+    await Promise.all([refetchSubTickets(), refetchUsers()]);
+  };
 
-  return ()=>{
-    const end = performance.now();
-    console.log("⏱ subProjectpage mount -> unmount", (end - start).toFixed(2), "ms");
-  }
+  // 🌀 4️⃣ Loading State
+  if (isSubTicketsLoading || isUsersLoading) return <TicketsSkeleton />;
 
-},[])
+  // ✅ 5️⃣ Normalize Data
+  const allSubTickets: TicketBifurcation[] =
+    subTicketsRes?.data || subTicketsRes || [];
+  const allUsers: User[] = usersRes?.data || usersRes || [];
 
-    const loadData = async () => {
-        setIsLoading(true);
-        try {
-            // Fetch ALL sub-tickets and the user list concurrently
-            const [subTicketsRes, usersRes] = await Promise.all([
-                TicketServices.getSubTickets(), // 🌟 NEW API CALL
-                UsersService.getAllUser(),
-            ]);
+  // 🧱 6️⃣ Dummy parentTicket (global context)
+  const dummyParentTicket: TicketBifurcation = {
+    project_id: 0,
+    project_name: "All Sub-Tickets",
+    owner_id: 0,
+    requester_id: 0,
+    skus: [],
+    status: "Global View",
+    state: "Global",
+    parent_id: null,
+  };
 
-
-            console.log("✅ All Sub-Tickets fetched:", subTicketsRes);
-            setAllSubTickets(subTicketsRes); 
-            setAllUsers(usersRes.data || usersRes || []); 
-
-        } catch (error) {
-            console.error(`Error loading all sub-tickets:`, error);
-            setAllSubTickets([]);
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        loadData();
-    }, []); 
-
-    if (isLoading) return <TicketsSkeleton />;
-
-    // For this list view, we need a slight adjustment to the PreviewSubTicket component props.
-    // Since there is no single parent, we pass a dummy/empty parentTicket object.
-    const dummyParentTicket: TicketBifurcation = {
-        project_id: 0, // Indicate this is a global view
-        project_name: "All Sub-Tickets",
-        // Fill other required fields with safe defaults or nulls
-        owner_id: 0, requester_id: 0, skus: [],
-        status: "Global View", state: "Global",
-        parent_id: null,
-    };
-
-    return (
-        <div className="p-4">
-            <h1 className="text-3xl font-bold text-white mb-6">Global Sub-Ticket List</h1>
-            <PreviewSubTicket 
-                parentTicket={dummyParentTicket} // Passing a dummy object for the parent context
-                subTickets={allSubTickets} 
-                allUsers={allUsers}
-                onRefresh={loadData} // Allow refreshing the global list
-            />
-        </div>
-    );
+  // 🧩 7️⃣ Render
+  return (
+    <div className="p-4">
+      <h1 className="text-3xl font-bold text-white mb-6">
+        Global Sub-Ticket List
+      </h1>
+      <PreviewSubTicket
+        parentTicket={dummyParentTicket}
+        subTickets={allSubTickets}
+        allUsers={allUsers}
+        onRefresh={handleRefresh}
+      />
+    </div>
+  );
 }
