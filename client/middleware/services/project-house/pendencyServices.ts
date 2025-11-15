@@ -23,6 +23,7 @@ export type OrderSku = {
   ship_city?: string | null;
   remarks?: string | null;
   remarks_updated_at?: string | null;
+  actionable_date?: string | null;
   image_url?: string | null;
   product_name?: string | null;
 };
@@ -55,6 +56,7 @@ export type UpdatePriorityPayload = {
     sku: string;
   }>;
   priority_flag: boolean;
+  actionable_date?: string;
 };
 export type UpdateRemarksPayload = {
   items: Array<{
@@ -63,6 +65,7 @@ export type UpdateRemarksPayload = {
   }>;
   // The new remark text, or null to clear it
   remarks: string | null;
+  actionable_date?: string;
 };
 
 // 3. Create the Service class
@@ -202,6 +205,16 @@ export class OrderSkuService {
       url: "/project/orders/update_remarks",
       body: requestBody,
       mediaType: "application/json",
+    });
+  }
+  /**
+   * @returns OrderSku An array of actionable order SKU items
+   * @throws ApiError
+   */
+  public static getActionableOrders(): CancelablePromise<Array<OrderSku>> {
+    return __request(OpenAPI, {
+      method: "GET", // This matches the new endpoint we created in the backend
+      url: "/project/orders/actions",
     });
   }
 }

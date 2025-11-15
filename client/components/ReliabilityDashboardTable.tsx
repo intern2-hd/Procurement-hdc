@@ -8,7 +8,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@/components/ui/sticky-table";
 import {
   HoverCard,
   HoverCardContent,
@@ -56,9 +56,9 @@ export const ReliabilityDashboardTable = ({
   data,
 }: ReliabilityDashboardTableProps) => {
   return (
-    <div className="rounded-md border overflow-auto mt-4">
+    <div className="rounded-md border  relative max-h-[70vh] overflow-auto mt-4">
       <Table>
-        <TableHeader>
+        <TableHeader className="sticky top-0 bg-background z-10">
           <TableRow>
             <TableHead>SKU</TableHead>
             <TableHead>Owner</TableHead>
