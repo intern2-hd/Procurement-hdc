@@ -402,6 +402,26 @@ export const columns: ColumnDef<OrderSku>[] = [
     },
   },
   {
+    accessorKey: "actionable_date",
+    header: ({ column }) => (
+      <Button
+        variant="ghost"
+        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+      >
+        Action Date
+        <ArrowUpDown className="ml-2 h-4 w-4" />
+      </Button>
+    ),
+    cell: ({ row }) => {
+      const dateStr = row.getValue("actionable_date") as string;
+      // API sends 'YYYY-MM-DD'
+      const formattedDate = dateStr
+        ? format(new Date(dateStr), "dd MMM, yyyy") // Format: 25 Oct, 2025
+        : "";
+      return <div className="text-center min-w-[120px]">{formattedDate}</div>;
+    },
+  },
+  {
     accessorKey: "ship_by_date",
     header: ({ column }) => (
       <Button

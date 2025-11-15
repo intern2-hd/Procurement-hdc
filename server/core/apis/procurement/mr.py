@@ -20,6 +20,7 @@ from core.libs.one_drive import (
     get_token,
     upload_file_by_id,
 )
+from flask import send_file
 from core.libs.response import APIResponse
 from core.libs.sms import po_release_sms
 from core.libs.user_helper import role_required
@@ -668,6 +669,17 @@ def delete_file_later(filepath, delay=60):
             logging.error(f"Error deleting file after delay: {e}")
 
     threading.Thread(target=_delete, daemon=True).start()
+
+
+@mr_resources.route("/upload/<path:filename>")
+def serve_pdf(filename):
+    file_path = os.path.join("upload", filename)
+    return send_file(
+        file_path,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="application/pdf",
+    )
 
 
 @mr_resources.route("/po-upload/<int:mrid>", methods=["PATCH"], strict_slashes=False)
