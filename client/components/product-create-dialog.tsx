@@ -325,9 +325,8 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     imagePreviewRef.current?.focus();
   };
 
-  
   useEffect(() => {
-    const currentRef = imagePreviewRef.current; 
+    const currentRef = imagePreviewRef.current;
     if (currentRef) {
       currentRef.addEventListener("paste", handlePaste);
       currentRef.addEventListener("focus", () => setShowPasteMessage(true));
@@ -537,9 +536,13 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         id={fieldConfig.name}
                         type={fieldConfig.type === "number" ? "number" : "text"}
                         value={formState[fieldConfig.name] ?? ""}
-                        onChange={(e) =>
-                          handleFormChange(fieldConfig.name, e.target.value)
-                        }
+                        onChange={(e) => {
+                          let value = e.target.value;
+                          if (fieldConfig.name === "sku") {
+                            value = value.toUpperCase();
+                          }
+                          handleFormChange(fieldConfig.name, value);
+                        }}
                       />
                     </div>
                   ))}
@@ -573,11 +576,11 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         type={fieldConfig.type === "number" ? "number" : "text"}
                         value={formState[fieldConfig.name] ?? ""}
                         onChange={(e) => {
-      let v = e.target.value;
-      // if sku -> auto uppercase
-      if (fieldConfig.name === "sku") v = v.toUpperCase();
-      handleFormChange(fieldConfig.name, v);
-   }}
+                          let v = e.target.value;
+                          // if sku -> auto uppercase
+                          if (fieldConfig.name === "sku") v = v.toUpperCase();
+                          handleFormChange(fieldConfig.name, v);
+                        }}
                       />
                     </div>
                   ))}

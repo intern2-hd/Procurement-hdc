@@ -85,7 +85,10 @@ def _save_last_upload_time():
         db.session.commit()
         cache.delete(key)
         cache.delete("pendency-summary")
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+        cache.delete("actions:sensitive")
+        cache.delete("actions:non-sensitive")
         print("✅ Saved last SKU upload time.")
     except Exception as e:
         db.session.rollback()
@@ -105,7 +108,10 @@ def _save_last_stock_upload_time():
         db.session.commit()
         cache.delete(key)
         cache.delete("pendency-summary")
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+        cache.delete("actions:sensitive")
+        cache.delete("actions:non-sensitive")
         print("✅ Saved last stock upload time.")
     except Exception as e:
         db.session.rollback()
@@ -549,7 +555,8 @@ def upload_stock(user_id, user_role):
             db.session.commit()
             cache.delete(key)
             cache.delete("pendency-summary")
-            cache.delete("all-pendency")
+            cache.delete("all-pendency:sensitive")
+            cache.delete("all-pendency:non-sensitive")
             print("✅ Saved last stock upload time.")
         except Exception as e:
             db.session.rollback()
@@ -647,7 +654,8 @@ def upload_stock(user_id, user_role):
             db.session.commit()
             cache.delete(key)
             cache.delete("pendency-summary")
-            cache.delete("all-pendency")
+            cache.delete("all-pendency:sensitive")
+            cache.delete("all-pendency:non-sensitive")
             print("✅ Saved last stock upload time.")
         except Exception as e:
             db.session.rollback()
@@ -691,11 +699,23 @@ def get_last_stock_upload_time(user_id, user_role):
 @pendency_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
-@cache.cached(timeout=3600, key_prefix="all-pendency")
 def get_all_order_skus(user_id, user_role):
     """Get all Order SKUs"""
     try:
-        # 🔹 1. Join OrderSku with Products table directly
+        # 🔹 1. Determine role and create the cache key FIRST
+        can_view_sensitive = user_role in [5, 4, 7]
+
+        if can_view_sensitive:
+            cache_key = "all-pendency:sensitive"
+        else:
+            cache_key = "all-pendency:non-sensitive"
+
+        # 🔹 2. Check the cache with your new, role-specific key
+        cached_data = cache.get(cache_key)
+        if cached_data:
+            return APIResponse.respond(cached_data, 200)
+
+        # 🔹 3. CACHE MISS: Run your database query
         order_skus = (
             db.session.query(
                 OrderSku, Product.image_url, Product.name.label("product_name")
@@ -704,10 +724,7 @@ def get_all_order_skus(user_id, user_role):
             .all()
         )
 
-        # 🔹 2. Determine whether user can see sensitive fields
-        can_view_sensitive = user_role in [5, 4, 7]
-
-        # 🔹 3. Build results list efficiently
+        # 🔹 4. Build results list
         results = []
         for sku, image_url, product_name in order_skus:
             item = {
@@ -727,12 +744,14 @@ def get_all_order_skus(user_id, user_role):
                     if sku.remarks_updated_at
                     else None
                 ),
-                # 🔹 From products table
+                "actionable_date": (
+                    sku.actionable_date.isoformat() if sku.actionable_date else None
+                ),
                 "image_url": image_url,
                 "product_name": product_name,
             }
 
-            # 🔹 Add sensitive fields only for allowed roles
+            # 🔹 Add sensitive fields (logic is already correct)
             if can_view_sensitive:
                 item.update(
                     {
@@ -746,8 +765,10 @@ def get_all_order_skus(user_id, user_role):
                         ),
                     }
                 )
-
             results.append(item)
+
+        # 🔹 5. Set the cache using your role-specific key before returning
+        cache.set(cache_key, results, timeout=3600)
 
         return APIResponse.respond(results, 200)
 
@@ -777,32 +798,32 @@ def get_pendency_summary(user_id, user_role):
         # 5. Sorts by the buckets as requested
         sql_query = text(
             f"""
-            SELECT
-                p.sku,
-                COALESCE(prod.available_stock, NULL) AS available_qty,
-                prod.name,
-                prod.image_url,
-                SUM(CASE WHEN p.order_date < (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
-                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
-                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
-                SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '7 days') THEN p.open_qty ELSE 0 END) AS "days_7_15",
-                SUM(CASE WHEN p.order_date > (NOW() - INTERVAL '7 days') THEN p.open_qty ELSE 0 END) AS "days_lt_7",
-                SUM(p.open_qty) AS "grand_total"
-            FROM
-                {order_sku_table} p
-            LEFT JOIN
-                {product_table} prod ON p.sku = prod.sku
-            WHERE
-                p.app_status != 'Closed'
-            GROUP BY
-                p.sku, prod.available_stock,prod.name,prod.image_url
-            ORDER BY
-                "days_gt_45" DESC,
-                "days_30_45" DESC,
-                "days_15_30" DESC,
-                "days_7_15" DESC,
-                "days_lt_7" DESC;
-        """
+    SELECT
+        p.sku,
+        COALESCE(prod.available_stock, NULL) AS available_qty,
+        prod.name,
+        prod.image_url,
+        SUM(CASE WHEN p.order_date <= (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
+        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
+        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
+        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
+        SUM(CASE WHEN p.order_date >= (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
+        SUM(p.open_qty) AS "grand_total"
+    FROM
+        {order_sku_table} p
+    LEFT JOIN
+        {product_table} prod ON p.sku = prod.sku
+    WHERE
+        p.app_status != 'Closed'
+    GROUP BY
+        p.sku, prod.available_stock,prod.name,prod.image_url
+    ORDER BY
+        "days_gt_45" DESC,
+        "days_30_45" DESC,
+        "days_15_30" DESC,
+        "days_5_15" DESC,
+        "days_lt_5" DESC;
+"""
         )
 
         result = db.session.execute(sql_query).fetchall()
@@ -876,7 +897,10 @@ def update_status(user_id, user_role):
 
         db.session.commit()
         cache.delete("pendency-summary")
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+        cache.delete("actions:sensitive")
+        cache.delete("actions:non-sensitive")
         return APIResponse.respond(
             {
                 "message": f"Successfully updated {updated_count} items to '{new_status}'"
@@ -906,6 +930,30 @@ def update_priority(user_id, user_role):
     items = data["items"]
     priority_flag = bool(data["priority_flag"])
 
+    actionable_date_str = data.get("actionable_date")
+    actionable_date_obj = None
+
+    if priority_flag and not actionable_date_str:
+        return APIResponse.respond(
+            {"message": "Actionable date is required when setting priority"}, 400
+        )
+
+    if actionable_date_str:
+        try:
+            actionable_date_obj = datetime.strptime(
+                actionable_date_str, "%Y-%m-%d"
+            ).date()
+        except ValueError:
+            return APIResponse.respond(
+                {"message": "Invalid date format. Use YYYY-MM-DD"}, 400
+            )
+
+    # This is the dictionary of fields to update
+    update_data = {"priority_flag": priority_flag}
+    if priority_flag and actionable_date_obj:
+        # Only add the date if we are setting priority
+        update_data["actionable_date"] = actionable_date_obj
+
     if not isinstance(items, list) or not items:
         return APIResponse.respond({"message": "Items must be a non-empty list"}, 400)
 
@@ -923,19 +971,19 @@ def update_priority(user_id, user_role):
             )
 
         # Batch update
-        updated_count = (
-            db.session.query(OrderSku)
-            .filter(
-                tuple_(
-                    func.upper(func.trim(OrderSku.extern_order_no)),
-                    func.upper(func.trim(OrderSku.sku)),
-                ).in_(keys)
-            )
-            .update({"priority_flag": priority_flag}, synchronize_session=False)
+        update_query = db.session.query(OrderSku).filter(
+            tuple_(
+                func.upper(func.trim(OrderSku.extern_order_no)),
+                func.upper(func.trim(OrderSku.sku)),
+            ).in_(keys)
         )
+        updated_count = update_query.update(update_data, synchronize_session=False)
 
         db.session.commit()
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+        cache.delete("actions:sensitive")
+        cache.delete("actions:non-sensitive")
 
         return APIResponse.respond(
             {
@@ -967,7 +1015,22 @@ def update_remarks(user_id, user_role):
 
     items = data["items"]
     new_remark = data["remarks"]  # This can be a string or null
+    actionable_date_str = data.get("actionable_date")
+    actionable_date_obj = None
+    if new_remark and new_remark.strip() != "" and not actionable_date_str:
+        return APIResponse.respond(
+            {"message": "Actionable date is required when adding/updating remarks"}, 400
+        )
 
+    if actionable_date_str:
+        try:
+            actionable_date_obj = datetime.strptime(
+                actionable_date_str, "%Y-%m-%d"
+            ).date()
+        except ValueError:
+            return APIResponse.respond(
+                {"message": "Invalid date format. Use YYYY-MM-DD"}, 400
+            )
     # Get the current time in IST
     # We set this *once* so all updated rows get the same timestamp
     # ist = pytz.timezone("Asia/Kolkata")
@@ -984,6 +1047,12 @@ def update_remarks(user_id, user_role):
         "remarks": new_remark,
         "remarks_updated_at": now_timestamp if new_remark else None,
     }
+    if new_remark and actionable_date_obj:
+        update_data["actionable_date"] = actionable_date_obj
+    elif not new_remark:
+        # Optional: If you clear the remark, do you want to clear the date?
+        update_data["actionable_date"] = None
+        pass
 
     if not isinstance(items, list) or not items:
         return APIResponse.respond({"message": "Items must be a non-empty list"}, 400)
@@ -1015,7 +1084,10 @@ def update_remarks(user_id, user_role):
 
         db.session.commit()
         # Clear the cache so frontend sees new data
-        cache.delete("all-pendency")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+        cache.delete("actions:sensitive")
+        cache.delete("actions:non-sensitive")
 
         return APIResponse.respond(
             {"message": f"Successfully updated remarks for {updated_count} item(s)"},
@@ -1025,6 +1097,93 @@ def update_remarks(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@pendency_resources.route("/actions", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_actionable_orders(user_id, user_role):
+    """
+    Get all "open" pendency items that have a priority flag
+    or a non-null remark.
+    """
+    try:
+        # 🔹 1. Determine role
+        can_view_sensitive = user_role in [5, 4, 7]
+        if can_view_sensitive:
+            cache_key = "actions:sensitive"
+        else:
+            cache_key = "actions:non-sensitive"
+
+        # 🔹 2. Check the cache with your new, role-specific key
+        cached_data = cache.get(cache_key)
+        if cached_data:
+            return APIResponse.respond(cached_data, 200)
+
+        # 🔹 2. Run the query
+        actionable_orders = (
+            db.session.query(
+                OrderSku, Product.image_url, Product.name.label("product_name")
+            )
+            .outerjoin(Product, OrderSku.sku == Product.sku)
+            .filter(
+                # Rule 1: Only "open" orders
+                OrderSku.app_status == "Pending",
+                # Rule 2: Priority OR Remarks
+                or_(OrderSku.priority_flag == True, OrderSku.remarks != None),
+            )
+            .order_by(OrderSku.actionable_date.asc(), OrderSku.order_date.desc())
+            .all()
+        )
+
+        # 🔹 3. Build results list
+        results = []
+        for sku, image_url, product_name in actionable_orders:
+            item = {
+                "extern_order_no": sku.extern_order_no,
+                "sku": sku.sku,
+                "total_qty": sku.total_qty,
+                "open_qty": sku.open_qty,
+                "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
+                "priority_flag": sku.priority_flag,
+                "order_date": sku.order_date.isoformat() if sku.order_date else None,
+                "order_status": sku.order_status,
+                "line_status": sku.line_status,
+                "app_status": sku.app_status,
+                "remarks": sku.remarks,
+                "remarks_updated_at": (
+                    sku.remarks_updated_at.isoformat()
+                    if sku.remarks_updated_at
+                    else None
+                ),
+                # --- Our new field ---
+                "actionable_date": (
+                    sku.actionable_date.isoformat() if sku.actionable_date else None
+                ),
+                "image_url": image_url,
+                "product_name": product_name,
+            }
+
+            if can_view_sensitive:
+                item.update(
+                    {
+                        "customer_name": sku.customer_name,
+                        "phone_number": sku.phone_number,
+                        "order_type": sku.order_type,
+                        "order_amount": sku.order_amount,
+                        "ship_city": sku.ship_city,
+                        "ship_by_date": (
+                            sku.ship_by_date.isoformat() if sku.ship_by_date else None
+                        ),
+                    }
+                )
+            results.append(item)
+        cache.set(cache_key, results, timeout=3600)
+
+        return APIResponse.respond(results, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @pendency_resources.route("/last_upload_time", methods=["GET"])
