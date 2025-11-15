@@ -50,6 +50,7 @@ class OrderSku(db.Model):
     priority_flag = db.Column(db.Boolean, nullable=False, default=False, index=True)
     remarks = db.Column(db.Text, nullable=True)
     remarks_updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    actionable_date = db.Column(db.Date, nullable=True, index=True)
 
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
     # updated_at = db.Column(

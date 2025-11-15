@@ -17,7 +17,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@/components/ui/sticky-table";
 import {
   Tooltip,
   TooltipContent,
@@ -341,9 +341,9 @@ export const InventoryDashboardTable = ({
         </DropdownMenu>
       </div>
 
-      <div className="rounded-md relative border overflow-auto">
+      <div className="rounded-md border relative max-h-[70vh] overflow-auto">
         <Table>
-          <TableHeader>
+          <TableHeader className="sticky top-0 bg-background z-10">
             <TableRow>
               {columnConfigs
                 .filter((col) => visibleColumns.includes(col.key))
