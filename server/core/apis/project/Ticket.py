@@ -820,8 +820,8 @@ def get_all_tickets_and_subtickets(user_id, user_role):
         main_tickets = (
             db.session.query(Ticket)
             .options(
-                selectinload(Ticket.sub_tickets)  # eager load children
-                .selectinload(Ticket.skus)        # eager load sub-ticket SKUs
+                  # eager load children
+                selectinload(Ticket.skus)        # eager load sub-ticket SKUs
                 .selectinload(TicketSku.sku),     # eager load SKU model details
                 selectinload(Ticket.skus).selectinload(TicketSku.sku),  # eager load main ticket SKUs
             )

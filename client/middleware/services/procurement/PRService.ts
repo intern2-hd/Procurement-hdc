@@ -6,10 +6,19 @@ import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraCh
 
 export class PRService {
   // List all PRs
-  public static getAllPRs(): CancelablePromise<Array<PR>> {
+  public static getAllPRs(
+    page: number = 1,
+    limit: number = 20,
+    search: string = ""
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/pr/all",
+      query: {
+        page,
+        limit,
+        search,   // ⬅️ IMPORTANT
+      },
       errors: {
         500: "Internal Server Error",
         204: "No PR Found",
@@ -17,18 +26,26 @@ export class PRService {
     });
   }
 
-  // List new PRs
-  public static getNewPRs(): CancelablePromise<Array<PR>> {
+  // List NEW PRs
+  public static getNewPRs(
+    page: number = 1,
+    limit: number = 20,
+    search: string = ""
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/pr/new",
+      query: {
+        page,
+        limit,
+        search,  // ⬅️ IMPORTANT
+      },
       errors: {
         500: "Internal Server Error",
         204: "No PR Found",
       },
     });
   }
-
   // Get a PR with ID
   public static getPR(id: number): CancelablePromise<PR> {
     return __request(OpenAPI, {

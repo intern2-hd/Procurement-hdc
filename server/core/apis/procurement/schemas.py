@@ -406,6 +406,20 @@ prs_schema = PRSchema(many=True)
 
 
 
+class PRListSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = PR
+        load_instance = True
+        include_fk = True
+        exclude = ("extra_charges", "job_works")
+
+pr_list_schema = PRListSchema(many=True)
+
+
+
+
+
+
 class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = SkuPRBifurcationModel

@@ -12,7 +12,7 @@ from core.libs.helpers import get_today_date
 from sqlalchemy import update
 from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
-from .schemas import pr_schema, prs_schema
+from .schemas import pr_schema, prs_schema, pr_list_schema
 
 
 # sending mail system
@@ -25,31 +25,78 @@ pr_resources = Blueprint("pr_resources", __name__)
 @pr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
-@cache.cached(timeout=900, key_prefix="all_prs")
 def list_all(user_id, user_role):
-    """List all PRs."""
     try:
-        pr = PR.get_all()
-        if not pr:
-            return APIResponse.respond({"message": "No PR in the database"}, 204)
-        return APIResponse.respond(prs_schema.dump(pr), 200)
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 50))
+        search = request.args.get("search", "").strip().lower()
+        print("Search Term all:", search)
+        offset = (page - 1) * limit
+
+        cache_key = f"prs_all_{page}_{limit}_{search}"
+        cached = cache.get(cache_key)
+        if cached:
+            return APIResponse.respond(cached, 200)
+
+        # Fetch paginated PRs and total count
+        prs, total = PR.get_all_paginated(limit=limit, offset=offset,search=search)
+        data = prs_schema.dump(prs)
+
+        total_pages = (total + limit - 1) // limit
+
+        response = {
+            "prs": data,
+            "page": page,
+            "search": search,
+            "limit": limit,
+            "total": total,
+            "total_pages": total_pages,
+        }
+
+        
+
+        cache.set(cache_key, response, timeout=300)
+
+        print("Caching all PRs with key:", cache_key)
+        print("Response data:", response)
+
+        return APIResponse.respond(response, 200)
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
 
 
 @pr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
-@cache.cached(timeout=900, key_prefix="new_prs")
 def list_new(user_id, user_role):
-    """List new PRs."""
     try:
-        pr = PR.get_new()
-        if not pr:
-            return APIResponse.respond({"message": "No PR in the database"}, 204)
-        return APIResponse.respond(prs_schema.dump(pr), 200)
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 50))
+        search = request.args.get("search", "").strip().lower()
+        print("Search Term:", search)
+        offset = (page - 1) * limit
+
+        prs, total = PR.get_new_paginated(limit=limit, offset=offset,search=search)
+
+        print("Fetched PRs:", prs)
+
+        total_pages = (total + limit - 1) // limit
+
+        return APIResponse.respond({
+            "prs": prs_schema.dump(prs),
+            "page": page,
+            "search": search,
+            "limit": limit,
+            "total": total,
+            "total_pages": total_pages
+        }, 200)
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
 
 
 @pr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
@@ -183,8 +230,8 @@ Please review it.
 
 HDC Team
 """
-        recipients = [premail, "vivek.pawar@hairdramacompany.com"]
-        send_email(subject, recipients, body=body)
+        # recipients = [premail, "vivek.pawar@hairdramacompany.com"]
+        # send_email(subject, recipients, body=body)
 
         return APIResponse.respond(pr_schema.dump(pr), 200)
 
