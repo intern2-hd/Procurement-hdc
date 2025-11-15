@@ -31,3 +31,4 @@ export { ProcurementTypesService } from "./services/product-master/ProcurementTy
 export * from "./services/dashboard/dashboardService";
 export * from "./services/dashboard/SalesServices";
 export * from "./services/project-house/pendencyServices";
+export { MRDepartmentService } from "./services/procurement/MRDepartmentService";

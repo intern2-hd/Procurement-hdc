@@ -559,7 +559,7 @@ function PendencyClientPage() {
             <div className="flex flex-col items-end text-sm text-gray-500">
               {lastUploadTime && (
                 <div>
-                  Pendency Updated{" "}
+                  Pendency:{" "}
                   {formatDistanceToNow(new Date(lastUploadTime), {
                     addSuffix: true,
                   })}
@@ -567,7 +567,7 @@ function PendencyClientPage() {
               )}
               {lastStockUploadTime && (
                 <div>
-                  Stock Updated{" "}
+                  Stock:{" "}
                   {formatDistanceToNow(new Date(lastStockUploadTime), {
                     addSuffix: true,
                   })}

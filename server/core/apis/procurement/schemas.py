@@ -22,7 +22,9 @@ from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.procurement.pr import PR
 
-from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation as SkuPRBifurcationModel
+from core.models.procurement.sku_pr_bifurcation import (
+    SkuPRBifurcation as SkuPRBifurcationModel,
+)
 
 
 # Purchase Order Schema
@@ -166,7 +168,6 @@ extra_charges_bifurcation_schema = ExtraChargesBifurcationSchema()
 extra_charges_bifurcations_schema = ExtraChargesBifurcationSchema(many=True)
 
 
-
 class ExtraPrChargesBifurcationSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = ExtraChargesBifurcation
@@ -177,10 +178,9 @@ class ExtraPrChargesBifurcationSchema(ma.SQLAlchemyAutoSchema):
     tax = ma.auto_field()
     remarks = ma.auto_field()
 
+
 extra_charge_pr_bifurcation_schema = ExtraPrChargesBifurcationSchema()
 extra_charges_pr_bifurcation_schema = ExtraPrChargesBifurcationSchema(many=True)
-
-
 
 
 class BudgetSchema(ma.SQLAlchemyAutoSchema):
@@ -404,8 +404,6 @@ pr_schema = PRSchema()
 prs_schema = PRSchema(many=True)
 
 
-
-
 class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = SkuPRBifurcationModel
@@ -420,13 +418,9 @@ class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     remarks = ma.auto_field()
 
 
-    
-
-
 # import these for creating dump dbs
 sku_pr_bifurcation_schema = SkuPRBifurcation()
 sku_pr_bifurcations_schema = SkuPRBifurcation(many=True)
-
 
 
 class SkuPrMrBifurcation(ma.SQLAlchemyAutoSchema):
@@ -434,28 +428,20 @@ class SkuPrMrBifurcation(ma.SQLAlchemyAutoSchema):
         model = SkuPRBifurcationModel
         load_instance = True
         include_fk = True
-  
-
 
     id = ma.auto_field()
- 
 
-    mr = ma.Nested(MRSchema, only=( "details", "date", "total_amount","vendor_code"))
-
-    
+    mr = ma.Nested(MRSchema, only=("details", "date", "total_amount", "vendor_code"))
 
 
 sku_pr_mr_schema = SkuPrMrBifurcation()
 sku_pr_mr_schemas = SkuPrMrBifurcation(many=True)
 
 
-
-
 class JobWorkSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = JobWork
         load_instance = True
-
 
     id = ma.auto_field()
     prid = ma.auto_field()
@@ -468,5 +454,17 @@ class JobWorkSchema(ma.SQLAlchemyAutoSchema):
     remarks = ma.auto_field()
     bom_data = ma.auto_field()
 
+
 job_work_schema = JobWorkSchema(many=False)
 job_works_schema = JobWorkSchema(many=True)
+
+
+class DepartmentReportSchema(ma.Schema):
+    """
+    Schema for validating the 'year' query parameter for the spending report.
+    """
+
+    class Meta:
+        load_instance = False  # We are just validating, not loading a model
+
+    year = ma.Int(required=True)

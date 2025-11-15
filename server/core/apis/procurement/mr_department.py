@@ -6,7 +6,7 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.models.procurement.mr_department import MRDepartment
 from sqlalchemy import update
-from .schemas import mr_department_schema, mr_departments_schema
+from .schemas import mr_department_schema, mr_departments_schema, DepartmentReportSchema
 
 mr_department_resources = Blueprint("mr_department_resources", __name__)
 
@@ -114,3 +114,34 @@ def delete(user_id, user_role):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@mr_department_resources.route(
+    "/spending_report", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 7, 10])  # Using the same roles as your /list endpoint
+def get_department_spending_report(user_id, user_role):
+    """
+    Fetches a department-wise monthly spending report for a given year.
+    Requires a 'year' query parameter (e.g., /spending_report?year=2025)
+    """
+    try:
+        report_args = DepartmentReportSchema().load(request.args)
+        year = report_args["year"]
+
+        # 2. Call the new model classmethod to get the data
+        report_data = MRDepartment.get_department_spending_report(year)
+
+        # 3. Handle case with no data
+        if not report_data:
+            return APIResponse.respond(
+                {"message": f"No spending data found for year {year}"}, 204
+            )
+
+        # 4. Return the formatted data
+        return APIResponse.respond(data=report_data, code=200)
+
+    except Exception as e:
+        # This will catch Marshmallow validation errors and other exceptions
+        return HDCoError.server_error(rollback_db=False, error=e)

@@ -126,6 +126,7 @@ export const procurementNavLinks: NavLink[] = [
     url: "/procurement/add-new-purchse-order",
     roles: [1, 2, 4, 7, 10],
   },
+  { name: "Pay", url: "/procurement/pay", roles: [1, 7, 10] },
 ];
 
 // ===================================
