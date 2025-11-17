@@ -1,6 +1,8 @@
+from sqlalchemy import or_,String,cast
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
+from sqlalchemy.orm import load_only
 
 
 class PR(db.Model):
@@ -48,10 +50,53 @@ class PR(db.Model):
         return cls.query.filter(cls.owner == owner).all()
 
     @classmethod
-    def get_new(cls):
-        """Retrieves new PR in which RFQ ID is not yet updated."""
-        return cls.query.filter(cls.is_new == True).all()
+    def get_all_paginated(cls, limit, offset, search=""):
+        query = cls.query.join(User, User.id == cls.owner)
+
+        if search:
+            search_str = f"%{search}%"
+            query = query.filter(
+                or_(
+                   cast(cls.id, String).ilike(search_str),
+                   cast(cls.owner, String).ilike(search_str),
+                   User.email.ilike(search_str), 
+                   )
+        )
+
+    # total BEFORE pagination
+        total = query.count()
+
+        prs = (
+            query.order_by(cls.id.desc())
+             .limit(limit)
+             .offset(offset)
+             .all()
+    )
+        return prs, total
 
     @classmethod
-    def get_all(cls):
-        return cls.query.order_by(cls.id.asc()).all()
+    def get_new_paginated(cls, limit, offset, search=""):
+       query = cls.query.filter(cls.is_new == True)
+
+       query = query.join(User, User.id == cls.owner)
+
+       if search:
+            search_str = f"%{search}%"
+            query = query.filter(
+                or_(
+                   cast(cls.id, String).ilike(search_str),
+                   cast(cls.owner, String).ilike(search_str),
+                   User.email.ilike(search_str), 
+                   )
+        )
+    # total BEFORE pagination
+       total = query.count()
+
+       prs = (
+           query.order_by(cls.id.desc())
+             .limit(limit)
+             .offset(offset)
+             .all()
+    )
+
+       return prs, total
