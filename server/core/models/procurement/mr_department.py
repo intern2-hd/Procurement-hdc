@@ -93,3 +93,82 @@ class MRDepartment(db.Model):
 
         # 3. Convert the dictionary to a list, which is what the frontend table expects
         return list(departments_report.values())
+
+    @classmethod
+    def get_department_spending_details(
+        cls, year: int, month_number: int, department_name: str
+    ):
+        """
+        Gets the individual MR/AmountBifurcation records that make up
+        a single cell in the spending report.
+        """
+        # --- Imports needed for this function ---
+        from core.models.procurement.mr import MR
+        from core.models.procurement.amount_bifurcation import AmountBifurcation
+        from core.models.procurement.mr_type import MRType
+        from core.models.user.user import User
+        from sqlalchemy.orm import aliased
+
+        # We already have `extract` and `func` from the top-level imports
+
+        try:
+            # We need to join User twice (for owner and vendor),
+            # so we create aliases.
+            Owner = aliased(User)
+            Vendor = aliased(User)
+
+            query = (
+                db.session.query(
+                    MR.id.label("mr_id"),
+                    MR.po_number,
+                    Owner.email.label("owner_name"),
+                    MR.date,
+                    MRType.name.label("type_name"),
+                    MR.details,
+                    Vendor.name.label("vendor_name"),
+                    AmountBifurcation.month.label("bifurcation_month"),
+                    AmountBifurcation.amount.label("bifurcation_amount"),
+                    MR.total_amount,
+                )
+                .select_from(AmountBifurcation)
+                .join(MR, AmountBifurcation.mrid == MR.id)
+                .join(cls, MR.department == cls.id)
+                .join(Owner, MR.owner == Owner.id)
+                .join(Vendor, MR.vendor_code == Vendor.id)
+                .join(MRType, MR.type == MRType.id)
+                .filter(
+                    extract("year", AmountBifurcation.month) == year,
+                    extract("month", AmountBifurcation.month) == month_number,
+                    cls.name == department_name,
+                )
+                .order_by(AmountBifurcation.amount.desc())
+            )
+
+            results = query.all()
+
+            # Convert the list of Row objects into a list of dictionaries
+            # This is easy for the frontend to use.
+            data = [
+                {
+                    "mr_id": r.mr_id,
+                    "po_number": r.po_number,
+                    "owner_name": r.owner_name.split("@")[0],
+                    # Format date as string
+                    "date": r.date.strftime("%Y-%m-%d"),
+                    "type_name": r.type_name,
+                    "details": r.details,
+                    "vendor_name": r.vendor_name,
+                    # Format date as string
+                    "bifurcation_month": r.bifurcation_month.strftime("%Y-%m-%d"),
+                    # Convert Decimal to float
+                    "bifurcation_amount": float(r.bifurcation_amount),
+                    "total_amount": float(r.total_amount),
+                }
+                for r in results
+            ]
+            return data
+
+        except Exception as e:
+            # Handle any potential errors
+            print(f"Error in get_department_spending_details: {e}")
+            return None  # Or raise the exception

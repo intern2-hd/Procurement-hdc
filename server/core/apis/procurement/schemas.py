@@ -21,6 +21,7 @@ from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.procurement.pr import PR
+from marshmallow import Schema, fields, validate
 
 from core.models.procurement.sku_pr_bifurcation import (
     SkuPRBifurcation as SkuPRBifurcationModel,
@@ -484,3 +485,9 @@ class DepartmentReportSchema(ma.Schema):
         load_instance = False  # We are just validating, not loading a model
 
     year = ma.Int(required=True)
+
+
+class DepartmentSpendingDetailsSchema(Schema):
+    year = fields.Int(required=True, validate=validate.Range(min=2000, max=2100))
+    month = fields.Int(required=True, validate=validate.Range(min=1, max=12))
+    department_name = fields.Str(required=True)

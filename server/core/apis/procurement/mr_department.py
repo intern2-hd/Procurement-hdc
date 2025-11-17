@@ -6,7 +6,12 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.models.procurement.mr_department import MRDepartment
 from sqlalchemy import update
-from .schemas import mr_department_schema, mr_departments_schema, DepartmentReportSchema
+from .schemas import (
+    mr_department_schema,
+    mr_departments_schema,
+    DepartmentReportSchema,
+    DepartmentSpendingDetailsSchema,
+)
 
 mr_department_resources = Blueprint("mr_department_resources", __name__)
 
@@ -144,4 +149,51 @@ def get_department_spending_report(user_id, user_role):
 
     except Exception as e:
         # This will catch Marshmallow validation errors and other exceptions
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@mr_department_resources.route(
+    "/spending_report/details", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 7, 10])  # Use the same roles
+def get_department_spending_details(user_id, user_role):
+    """
+    Fetches the detailed MRs for a specific department, year, and month.
+    Query Params:
+    - year (int)
+    - month (int, 1-12)
+    - department_name (str)
+    """
+    try:
+        # 1. Validate query parameters
+        schema = DepartmentSpendingDetailsSchema()
+        try:
+            args = schema.load(request.args)
+        except Exception as e:
+            # Return Marshmallow validation errors
+            return APIResponse.respond(error=e.messages, code=400)
+
+        year = args["year"]
+        month_number = args["month"]
+        department_name = args["department_name"]
+
+        # 2. Call the new model method
+        details_data = MRDepartment.get_department_spending_details(
+            year, month_number, department_name
+        )
+
+        # 3. Handle data not found (or error)
+        if details_data is None:
+            # This indicates an error during the query
+            return HDCoError.server_error(rollback_db=False)
+
+        if not details_data:
+            # This means the query ran but found no items
+            return APIResponse.respond({"message": "No detailed records found."}, 204)
+
+        # 4. Return the list of dictionaries
+        return APIResponse.respond(data=details_data, code=200)
+
+    except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
