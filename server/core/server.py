@@ -11,6 +11,9 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.Project.SubProject import SubProject
 from core.models.app_settings import AppSettings
 from core.models.Project.Notification_ticket import TicketNotification
+from core.models.procurement.gate_entry_point import GateEntry
+
+
 
 
 # Register all routes
