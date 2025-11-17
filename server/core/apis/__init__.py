@@ -61,6 +61,7 @@ from core.apis.dashboard.sales import sales_resources
 from core.apis.project.SubProject import subProject_resources
 from core.apis.project.TicketNotification import ticketNotification_resources
 from core.apis.project.pendency import pendency_resources
+from core.apis.procurement.gate_entry_point import gate_entry_resource
 
 
 ALL_API_ROUTES = [
@@ -106,4 +107,5 @@ ALL_API_ROUTES = [
     (sales_resources, "/sales"),
     (ticketNotification_resources, "/project/ticket-notification"),
     (pendency_resources, "/project/orders"),
+    (gate_entry_resource,"/procurement/gate-entry")
 ]
