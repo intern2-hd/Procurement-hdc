@@ -7,6 +7,8 @@ import {
   MonthlyTotals,
 } from "@/middleware/services/procurement/MRDepartmentService";
 import { withAuth } from "@/components/auth/withAuth";
+import { Eye } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 // Import your UI components
 import {
@@ -16,6 +18,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import {
   Table,
   TableHeader,
@@ -27,6 +36,13 @@ import {
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
+import { useRouter } from "next/navigation";
+
+interface SpendingDetailsProps {
+  department: string;
+  month: keyof MonthlyTotals;
+  year: string;
+}
 
 const getYearOptions = () => {
   const currentYear = new Date().getFullYear();
@@ -69,6 +85,128 @@ const monthColumns: (keyof MonthlyTotals)[] = [
   "nov",
   "dec",
 ];
+const SpendingDetailsDialogContent = ({
+  department,
+  month,
+  year,
+}: SpendingDetailsProps) => {
+  // This component will have its own loading/error/data state
+  // I'm assuming the detailed data is an array of objects, e.g., MRs or POs
+  const [details, setDetails] = useState<any[]>([]); // <-- Change 'any' to your detailed data type
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+
+  useEffect(() => {
+    const fetchDetails = async () => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const monthNumber = monthColumns.indexOf(month) + 1;
+        const data = await MRDepartmentService.getDepartmentSpendingDetails(
+          parseInt(year, 10),
+          monthNumber,
+          department,
+        );
+        setDetails(data);
+      } catch (err: any) {
+        if (err.status === 204) {
+          setDetails([]);
+        } else {
+          console.error("Failed to fetch details:", err);
+          setError("Failed to load details.");
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchDetails();
+  }, [department, month, year]);
+
+  // Capitalize month for the title
+  const monthName = month.charAt(0).toUpperCase() + month.slice(1);
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Spending Details: {department}</DialogTitle>
+        <DialogDescription>
+          Showing records for {monthName} {year}
+        </DialogDescription>
+      </DialogHeader>
+      <div className="relative h-96 overflow-y-auto pr-4 mt-4">
+        {isLoading && (
+          // Show a simple loader
+          <div className="flex justify-center items-center h-full">
+            <p>Loading details...</p>
+          </div>
+        )}
+        {error && (
+          <div className="flex justify-center items-center h-full text-destructive">
+            {error}
+          </div>
+        )}
+        {!isLoading && !error && (
+          <>
+            {details.length === 0 ? (
+              <p className="text-muted-foreground text-center">
+                No detailed records found.
+              </p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>View</TableHead>
+                    <TableHead>PO ID</TableHead>
+                    <TableHead>PO Number</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Owner</TableHead>
+                    <TableHead>Vendor</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead className="text-right">PO Total</TableHead>
+                    <TableHead className="text-right">Month Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {/* Use the correct properties from your SpendingDetail type */}
+                  {details.map((item) => (
+                    <TableRow key={item.mr_id}>
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            const mrId = item.mr_id;
+                            window.open(`/procurement/mrs/${mrId}`, "_blank");
+                          }}
+                        >
+                          <Eye className="w-4 h-4" />
+                        </Button>
+                      </TableCell>
+                      <TableCell>{item.mr_id}</TableCell>
+                      <TableCell>{item.po_number || "-"}</TableCell>
+                      <TableCell>{item.date || "-"}</TableCell>
+                      <TableCell>{item.owner_name}</TableCell>
+                      <TableCell>{item.vendor_name}</TableCell>
+                      <TableCell>{item.type_name}</TableCell>
+                      <TableCell className="text-right">
+                        {formatCurrency(item.total_amount)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {formatCurrency(item.bifurcation_amount)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+};
 
 // --- Main Page Component ---
 
@@ -78,6 +216,11 @@ const DepartmentSpendingPage = () => {
   const [reportData, setReportData] = useState<DepartmentSpendingReport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [dialogParams, setDialogParams] = useState<{
+    department: string;
+    month: keyof MonthlyTotals;
+    year: string;
+  } | null>(null);
 
   // Fetch data whenever selectedYear changes
   useEffect(() => {
@@ -132,6 +275,21 @@ const DepartmentSpendingPage = () => {
     return { monthlyGrandTotals: totals, grandTotal: total };
   }, [reportData]);
 
+  const handleCellClick = (
+    department: string,
+    month: keyof MonthlyTotals,
+    value: number,
+  ) => {
+    // Only open the dialog if there is data to show
+    if (value > 0) {
+      setDialogParams({
+        department,
+        month,
+        year: selectedYear,
+      });
+    }
+  };
+
   // --- Render Function ---
 
   const renderTable = () => {
@@ -181,14 +339,23 @@ const DepartmentSpendingPage = () => {
     // Main data rows
     return reportData.map((row) => (
       <TableRow key={row.department}>
-        <TableCell className="font-medium sticky left-0 bg-background">
+        <TableCell className="font-medium sticky left-0 bg-background z-10">
           {row.department}
         </TableCell>
-        {monthColumns.map((month) => (
-          <TableCell key={month} className="text-right">
-            {formatCurrency(row.monthly_totals[month])}
-          </TableCell>
-        ))}
+        {monthColumns.map((month) => {
+          const cellValue = row.monthly_totals[month];
+          return (
+            <TableCell
+              key={month}
+              className={`text-right ${
+                cellValue > 0 ? "cursor-pointer hover:font-bold" : ""
+              }`}
+              onClick={() => handleCellClick(row.department, month, cellValue)}
+            >
+              {formatCurrency(cellValue)}
+            </TableCell>
+          );
+        })}
         <TableCell className="text-right font-bold">
           {formatCurrency(row.year_total)}
         </TableCell>
@@ -261,6 +428,27 @@ const DepartmentSpendingPage = () => {
           )}
         </Table>
       </div>
+      <Dialog
+        open={!!dialogParams}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) {
+            setDialogParams(null); // Close the dialog
+          }
+        }}
+      >
+        <DialogContent className="max-w-5xl">
+          {/* Conditionally render the content ONLY when dialogParams is set.
+            This ensures the component re-mounts and re-fetches data every time.
+          */}
+          {dialogParams && (
+            <SpendingDetailsDialogContent
+              department={dialogParams.department}
+              month={dialogParams.month}
+              year={dialogParams.year}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
