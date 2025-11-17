@@ -22,6 +22,17 @@ export interface DepartmentSpendingReport {
   monthly_totals: MonthlyTotals;
   year_total: number;
 }
+export interface SpendingDetail {
+  mr_id: number;
+  po_number: string | null;
+  owner_name: string;
+  date: string; // "YYYY-MM-DD"
+  type_name: string;
+  details: string;
+  vendor_name: string;
+  bifurcation_month: string; // "YYYY-MM-DD"
+  bifurcation_amount: number;
+}
 
 export class MRDepartmentService {
   // List all MR Departments
@@ -48,6 +59,26 @@ export class MRDepartmentService {
       errors: {
         500: "Internal Server Error",
         204: "No spending data found for that year",
+      },
+    });
+  }
+  public static getDepartmentSpendingDetails(
+    year: number,
+    monthNumber: number,
+    departmentName: string,
+  ): CancelablePromise<Array<SpendingDetail>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/mr-department/spending_report/details",
+      query: {
+        year: year,
+        month: monthNumber,
+        department_name: departmentName,
+      },
+      errors: {
+        400: "Bad Request - Validation Error",
+        500: "Internal Server Error",
+        204: "No detailed records found",
       },
     });
   }
