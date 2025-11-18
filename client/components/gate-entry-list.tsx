@@ -48,6 +48,7 @@ export default function GateEntryList({
         e.vendor_name?.toLowerCase().includes(t) ||
         e.bill_no?.toLowerCase().includes(t) ||
         e.po_number?.toLowerCase().includes(t) ||
+        e.gate_entry_no?.toLowerCase().includes(t) ||
         String(e.id).includes(t)
       );
     }
