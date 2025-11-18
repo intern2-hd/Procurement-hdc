@@ -7,8 +7,10 @@ import useStore from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { withAuth } from "@/components/auth/withAuth";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { OrderSummary } from "../order-summary";
+
 // 🔹 Import our NEW dialog (adjust the path if needed)
 const PendencyUploadDialog = dynamic(() =>
   import("@/components/ui/pendency-upload").then((mod) => mod.PendencyUploadDialog),
@@ -405,8 +407,18 @@ function PendencyClientPage() {
     }
   };
 
-  // 🔹 This filters the data based on the selected tab and search term
-  // In PendencyOrdersPage.tsx
+  const summaryStats = useMemo(() => {
+    const openItems = allSkus.filter((s) => s.app_status !== "Closed");
+    const uniqueOrders = new Set(openItems.map((s) => s.extern_order_no)).size;
+    const totalLineItems = openItems.length;
+    const uniqueSkus = new Set(openItems.map((s) => s.sku)).size;
+
+    return {
+      uniqueOrders,
+      totalLineItems,
+      uniqueSkus,
+    };
+  }, [allSkus]);
 
   const { groupedData, counts } = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -552,7 +564,7 @@ function PendencyClientPage() {
                 Old Pendency ({counts["Old Pendency"]})
               </TabsTrigger>
               <TabsTrigger value="Closed">Closed ({counts.Closed})</TabsTrigger>
-              <TabsTrigger value="Summary">SKU Summary</TabsTrigger>
+              <TabsTrigger value="Summary">Summary</TabsTrigger>
             </TabsList>
           </div>
           <div className="flex items-center gap-4">
@@ -601,7 +613,43 @@ function PendencyClientPage() {
       </Tabs>
 
       {activeTab === "Summary" ? (
-        <SkuSummary />
+        <div className="space-y-4">
+          {/* Nested Tabs for Summary Type */}
+          <Tabs defaultValue="sku" className="w-full">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold tracking-tight">
+                Summary Views
+              </h3>
+              <TabsList className="grid w-auto grid-cols-2 gap-3 bg-muted/50 p-1">
+                <TabsTrigger value="sku" className="px-6">
+                  SKU Summary
+                  {/* Badge for Unique SKUs */}
+                  <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                    {summaryStats.uniqueSkus}
+                  </span>
+                </TabsTrigger>
+
+                <TabsTrigger value="order" className="px-6">
+                  Order Summary
+                  {/* Badge for Orders / Line Items */}
+                  <span className="ml-2 rounded-full bg-blue-500/10 px-2 py-0.5 text-xs font-semibold text-blue-600">
+                    {summaryStats.uniqueOrders}
+                  </span>
+                </TabsTrigger>
+              </TabsList>
+            </div>
+
+            <TabsContent value="sku" className="mt-0">
+              {/* Your existing SKU Summary Component */}
+              <SkuSummary />
+            </TabsContent>
+
+            <TabsContent value="order" className="mt-0">
+              {/* The New Component - Passing existing allSkus data */}
+              <OrderSummary data={allSkus} />
+            </TabsContent>
+          </Tabs>
+        </div>
       ) : (
         // All other tabs ("Pending", "Actions", "Old", "Closed")
         // get this Action Bar and Table
