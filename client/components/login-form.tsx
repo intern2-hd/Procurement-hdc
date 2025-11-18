@@ -1,11 +1,11 @@
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+    Card,
+    CardContent,
+    CardDescription,
+    CardHeader,
+    CardTitle,
 } from "@/components/ui/card";
 import Lottie from "lottie-react";
 import loginAnimation from "@/public/user searching.json";
@@ -16,194 +16,215 @@ import { useEffect, useRef, useState } from "react";
 import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 import { UsersService } from "@/middleware";
+
 export function LoginForm({ className, ...props }: React.ComponentProps<"div">) {
-  const router = useRouter();
-  const login = useStore((state) => state.login);
-  const token = useStore((state) => state.token);
-  const [isLoading, setIsLoading] = useState(false);
-  const [loginMode, setLoginMode] = useState<"password" | "magicLink">("password");
-  const [authRequest, setAuthRequest] = useState({
-    identifier: "",
-    password: "",
-  });
+    const router = useRouter();
+    const login = useStore((state) => state.login);
+    const token = useStore((state) => state.token);
+    // 💡 Add fetchUser (if needed) and user access from store
+    // const fetchUser = useStore((state) => state.fetchUser); 
+    // const userRole = useStore((state) => state.user?.role); 
 
-  const identifierRef = useRef<HTMLInputElement>(null);
-  const passwordRef = useRef<HTMLInputElement>(null);
+    const [isLoading, setIsLoading] = useState(false);
+    const [loginMode, setLoginMode] = useState<"password" | "magicLink">("password");
+    const [authRequest, setAuthRequest] = useState({
+        identifier: "",
+        password: "",
+    });
 
-  useEffect(() => {
-    if (token) {
-      router.push("/");
-    }
-  }, [token, router]);
+    const identifierRef = useRef<HTMLInputElement>(null);
+    const passwordRef = useRef<HTMLInputElement>(null);
 
-  // Focus and sync autofill values
-  useEffect(() => {
-    identifierRef.current?.focus();
+    // Initial check: if token exists, navigate to home (or re-check role later)
+    useEffect(() => {
+        if (token) {
+            // Note: If you want to enforce role-based redirect here too, 
+            // you'd need the role immediately in the store state.
+            router.push("/");
+        }
+    }, [token, router]);
 
-    // Wait for browser autofill
-    setTimeout(() => {
-      const identifier = identifierRef.current?.value || "";
-      const password = passwordRef.current?.value || "";
-      if (identifier || password) {
-        setAuthRequest({ identifier, password });
-      }
-    }, 100);
-  }, []);
+    // Focus and sync autofill values
+    useEffect(() => {
+        identifierRef.current?.focus();
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target;
-    setAuthRequest((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handlePasswordSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setIsLoading(true);
-
-    try {
-      await login(authRequest.identifier, authRequest.password);
-      const isValid = await useStore.getState().validationToken();
-      if (isValid) {
-        router.push("/");
-      }
-    } catch (err) {
-      toast.error(`Login failed: ${err}`);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleMagicLinkSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setIsLoading(true);
-
-    try {
-      // ✅ Use UsersService instead of fetch()
-      const response = await UsersService.postRequestMagicLink(
-        authRequest.identifier,
-      );
-
-      toast.success(response.message || "Magic link sent successfully");
-    } catch (error: any) {
-      console.error("Magic link error:", error);
-      toast.error(
-        error.message || "An error occurred while sending the magic link.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  return (
-    <div className={cn("flex flex-col gap-6", className)} {...props}>
-      <Card>
-        <CardHeader>
-          <CardTitle>Login</CardTitle>
-          {/* <CardDescription>
-            {loginMode === "password"
-              ? "Enter your email and password to log in."
-              : "Enter your email or phone number to receive a magic link."}
-          </CardDescription> */}
-        </CardHeader>
-        <CardContent>
-          <form
-            onSubmit={
-              loginMode === "password"
-                ? handlePasswordSubmit
-                : handleMagicLinkSubmit
+        // Wait for browser autofill
+        setTimeout(() => {
+            const identifier = identifierRef.current?.value || "";
+            const password = passwordRef.current?.value || "";
+            if (identifier || password) {
+                setAuthRequest({ identifier, password });
             }
-          >
-            <div className="flex flex-col gap-6">
-              <div className="grid gap-3">
-                <Label htmlFor="identifier">Email or Phone Number</Label>
-                <Input
-                  id="identifier"
-                  ref={identifierRef}
-                  type="text"
-                  name="identifier"
-                  placeholder="m@hairdramacompany.com or 9******59"
-                  required
-                  onChange={handleInputChange}
-                  value={authRequest.identifier}
-                />
-              </div>
+        }, 100);
+    }, []);
 
-              {loginMode === "password" && (
-                <div className="grid gap-3">
-                  <Label htmlFor="password">Password</Label>
-                  <Input
-                    id="password"
-                    ref={passwordRef}
-                    type="password"
-                    name="password"
-                    required
-                    onChange={handleInputChange}
-                    value={authRequest.password}
-                  />
-                </div>
-              )}
+    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const { name, value } = e.target;
+        setAuthRequest((prev) => ({ ...prev, [name]: value }));
+    };
 
-              <div className="flex flex-col gap-3">
-                <Button
-                  type="submit"
-                  className="w-full"
-                  disabled={
-                    isLoading ||
-                    !authRequest.identifier ||
-                    (loginMode === "password" && !authRequest.password)
-                  }
-                >
-                  {isLoading ? (
-                    <div className="flex justify-center items-center h-5">
-                      <Lottie
-                        animationData={loginAnimation}
-                        loop={true}
-                        style={{ height: "75px" }}
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      <span>
-                        {loginMode === "password" ? "Login" : "Send Magic Link"}
-                      </span>
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="ml-2 opacity-75"
-                      >
-                        <path d="M10 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4" />
-                        <path d="M17 16l4-4-4-4" />
-                        <path d="M21 12H9" />
-                        <path d="M15 21v-2a4 4 0 0 0-4-4H7" />
-                        <circle cx="12" cy="7" r="2" />
-                      </svg>
-                    </>
-                  )}
-                </Button>
-                <Button
-                  variant="link"
-                  type="button"
-                  onClick={() =>
-                    setLoginMode((prev) =>
-                      prev === "password" ? "magicLink" : "password",
-                    )
-                  }
-                >
-                  {loginMode === "password"
-                    ? "Use Magic Link instead"
-                    : "Login with password instead"}
-                </Button>
-              </div>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
-  );
+    const handlePasswordSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        setIsLoading(true);
+
+        try {
+            // 1. Login (Sets the token in the store)
+            await login(authRequest.identifier, authRequest.password);
+            
+            // 2. Validate Token
+            const isValid = await useStore.getState().validationToken();
+            
+            if (isValid) {
+                // 3. Fetch user data (UNCOMMENT if your login() does NOT fetch user details)
+                // await useStore.getState().fetchUser(); 
+
+                // 4. Get the role from the updated store state
+                // This line ASSUMES your store holds the user object { id, role, ... }
+                const role = useStore.getState().user?.role;
+                
+                // 5. Apply Role-Based Routing
+                if (role === 12) {
+                    router.replace("/procurement/process");
+                } else {
+                    router.replace("/");
+                }
+            }
+        } catch (err: any) {
+            console.error("Login error:", err);
+            const errorMessage = err.message || "An unknown login error occurred.";
+            toast.error(`Login failed: ${errorMessage}`);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleMagicLinkSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        setIsLoading(true);
+
+        try {
+            const response = await UsersService.postRequestMagicLink(
+                authRequest.identifier,
+            );
+
+            toast.success(response.message || "Magic link sent successfully");
+        } catch (error: any) {
+            console.error("Magic link error:", error);
+            toast.error(
+                error.message || "An error occurred while sending the magic link.",
+            );
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    return (
+        <div className={cn("flex flex-col gap-6", className)} {...props}>
+            <Card>
+                <CardHeader>
+                    <CardTitle>Login</CardTitle>
+                    {/* ... (CardDescription is commented out) ... */}
+                </CardHeader>
+                <CardContent>
+                    <form
+                        onSubmit={
+                            loginMode === "password"
+                                ? handlePasswordSubmit
+                                : handleMagicLinkSubmit
+                        }
+                    >
+                        <div className="flex flex-col gap-6">
+                            <div className="grid gap-3">
+                                <Label htmlFor="identifier">Email or Phone Number</Label>
+                                <Input
+                                    id="identifier"
+                                    ref={identifierRef}
+                                    type="text"
+                                    name="identifier"
+                                    placeholder="m@hairdramacompany.com or 9******59"
+                                    required
+                                    onChange={handleInputChange}
+                                    value={authRequest.identifier}
+                                />
+                            </div>
+
+                            {loginMode === "password" && (
+                                <div className="grid gap-3">
+                                    <Label htmlFor="password">Password</Label>
+                                    <Input
+                                        id="password"
+                                        ref={passwordRef}
+                                        type="password"
+                                        name="password"
+                                        required
+                                        onChange={handleInputChange}
+                                        value={authRequest.password}
+                                    />
+                                </div>
+                            )}
+
+                            <div className="flex flex-col gap-3">
+                                <Button
+                                    type="submit"
+                                    className="w-full"
+                                    disabled={
+                                        isLoading ||
+                                        !authRequest.identifier ||
+                                        (loginMode === "password" && !authRequest.password)
+                                    }
+                                >
+                                    {isLoading ? (
+                                        <div className="flex justify-center items-center h-5">
+                                            <Lottie
+                                                animationData={loginAnimation}
+                                                loop={true}
+                                                style={{ height: "75px" }}
+                                            />
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <span>
+                                                {loginMode === "password" ? "Login" : "Send Magic Link"}
+                                            </span>
+                                            <svg
+                                                xmlns="http://www.w3.org/2000/svg"
+                                                width="16"
+                                                height="16"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                                className="ml-2 opacity-75"
+                                            >
+                                                <path d="M10 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4" />
+                                                <path d="M17 16l4-4-4-4" />
+                                                <path d="M21 12H9" />
+                                                <path d="M15 21v-2a4 4 0 0 0-4-4H7" />
+                                                <circle cx="12" cy="7" r="2" />
+                                            </svg>
+                                        </>
+                                    )}
+                                </Button>
+                                <Button
+                                    variant="link"
+                                    type="button"
+                                    onClick={() =>
+                                        setLoginMode((prev) =>
+                                            prev === "password" ? "magicLink" : "password",
+                                        )
+                                    }
+                                >
+                                    {loginMode === "password"
+                                        ? "Use Magic Link instead"
+                                        : "Login with password instead"}
+                                </Button>
+                            </div>
+                        </div>
+                    </form>
+                </CardContent>
+            </Card>
+        </div>
+    );
 }
