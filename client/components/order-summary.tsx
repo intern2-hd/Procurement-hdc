@@ -9,6 +9,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/sticky-table";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
 import { ChevronRight, ChevronDown, Box, ShoppingCart } from "lucide-react";
 import { OrderSku } from "@/middleware/services/project-house/pendencyServices";
 
@@ -230,9 +235,35 @@ export function OrderSummary({ data }: { data: OrderSku[] }) {
                               <TableCell className="text-left py-2">
                                 <div className="pl-12 flex items-center gap-2">
                                   <Box className="h-3 w-3 text-muted-foreground" />
-                                  <span className="text-sm font-medium">
-                                    {sku.sku}
-                                  </span>
+                                  <HoverCard>
+                                    <HoverCardTrigger asChild>
+                                      <span className="text-sm font-medium cursor-pointer hover:underline underline-offset-2 decoration-slate-400">
+                                        {sku.sku}
+                                      </span>
+                                    </HoverCardTrigger>
+                                    <HoverCardContent className="w-68 text-center">
+                                      {sku.image_url ? (
+                                        <img
+                                          src={sku.image_url}
+                                          alt={sku.sku}
+                                          className="h-60 w-60 object-cover rounded-md mx-auto"
+                                          onError={(e) => {
+                                            (e.target as HTMLImageElement).src =
+                                              "https://placehold.co/160x160/27272a/71717a?text=No+Image";
+                                          }}
+                                        />
+                                      ) : (
+                                        <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md mx-auto">
+                                          <p className="text-sm text-muted-foreground">
+                                            No Image
+                                          </p>
+                                        </div>
+                                      )}
+                                      <p className="text-sm mt-2 font-medium">
+                                        {sku.product_name || "—"}
+                                      </p>
+                                    </HoverCardContent>
+                                  </HoverCard>
                                 </div>
                               </TableCell>
                               <TableCell className="text-center py-2 text-sm text-muted-foreground">
