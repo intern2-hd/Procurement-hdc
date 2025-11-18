@@ -16,7 +16,7 @@ gate_entry_resource = Blueprint("gate_entry_resource", __name__)
 
 @gate_entry_resource.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
 def create_gate_entry(user_id,user_role):
     """Api to create a new gate entry record."""
 
@@ -79,7 +79,7 @@ def create_gate_entry(user_id,user_role):
 
 @gate_entry_resource.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
 def list_gate_entries(user_id, user_role):
     try:
         # Read pagination params

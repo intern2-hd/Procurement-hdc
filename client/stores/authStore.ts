@@ -43,35 +43,41 @@ const useStore = create<AuthStore>()(
       error: null,
 
       login: async (email: string, password: string) => {
-        set({ loading: true, error: null });
-        try {
-          const response = await UsersService.postUserLogin(email, password);
-          // Assuming response contains token and potentially user data
-          // It's often better to get user data from a separate profile endpoint
-          // after successful login, or if login response includes it.
-          const token = response?.token; // Make sure response structure matches
+    set({ loading: true, error: null });
+    try {
+        const response = await UsersService.postUserLogin(email, password);
+        const token = response?.token;
 
-          tokenService.token = token; // If tokenService needs the token in memory
-          set({
-            token: token,
-            // Set user data if available from login response, otherwise fetch separately
-            // user: userData ? { email: userData.email, role: userData.user_role } : null,
-            loading: false,
-          });
-
-          // Optional: After login, immediately validate token to get full user profile
-          // This ensures the 'user' object in state is populated correctly
-          // await get().validationToken(); // Call validationToken right after login
-        } catch (error: any) {
-          console.log("Login error:", error);
-          const message =
-            error.response?.message || error.message || "Login failed";
-          get().clearAuth();
-          set({ error: message, loading: false });
-          // Re-throw or handle the error appropriately in the component
-          throw new Error(message);
+        if (!token) {
+            throw new Error("Token not received after login.");
         }
-      },
+
+        tokenService.token = token;
+        set({
+            token: token,
+            // Keep loading: true while we wait for validationToken
+        });
+
+        // 💡 CRITICAL FIX: Await validationToken to fetch user profile and role
+        const isValid = await get().validationToken(); // <-- ADDED AWAIT AND CALL
+
+        if (!isValid) {
+             // If validation fails even after getting a token, treat as a login failure
+             throw new Error("User profile validation failed after login.");
+        }
+
+        // Only set loading to false AFTER validation is complete
+        set({ loading: false }); 
+        
+    } catch (error: any) {
+        console.log("Login error:", error);
+        const message =
+            error.response?.message || error.message || "Login failed";
+        get().clearAuth();
+        set({ error: message, loading: false });
+        throw new Error(message);
+    }
+},
 
       clearAuth: () => {
         // Immediately clear the persisted state from localStorage.
@@ -127,6 +133,7 @@ const useStore = create<AuthStore>()(
           throw new Error(message);
         }
       },
+
 
       loginWithMagicLink: async (magicToken: string) => {
         set({ loading: true, error: null });
@@ -211,11 +218,17 @@ const useStore = create<AuthStore>()(
           if (response && response?.email) {
             // Update user state with fresh data from backend
             set({
-              user: { email: response.email, role: response.user_role },
+              user: {
+    email: response.email,
+    role: response.role ?? response.user_role,   // FIXED
+  },
               token: currentToken, // Keep the same token
               loading: false,
               error: null,
             });
+
+            console.log("JWT validation response:", response);
+
 
             return true;
           } else {
