@@ -322,7 +322,7 @@ function PendencyClientPage() {
     try {
       const res = await OrderSkuService.postStockUpload(file);
       toast.success(res.message || "Stock uploaded successfully!", {
-        description: `Updated: ${res.updated}, Skipped: ${res.skipped}`,
+        description: `Updated: ${res.updated}, Skipped: ${res.skipped}, Reset: ${res.reset}, Total_uploaded: ${res.total_uploaded}`,
       });
       await fetchLastStockUploadTime();
     } catch (err: any) {

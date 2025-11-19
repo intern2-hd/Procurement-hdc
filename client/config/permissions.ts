@@ -1,5 +1,3 @@
-// client/config/permissions.ts
-
 import {
   LucideIcon,
   ShoppingCart,
@@ -132,6 +130,7 @@ export const procurementNavLinks: NavLink[] = [
 
 
 
+  
 ];
 
 // ===================================

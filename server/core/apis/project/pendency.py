@@ -16,6 +16,7 @@ import re
 from datetime import datetime
 import pytz
 from core.models.product.product import Product
+from core.models.product.product import ProcurementType, ProductProcurementType
 
 
 pendency_resources = Blueprint("pendency_resources", __name__)
@@ -458,8 +459,10 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def upload_stock(user_id, user_role):
     """
-    Bulk update available_stock for products using SKU and Available Qty from uploaded file.
-    Fast single-SQL batch operation.
+    Safe bulk stock update.
+    - Updates only existing SKUs from sheet.
+    - Missing SKUs in sheet will be reset to 0.
+    - Returns updated / skipped / reset counts.
     """
     log_memory_usage("Start Stock Upload")
 
@@ -470,7 +473,7 @@ def upload_stock(user_id, user_role):
     file_name = file.filename.lower()
 
     try:
-        # 1️⃣ Read file with only 2 columns
+        # Read file
         if file_name.endswith(".xlsx"):
             df = pd.read_excel(file, usecols=["SKU", "Available Qty"])
         elif file_name.endswith(".csv"):
@@ -481,35 +484,34 @@ def upload_stock(user_id, user_role):
         if df.empty:
             return APIResponse.respond({"message": "Empty file."}, 400)
 
-        # 2️⃣ Normalize
+        # Normalize
         df.columns = [c.strip().lower() for c in df.columns]
-        df.rename(
-            columns={"sku": "sku", "available qty": "available_qty"}, inplace=True
-        )
+        df.rename(columns={"available qty": "available_qty"}, inplace=True)
+
         df["sku"] = df["sku"].astype(str).str.strip().str.upper()
         df["available_qty"] = (
             pd.to_numeric(df["available_qty"], errors="coerce").fillna(0).astype(int)
         )
 
-        # 3️⃣ Group and aggregate
+        # Group by SKU
         grouped = df.groupby("sku", as_index=False)["available_qty"].sum()
 
         if grouped.empty:
             return APIResponse.respond({"message": "No valid SKU data to process"}, 200)
 
-        all_skus = grouped["sku"].tolist()
-        total_uploaded = len(all_skus)
+        uploaded_skus_list = grouped["sku"].tolist()
+        total_uploaded = len(uploaded_skus_list)
 
-        # 4️⃣ Find existing SKUs
+        # Validate against DB
         existing_skus = set(
             r[0]
             for r in db.session.query(Product.sku)
-            .filter(Product.sku.in_(all_skus))
+            .filter(Product.sku.in_(uploaded_skus_list))
             .all()
         )
 
-        # Only update existing SKUs
         grouped_existing = grouped[grouped["sku"].isin(existing_skus)]
+
         updated_count = len(grouped_existing)
         skipped_count = total_uploaded - updated_count
 
@@ -518,55 +520,65 @@ def upload_stock(user_id, user_role):
                 {"message": "No matching SKUs found in products table"}, 200
             )
 
-        # 5️⃣ Prepare tuples for SQL
-        update_tuples = [tuple(x) for x in grouped_existing.to_numpy()]  # [(sku, qty)]
+        # Prepare SQL tuples
+        update_tuples = [tuple(x) for x in grouped_existing.to_numpy()]  # (sku, qty)
 
-        # 6️⃣ Run the fast SQL UPDATE
-        sql_query = text(
-            """
+        update_sql = """
             UPDATE products AS p
-            SET available_stock = new_data.available_qty
-            FROM (VALUES %s) AS new_data(sku, available_qty)
-            WHERE p.sku = new_data.sku;
+            SET available_stock = v.available_qty
+            FROM (VALUES %s) AS v(sku, available_qty)
+            WHERE p.sku = v.sku;
         """
-        )
 
         from psycopg2.extras import execute_values
 
         with db.engine.connect() as conn:
             with conn.begin():
-                execute_values(
-                    conn.connection.cursor(),
-                    sql_query.text,
-                    update_tuples,
-                    template=None,
-                    page_size=len(update_tuples),
-                )
+                cur = conn.connection.cursor()
+                execute_values(cur, update_sql, update_tuples, template="(%s, %s)")
 
-        # 7️⃣ Save upload timestamp
+        all_product_skus = set(r[0] for r in db.session.query(Product.sku).all())
+
+        uploaded_skus = set(uploaded_skus_list)
+
+        skus_to_reset = list(all_product_skus - uploaded_skus)
+        reset_count = len(skus_to_reset)
+
+        if reset_count > 0:
+            sql_reset = text(
+                "UPDATE products SET available_stock = 0 WHERE sku = ANY(:skus)"
+            )
+            with db.engine.connect() as conn:
+                with conn.begin():
+                    conn.execute(sql_reset, {"skus": skus_to_reset})
+
+        # Save timestamp
         try:
             key = "last_stock_upload_time"
             now = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+
             setting = db.session.query(AppSettings).filter_by(setting_key=key).first()
             if setting:
                 setting.setting_value = now
             else:
                 db.session.add(AppSettings(setting_key=key, setting_value=now))
+
             db.session.commit()
             cache.delete(key)
             cache.delete("pendency-summary")
             cache.delete("all-pendency:sensitive")
             cache.delete("all-pendency:non-sensitive")
-            print("✅ Saved last stock upload time.")
+
         except Exception as e:
             db.session.rollback()
-            print(f"⚠️ Failed to save last upload time: {e}")
+            return HDCoError.server_error(rollback_db=False, error=e)
 
         return APIResponse.respond(
             {
                 "message": "Stock upload successful",
                 "updated": updated_count,
-                "skipped": skipped_count,
+                "skipped": skipped_count,  # sheet SKUs not in DB
+                "reset": reset_count,  # DB SKUs not in sheet
                 "total_uploaded": total_uploaded,
             },
             200,
@@ -574,104 +586,6 @@ def upload_stock(user_id, user_role):
 
     except Exception as e:
         db.session.rollback()
-        print(f"❌ Stock upload failed: {e}")
-        return HDCoError.server_error(rollback_db=False, error=e)
-
-    """
-    Bulk update available_stock for products using SKU and Available Qty from uploaded file.
-    This version is fast (<3s for 10k+ rows) using a single SQL UPDATE.
-    """
-    log_memory_usage("Start Stock Upload")
-
-    if "file" not in request.files:
-        return APIResponse.respond({"message": "No file was uploaded"}, 400)
-
-    file = request.files["file"]
-    file_name = file.filename.lower()
-
-    try:
-        # 1️⃣ Read file quickly (2 columns only)
-        if file_name.endswith(".xlsx"):
-            df = pd.read_excel(file, usecols=["SKU", "Available Qty"])
-        elif file_name.endswith(".csv"):
-            df = pd.read_csv(file, usecols=["SKU", "Available Qty"])
-        else:
-            return APIResponse.respond({"message": "Unsupported file type"}, 400)
-
-        if df.empty:
-            return APIResponse.respond({"message": "Empty file."}, 400)
-
-        # 2️⃣ Normalize and clean
-        df.columns = [c.strip().lower() for c in df.columns]
-        df.rename(
-            columns={"sku": "sku", "available qty": "available_qty"}, inplace=True
-        )
-        df["sku"] = df["sku"].astype(str).str.strip().str.upper()
-        df["available_qty"] = (
-            pd.to_numeric(df["available_qty"], errors="coerce").fillna(0).astype(int)
-        )
-
-        # 3️⃣ Group by SKU and sum quantities
-        grouped = df.groupby("sku", as_index=False)["available_qty"].sum()
-
-        if grouped.empty:
-            return APIResponse.respond({"message": "No valid SKU data to process"}, 200)
-
-        # 4️⃣ Convert to tuples for bulk update
-        update_tuples = [tuple(x) for x in grouped.to_numpy()]  # [(sku, qty), ...]
-
-        # 5️⃣ Run fast SQL batch update
-        sql_query = text(
-            """
-            UPDATE products AS p
-            SET available_stock = new_data.available_qty
-            FROM (VALUES %s) AS new_data(sku, available_qty)
-            WHERE p.sku = new_data.sku;
-        """
-        )
-
-        from psycopg2.extras import execute_values
-
-        with db.engine.connect() as conn:
-            with conn.begin():
-                execute_values(
-                    conn.connection.cursor(),
-                    sql_query.text,
-                    update_tuples,
-                    template=None,
-                    page_size=len(update_tuples),
-                )
-
-        # 6️⃣ Save timestamp for last upload
-        try:
-            key = "last_stock_upload_time"
-            now = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
-            setting = db.session.query(AppSettings).filter_by(setting_key=key).first()
-            if setting:
-                setting.setting_value = now
-            else:
-                db.session.add(AppSettings(setting_key=key, setting_value=now))
-            db.session.commit()
-            cache.delete(key)
-            cache.delete("pendency-summary")
-            cache.delete("all-pendency:sensitive")
-            cache.delete("all-pendency:non-sensitive")
-            print("✅ Saved last stock upload time.")
-        except Exception as e:
-            db.session.rollback()
-            print(f"⚠️ Failed to save last upload time: {e}")
-
-        return APIResponse.respond(
-            {
-                "message": f"Stock upload successful.",
-                "updated": len(update_tuples),
-            },
-            200,
-        )
-
-    except Exception as e:
-        db.session.rollback()
-        print(f"❌ Stock upload failed: {e}")
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
@@ -789,6 +703,8 @@ def get_pendency_summary(user_id, user_role):
         # Get table names from models for safety
         order_sku_table = OrderSku.__tablename__
         product_table = Product.__tablename__
+        procurement_type_table = ProcurementType.__tablename__
+        product_procurement_type_table = ProductProcurementType.__tablename__
 
         # This query performs all the logic in the database:
         # 1. Filters for app_status != 'Closed'
@@ -798,34 +714,49 @@ def get_pendency_summary(user_id, user_role):
         # 5. Sorts by the buckets as requested
         sql_query = text(
             f"""
-    SELECT
-        p.sku,
-        COALESCE(prod.available_stock, NULL) AS available_qty,
-        prod.name,
-        prod.image_url,
-        SUM(CASE WHEN p.order_date <= (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
-        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
-        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
-        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
-        SUM(CASE WHEN p.order_date >= (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
-        SUM(p.open_qty) AS "grand_total"
-    FROM
-        {order_sku_table} p
-    LEFT JOIN
-        {product_table} prod ON p.sku = prod.sku
-    WHERE
-        p.app_status != 'Closed'
-    GROUP BY
-        p.sku, prod.available_stock,prod.name,prod.image_url
-    ORDER BY
-        "days_gt_45" DESC,
-        "days_30_45" DESC,
-        "days_15_30" DESC,
-        "days_5_15" DESC,
-        "days_lt_5" DESC;
-"""
+        WITH product_types_cte AS (
+            SELECT
+                prod.sku,
+                STRING_AGG(pt.name, ', ' ORDER BY pt.name) AS aggregated_procurement_types
+            FROM
+                {product_table} AS prod
+            LEFT JOIN
+                {product_procurement_type_table} AS ppt ON prod.id = ppt.product_id
+            LEFT JOIN
+                {procurement_type_table} AS pt ON ppt.procurement_type_id = pt.id
+            GROUP BY
+                prod.sku
         )
-
+        SELECT
+            p.sku,
+            pt_cte.aggregated_procurement_types AS procurement_types, -- Fetching pre-calculated string
+            COALESCE(prod.available_stock, NULL) AS available_qty,
+            prod.name,
+            prod.image_url,
+            SUM(CASE WHEN p.order_date <= (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
+            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
+            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
+            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
+            SUM(CASE WHEN p.order_date >= (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
+            SUM(p.open_qty) AS "grand_total"
+        FROM
+            {order_sku_table} p
+        LEFT JOIN
+            {product_table} prod ON p.sku = prod.sku
+        LEFT JOIN
+            product_types_cte pt_cte ON prod.sku = pt_cte.sku -- Joining the pre-aggregated results
+        WHERE
+            p.app_status != 'Closed'
+        GROUP BY
+            p.sku, pt_cte.aggregated_procurement_types, prod.available_stock, prod.name, prod.image_url
+        ORDER BY
+            "days_gt_45" DESC,
+            "days_30_45" DESC,
+            "days_15_30" DESC,
+            "days_5_15" DESC,
+            "days_lt_5" DESC;
+        """
+        )
         result = db.session.execute(sql_query).fetchall()
 
         # Convert list of RowProxy objects to a list of dictionaries

@@ -37,8 +37,9 @@ export type SkuSummary = {
   days_5_15: number;
   days_lt_5: number;
   grand_total: number;
-  name?: string | null; // 🔹 ADD THIS
-  image_url?: string | null; // 🔹 ADD THIS
+  name?: string | null;
+  image_url?: string | null;
+  procurement_types?: string | null;
 };
 
 // 2. Define the payload for updating the status (simplified)
