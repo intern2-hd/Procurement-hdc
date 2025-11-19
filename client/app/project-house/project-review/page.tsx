@@ -26,7 +26,7 @@ export default function ProjectReviewPage() {
     isLoading: isLoadingTickets,
     refetch: refetchTickets,
   } = useQuery({
-    queryKey: ["tickets"],
+    queryKey: ["All-tickets"],
     queryFn: () => TicketServices.getAllTicketsSubTickets(),
     staleTime: 1000 * 60 * 2, // 2 mins
   });
