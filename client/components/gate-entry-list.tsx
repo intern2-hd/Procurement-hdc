@@ -18,6 +18,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 
+
+
 export default function GateEntryList({
   entries,
   isLoading,
@@ -106,12 +108,12 @@ export default function GateEntryList({
           <TableHeader>
             <TableRow>
               <TableHead>Entry No</TableHead>
-              <TableHead>Vendor</TableHead>
+              <TableHead>Parcel-Name</TableHead>
               <TableHead>Packets</TableHead>
               <TableHead>Bill No</TableHead>
               <TableHead>PO Number</TableHead>
               <TableHead>Remarks</TableHead>
-              <TableHead>Created</TableHead>
+              <TableHead>Received Date</TableHead>
             </TableRow>
           </TableHeader>
 
@@ -129,13 +131,18 @@ export default function GateEntryList({
             ) : (
               <>
                 {filteredEntries.map((e) => (
-                  <TableRow key={e.id}>
+                  <TableRow
+  key={e.id}
+  className="cursor-pointer hover:bg-gray-100 transition dark:hover:bg-gray-800"
+  onClick={() => router.push(`/procurement/process/${e.id}`)}
+>
+
                     <TableCell>{e.gate_entry_no}</TableCell>
                     <TableCell>{e.vendor_name}</TableCell>
                     <TableCell>{e.no_of_packets}</TableCell>
                     <TableCell>{e.bill_no}</TableCell>
                     <TableCell>{e.po_number || "-"}</TableCell>
-                    <TableCell>{e.remarks || "-"}</TableCell>
+                    <TableCell>{e.remarks || e.document_remarks || "-"}</TableCell>
                     <TableCell>{formatDateGlobal(e.created_at)}</TableCell>
                   </TableRow>
                 ))}
@@ -165,22 +172,26 @@ export default function GateEntryList({
               </div>
             ))
           : filteredEntries.map((e) => (
-              <div key={e.id} className="border rounded-lg p-4 bg-white shadow-sm">
+<div
+  key={e.id}
+  className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
+  onClick={() => router.push(`/procurement/process/${e.id}`)}
+>
                 <div className="flex justify-between">
-                  <span className="font-semibold text-gray-800">
+                  <span className="font-semibold text-gray-800 dark:text-gray-500">
                     Entry #{e.gate_entry_no}
                   </span>
-                  <span className="text-xs text-gray-500">
+                  <span className="text-xs text-gray-500 dark:text-gray-500">
                     {formatDateGlobal(e.created_at)}
                   </span>
                 </div>
 
-                <div className="mt-2 text-sm space-y-1">
-                  <p><span className="font-semibold">Vendor:</span> {e.vendor_name}</p>
-                  <p><span className="font-semibold">Packets:</span> {e.no_of_packets}</p>
-                  <p><span className="font-semibold">Bill No:</span> {e.bill_no}</p>
-                  <p><span className="font-semibold">PO No:</span> {e.po_number || "—"}</p>
-                  <p><span className="font-semibold">Remarks:</span> {e.remarks || "—"}</p>
+                <div className="mt-2 text-sm space-y-1 text-gray-600 dark:text-gray-500">
+                  <p ><span className="font-semibold dark:text-gray-600">Vendor:</span> {e.vendor_name}</p>
+                  <p><span className="font-semibold dark:text-gray-600">Packets:</span> {e.no_of_packets}</p>
+                  <p><span className="font-semibold dark:text-gray-600">Bill No:</span> {e.bill_no}</p>
+                  <p><span className="font-semibold dark:text-gray-600">PO No:</span> {e.po_number || "—"}</p>
+                  <p><span className="font-semibold dark:text-gray-600">Remarks:</span> {e.remarks || "—"}</p>
                 </div>
               </div>
             ))}
