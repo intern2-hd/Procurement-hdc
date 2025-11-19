@@ -30,5 +30,36 @@ export class GateEntryPointService{
     },
   });
 }
+  public static getGateEntryById(id: number): CancelablePromise<GateEntryBifurcation> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/gate-entry/detail/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        204: `Gate Entry with ${id} is not present in Database`,
+      },
+    });
+  }
 
+  public static openPoList(): CancelablePromise<any>
+{
+    return __request(OpenAPI,{
+        method:"GET",
+        url:"/procurement/gate-entry/open-po/list",
+        errors:{
+            500:"Internal Server Error",
+        },
+    });
+}
+
+public static updateGateEntry(id:number,body:GateEntryBifurcation):CancelablePromise<any>{
+    return __request(OpenAPI,{
+        method:"PUT",
+        url:`/procurement/gate-entry/update-status/${id}`,
+        body: body,
+        errors: {
+            500: "Internal Server Error",
+          },
+    })
+}
 }

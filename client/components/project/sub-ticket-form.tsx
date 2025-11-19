@@ -30,7 +30,9 @@ const TICKET_TYPES = [
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },
-  {label:"Gate-Pass",value:"Gate-Pass"}
+  {label:"Gate-Pass",value:"Gate-Pass"},
+  {label:"Order",value:"Order"},
+
 ];
 
 const DEPARTMENTS_TYPES = [
