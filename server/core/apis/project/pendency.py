@@ -16,6 +16,7 @@ import re
 from datetime import datetime
 import pytz
 from core.models.product.product import Product
+from core.models.product.product import ProcurementType, ProductProcurementType
 
 
 pendency_resources = Blueprint("pendency_resources", __name__)
@@ -702,6 +703,8 @@ def get_pendency_summary(user_id, user_role):
         # Get table names from models for safety
         order_sku_table = OrderSku.__tablename__
         product_table = Product.__tablename__
+        procurement_type_table = ProcurementType.__tablename__
+        product_procurement_type_table = ProductProcurementType.__tablename__
 
         # This query performs all the logic in the database:
         # 1. Filters for app_status != 'Closed'
@@ -711,34 +714,49 @@ def get_pendency_summary(user_id, user_role):
         # 5. Sorts by the buckets as requested
         sql_query = text(
             f"""
-    SELECT
-        p.sku,
-        COALESCE(prod.available_stock, NULL) AS available_qty,
-        prod.name,
-        prod.image_url,
-        SUM(CASE WHEN p.order_date <= (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
-        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
-        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
-        SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
-        SUM(CASE WHEN p.order_date >= (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
-        SUM(p.open_qty) AS "grand_total"
-    FROM
-        {order_sku_table} p
-    LEFT JOIN
-        {product_table} prod ON p.sku = prod.sku
-    WHERE
-        p.app_status != 'Closed'
-    GROUP BY
-        p.sku, prod.available_stock,prod.name,prod.image_url
-    ORDER BY
-        "days_gt_45" DESC,
-        "days_30_45" DESC,
-        "days_15_30" DESC,
-        "days_5_15" DESC,
-        "days_lt_5" DESC;
-"""
+        WITH product_types_cte AS (
+            SELECT
+                prod.sku,
+                STRING_AGG(pt.name, ', ' ORDER BY pt.name) AS aggregated_procurement_types
+            FROM
+                {product_table} AS prod
+            LEFT JOIN
+                {product_procurement_type_table} AS ppt ON prod.id = ppt.product_id
+            LEFT JOIN
+                {procurement_type_table} AS pt ON ppt.procurement_type_id = pt.id
+            GROUP BY
+                prod.sku
         )
-
+        SELECT
+            p.sku,
+            pt_cte.aggregated_procurement_types AS procurement_types, -- Fetching pre-calculated string
+            COALESCE(prod.available_stock, NULL) AS available_qty,
+            prod.name,
+            prod.image_url,
+            SUM(CASE WHEN p.order_date <= (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
+            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
+            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
+            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
+            SUM(CASE WHEN p.order_date >= (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
+            SUM(p.open_qty) AS "grand_total"
+        FROM
+            {order_sku_table} p
+        LEFT JOIN
+            {product_table} prod ON p.sku = prod.sku
+        LEFT JOIN
+            product_types_cte pt_cte ON prod.sku = pt_cte.sku -- Joining the pre-aggregated results
+        WHERE
+            p.app_status != 'Closed'
+        GROUP BY
+            p.sku, pt_cte.aggregated_procurement_types, prod.available_stock, prod.name, prod.image_url
+        ORDER BY
+            "days_gt_45" DESC,
+            "days_30_45" DESC,
+            "days_15_30" DESC,
+            "days_5_15" DESC,
+            "days_lt_5" DESC;
+        """
+        )
         result = db.session.execute(sql_query).fetchall()
 
         # Convert list of RowProxy objects to a list of dictionaries

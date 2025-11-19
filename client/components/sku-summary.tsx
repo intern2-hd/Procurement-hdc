@@ -23,6 +23,14 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 
+function getProcurementTags(procurementTypesString?: string | null): string[] {
+  if (!procurementTypesString) return [];
+  return procurementTypesString
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag.length > 0);
+}
+
 export function SkuSummary() {
   const [data, setData] = useState<SkuSummaryType[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -148,29 +156,49 @@ export function SkuSummary() {
           {filteredData.map((row) => (
             <TableRow key={row.sku} className="hover:bg-muted/50">
               <TableCell className="font-medium">
-                <HoverCard>
-                  <HoverCardTrigger asChild>
-                    <span className="cursor-pointer font-medium">{row.sku}</span>
-                  </HoverCardTrigger>
-                  <HoverCardContent className="w-68 text-center">
-                    {row.image_url ? (
-                      <img
-                        src={row.image_url}
-                        alt={row.sku}
-                        className="h-60 w-60 object-cover rounded-md"
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src =
-                            "https://placehold.co/160x160/27272a/71717a?text=No+Image";
-                        }}
-                      />
-                    ) : (
-                      <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md">
-                        <p className="text-sm text-muted-foreground">No Image</p>
-                      </div>
-                    )}
-                    <p className="text-sm">{row.name}</p>
-                  </HoverCardContent>
-                </HoverCard>
+                <div className="flex">
+                  <HoverCard>
+                    <HoverCardTrigger asChild>
+                      <span className="cursor-pointer font-medium">{row.sku}</span>
+                    </HoverCardTrigger>
+                    <HoverCardContent className="w-68 text-center">
+                      {row.image_url ? (
+                        <img
+                          src={row.image_url}
+                          alt={row.sku}
+                          className="h-60 w-60 object-cover rounded-md"
+                          onError={(e) => {
+                            (e.target as HTMLImageElement).src =
+                              "https://placehold.co/160x160/27272a/71717a?text=No+Image";
+                          }}
+                        />
+                      ) : (
+                        <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md">
+                          <p className="text-sm text-muted-foreground">No Image</p>
+                        </div>
+                      )}
+                      <p className="text-sm">{row.name}</p>
+                    </HoverCardContent>
+                  </HoverCard>
+                  <div className="flex flex-wrap ">
+                                       {" "}
+                    {getProcurementTags(row.procurement_types).map((tag, index) => (
+                      <span
+                        key={index}
+                        className="inline-flex items-center justify-center
+             px-1.5 py-0.5
+             text-[9px] font-medium
+             bg-secondary/20 text-secondary-foreground/80
+             rounded-sm
+             mr-1 mb-1
+             whitespace-nowrap"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                                     {" "}
+                  </div>
+                </div>
               </TableCell>
 
               <TableCell
