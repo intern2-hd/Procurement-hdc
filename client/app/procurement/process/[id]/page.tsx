@@ -53,7 +53,7 @@ export default function ProcessPage() {
 
   return (
     <div className="p-6 space-y-6">
-      <h1 className="text-2xl font-bold">Procurement Process</h1>
+      <h1 className="text-2xl font-bold">Inward Process</h1>
 
       <GateEntryBifurcation entry={data} reload={fetchGateEntry} />
     </div>

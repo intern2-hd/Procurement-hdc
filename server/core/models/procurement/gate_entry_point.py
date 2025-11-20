@@ -11,11 +11,15 @@ class GateEntry(db.Model):
 
     # Core gate entry fields
     gate_entry_no = db.Column(db.String(20), nullable=False)    # Manual sequence number (ex: 1000, 1001...)
-    vendor_name = db.Column(db.String(255), nullable=False)     # Vendor delivering the goods
+    vendor_name = db.Column(db.String(255), nullable=True)
+
+    # OLD vendor_name renamed → parcel_name
+    parcel_name = db.Column(db.String(255), nullable=False)    # Vendor delivering the goods
     no_of_packets = db.Column(db.Integer, nullable=False)       # Number of packets received
     bill_no = db.Column(db.String(100), nullable=True)          # Bill number from vendor
     po_number = db.Column(db.String(100), nullable=True)        # PO number (optional link to PR process)
     skus = db.Column(db.Text, nullable=True)   
+      # Name on the parcel
     
     
     process_type = db.Column(db.String(50), nullable=True)       # document / free_sample / purchase_goods / job_work

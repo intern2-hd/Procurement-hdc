@@ -16,7 +16,7 @@ import { GateEntryPointService } from "@/middleware/services/procurement/gateEnt
 // Zod Schema (Updated)
 // ---------------------
 const gateEntrySchema = z.object({
-  vendor_name: z.string().min(1, "Vendor Name is required"),
+  parcel_name: z.string().min(1, "Vendor Name is required"),
   packet_count: z.coerce.number().min(1, "Minimum 1 packet").max(9999),
   bill_no: z.string().min(1, "Bill number is required"),
 });
@@ -32,7 +32,7 @@ export default function EntryForm() {
   const form = useForm<GateEntryFormType>({
     resolver: zodResolver(gateEntrySchema),
     defaultValues: {
-      vendor_name: "",
+      parcel_name: "",
       packet_count: 1,
       bill_no: "",
     },
@@ -44,7 +44,7 @@ export default function EntryForm() {
     try {
       const response: any = await GateEntryPointService.createGateEntry({
         ...data,
-        // entry_no automatically added by backend increment
+
       });
 
       if (!response || response.error) {
@@ -87,12 +87,12 @@ export default function EntryForm() {
               parcel Name *
             </label>
             <Input
-              {...form.register("vendor_name")}
-              placeholder="Enter vendor name"
+              {...form.register("parcel_name")}
+              placeholder="Enter parcel name"
             />
-            {form.formState.errors.vendor_name && (
+            {form.formState.errors.parcel_name && (
               <p className="text-red-500 text-xs mt-1">
-                {form.formState.errors.vendor_name.message}
+                {form.formState.errors.parcel_name.message}
               </p>
             )}
           </div>

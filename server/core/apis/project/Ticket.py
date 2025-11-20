@@ -227,7 +227,7 @@ def ticket_creation(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def list_all(user_id, user_role):
     try:
-        # 1. Fetch only root tickets (parent_id is NULL)
+        
         query = (
             db.select(Ticket)
             .options(
@@ -392,6 +392,8 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+from sqlalchemy.orm import selectinload
+
 @ticket_resources.route(
     "/ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False
 )
@@ -399,23 +401,68 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_ticket_sku_details(user_id, user_role, ticket_id):
     """
-    Fetch a ticket by ID, including its SKUs and related details.
+    Optimized: Fetch a ticket by ID with all SKUs, Product details and requester/owner info.
+    Only 3 total queries.
     """
     try:
-        # 1. Fetch Ticket
-        ticket = db.session.get(Ticket, ticket_id)
+        # 1️⃣ Fetch Ticket + SKUs + SKU Product in ONE joined eager query
+        ticket = (
+            db.session.query(Ticket)
+            .options(
+                selectinload(Ticket.skus).selectinload(TicketSku.sku)  # SKU + Product
+            )
+            .filter(Ticket.project_id == ticket_id)
+            .first()
+        )
+
         if not ticket:
             return APIResponse.respond(
                 {"message": f"Ticket ID {ticket_id} not found"}, 404
             )
 
-        # 2. Serialize Ticket Data
+        # 2️⃣ Fetch requester + owner (2 users at once)
+        user_ids = {ticket.requester_id, ticket.owner_id}
+
+        users = (
+            db.session.query(User)
+            .filter(User.id.in_(user_ids))
+            .all()
+        )
+        user_map = {u.id: u for u in users}
+
+        requester = user_map.get(ticket.requester_id)
+        owner = user_map.get(ticket.owner_id)
+
+        # 3️⃣ Serialize SKUs
+        skus_list = []
+        completion_list = []
+
+        for ts in ticket.skus:
+            sku_data = {
+                "id": ts.id,
+                "sku_id": ts.sku_id,
+                "sku_name": ts.sku.sku if ts.sku else None,
+                "qty": ts.qty,
+                "uom": ts.uom,
+                "completion_qty": ts.completion_qty or 0,
+            }
+            skus_list.append(sku_data)
+
+            if (ts.completion_qty or 0) > 0:
+                completion_list.append({
+                    "sku_id": ts.sku_id,
+                    "qty": ts.completion_qty,
+                })
+
+        # 4️⃣ Final response structure
         ticket_data = {
             "ticket_id": ticket.project_id,
             "project_name": ticket.project_name,
             "parent_id": ticket.parent_id,
             "requester_id": ticket.requester_id,
             "owner_id": ticket.owner_id,
+            "requester_name": requester.email if requester else None,
+            "owner_name": owner.email if owner else None,
             "deadline_date": ticket.deadline_date,
             "remarks": ticket.remarks,
             "ticket_type": ticket.ticket_type,
@@ -425,40 +472,11 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "updated_at": ticket.updated_at,
             "status_remarks": ticket.status_remarks,
             "assigned_department": ticket.assigned_department,
-            "skus": [],
-            "completion_skus": [],
+            "start_date": ticket.start_date,
+            "completion_date": ticket.completion_date,
+            "skus": skus_list,
+            "completion_skus": completion_list,
         }
-
-        # 3. Fetch Related SKUs
-        ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
-        for ts in ticket_skus:
-            ticket_data["skus"].append(
-                {
-                    "id": ts.id,
-                    "sku_id": ts.sku_id,
-                    "sku_name": ts.sku.sku if ts.sku else None,
-                    "qty": ts.qty,
-                    "uom": ts.uom,
-                    "completion_qty": ts.completion_qty or 0,
-                }
-            )
-
-            if ts.completion_qty is not None and ts.completion_qty > 0:
-                ticket_data["completion_skus"].append(
-                    {
-                        "sku_id": ts.sku_id,
-                        "qty": ts.completion_qty,
-                    }
-                )
-
-        # 4. Optionally include requester and owner names
-        requester = db.session.get(User, ticket.requester_id)
-        owner = db.session.get(User, ticket.owner_id)
-
-        ticket_data["requester_name"] = requester.email if requester else None
-        ticket_data["owner_name"] = owner.email if owner else None
-
-        print("Serialized Ticket Data:", ticket_data)
 
         return APIResponse.respond(ticket_data, 200)
 
@@ -707,104 +725,106 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_tickets_subtickets(user_id, user_role, ticket_id):
     """
-    Fetch a main ticket by ID, and all its direct sub-tickets, including SKUs
-    for both the main ticket and all sub-tickets.
+    Optimized: Fetch main ticket + subtickets + all SKUs with product details.
+    Only 2–3 queries total.
     """
     try:
-        #  fetch the main Ticket details
-        main_ticket = db.session.get(Ticket, ticket_id)
+        # 1️⃣ Load main ticket with SKUs + SKU Product
+        main_ticket = (
+            db.session.query(Ticket)
+            .options(
+                selectinload(Ticket.skus).selectinload(TicketSku.sku)
+            )
+            .filter(Ticket.project_id == ticket_id)
+            .first()
+        )
+
         if not main_ticket:
             return APIResponse.respond(
                 {"message": f"Ticket ID {ticket_id} not found"}, 404
             )
 
-        main_tickets_data = {
-            "project_id": main_ticket.project_id,
-            "project_name": main_ticket.project_name,
-            "parent_id": main_ticket.parent_id,
-            "requester_id": main_ticket.requester_id,
-            "owner_id": main_ticket.owner_id,
-            "deadline_date": main_ticket.deadline_date,
-            "remarks": main_ticket.remarks,
-            "ticket_type": main_ticket.ticket_type,
-            "state": main_ticket.state,
-            "status": main_ticket.status,
-            "created_at": main_ticket.created_at,
-            "updated_at": main_ticket.updated_at,
-            "sub_tickets": [],  # Initialize array for children
-            "skus": [],
-            "start_date": main_ticket.start_date,
-            "completion_date": main_ticket.completion_date,
-            "status_remarks":main_ticket.status_remarks,
-            "assigned_department":main_ticket.assigned_department
-        }
-
-        main_ticket_skus = (
-            db.session.query(TicketSku)
-            .filter_by(ticket_id=main_ticket.project_id)
-            .all()
-        )
-        for ts in main_ticket_skus:
-            main_tickets_data["skus"].append(
-                {
-                    "id": ts.id,
-                    "sku_id": ts.sku_id,
-                    "sku_name": ts.sku.sku if hasattr(ts, "sku") and ts.sku else None,
-                    "qty": ts.qty,
-                    "uom": ts.uom,
-                    "completion_qty": ts.completion_qty or 0,
-                }
-            )
-
-        # fetch all direct sub-tickets
-        sub_tickets = db.session.query(Ticket).filter_by(parent_id=ticket_id).all()
-
-        for sub in sub_tickets:
-            sub_tickets_data = {
-                "project_id": sub.project_id,
-                "project_name": sub.project_name,
-                "parent_id": sub.parent_id,
-                "requester_id": sub.requester_id,
-                "owner_id": sub.owner_id,
-                "deadline_date": sub.deadline_date,
-                "remarks": sub.remarks,
-                "ticket_type": sub.ticket_type,
-                "state": sub.state,
-                "status": sub.status,
-                "created_at": sub.created_at,
-                "updated_at": sub.updated_at,
+        # ----------------------------
+        # Serializer for tickets
+        # ----------------------------
+        def serialize_ticket(t: Ticket):
+            return {
+                "project_id": t.project_id,
+                "project_name": t.project_name,
+                "parent_id": t.parent_id,
+                "requester_id": t.requester_id,
+                "owner_id": t.owner_id,
+                "deadline_date": t.deadline_date,
+                "remarks": t.remarks,
+                "ticket_type": t.ticket_type,
+                "state": t.state,
+                "status": t.status,
+                "created_at": t.created_at,
+                "updated_at": t.updated_at,
+                "start_date": t.start_date,
+                "completion_date": t.completion_date,
+                "status_remarks": t.status_remarks,
+                "assigned_department": t.assigned_department,
                 "skus": [],
-                "start_date": sub.start_date,
-                "completion_date": sub.completion_date,
-                "status_remarks":sub.status_remarks,
-                "assigned_department":sub.assigned_department
+                "sub_tickets": []
             }
 
-            sub_tickets_skus = (
-                db.session.query(TicketSku).filter_by(ticket_id=sub.project_id).all()
+        # ----------------------------
+        # 2️⃣ Serialize main ticket + its SKUs
+        # ----------------------------
+        main_data = serialize_ticket(main_ticket)
+
+        for ts in main_ticket.skus:
+            main_data["skus"].append({
+                "id": ts.id,
+                "sku_id": ts.sku_id,
+                "sku_name": ts.sku.sku if ts.sku else None,
+                "qty": ts.qty,
+                "uom": ts.uom,
+                "completion_qty": ts.completion_qty or 0
+            })
+
+        # ----------------------------
+        # 3️⃣ Fetch all subtickets + their SKUs in ONE query
+        # ----------------------------
+        sub_tickets = (
+            db.session.query(Ticket)
+            .options(
+                selectinload(Ticket.skus).selectinload(TicketSku.sku)
             )
+            .filter(Ticket.parent_id == ticket_id)
+            .order_by(Ticket.created_at.asc())
+            .all()
+        )
 
-            for ts in sub_tickets_skus:
-                sub_tickets_data["skus"].append(
-                    {
-                        "id": ts.id,
-                        "sku_id": ts.sku_id,
-                        "sku_name": (
-                            ts.sku.sku if hasattr(ts, "sku") and ts.sku else None
-                        ),
-                        "qty": ts.qty,
-                        "uom": ts.uom,
-                        "completion_qty": ts.completion_qty or 0,
-                    }
-                )
+        # ----------------------------
+        # 4️⃣ Serialize all subtickets + their SKUs
+        # ----------------------------
+        for sub in sub_tickets:
+            sub_data = serialize_ticket(sub)
 
-            main_tickets_data["sub_tickets"].append(sub_tickets_data)
-            print("gghhjkkl", main_tickets_data)
+            for ts in sub.skus:
+                sub_data["skus"].append({
+                    "id": ts.id,
+                    "sku_id": ts.sku_id,
+                    "sku_name": ts.sku.sku if ts.sku else None,
+                    "qty": ts.qty,
+                    "uom": ts.uom,
+                    "completion_qty": ts.completion_qty or 0
+                })
 
-        return APIResponse.respond(main_tickets_data, 200)
+            main_data["sub_tickets"].append(sub_data)
+
+        # ----------------------------
+        # 5️⃣ Return optimized response
+        # ----------------------------
+        return APIResponse.respond(main_data, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+
 
 
 @ticket_resources.route("/all-tickets-with-subtickets", methods=["GET"], strict_slashes=False)
@@ -812,63 +832,87 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_all_tickets_and_subtickets(user_id, user_role):
     """
-    Optimized: Fetch all parent tickets (parent_id IS NULL),
-    include their sub-tickets and all SKUs efficiently (no N+1 queries).
+    Fetch all root tickets (parent_id is NULL) and their direct sub-tickets (one level deep),
+    plus SKUs for both root and sub tickets. Optimized to avoid N+1 queries.
     """
     try:
-        # 1️⃣ Load all parent tickets (parent_id is NULL) with their sub-tickets and SKUs preloaded
-        main_tickets = (
-            db.session.query(Ticket)
-            .options(
-                  # eager load children
-                selectinload(Ticket.skus)        # eager load sub-ticket SKUs
-                .selectinload(TicketSku.sku),     # eager load SKU model details
-                selectinload(Ticket.skus).selectinload(TicketSku.sku),  # eager load main ticket SKUs
-            )
+        # 1) Load all root tickets (parent_id IS NULL)
+        root_query = (
+            db.select(Ticket)
             .filter(Ticket.parent_id.is_(None))
             .order_by(Ticket.created_at.desc())
+        )
+        root_tickets = db.session.execute(root_query).scalars().all()
+
+        if not root_tickets:
+            return APIResponse.respond([], 200)
+
+        # Collect IDs for root tickets
+        root_ids = [t.project_id for t in root_tickets]
+
+        # 2) Load direct sub-tickets for these root ticket ids in one query
+        sub_tickets = (
+            db.session.query(Ticket)
+            .filter(Ticket.parent_id.in_(root_ids))
+            .order_by(Ticket.created_at.asc())
             .all()
         )
 
-        if not main_tickets:
-            return APIResponse.respond([], 200)
+        # Collect all ticket IDs we need SKUs for (roots + subs)
+        all_ticket_ids = set(root_ids + [s.project_id for s in sub_tickets])
 
-        # 2️⃣ Serialize efficiently (no DB calls here)
+        # 3) Load all TicketSku rows for those ticket ids in one query, include sku details
+        ticket_skus = (
+            db.session.query(TicketSku)
+            .options(selectinload(TicketSku.sku))
+            .filter(TicketSku.ticket_id.in_(all_ticket_ids))
+            .all()
+        )
+
+        # 4) Build lookup maps: skus_by_ticket_id and subs_by_parent_id
+        skus_by_ticket = {}
+        for ts in ticket_skus:
+            skus_by_ticket.setdefault(ts.ticket_id, []).append({
+                "id": ts.id,
+                "sku_id": ts.sku_id,
+                "sku_name": ts.sku.sku if getattr(ts, "sku", None) else None,
+                "qty": ts.qty,
+                "uom": ts.uom,
+                "completion_qty": ts.completion_qty or 0,
+            })
+
+        subs_by_parent = {}
+        for s in sub_tickets:
+            subs_by_parent.setdefault(s.parent_id, []).append(s)
+
+        # 5) Serialize root tickets and attach their direct sub-tickets + skus
         result = []
-        for main in main_tickets:
-            main_data = {
-                "project_id": main.project_id,
-                "project_name": main.project_name,
-                "parent_id": main.parent_id,
-                "requester_id": main.requester_id,
-                "owner_id": main.owner_id,
-                "deadline_date": main.deadline_date,
-                "remarks": main.remarks,
-                "ticket_type": main.ticket_type,
-                "state": main.state,
-                "status": main.status,
-                "created_at": main.created_at,
-                "updated_at": main.updated_at,
-                "start_date": main.start_date,
-                "completion_date": main.completion_date,
-                "status_remarks": main.status_remarks,
-                "assigned_department": main.assigned_department,
-                "skus": [
-                    {
-                        "id": s.id,
-                        "sku_id": s.sku_id,
-                        "sku_name": getattr(s.sku, "sku", None),
-                        "qty": s.qty,
-                        "uom": s.uom,
-                        "completion_qty": s.completion_qty or 0,
-                    }
-                    for s in main.skus
-                ],
+        for root in root_tickets:
+            root_data = {
+                "project_id": root.project_id,
+                "project_name": root.project_name,
+                "parent_id": root.parent_id,
+                "requester_id": root.requester_id,
+                "owner_id": root.owner_id,
+                "deadline_date": root.deadline_date,
+                "remarks": root.remarks,
+                "ticket_type": root.ticket_type,
+                "state": root.state,
+                "status": root.status,
+                "created_at": root.created_at,
+                "updated_at": root.updated_at,
+                "start_date": root.start_date,
+                "completion_date": root.completion_date,
+                "status_remarks": root.status_remarks,
+                "assigned_department": root.assigned_department,
+                # skus for this root (may be empty)
+                "skus": skus_by_ticket.get(root.project_id, []),
+                # will populate direct sub-tickets (one level deep)
                 "sub_tickets": [],
             }
 
-            # Attach sub-tickets (already loaded)
-            for sub in main.sub_tickets:
+            # Attach direct sub-tickets (if any)
+            for sub in subs_by_parent.get(root.project_id, []):
                 sub_data = {
                     "project_id": sub.project_id,
                     "project_name": sub.project_name,
@@ -886,27 +930,20 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "completion_date": sub.completion_date,
                     "status_remarks": sub.status_remarks,
                     "assigned_department": sub.assigned_department,
-                    "skus": [
-                        {
-                            "id": s.id,
-                            "sku_id": s.sku_id,
-                            "sku_name": getattr(s.sku, "sku", None),
-                            "qty": s.qty,
-                            "uom": s.uom,
-                            "completion_qty": s.completion_qty or 0,
-                        }
-                        for s in sub.skus
-                    ],
+                    # skus for this sub-ticket
+                    "skus": skus_by_ticket.get(sub.project_id, []),
                 }
-                main_data["sub_tickets"].append(sub_data)
+                root_data["sub_tickets"].append(sub_data)
 
-            result.append(main_data)
+            result.append(root_data)
 
-        # 3️⃣ Return the result (all main tickets + subtickets + SKUs)
         return APIResponse.respond(result, 200)
 
     except Exception as e:
+        # keep rollback decision same as your project pattern
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
 
 @ticket_resources.route("/send-owner-reminers",methods=["POST"],strict_slashes=False)
 def send_owner_reminders():
