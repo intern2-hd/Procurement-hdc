@@ -181,7 +181,7 @@ export function SkuSummary() {
                     </HoverCardContent>
                   </HoverCard>
                   <div className="flex flex-wrap ">
-                                       {" "}
+                                       
                     {getProcurementTags(row.procurement_types).map((tag, index) => (
                       <span
                         key={index}
@@ -196,7 +196,7 @@ export function SkuSummary() {
                         {tag}
                       </span>
                     ))}
-                                     {" "}
+                                     
                   </div>
                 </div>
               </TableCell>

@@ -256,6 +256,7 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+        procurement_type_ids: filters.procurement_type_ids || undefined,
       },
     });
   }
@@ -275,6 +276,7 @@ export class DashboardService {
         owner_name: filters.owner_name || undefined,
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
+        procurement_type_ids: filters.procurement_type_ids || undefined,
       },
     });
   }

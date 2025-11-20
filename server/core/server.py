@@ -1,4 +1,4 @@
-from core import app, db,socketio
+from core import app, db, socketio
 from core.apis import ALL_API_ROUTES
 from core.libs import helpers
 from flask import jsonify, request
@@ -12,14 +12,12 @@ from core.models.Project.SubProject import SubProject
 from core.models.app_settings import AppSettings
 from core.models.Project.Notification_ticket import TicketNotification
 from core.models.procurement.gate_entry_point import GateEntry
-
-
+from core.models.procurement.payment import POAdvance, Payment
 
 
 # Register all routes
 for blueprint, url_prefix in ALL_API_ROUTES:
     app.register_blueprint(blueprint, url_prefix=url_prefix)
-
 
 
 if __name__ == "__main__":
@@ -29,8 +27,8 @@ if __name__ == "__main__":
     socketio.run(
         app,
         host="0.0.0.0",
-        port=8000, # Use your desired port
-        debug=app.config.get("DEBUG", True)
+        port=8000,  # Use your desired port
+        debug=app.config.get("DEBUG", True),
     )
 
 

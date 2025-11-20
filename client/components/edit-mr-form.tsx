@@ -1208,6 +1208,43 @@ export default function EditMRForm({
             </div>
           ))}
         </div>
+        {/* Advance Payment Section */}
+        <div className="space-y-4">
+          <h3 className="text-lg font-medium">Advance Payment Terms</h3>
+
+          {mrData?.advances?.length > 0 ? (
+            mrData.advances.map((adv: any, index: number) => (
+              <div
+                key={index}
+                className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 border border-gray-400 rounded-lg"
+              >
+                <div>
+                  <p className="font-medium">Type</p>
+                  <p>{adv.unit_type}</p>
+                </div>
+
+                {adv.unit_type === "Percentage" && (
+                  <div>
+                    <p className="font-medium">Percentage</p>
+                    <p>{adv.value}%</p>
+                  </div>
+                )}
+
+                <div>
+                  <p className="font-medium">Calculated Amount</p>
+                  <p>₹ {Number(adv.calculated_amount).toLocaleString("en-IN")}</p>
+                </div>
+
+                <div>
+                  <p className="font-medium">Due Date</p>
+                  <p>{new Date(adv.due_date).toLocaleDateString("en-IN")}</p>
+                </div>
+              </div>
+            ))
+          ) : (
+            <p className="text-sm text-gray-500">No advance payments added.</p>
+          )}
+        </div>
 
         {/* Amount Bifurcation Section */}
         <div className="space-y-4">

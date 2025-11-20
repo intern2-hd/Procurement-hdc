@@ -4,7 +4,8 @@ from core.models.procurement.mr_department import MRDepartment
 from core.models.procurement.mr_location import MRLocation
 from core.models.procurement.mr_reason import MRReason
 from core.models.procurement.mr_type import MRType
-from core.models.user.user import User
+from core.models.procurement.payment import POAdvance
+from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.user.user import User
 
 
@@ -22,6 +23,11 @@ class MR(db.Model):
     )
 
     vendor = db.relationship("User", foreign_keys=[vendor_code])
+
+    advances = db.relationship("POAdvance", backref="mr", cascade="all, delete-orphan")
+    amount_bifurcations = db.relationship(
+        "AmountBifurcation", backref="mr", cascade="all, delete-orphan"
+    )
 
     purchase_state = db.Column(db.String(100), nullable=False)
     total_amount = db.Column(db.Float, nullable=False)

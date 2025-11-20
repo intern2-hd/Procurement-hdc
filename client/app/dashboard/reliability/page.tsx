@@ -8,13 +8,19 @@ import {
   XCircle,
   ShieldCheck,
 } from "lucide-react";
-import { DashboardService, ProductTagsService } from "../../../middleware";
+import {
+  DashboardService,
+  ProductTagsService,
+  ProcurementTypesService,
+} from "../../../middleware";
 import { ProductTag } from "../../../middleware/models/product-master/ProductTag";
+import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
 import { ReliabilityDashboardTable } from "../../../components/ReliabilityDashboardTable";
 import { Label } from "../../../components/ui/label";
 import { Skeleton } from "../../../components/ui/skeleton";
 import { Input } from "../../../components/ui/input";
 import { withAuth } from "../../../components/auth/withAuth";
+import { MultiSelect } from "../../../components/ui/multi-select";
 import {
   Select,
   SelectContent,
@@ -116,6 +122,7 @@ const ReliabilityDashboardPage = () => {
     utilization: "HIGH",
     owner_name: "",
     collection_id: "",
+    procurement_type_ids: [] as number[],
   });
   const [appliedFilters, setAppliedFilters] = useState({
     ...filterSelections,
@@ -124,10 +131,11 @@ const ReliabilityDashboardPage = () => {
   const [productTypes, setProductTypes] = useState<string[]>([]);
   const [owners, setOwners] = useState<string[]>([]);
   const [collections, setCollections] = useState<ProductTag[]>([]);
+  const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
 
   const handleFilterChange = (
     field: keyof typeof filterSelections,
-    value: string | number,
+    value: string | number | number[],
   ) => {
     const finalValue = value === "all" ? "" : value;
     setFilterSelections((prev) => {
@@ -151,14 +159,17 @@ const ReliabilityDashboardPage = () => {
   useEffect(() => {
     const fetchDropdownData = async () => {
       try {
-        const [types, ownerList, allCollections] = await Promise.all([
-          ProductTagsService.getProductTypes(),
-          ProductTagsService.getAllOwners(),
-          ProductTagsService.getProductTags(),
-        ]);
+        const [types, ownerList, allCollections, procurementTypesData] =
+          await Promise.all([
+            ProductTagsService.getProductTypes(),
+            ProductTagsService.getAllOwners(),
+            ProductTagsService.getProductTags(),
+            ProcurementTypesService.getProcurementTypes(),
+          ]);
         setProductTypes(types);
         setOwners(ownerList);
         setCollections(allCollections.tags);
+        setProcurementTypes(procurementTypesData);
       } catch (error) {
         console.error("Failed to fetch filter data:", error);
       } finally {
@@ -200,6 +211,7 @@ const ReliabilityDashboardPage = () => {
       collection_id: appliedFilters.collection_id
         ? Number(appliedFilters.collection_id)
         : undefined,
+      procurement_type_ids: appliedFilters.procurement_type_ids,
     };
 
     if (cachedPages[currentPage]) {
@@ -248,6 +260,7 @@ const ReliabilityDashboardPage = () => {
           collection_id: appliedFilters.collection_id
             ? Number(appliedFilters.collection_id)
             : undefined,
+          procurement_type_ids: appliedFilters.procurement_type_ids,
         };
         try {
           const result = await DashboardService.getReliabilityItems(queryParams);
@@ -421,6 +434,28 @@ const ReliabilityDashboardPage = () => {
               ))}
             </SelectContent>
           </Select>
+        </div>
+        {/* Procurement Type Filter (New) */}
+        <div className="flex flex-col space-y-2">
+          <Label>Procurement Type</Label>
+          <MultiSelect
+            options={procurementTypes.map((type) => ({
+              value: String(type.id),
+              label: type.name,
+            }))}
+            selected={filterSelections.procurement_type_ids.map((id) => {
+              const type = procurementTypes.find((t) => t.id === id);
+              return { value: String(id), label: type?.name || String(id) };
+            })}
+            onChange={(selectedOptions) =>
+              handleFilterChange(
+                "procurement_type_ids",
+                selectedOptions.map((opt) => Number(opt.value)),
+              )
+            }
+            placeholder="All Types"
+            className="w-[180px]"
+          />
         </div>
         <Button type="submit" disabled={isLoading || isScorecardLoading}>
           Apply Filters

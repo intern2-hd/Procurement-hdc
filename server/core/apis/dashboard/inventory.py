@@ -43,7 +43,12 @@ def _get_filtered_products_query():
     start_date = end_date - datetime.timedelta(days=29)
 
     base_product_query = Product.query
-
+    base_product_query = base_product_query.filter(
+        or_(
+            Product.status != "inactive",
+            Product.status == None,
+        )
+    )
     owner_name = request.args.get("owner_name", type=str)
     collection_id = request.args.get("collection_id", type=int)
     product_type = request.args.get("product_type", type=str)
