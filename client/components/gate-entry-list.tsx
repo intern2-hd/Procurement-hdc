@@ -18,13 +18,22 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 
+/**
+ * Improved GateEntryList
+ * - Adds Vendor Name column
+ * - Shows PO Uploaded indicator (✔ / ✖) based on presence of po_number
+ * - Better search across multiple fields (vendor_name, parcel_name, bill_no, po_number, gate_entry_no, id)
+ * - Reload button and improved skeletons
+ * - Responsive desktop table + mobile cards
+ */
+
 export default function GateEntryList({
-  entries,
-  isLoading,
-  page,
-  totalPages,
-  setPage,
-  reload,
+  entries = [],
+  isLoading = false,
+  page = 1,
+  totalPages = 1,
+  setPage = () => {},
+  reload = () => {},
 }) {
   const router = useRouter();
 
@@ -38,66 +47,100 @@ export default function GateEntryList({
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
   const filteredEntries = useMemo(() => {
-    let list = [...entries];
+    let list = Array.isArray(entries) ? [...entries] : [];
 
-    // 🔍 SEARCH FILTER
+    // 🔍 SEARCH FILTER (search across many columns)
     if (searchText.trim() !== "") {
       const t = searchText.toLowerCase();
 
-      list = list.filter((e) =>
-        e.vendor_name?.toLowerCase().includes(t) ||
-        e.bill_no?.toLowerCase().includes(t) ||
-        e.po_number?.toLowerCase().includes(t) ||
-        e.gate_entry_no?.toLowerCase().includes(t) ||
-        String(e.id).includes(t)
-      );
+      list = list.filter((e) => {
+        return (
+          String(e.vendor_name || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.parcel_name || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.bill_no || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.po_number || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.gate_entry_no || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.id || "")
+            .toLowerCase()
+            .includes(t)
+        );
+      });
     }
 
-    // 🔽 SORTING BY ENTRY NO
+    // 🔽 SORTING BY ID (entry order)
     list.sort((a, b) => {
-      if (sortOrder === "asc") return a.id - b.id;
-      return b.id - a.id;
+      if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
+      return (b.id || 0) - (a.id || 0);
     });
 
     return list;
   }, [entries, searchText, sortOrder]);
+
+  // small helpers
+  const poUploadedIndicator = (poNumber) =>
+    poNumber && String(poNumber).trim() !== "" ? "✔" : "✖";
 
   return (
     <div className="p-4 sm:p-6">
 
       {/* HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-        <h1 className="text-2xl sm:text-3xl font-bold">Gate Entry Points</h1>
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold">Gate Entry Points</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Recent gate entries — click a row to process.
+          </p>
+        </div>
 
-        <Button
-          className="w-full sm:w-auto"
-          onClick={() => router.push("/procurement/add-gate-entry")}
-        >
-          + Add Gate Entry
-        </Button>
+        <div className="flex gap-2 w-full sm:w-auto">
+          <Button
+            className="w-full sm:w-auto"
+            onClick={() => router.push("/procurement/add-gate-entry")}
+          >
+            + Add Gate Entry
+          </Button>
+
+          <Button
+            variant="outline"
+            className="w-full sm:w-auto"
+            onClick={reload}
+          >
+            Reload
+          </Button>
+        </div>
       </div>
 
-      {/* 🔍 FILTER BAR */}
-      <div className="flex flex-col sm:flex-row gap-3 mb-5">
-
+      {/* FILTER BAR */}
+      <div className="flex flex-col sm:flex-row gap-3 mb-5 items-start sm:items-center">
         {/* Search Input */}
         <Input
-          placeholder="Search Vendor / Bill / PO / Entry No"
+          placeholder="Search Vendor / Name on parcel / Bill / PO / Entry No / ID"
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
           className="w-full sm:w-1/2"
         />
 
-        {/* Sort Button */}
-        <Button
-          variant="outline"
-          className="w-full sm:w-40"
-          onClick={() =>
-            setSortOrder(sortOrder === "asc" ? "desc" : "asc")
-          }
-        >
-          Sort Entry No: {sortOrder === "asc" ? "↑ ASC" : "↓ DESC"}
-        </Button>
+        <div className="flex gap-2 w-full sm:w-auto">
+          {/* Sort Button */}
+          <Button
+            variant="outline"
+            className="w-full sm:w-40"
+            onClick={() => setSortOrder(sortOrder === "asc" ? "desc" : "asc")}
+            aria-label="Toggle sort order"
+          >
+            Sort: {sortOrder === "asc" ? "↑ ASC" : "↓ DESC"}
+          </Button>
+        </div>
       </div>
 
       {/* DESKTOP TABLE */}
@@ -105,23 +148,26 @@ export default function GateEntryList({
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Entry No</TableHead>
-              <TableHead>Vendor</TableHead>
-              <TableHead>Packets</TableHead>
+              <TableHead>Gate-Entry No</TableHead>
+              <TableHead>Received Date</TableHead>
+              <TableHead>Vendor Name</TableHead>
+              <TableHead>Name on Parcel</TableHead>
+              <TableHead>No. Of Cartons</TableHead>
               <TableHead>Bill No</TableHead>
               <TableHead>PO Number</TableHead>
+              <TableHead>PO Uploaded</TableHead>
               <TableHead>Remarks</TableHead>
-              <TableHead>Created</TableHead>
             </TableRow>
           </TableHeader>
 
           <TableBody>
             {isLoading ? (
-              [...Array(5)].map((_, i) => (
+              // nicer skeleton rows (9 columns)
+              [...Array(6)].map((_, i) => (
                 <TableRow key={i}>
-                  {[...Array(7)].map((_, j) => (
+                  {[...Array(9)].map((_, j) => (
                     <TableCell key={j}>
-                      <Skeleton className="h-5 w-24" />
+                      <Skeleton className="h-5 w-full max-w-[120px]" />
                     </TableCell>
                   ))}
                 </TableRow>
@@ -129,20 +175,36 @@ export default function GateEntryList({
             ) : (
               <>
                 {filteredEntries.map((e) => (
-                  <TableRow key={e.id}>
-                    <TableCell>{e.gate_entry_no}</TableCell>
-                    <TableCell>{e.vendor_name}</TableCell>
-                    <TableCell>{e.no_of_packets}</TableCell>
-                    <TableCell>{e.bill_no}</TableCell>
-                    <TableCell>{e.po_number || "-"}</TableCell>
-                    <TableCell>{e.remarks || "-"}</TableCell>
+                  <TableRow
+                    key={e.id}
+                    className="cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800"
+                    onClick={() => router.push(`/procurement/process/${e.id}`)}
+                  >
+                    <TableCell className="font-medium">{e.gate_entry_no}</TableCell>
                     <TableCell>{formatDateGlobal(e.created_at)}</TableCell>
+                    <TableCell>{e.vendor_name || "—"}</TableCell>
+                    <TableCell>{e.parcel_name || "—"}</TableCell>
+                    <TableCell>{e.no_of_packets ?? "—"}</TableCell>
+                    <TableCell>{e.bill_no || "—"}</TableCell>
+                    <TableCell className="max-w-[160px] truncate">{e.po_number || "—"}</TableCell>
+                    <TableCell title={e.po_number ? "PO uploaded" : "PO not uploaded"}>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                          e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                        }`}
+                      >
+                        {poUploadedIndicator(e.po_number)}
+                      </span>
+                    </TableCell>
+                    <TableCell className="max-w-[240px] truncate">
+                      {e.remarks || e.document_remarks || "—"}
+                    </TableCell>
                   </TableRow>
                 ))}
 
                 {filteredEntries.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={7} className="text-center py-6 text-gray-500">
+                    <TableCell colSpan={9} className="text-center py-6 text-gray-500">
                       No entries found
                     </TableCell>
                   </TableRow>
@@ -157,30 +219,62 @@ export default function GateEntryList({
       <div className="sm:hidden space-y-4">
         {isLoading
           ? [...Array(4)].map((_, i) => (
-              <div key={i} className="border rounded-lg p-4 space-y-3 bg-white shadow-sm">
-                <Skeleton className="h-5 w-32" />
-                <Skeleton className="h-4 w-40" />
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-4 w-32" />
+              <div key={i} className="border rounded-lg p-4 space-y-3 bg-card">
+                <div className="flex justify-between items-center">
+                  <Skeleton className="h-5 w-32" />
+                  <Skeleton className="h-4 w-20" />
+                </div>
+                <Skeleton className="h-4 w-full" />
+                <div className="grid grid-cols-2 gap-2">
+                  <Skeleton className="h-4 w-full" />
+                  <Skeleton className="h-4 w-full" />
+                </div>
               </div>
             ))
           : filteredEntries.map((e) => (
-              <div key={e.id} className="border rounded-lg p-4 bg-white shadow-sm">
+              <div
+                key={e.id}
+                className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
+                onClick={() => router.push(`/procurement/process/${e.id}`)}
+                role="button"
+                tabIndex={0}
+              >
                 <div className="flex justify-between">
-                  <span className="font-semibold text-gray-800">
-                    Entry #{e.gate_entry_no}
-                  </span>
-                  <span className="text-xs text-gray-500">
+                  <div>
+                    <div className="text-sm text-muted-foreground">Entry</div>
+                    <div className="font-semibold text-lg">{e.gate_entry_no}</div>
+                  </div>
+
+                  <div className="text-xs text-gray-500">
                     {formatDateGlobal(e.created_at)}
-                  </span>
+                  </div>
                 </div>
 
-                <div className="mt-2 text-sm space-y-1">
-                  <p><span className="font-semibold">Vendor:</span> {e.vendor_name}</p>
-                  <p><span className="font-semibold">Packets:</span> {e.no_of_packets}</p>
-                  <p><span className="font-semibold">Bill No:</span> {e.bill_no}</p>
-                  <p><span className="font-semibold">PO No:</span> {e.po_number || "—"}</p>
-                  <p><span className="font-semibold">Remarks:</span> {e.remarks || "—"}</p>
+                <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
+                  <div>
+                    <span className="font-semibold">Vendor:</span> {e.vendor_name || "—"}
+                  </div>
+                  <div>
+                    <span className="font-semibold">Name on parcel:</span> {e.parcel_name || "—"}
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="font-semibold">PO:</span> {e.po_number || "—"}
+                    </div>
+                    <div>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                          e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                        }`}
+                      >
+                        {poUploadedIndicator(e.po_number)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="font-semibold">Remarks:</span> {e.remarks || e.document_remarks || "—"}
+                  </div>
                 </div>
               </div>
             ))}
@@ -195,7 +289,7 @@ export default function GateEntryList({
         <Button
           variant="outline"
           disabled={page <= 1}
-          onClick={() => setPage(page - 1)}
+          onClick={() => setPage(Math.max(1, page - 1))}
           className="w-full sm:w-auto"
         >
           Previous
@@ -208,7 +302,7 @@ export default function GateEntryList({
         <Button
           variant="outline"
           disabled={page >= totalPages}
-          onClick={() => setPage(page + 1)}
+          onClick={() => setPage(Math.min(totalPages, page + 1))}
           className="w-full sm:w-auto"
         >
           Next

@@ -9,7 +9,8 @@ import json
 from core.libs import helpers
 from core.models.procurement.gate_entry_point import GateEntry
 from sqlalchemy import func
-
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+from datetime import date
 
 gate_entry_resource = Blueprint("gate_entry_resource", __name__)
 
@@ -22,8 +23,10 @@ def create_gate_entry(user_id,user_role):
 
     try:
         data = request.get_json()
-        entry_no = data.get("entry_no")
-        vendor_name = data.get("vendor_name")
+        print(data)
+
+       
+        parcel_name = data.get("parcel_name")
         packet_count = data.get("packet_count")
         bill_no = data.get("bill_no")
         po_number = data.get("po_number")
@@ -32,7 +35,7 @@ def create_gate_entry(user_id,user_role):
 
         
 
-        if not vendor_name:
+        if not parcel_name:
             return APIResponse.respond({"message": "Vendor Name is required"}, 400)
 
         if not packet_count:
@@ -48,7 +51,7 @@ def create_gate_entry(user_id,user_role):
 
         gate_entry = GateEntry(
             gate_entry_no=final_entry_no,
-            vendor_name=vendor_name,
+            parcel_name=parcel_name,
             no_of_packets=packet_count,
             bill_no=bill_no,
             po_number=po_number,
@@ -58,6 +61,7 @@ def create_gate_entry(user_id,user_role):
         )
         db.session.add(gate_entry)
         db.session.commit()
+        print("Gate Entry created:", gate_entry)
 
 
         return APIResponse.respond(
@@ -108,7 +112,7 @@ def list_gate_entries(user_id, user_role):
             serialized.append({
                 "id": g.id,
                 "gate_entry_no": g.gate_entry_no,
-                "vendor_name": g.vendor_name,
+                "parcel_name": g.parcel_name,
                 "no_of_packets": g.no_of_packets,
                 "bill_no": g.bill_no,
                 "po_number": g.po_number,
@@ -116,6 +120,10 @@ def list_gate_entries(user_id, user_role):
                 "in_time": g.in_time.isoformat() if g.in_time else None,
                 "created_at": g.created_at.isoformat(),
                 "updated_at": g.updated_at.isoformat(),
+                "document_remarks": g.document_remarks,
+                "process_type": g.process_type,
+                "remarks": g.remarks,
+                "vendor_name": g.vendor_name,
             })
 
         return APIResponse.respond(
@@ -131,3 +139,151 @@ def list_gate_entries(user_id, user_role):
 
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+
+
+@gate_entry_resource.route("/detail/<int:id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
+def gate_entry_detail(user_id, user_role, id):
+    try:
+        gate_entry = GateEntry.query.filter_by(id=id).first()
+        if not gate_entry:
+            return APIResponse.respond({"message": "Gate Entry not found"}, 404)
+        
+        serilized = {
+            "id": gate_entry.id,
+            "gate_entry_no": gate_entry.gate_entry_no,
+            "parcel_name": gate_entry.parcel_name,
+            "no_of_packets": gate_entry.no_of_packets,
+            "bill_no": gate_entry.bill_no,
+            "po_number": gate_entry.po_number,
+            "status": gate_entry.status,
+            "in_time": gate_entry.in_time.isoformat() if gate_entry.in_time else None,
+            "created_at": gate_entry.created_at,
+            "updated_at": gate_entry.updated_at,
+            "document_remarks": gate_entry.document_remarks,
+            "process_type": gate_entry.process_type,
+            "remarks": gate_entry.remarks
+        }
+
+        return APIResponse.respond({"gate_entry": serilized}, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+    
+
+@gate_entry_resource.route("/open-po/list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
+def list_open_purchase_orders(user_id, user_role):
+    try:
+
+        today = date.today()
+
+        po_list = OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.is_open ==True,
+            OpenPurchaseOrder.due_on != None,
+            OpenPurchaseOrder.due_on <= today
+        ).all()
+
+        data = [{
+            "order_number": po.order_number,
+            "item_name": po.item_name,
+            "party_name": po.party_name,
+            "balance_quantity": po.balance_quantity,
+            "overdue": po.overdue,
+            "due_on": po.due_on.isoformat() if po.due_on else None
+        } for po in po_list]
+
+        return APIResponse.respond({"open_purchase_orders": data}, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+    
+
+
+@gate_entry_resource.route("/update-status/<int:id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def update_gate_entry_status(user_id, user_role, id):
+    
+
+    try:
+        gate_data = request.get_json() or {}
+
+        print("Gate Data:", gate_data)
+
+        process_type = gate_data.get("process_type")
+        po_number = gate_data.get("po_number")
+        vendor_name = gate_data.get("vendor_name")
+        document_remarks = gate_data.get("document_remarks")
+        remarks = gate_data.get("remarks")
+
+        # -------------------------
+        # Fetch Gate Entry record
+        # -------------------------
+        entry = GateEntry.query.filter_by(id=id).first()
+        if not entry:
+            return {"message": "Gate entry not found"}, 404
+
+       
+        if not process_type:
+            return {"message": "process_type is required"}, 400
+
+        # -------------------------
+        # Process Type Logic
+        # -------------------------
+        if process_type in ["document","free_sample"]:
+            if not document_remarks:
+                return {"message": "document_remarks is required"}, 400
+
+            entry.process_type = "document"
+            entry.document_remarks = document_remarks
+
+        elif process_type in ["purchase_goods", "job_work"]:
+            if not po_number:
+                return {"message": "po_number is required"}, 400
+
+            entry.process_type = process_type
+            entry.po_number = po_number
+            entry.vendor_name = vendor_name or ""
+
+            # Job work includes remarks
+            entry.remarks = remarks or ""
+
+        
+        else:
+            return {"message": "Invalid process_type"}, 400
+
+        # -------------------------
+        # Common fields update
+        # -------------------------
+        entry.updated_by = user_id
+        entry.status = "processed"
+
+        db.session.commit()
+
+        return {
+            "message": "Gate entry updated successfully",
+            "entry": {
+                "id": entry.id,
+                "process_type": entry.process_type,
+                "po_number": entry.po_number,
+                "document_remarks": entry.document_remarks,
+                "vendor_name": entry.vendor_name,
+                "remarks": entry.remarks,
+                "updated_by": entry.updated_by,
+                "status": entry.status
+            }
+        }, 200
+
+    except Exception as e:
+        db.session.rollback()
+        print("Error:", e)
+        return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+
+
+    
+
+
+

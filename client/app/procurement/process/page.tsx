@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import GateEntryList from "@/components/gate-entry-list";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
+import { Skeleton } from "@/components/ui/skeleton";
+
 export default function GateEntryPage() {
   const [entries, setEntries] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
