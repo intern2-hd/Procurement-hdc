@@ -25,8 +25,11 @@ from core.libs.response import APIResponse
 from core.libs.sms import po_release_sms
 from core.libs.user_helper import role_required
 from core.models.procurement.amount_bifurcation import AmountBifurcation
+from core.models.procurement.payment import POAdvance
 from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
 from core.models.procurement.mr import MR
+from core.models.procurement.payment import Payment
+from datetime import date as dt_date
 from core.models.procurement.mr_department import MRDepartment
 from core.models.procurement.mr_location import MRLocation
 from core.models.procurement.mr_reason import MRReason
@@ -350,6 +353,71 @@ def create(user_id, user_role):
                 )
                 db.session.add(extra_charges_bifurcation)
 
+        is_advance = data.get("is_advance", False)
+        advance_list = data.get("advance_bifurcation", [])
+        if is_advance and advance_list:
+            total_percentage = 0
+            total_advance_amount = 0
+
+            for adv in advance_list:
+                unit = adv["unit_type"]
+                value = adv.get("value", 0)
+                calc = adv.get("calculated_amount", 0)
+
+                # 1. Validate single percentage
+                if unit == "Percentage":
+                    if value < 0 or value > 100:
+                        return APIResponse.respond(
+                            {
+                                "message": f"Invalid percentage {value}%. Must be between 0–100."
+                            },
+                            400,
+                        )
+                    total_percentage += value
+
+                # 2. Validate fixed amount
+                if unit == "Amount":
+                    if calc < 0:
+                        return APIResponse.respond(
+                            {"message": "Advance amount cannot be negative."},
+                            400,
+                        )
+
+                # Count towards total advance amount
+                total_advance_amount += calc
+
+            # 3. Combined percentage > 100 → reject
+            if total_percentage > 100:
+                return APIResponse.respond(
+                    {
+                        "message": f"Combined percentage cannot exceed 100%. "
+                        f"Current total = {total_percentage}%"
+                    },
+                    400,
+                )
+
+            # 4. Total advance exceeds PO total → reject
+            if total_advance_amount > total_amount:
+                return APIResponse.respond(
+                    {
+                        "message": f"Total advance amount ({total_advance_amount}) "
+                        f"cannot exceed total PO amount ({total_amount})."
+                    },
+                    400,
+                )
+
+        if is_advance and advance_list:
+            for adv in advance_list:
+                db.session.add(
+                    POAdvance(
+                        mr_id=mrid,
+                        unit_type=adv["unit_type"],
+                        value=adv.get("value", 0),
+                        due_date=adv["due_date"],
+                        calculated_amount=adv["calculated_amount"],
+                    )
+                )
+
         db.session.commit()
 
         # --- THREADING FOR EMAIL ---
@@ -629,6 +697,48 @@ def po_approve(user_id, user_role, mrid):
             )
         )
         db.session.execute(po_approve_query)
+        advances = POAdvance.query.filter_by(mr_id=mrid).all()
+
+        if advances:
+            # -------------------------------------------------------
+            # 2. Preload reusable fields
+            # -------------------------------------------------------
+            today_str = get_today_date()
+            today = dt_date.fromisoformat(today_str)
+
+            vendor = User.get_by_id(mr_db.vendor_code)
+            vendor_name = vendor.name
+
+            mr_type = MRType.get_by_id(mr_db.type)
+            nature_of_expense = mr_type.name if mr_type else "Unknown"
+
+            # -------------------------------------------------------
+            # 3. Insert one payment record for each advance row
+            # -------------------------------------------------------
+            for adv in advances:
+
+                # Calculate due_by_days
+                due_by_days = None
+                if adv.due_date < today:
+                    try:
+                        due_by_days = (today - adv.due_date).days
+                    except Exception as err:
+                        pass  # keep it None if calculation fails
+
+                payment = Payment(
+                    date=today_str,
+                    ref_no=None,
+                    po_number=mr_db.po_number,
+                    party_name=vendor_name,
+                    nature_of_expense=nature_of_expense,
+                    payment_type="Advance",
+                    amount=adv.calculated_amount,
+                    due_date=adv.due_date,
+                    due_by_days=due_by_days,
+                    status="Pending",
+                )
+
+                db.session.add(payment)
 
         # Send PO approval email in a background thread
         email_args = {

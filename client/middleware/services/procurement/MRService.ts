@@ -47,6 +47,14 @@ export class MRService {
     po_due_date: string;
     purchase_state: string;
     grn: boolean;
+    is_advance: boolean;
+    advance_bifurcation?: {
+      // ✅ ADD THIS
+      unit_type: "Percentage" | "Amount";
+      value: number;
+      due_date: string;
+      calculated_amount: number;
+    }[];
     sku_bifurcation: {
       sku: string;
       uom: string;
@@ -80,6 +88,7 @@ export class MRService {
       body: body,
       url: "/procurement/mr/create",
       errors: {
+        400: "Bad Request - validation failed (advance/amount mismatch)",
         500: "Internal Server Error",
         403: "Vendor Code, Type, Reason, Department or Location does not exist",
       },
@@ -101,7 +110,7 @@ export class MRService {
   // Create PO of an existing MR
   public static patchPOCreate(
     id: number,
-    po_number: string
+    po_number: string,
   ): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {
       method: "PATCH",
@@ -131,7 +140,7 @@ export class MRService {
   // Approve PO of an existing MR
   public static patchPOApprove(
     id: number,
-    remarks: string
+    remarks: string,
   ): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {
       method: "PATCH",
@@ -156,7 +165,7 @@ export class MRService {
     });
   }
   public static postPurchaseOrderDownload(
-    file_id: string
+    file_id: string,
   ): CancelablePromise<Blob> {
     return __request(OpenAPI, {
       method: "GET",

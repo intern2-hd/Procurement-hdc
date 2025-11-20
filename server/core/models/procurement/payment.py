@@ -1,0 +1,71 @@
+from core import db
+from sqlalchemy.types import Enum as SQLEnum
+
+
+class POAdvance(db.Model):
+    """
+    Temporary table to hold structured advance payment terms
+    after PO Raise, before the PO Number is finalized.
+    """
+
+    __tablename__ = "po_advance"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    mr_id = db.Column(db.Integer, db.ForeignKey("mr.id"), nullable=False, index=True)
+
+    unit_type = db.Column(
+        SQLEnum("Percentage", "Amount", name="unit_types"), nullable=False
+    )
+    value = db.Column(db.Numeric(10, 2), nullable=False)
+    due_date = db.Column(db.Date, nullable=False)
+    calculated_amount = db.Column(db.Numeric(10, 2), nullable=False)
+
+    created_at = db.Column(db.DateTime(), default=db.func.current_timestamp())
+
+    def __repr__(self):
+        return f"<AdvancePendency id={self.id} MR={self.mr_id} Amount={self.calculated_amount}>"
+
+
+class Payment(db.Model):
+    __tablename__ = "payments"
+
+    # Primary Key
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    date = db.Column(db.Date, nullable=False, index=True)
+
+    ref_no = db.Column(db.String(100), nullable=True, index=True)
+    po_number = db.Column(db.String(100), nullable=True, index=True)
+
+    party_name = db.Column(db.String(200), nullable=False, index=True)
+
+    nature_of_expense = db.Column(db.String(200), nullable=False)
+
+    payment_type = db.Column(
+        SQLEnum("Advance", "PurchaseBooking", name="payment_types"),
+        nullable=False,
+        index=True,
+    )
+
+    amount = db.Column(db.Numeric(15, 2), nullable=False)
+
+    # Due date for payment
+    due_date = db.Column(db.Date, nullable=False, index=True)
+
+    # Due in how many days (optional shortcut for sorting)
+    due_by_days = db.Column(db.Integer, nullable=True)
+
+    # Status: Pending, Paid, Overdue, etc.
+    status = db.Column(
+        SQLEnum("Pending", "Paid", "Overdue", name="payment_status"),
+        nullable=False,
+        default="Pending",
+        index=True,
+    )
+
+    created_at = db.Column(db.DateTime(), server_default=db.func.now())
+    updated_at = db.Column(
+        db.DateTime(), server_default=db.func.now(), onupdate=db.func.now()
+    )
+
+    def __repr__(self):
+        return f"<Payment id={self.id} type={self.payment_type} amount={self.amount}>"

@@ -1,12 +1,11 @@
 from core import db
-from core.models.procurement.mr import MR
 
 
 class AmountBifurcation(db.Model):
     __tablename__ = "amount_bifurcation"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False, index=True)
+    mrid = db.Column(db.Integer, db.ForeignKey("mr.id"), nullable=False, index=True)
     amount = db.Column(db.Float, nullable=False, index=True)
     month = db.Column(db.Date(), nullable=False, index=True)
 
