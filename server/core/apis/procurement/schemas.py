@@ -22,6 +22,7 @@ from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.procurement.pr import PR
 from marshmallow import Schema, fields, validate
+from core.models.procurement.payment import POAdvance
 
 from core.models.procurement.sku_pr_bifurcation import (
     SkuPRBifurcation as SkuPRBifurcationModel,
@@ -40,6 +41,7 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = MR
         load_instance = True
+        include_relationships = True
 
     id = ma.auto_field()
     owner = ma.auto_field()
@@ -69,11 +71,26 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     purchase_booking_ref_number = ma.auto_field()
     purchase_booking_ref_date = ma.auto_field()
     snooze_date = ma.auto_field()
+    advances = ma.Nested("POAdvanceSchema", many=True)
+    amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
 
 
 # import these for creating dump dbs
 mr_schema = MRSchema()
 mrs_schema = MRSchema(many=True)
+
+
+class POAdvanceSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = POAdvance
+        load_instance = True
+
+    id = ma.auto_field()
+    mr_id = ma.auto_field()
+    unit_type = ma.auto_field()
+    value = ma.auto_field()
+    due_date = ma.auto_field()
+    calculated_amount = ma.auto_field()
 
 
 class SkuBifurcationSchema(ma.SQLAlchemyAutoSchema):
@@ -405,7 +422,6 @@ pr_schema = PRSchema()
 prs_schema = PRSchema(many=True)
 
 
-
 class PRListSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = PR
@@ -413,12 +429,8 @@ class PRListSchema(ma.SQLAlchemyAutoSchema):
         include_fk = True
         exclude = ("extra_charges", "job_works")
 
+
 pr_list_schema = PRListSchema(many=True)
-
-
-
-
-
 
 
 class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):

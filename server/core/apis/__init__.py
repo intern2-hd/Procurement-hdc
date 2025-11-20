@@ -107,5 +107,5 @@ ALL_API_ROUTES = [
     (sales_resources, "/sales"),
     (ticketNotification_resources, "/project/ticket-notification"),
     (pendency_resources, "/project/orders"),
-    (gate_entry_resource,"/procurement/gate-entry")
+    (gate_entry_resource, "/procurement/gate-entry"),
 ]
