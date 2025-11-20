@@ -1,54 +1,257 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import {
   Select,
+  SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  SelectContent,
 } from "@/components/ui/select";
-
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { UsersService } from "@/middleware";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
-
-import { Loader2 } from "lucide-react";
+import { Loader2, Search, X, LockOpen } from "lucide-react"; // Import LockOpen for the change button
 import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
+import { formatDateGlobal } from "./ui/GlobalDateFormat";
 
+// --- Custom Components for better UX (Unchanged) ---
+
+// 1. Vendor Selection Popover Component (Unchanged)
+const VendorSelect = ({
+  vendors,
+  selectedVendor,
+  setSelectedVendor,
+  isLocked,
+}) => {
+  const [vendorSearch, setVendorSearch] = useState("");
+  const [isOpen, setIsOpen] = useState(false);
+
+  const searchedVendors = useMemo(() =>
+    vendors.filter((v) =>
+      v.name?.toLowerCase().includes(vendorSearch.toLowerCase())
+    )
+  , [vendors, vendorSearch]);
+
+  const handleSelect = (vendorName) => {
+    if (isLocked) return;
+    setSelectedVendor(vendorName);
+    setVendorSearch("");
+    setIsOpen(false);
+  };
+
+  return (
+    <Popover open={isOpen} onOpenChange={setIsOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          disabled={isLocked}
+          className="w-full justify-start dark:bg-gray-800 dark:border-gray-700"
+        >
+          {selectedVendor || "Select Vendor"}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[calc(100vw-32px)] sm:w-[32rem] p-0" align="start">
+        <Input
+          placeholder="Search vendor..."
+          value={vendorSearch}
+          onChange={(e) => setVendorSearch(e.target.value)}
+          className="dark:bg-gray-800 dark:border-gray-700"
+        />
+        <ScrollArea className="h-56">
+          <div className="border-t dark:border-gray-700">
+            {searchedVendors.length === 0 ? (
+              <p className="p-3 text-sm text-center">No vendors found</p>
+            ) : (
+              searchedVendors.map((vendor) => (
+                <div
+                  key={vendor.id}
+                  className={`p-3 cursor-pointer text-sm transition-colors ${
+                    isLocked
+                      ? "opacity-50 cursor-not-allowed"
+                      : "hover:bg-gray-100 dark:hover:bg-gray-800"
+                  }`}
+                  onClick={() => handleSelect(vendor.name)}
+                >
+                  {vendor.name}
+                </div>
+              ))
+            )}
+          </div>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
+  );
+};
+
+// 2. PO Selection Popover Component (Unchanged)
+const POSelect = ({
+  poList,
+  selectedVendor,
+  onSelectPO,
+  poLoading,
+  isLocked,
+}) => {
+  const [poSearch, setPoSearch] = useState("");
+  const [isOpen, setIsOpen] = useState(false);
+
+  const filteredPO = useMemo(() => {
+    return poList.filter((p) => {
+      if (p.party_name !== selectedVendor) return false;
+      const s = poSearch.toLowerCase();
+      return p.order_number.toLowerCase().includes(s) || p.item_name.toLowerCase().includes(s);
+    });
+  }, [poList, selectedVendor, poSearch]);
+
+  const handleSelect = (orderNumber) => {
+    if (isLocked) return;
+    onSelectPO(orderNumber);
+    setPoSearch("");
+    setIsOpen(false);
+  };
+
+  return (
+    <Popover open={isOpen} onOpenChange={setIsOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          disabled={isLocked || poLoading}
+          className="w-full justify-start dark:bg-gray-800 dark:border-gray-700"
+        >
+          {poLoading ? "Loading POs..." : "Select Purchase Order"}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[calc(100vw-32px)] sm:w-[32rem] p-0" align="start">
+        <Input
+          placeholder="Search PO (Number or Item)..."
+          value={poSearch}
+          onChange={(e) => setPoSearch(e.target.value)}
+          className="dark:bg-gray-800 dark:border-gray-700"
+        />
+        <ScrollArea className="h-60">
+          <div className="border-t dark:border-gray-700">
+            {poLoading ? (
+              <p className="p-3 text-sm text-center">Loading POs...</p>
+            ) : filteredPO.length === 0 ? (
+              <p className="p-3 text-sm text-center">No PO found for this vendor</p>
+            ) : (
+              filteredPO.map((po) => (
+                <div
+                  key={po.order_number}
+                  className={`p-3 cursor-pointer text-sm transition-colors ${
+                    isLocked
+                      ? "opacity-50 cursor-not-allowed"
+                      : "hover:bg-gray-100 dark:hover:bg-gray-800"
+                  }`}
+                  onClick={() => handleSelect(po.order_number)}
+                >
+                  <p className="font-semibold">{po.order_number}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {po.item_name} — Qty: {po.balance_quantity}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
+  );
+};
+
+// --- Helper component for Invoice Listing ---
+// --- Helper component for Invoice Listing (IMPROVED UI) ---
+const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDeleteInvoice }) => (
+  <div className="mt-4 space-y-3">
+    <p className="font-medium text-sm border-b pb-2 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+      {title} ({invoices.length}):
+    </p>
+
+    {invoices.length === 0 ? (
+      <p className="text-sm text-gray-500 dark:text-gray-400">No {title.toLowerCase()} found.</p>
+    ) : (
+      invoices.map((inv) => (
+        <div
+          key={inv.invoice_id}
+          // Use flex-col on small screens, flex-row on larger ones. Added gap-2 for spacing.
+          className="flex flex-col sm:flex-row justify-between items-start sm:items-center border dark:border-gray-700 p-3 rounded-md bg-gray-50 dark:bg-gray-800"
+        >
+          {/* File Details Section - ensure it takes remaining space and allows truncation */}
+          <div className="flex-1 min-w-0 pr-2">
+            <Button
+              variant="link"
+              // Adjust styling for better click area and text alignment
+              className="p-0 text-left h-auto justify-start text-sm font-medium truncate w-full dark:text-gray-300"
+              onClick={() => window.open(inv.file_url, "_blank")}
+            >
+              <Search className="w-4 h-4 mr-1 text-blue-500 flex-shrink-0" />
+              <span className="truncate">{inv.file_name}</span> 
+            </Button>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              Uploaded: {formatDateGlobal(inv.created_at)}
+            </p>
+          </div>
+
+          {/* Delete Button Section - prevent it from shrinking and ensure proper margin/padding */}
+          <div className="mt-2 sm:mt-0 flex-shrink-0">
+            <Button
+              variant="destructive"
+              size="sm"
+              // Ensure button is always aligned to the right on smaller screens if needed
+              className="w-full sm:w-auto"
+              disabled={isLocked || deleteLoading === inv.invoice_id}
+              onClick={() => handleDeleteInvoice(inv.invoice_id)}
+            >
+              {deleteLoading === inv.invoice_id ? (
+                <Loader2 className="animate-spin w-4 h-4 mr-2" />
+              ) : (
+                <X className="w-4 h-4 mr-1" />
+              )}
+              Delete
+            </Button>
+          </div>
+        </div>
+      ))
+    )}
+  </div>
+);
+
+
+// 3. Main Component
 export default function GateEntryBifurcation({ entry }) {
   const [processType, setProcessType] = useState(entry?.process_type || "");
 
   // Vendor states
   const [vendors, setVendors] = useState([]);
-  const [vendorSearch, setVendorSearch] = useState("");
   const [selectedVendor, setSelectedVendor] = useState("");
 
   // PO states
   const [poList, setPoList] = useState([]);
-  const [poSearch, setPoSearch] = useState("");
   const [poLoading, setPoLoading] = useState(false);
 
   // Invoice states
-  const [invoiceFile, setInvoiceFile] = useState<File | null>(null);
-  const [invoiceUploading, setInvoiceUploading] = useState(false);
-  const [invoiceData, setInvoiceData] = useState([]);
+  const [invoiceData, setInvoiceData] = useState([]); // Holds ALL fetched invoices
   const [deleteLoading, setDeleteLoading] = useState(null);
+  const [isInvoiceDialogOpen, setIsInvoiceDialogOpen] = useState(false);
 
   // Free sample
-  const [freeSampleRemarks, setFreeSampleRemarks] = useState("");
+  const [freeSampleRemarks, setFreeSampleRemarks] = useState(entry?.remarks || "");
 
   // Submit loading
   const [submitLoading, setSubmitLoading] = useState(false);
 
+  // Lock status (based on if it was already processed)
   const [isLocked, setIsLocked] = useState(Boolean(entry?.process_type));
-  const [isInvoiceDialogOpen, setIsInvoiceDialogOpen] = useState(false);
-
-
 
   const [form, setForm] = useState({
     document_remarks: entry?.document_remarks || "",
@@ -60,18 +263,18 @@ export default function GateEntryBifurcation({ entry }) {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
-  // FETCH VENDORS
-  const fetchVendors = async () => {
+  // FETCH VENDORS (Unchanged)
+  const fetchVendors = useCallback(async () => {
     try {
       const res = await UsersService.getAllVendors();
       setVendors(res || []);
     } catch (err) {
       console.error("Vendor fetch error:", err);
     }
-  };
+  }, []);
 
-  // FETCH POs
-  const fetchPOs = async () => {
+  // FETCH POs (Unchanged)
+  const fetchPOs = useCallback(async () => {
     try {
       setPoLoading(true);
       const res = await GateEntryPointService.openPoList();
@@ -81,127 +284,199 @@ export default function GateEntryBifurcation({ entry }) {
     } finally {
       setPoLoading(false);
     }
-  };
+  }, []);
 
-  // SEARCHED VENDORS
-  const searchedVendors = vendors.filter((v) =>
-    v.name?.toLowerCase().includes(vendorSearch.toLowerCase())
-  );
-
-  // FILTERED POs
-  const filteredPO = poList.filter((p) => {
-    if (p.party_name !== selectedVendor) return false;
-    const s = poSearch.toLowerCase();
-    return p.order_number.toLowerCase().includes(s);
-  });
-
-  // FETCH INVOICES
-  const fetchInvoice = async (orderNumber) => {
+  // FETCH INVOICES (Unchanged)
+  const fetchInvoice = useCallback(async (orderNumber) => {
+    if (!orderNumber) return setInvoiceData([]);
     try {
       const list = await ProcurementPoProcessingInvoiceService.getPoInvoice(orderNumber);
       setInvoiceData(list || []);
     } catch {
       setInvoiceData([]);
     }
-  };
-
-  // INITIAL LOAD
-  useEffect(() => {
-    fetchVendors();
   }, []);
 
-  // LOAD POS ON TYPE CHANGE
+  // UPLOAD INVOICE (Unchanged)
+  const handleInvoiceUpload = async (file) => {
+    if (!file || !form.po_number) {
+      toast.error("Please select PO first and upload a file.");
+      return;
+    }
+
+    try {
+      await ProcurementPoProcessingInvoiceService.uploadPoProcessingInvoice(
+        form.po_number,
+        file
+      );
+
+      toast.success("Invoice uploaded!");
+      await fetchInvoice(form.po_number);
+      setIsInvoiceDialogOpen(false);
+    } catch (err) {
+      toast.error("Failed to upload invoice.");
+    }
+  };
+
+  // DELETE INVOICE (Unchanged)
+  const handleDeleteInvoice = async (invoiceId) => {
+    if (isLocked) return;
+    setDeleteLoading(invoiceId);
+    try {
+      await ProcurementPoProcessingInvoiceService.deletePoInvoice(
+        invoiceId
+      );
+      toast.success("Invoice deleted");
+      fetchInvoice(form.po_number);
+    } catch {
+      toast.error("Delete failed");
+    } finally {
+      setDeleteLoading(null);
+    }
+  };
+
+  // INITIAL LOAD (Unchanged)
+  useEffect(() => {
+    fetchVendors();
+    if (entry?.process_type && (entry?.process_type === "purchase_goods" || entry?.process_type === "job_work")) {
+      fetchPOs();
+    }
+  }, [entry, fetchVendors, fetchPOs]);
+
+  // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
     if (processType === "purchase_goods" || processType === "job_work") {
       fetchPOs();
+    } else {
+      setPoList([]);
+      setSelectedVendor("");
+      updateField("po_number", "");
+      setInvoiceData([]);
     }
-  }, [processType]);
+  }, [processType, fetchPOs]);
 
-  // UPLOAD INVOICE
-  const handleInvoiceUpload = async (file) => {
-  if (!file || !form.po_number) {
-    toast.error("Please select PO first.");
-    return;
-  }
-
-  setInvoiceUploading(true);
-
-  try {
-    await ProcurementPoProcessingInvoiceService.uploadPoProcessingInvoice(
-      form.po_number,
-      file
-    );
-
-    toast.success("Invoice uploaded!");
-    await fetchInvoice(form.po_number);
-    setIsInvoiceDialogOpen(false);
-  } catch (err) {
-    toast.error("Failed to upload invoice.");
-  } finally {
-    setInvoiceUploading(false);
-  }
-};
-
-  useEffect(()=>{
-    if(entry?.po_number){
-      fetchInvoice(entry.po_number);
+  // LOAD INVOICES when PO changes (Unchanged)
+  useEffect(() => {
+    if (form.po_number) {
+      fetchInvoice(form.po_number);
+      // Try to set the selected vendor based on the PO's party_name from poList, if available
+      const po = poList.find(p => p.order_number === form.po_number);
+      if (po && po.party_name) {
+        setSelectedVendor(po.party_name);
+      }
+    } else {
+      setInvoiceData([]);
     }
-  },[entry]);
+  }, [form.po_number, fetchInvoice, poList]);
 
-  // SUBMIT PROCESS
+
+  // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
     const payload = {
       process_type: processType,
+      vendor_name: selectedVendor,
       document_remarks: form.document_remarks,
       po_number: form.po_number,
       remarks:
-        processType === "free_sample" ? freeSampleRemarks : form.remarks,
+        processType === "free_sample" ? freeSampleRemarks : form.document_remarks,
     };
 
     try {
       setSubmitLoading(true);
       await GateEntryPointService.updateGateEntry(entry.id, payload);
-      toast.success("Process submitted");
+      toast.success(isLocked ? "Process updated" : "Process submitted");
 
-     setTimeout(()=>{
-      window.location.replace("/procurement/process");
-     },1000);
-    } catch {
-      toast.error("Submit failed");
+      // Set lock true after initial submit or update, and redirect
+      setIsLocked(true); 
+      setTimeout(() => {
+        window.location.replace("/procurement/process");
+      }, 1000);
+    } catch (err) {
+      console.error(err);
+      toast.error(isLocked ? "Update failed" : "Submit failed");
     } finally {
       setSubmitLoading(false);
     }
   };
 
-  return (
-    <div className="p-4 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow max-w-2xl mx-auto">
+  const handlePoSelection = (orderNumber) => {
+    updateField("po_number", orderNumber);
+  };
 
-      {/* HEADER */}
-      <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg border dark:border-gray-700">
-        <h2 className="text-lg font-semibold">Gate Entry Information</h2>
-
-        <div className="grid grid-cols-2 gap-4 mt-3 text-sm">
-          <p><strong>Entry No:</strong> {entry?.gate_entry_no}</p>
-          <p><strong>Vendor:</strong> {entry?.vendor_name}</p>
-          <p><strong>Packets:</strong> {entry?.no_of_packets}</p>
-        </div>
-      </div>
-
-      {/* PROCESS TYPE */}
-      <div className="space-y-2">
-        <Label>Process Type</Label>
-        <Select
-  value={processType}
-  disabled={isLocked}
-  onValueChange={(value) => {
-    setProcessType(value);
+  const handleVendorReset = () => {
     setSelectedVendor("");
     updateField("po_number", "");
     setInvoiceData([]);
-  }}
->
+  }
 
-          <SelectTrigger className="dark:bg-gray-800 dark:border-gray-700">
+  // --- NEW LOGIC: Separate Invoices ---
+  const { newlyUploaded, previouslyUploaded } = useMemo(() => {
+    const NOW = Date.now();
+    const FOUR_DAYS_MS = 4 * 24 * 60 * 60 * 1000;
+    
+    // Ensure invoiceData is sorted by creation date, descending (newest first)
+    const sortedInvoices = [...invoiceData].sort((a, b) => 
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+
+    const newly = [];
+    const previous = [];
+
+    sortedInvoices.forEach(inv => {
+      const createdTime = new Date(inv.created_at).getTime();
+      // Use 4 days as the cutoff, as requested by the user
+      if (NOW - createdTime <= FOUR_DAYS_MS) {
+        newly.push(inv);
+      } else {
+        previous.push(inv);
+      }
+    });
+
+    return { newlyUploaded: newly, previouslyUploaded: previous };
+  }, [invoiceData]);
+  // --- END NEW LOGIC ---
+
+
+  return (
+    <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg max-w-lg mx-auto">
+      {/* HEADER */}
+      <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg border dark:border-gray-700">
+        <h2 className="text-xl font-bold text-gray-800 dark:text-gray-200">
+          Gate Entry Bifurcation
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 text-sm">
+          <p>
+            <strong>Gate-Entry No:</strong> {entry?.gate_entry_no}
+          </p>
+          <p>
+            <strong>Name on parcel:</strong> {entry?.parcel_name}
+          </p>
+          <p>
+            <strong>No. Of Cartons:</strong> {entry?.no_of_packets}
+          </p>
+        </div>
+      </div>
+
+      <hr className="dark:border-gray-700" />
+
+      {/* PROCESS TYPE (Unchanged) */}
+      <section className="space-y-2">
+        <Label htmlFor="process-type">Parcel Type</Label>
+        <Select
+          value={processType}
+          disabled={isLocked}
+          onValueChange={(value) => {
+            setProcessType(value);
+            // Reset dependent states when process type changes
+            setSelectedVendor("");
+            updateField("po_number", "");
+            setInvoiceData([]);
+          }}
+        >
+          <SelectTrigger
+            id="process-type"
+            className="dark:bg-gray-800 dark:border-gray-700"
+          >
             <SelectValue placeholder="Select process type" />
           </SelectTrigger>
           <SelectContent className="dark:bg-gray-800 dark:text-gray-100">
@@ -211,226 +486,199 @@ export default function GateEntryBifurcation({ entry }) {
             <SelectItem value="job_work">Job Work</SelectItem>
           </SelectContent>
         </Select>
-      </div>
+      </section>
 
-      {/* DOCUMENT REMARKS */}
+      
+
+      
       {processType === "document" && (
-        <div className="space-y-2">
-          <Label>Document Remarks</Label>
+        <section className="space-y-2">
+          <Label htmlFor="doc-remarks">Document Remarks</Label>
           <Input
+            id="doc-remarks"
             value={form.document_remarks}
             onChange={(e) => updateField("document_remarks", e.target.value)}
             className="dark:bg-gray-800 dark:border-gray-700"
+            disabled={isLocked}
           />
-        </div>
+        </section>
       )}
 
-      {/* FREE SAMPLE REMARKS */}
+      
       {processType === "free_sample" && (
-        <div className="space-y-2">
-          <Label>Received Owner Remarks</Label>
+        <section className="space-y-2">
+          <Label htmlFor="sample-remarks">Received Owner Remarks (Free Sample)</Label>
           <Input
-            value={freeSampleRemarks}
-            onChange={(e) => setFreeSampleRemarks(e.target.value)}
+            id="sample-remarks"
+            value={form.document_remarks}
+            onChange={(e) => updateField("document_remarks", e.target.value)}
             className="dark:bg-gray-800 dark:border-gray-700"
-            placeholder="Enter remarks..."
+            placeholder="Enter remarks for free sample..."
+            disabled={isLocked}
           />
-        </div>
+        </section>
       )}
 
-      {/* VENDOR SELECTION */}
+      {/* PURCHASE GOODS / JOB WORK FLOW (Unchanged) */}
       {(processType === "purchase_goods" || processType === "job_work") && (
-        <div className="space-y-3">
-          <Label>Select Vendor</Label>
+        <section className="space-y-4 border p-4 rounded-lg dark:border-gray-700">
+          <h3 className="font-semibold text-base">Inward Details</h3>
 
-          <Input
-            placeholder="Search vendor..."
-            value={vendorSearch}
-            onChange={(e) => setVendorSearch(e.target.value)}
-            className="dark:bg-gray-800 dark:border-gray-700"
-          />
-
-          <div className="border rounded-lg max-h-56 overflow-y-auto dark:border-gray-700">
-            {searchedVendors.length === 0 ? (
-              <p className="p-3 text-sm">No vendors found</p>
-            ) : (
-              searchedVendors.map((vendor) => (
-                <div
-  className={`p-3 cursor-pointer ${
-    isLocked ? "opacity-50 cursor-not-allowed" : "hover:bg-gray-100 dark:hover:bg-gray-800"
-  }`}
-  onClick={() => {
-    if (isLocked) return;
-    setSelectedVendor(vendor.name);
-    updateField("po_number", "");
-    setInvoiceData([]);
-    setVendorSearch("");
-  }}
->
-
-                  {vendor.name}
+          {/* VENDOR SELECTION / DISPLAY */}
+          <div className="space-y-2">
+            <Label>Vendor</Label>
+            {selectedVendor && form.po_number ? (
+                <div className="flex items-center justify-between p-3 rounded-md bg-gray-100 dark:bg-gray-800 border dark:border-gray-700">
+                  <p className="font-medium truncate">{selectedVendor}</p>
+                  {isLocked ? (
+                    <Button variant="outline" size="sm" disabled>Locked</Button>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={handleVendorReset}
+                      className="text-red-500 hover:text-red-700"
+                    >
+                      <X className="w-4 h-4" />
+                    </Button>
+                  )}
                 </div>
-              ))
+            ) : (
+                <VendorSelect
+                  vendors={vendors}
+                  selectedVendor={selectedVendor}
+                  setSelectedVendor={(name) => {
+                    setSelectedVendor(name);
+                    // Reset PO if vendor changes
+                    updateField("po_number", "");
+                    setInvoiceData([]);
+                  }}
+                  isLocked={isLocked}
+                />
             )}
           </div>
-        </div>
-      )}
 
-      {/* PO LIST */}
-      {selectedVendor && !form.po_number && (
-        <div className="space-y-3">
-          <Label>Select Purchase Order</Label>
+          {/* PO SELECTION / DISPLAY */}
+          <div className="space-y-2">
+            <Label>Purchase Order</Label>
 
-          <Input
-            placeholder="Search PO..."
-            value={poSearch}
-            onChange={(e) => setPoSearch(e.target.value)}
-            className="dark:bg-gray-800 dark:border-gray-700"
-          />
-
-          <div className="border rounded-lg max-h-60 overflow-y-auto dark:border-gray-700">
-            {poLoading ? (
-              <p className="p-3">Loading PO...</p>
-            ) : filteredPO.length === 0 ? (
-              <p className="p-3">No PO found</p>
-            ) : (
-              filteredPO.map((po) => (
-                <div
-  className={`p-3 cursor-pointer ${
-    isLocked ? "opacity-50 cursor-not-allowed" : "hover:bg-gray-100 dark:hover:bg-gray-800"
-  }`}
-  onClick={() => {
-    if (isLocked) return;
-    updateField("po_number", po.order_number);
-    fetchInvoice(po.order_number);
-  }}
->
-
-                  <p className="font-semibold">{po.order_number}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {po.party_name}
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {po.item_name} — Qty: {po.balance_quantity}
-                  </p>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* SELECTED PO */}
-      {form.po_number && (
-  <div className="p-3 rounded-md bg-gray-100 dark:bg-gray-800 flex justify-between items-center">
-    <p>Selected PO: {form.po_number}</p>
-
-    {isLocked ? (
-      <Button variant="secondary" onClick={() => setIsLocked(false)}>
-        Change
-      </Button>
-    ) : (
-      <Button
-        variant="destructive"
-        onClick={() => {
-          updateField("po_number", "");
-          setInvoiceData([]);
-        }}
-      >
-        Change
-      </Button>
-    )}
-  </div>
-)}
-
-
-      {/* INVOICE UPLOAD */}
-      {form.po_number && (
-        <div className="space-y-3 p-4 border rounded-lg dark:border-gray-700 dark:bg-gray-800">
-          <Label>Upload Invoice</Label>
-
-          <Input
-            type="file"
-            accept="application/pdf,image/*"
-            className="dark:bg-gray-900 dark:border-gray-700"
-            onChange={(e) => setInvoiceFile(e.target.files?.[0] || null)}
-          />
-
-          <Button
-  className="w-full"
-  disabled={isLocked}
-  onClick={() => setIsInvoiceDialogOpen(true)}
->
-  Upload Invoice
-</Button>
-
-<InvoiceDialog
-  open={isInvoiceDialogOpen}
-  setOpen={setIsInvoiceDialogOpen}
-  onUpload={handleInvoiceUpload}
-/>
-
-
-          {invoiceData.length > 0 && (
-            <div className="mt-3 space-y-2">
-              <p className="font-medium">Uploaded Invoices:</p>
-
-              {invoiceData.map((inv) => (
-                <div
-                  key={inv.invoice_id}
-                  className="flex justify-between items-center border dark:border-gray-700 p-2 rounded-md"
-                >
-                  <Button
-                    variant="outline"
-                    className="dark:border-gray-700 flex-1 mr-2"
-                    onClick={() => window.open(inv.file_url, "_blank")}
-                  >
-                    {inv.file_name}
-                  </Button>
-
+            {/* Selected PO Display */}
+            {form.po_number ? (
+              <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex justify-between items-center border border-green-200 dark:border-green-800">
+                <p className="font-semibold text-green-700 dark:text-green-300 truncate">
+                  PO: {form.po_number}
+                </p>
+                {isLocked ? (
+                    <Button variant="outline" size="sm" disabled>Locked</Button>
+                  ) : (
                   <Button
                     variant="destructive"
-                    disabled={isLocked || deleteLoading === inv.invoice_id}
-                    onClick={async () => {
-                      setDeleteLoading(inv.invoice_id);
-                      try {
-                        await ProcurementPoProcessingInvoiceService.deletePoInvoice(
-                          inv.invoice_id
-                        );
-                        toast.success("Invoice deleted");
-                        fetchInvoice(form.po_number);
-                      } catch {
-                        toast.error("Delete failed");
-                      } finally {
-                        setDeleteLoading(null);
-                      }
+                    size="sm"
+                    onClick={() => {
+                      updateField("po_number", "");
+                      setInvoiceData([]);
                     }}
                   >
-                    {deleteLoading === inv.invoice_id ? (
-                      <Loader2 className="animate-spin w-4 h-4" />
-                    ) : (
-                      "Delete"
-                    )}
+                    Change
                   </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                )}
+              </div>
+            ) : selectedVendor ? (
+                // PO Selection
+                <POSelect
+                  poList={poList}
+                  selectedVendor={selectedVendor}
+                  onSelectPO={handlePoSelection}
+                  poLoading={poLoading}
+                  isLocked={isLocked}
+                />
+            ) : (
+                <Input placeholder="Select a vendor first" disabled className="dark:bg-gray-800 dark:border-gray-700" />
+            )}
+          </div>
+        </section>
       )}
 
-      {/* SUBMIT */}
-      <Button
-        className="w-full"
-        onClick={submitProcess}
-        disabled={isLocked ||!processType || submitLoading}
-      >
-        {submitLoading ? (
-          <Loader2 className="animate-spin w-4 h-4" />
-        ) : (
-          "Submit Process"
-        )}
-      </Button>
+      {/* INVOICE UPLOAD & LISTING (Modified) */}
+      {form.po_number && (
+        <section className="space-y-4 p-4 border rounded-lg dark:border-gray-700">
+          <h3 className="font-semibold text-base">Invoice Management 🧾</h3>
+
+          {/* Upload Button/Dialog */}
+          <Button
+            className="w-full"
+            disabled={isLocked}
+            onClick={() => setIsInvoiceDialogOpen(true)}
+          >
+            Upload New Invoice
+          </Button>
+
+          <InvoiceDialog
+            open={isInvoiceDialogOpen}
+            setOpen={setIsInvoiceDialogOpen}
+            onUpload={handleInvoiceUpload}
+          />
+
+          {/* Newly Uploaded Invoices List */}
+          {(newlyUploaded.length > 0 || previouslyUploaded.length > 0) && (
+            <>
+              {newlyUploaded.length > 0 && (
+                <InvoiceListSection
+                  title="Newly Uploaded Invoices "
+                  invoices={newlyUploaded}
+                  isLocked={isLocked}
+                  deleteLoading={deleteLoading}
+                  handleDeleteInvoice={handleDeleteInvoice}
+                />
+              )}
+
+              {/* Previously Uploaded Invoices List */}
+              {previouslyUploaded.length > 0 && (
+                <InvoiceListSection
+                  title="Previously Uploaded Invoices"
+                  invoices={previouslyUploaded}
+                  isLocked={isLocked}
+                  deleteLoading={deleteLoading}
+                  handleDeleteInvoice={handleDeleteInvoice}
+                />
+              )}
+            </>
+          )}
+
+          {(newlyUploaded.length === 0 && previouslyUploaded.length === 0) && (
+            <p className="text-center text-sm text-gray-500 dark:text-gray-400">
+              No invoices uploaded for this Purchase Order yet.
+            </p>
+          )}
+
+        </section>
+      )}
+
+      {/* SUBMIT / UPDATE / UNLOCK BUTTONS (Modified based on new invoice check) */}
+      {isLocked ? (
+        <div className="flex justify-center">
+          <Button
+            variant="outline"
+            onClick={() => setIsLocked(false)}
+            className="w-full sm:w-auto"
+          >
+            <LockOpen className="w-4 h-4 mr-2" />
+            Change Process Details
+          </Button>
+        </div>
+      ) : (
+        <Button
+          className="w-full"
+          onClick={submitProcess}
+          disabled={!processType || submitLoading || (form.po_number && (newlyUploaded.length + previouslyUploaded.length === 0))} 
+        >
+          {submitLoading ? (
+            <Loader2 className="animate-spin w-4 h-4 mr-2" />
+          ) : (
+            "Submit Process"
+          )}
+        </Button>
+      )}
     </div>
   );
 }

@@ -23,8 +23,10 @@ def create_gate_entry(user_id,user_role):
 
     try:
         data = request.get_json()
-        entry_no = data.get("entry_no")
-        vendor_name = data.get("vendor_name")
+        print(data)
+
+       
+        parcel_name = data.get("parcel_name")
         packet_count = data.get("packet_count")
         bill_no = data.get("bill_no")
         po_number = data.get("po_number")
@@ -33,7 +35,7 @@ def create_gate_entry(user_id,user_role):
 
         
 
-        if not vendor_name:
+        if not parcel_name:
             return APIResponse.respond({"message": "Vendor Name is required"}, 400)
 
         if not packet_count:
@@ -49,7 +51,7 @@ def create_gate_entry(user_id,user_role):
 
         gate_entry = GateEntry(
             gate_entry_no=final_entry_no,
-            vendor_name=vendor_name,
+            parcel_name=parcel_name,
             no_of_packets=packet_count,
             bill_no=bill_no,
             po_number=po_number,
@@ -59,6 +61,7 @@ def create_gate_entry(user_id,user_role):
         )
         db.session.add(gate_entry)
         db.session.commit()
+        print("Gate Entry created:", gate_entry)
 
 
         return APIResponse.respond(
@@ -109,7 +112,7 @@ def list_gate_entries(user_id, user_role):
             serialized.append({
                 "id": g.id,
                 "gate_entry_no": g.gate_entry_no,
-                "vendor_name": g.vendor_name,
+                "parcel_name": g.parcel_name,
                 "no_of_packets": g.no_of_packets,
                 "bill_no": g.bill_no,
                 "po_number": g.po_number,
@@ -119,7 +122,8 @@ def list_gate_entries(user_id, user_role):
                 "updated_at": g.updated_at.isoformat(),
                 "document_remarks": g.document_remarks,
                 "process_type": g.process_type,
-                "remarks": g.remarks
+                "remarks": g.remarks,
+                "vendor_name": g.vendor_name,
             })
 
         return APIResponse.respond(
@@ -149,7 +153,7 @@ def gate_entry_detail(user_id, user_role, id):
         serilized = {
             "id": gate_entry.id,
             "gate_entry_no": gate_entry.gate_entry_no,
-            "vendor_name": gate_entry.vendor_name,
+            "parcel_name": gate_entry.parcel_name,
             "no_of_packets": gate_entry.no_of_packets,
             "bill_no": gate_entry.bill_no,
             "po_number": gate_entry.po_number,
@@ -205,8 +209,11 @@ def update_gate_entry_status(user_id, user_role, id):
     try:
         gate_data = request.get_json() or {}
 
+        print("Gate Data:", gate_data)
+
         process_type = gate_data.get("process_type")
         po_number = gate_data.get("po_number")
+        vendor_name = gate_data.get("vendor_name")
         document_remarks = gate_data.get("document_remarks")
         remarks = gate_data.get("remarks")
 
@@ -217,16 +224,14 @@ def update_gate_entry_status(user_id, user_role, id):
         if not entry:
             return {"message": "Gate entry not found"}, 404
 
-        # -------------------------
-        # Validation
-        # -------------------------
+       
         if not process_type:
             return {"message": "process_type is required"}, 400
 
         # -------------------------
         # Process Type Logic
         # -------------------------
-        if process_type == "document":
+        if process_type in ["document","free_sample"]:
             if not document_remarks:
                 return {"message": "document_remarks is required"}, 400
 
@@ -239,14 +244,12 @@ def update_gate_entry_status(user_id, user_role, id):
 
             entry.process_type = process_type
             entry.po_number = po_number
+            entry.vendor_name = vendor_name or ""
 
             # Job work includes remarks
             entry.remarks = remarks or ""
 
-        elif process_type == "free_sample":
-            entry.process_type = "free_sample"
-            entry.remarks = remarks or ""
-
+        
         else:
             return {"message": "Invalid process_type"}, 400
 
@@ -265,6 +268,7 @@ def update_gate_entry_status(user_id, user_role, id):
                 "process_type": entry.process_type,
                 "po_number": entry.po_number,
                 "document_remarks": entry.document_remarks,
+                "vendor_name": entry.vendor_name,
                 "remarks": entry.remarks,
                 "updated_by": entry.updated_by,
                 "status": entry.status
