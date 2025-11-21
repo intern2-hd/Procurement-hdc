@@ -181,8 +181,8 @@ def list_open_purchase_orders(user_id, user_role):
 
         po_list = OpenPurchaseOrder.query.filter(
             OpenPurchaseOrder.is_open ==True,
-            OpenPurchaseOrder.due_on != None,
-            OpenPurchaseOrder.due_on <= today
+            
+            
         ).all()
 
         data = [{

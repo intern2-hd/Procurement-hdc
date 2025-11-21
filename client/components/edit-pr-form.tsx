@@ -184,6 +184,10 @@ export default function EditPRForm({
   const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
     useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
+
+      const [hdcRows, setHdcRows] = useState<{ [key: number]: boolean }>({});
+      const [jobworkRows, setJobworkRows] = useState<{ [key: number]: boolean }>({});
+
   // Helpers for default form state
   const defaultSkuItem = {
     sku: "",
@@ -315,6 +319,33 @@ export default function EditPRForm({
       ...initialDefaultFormState, // overwrite only known fields
     });
   }, [initialDefaultFormState]);
+
+  useEffect(() => {
+  const extraCharges = initialDefaultFormState.extra_charges_bifurcation ;
+  
+  const newHdcRows: Record<number, boolean> = {};
+  const newJobworkRows: Record<number, boolean> = {};
+
+  extraCharges.forEach((item, index) => {
+    if (!item?.extra_charges_remarks) return;
+
+    const remark = item.extra_charges_remarks.toLowerCase();
+
+    // detect HDC
+    if (remark.includes("hdc") || remark === "hdc") {
+      newHdcRows[index] = true;
+    }
+
+    // detect Other Job Work
+    if (remark.includes("other job work")) {
+      newJobworkRows[index] = true;
+    }
+  });
+
+  setHdcRows(newHdcRows);
+  setJobworkRows(newJobworkRows);
+}, [initialDefaultFormState]);
+
 
   const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
   const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
@@ -750,22 +781,27 @@ export default function EditPRForm({
                           disabled={true}
                           minSearchChars={3}
                           // Update UOM when SKU is selected
-                          onChange={(selectedValue: string) => {
-                            field.onChange(selectedValue);
+                          onChange={async (selectedValue) => {
+  field.onChange(selectedValue);
 
-                            // Find the selected SKU to get its UOM
-                            const selectedSku = skuLookup[selectedValue];
+  const selectedSku = skuLookup[selectedValue];
 
-                            // Update UOM
-                            if (selectedSku) {
-                              form.setValue(
-                                `sku_bifurcation.${index}.uom`,
-                                selectedSku.unit_of_measure,
-                              );
-                            } else {
-                              form.setValue(`sku_bifurcation.${index}.uom`, "");
-                            }
-                          }}
+  if (selectedSku) {
+    form.setValue(
+      `sku_bifurcation.${index}.uom`,
+      selectedSku.unit_of_measure
+    );
+  }
+
+  // HDC detection
+  const isHdc = selectedValue.toLowerCase() === "hdc";
+
+  setHdcRows((prev) => ({
+    ...prev,
+    [index]: isHdc,
+  }));
+}}
+
                         />
                         {(() => {
                           const currentSkuValue = form.watch(
@@ -1159,7 +1195,7 @@ export default function EditPRForm({
                   })()}
               </div>
 
-              {skuBifurcation.some((sku) => sku.sku?.toLowerCase() === "hdc") && (
+              {hdcRows[index] && (
                 <div className="col-span-full mt-4">
                   <h3 className="text-lg font-medium">Service Details</h3>
 
@@ -1367,7 +1403,7 @@ export default function EditPRForm({
                       </div>
 
                       {/* Action Buttons */}
-                      <div className="flex gap-2">
+                      {/* <div className="flex gap-2">
                         <Button
                           type="button"
                           variant="outline"
@@ -1392,13 +1428,13 @@ export default function EditPRForm({
                             <Minus className="h-4 w-4" />
                           </Button>
                         )}
-                      </div>
+                      </div> */}
                     </div>
                   ))}
                 </div>
               )}
 
-              {showOtherJobWork && (
+              {jobworkRows[index] && (
                 <div className="col-span-full mt-4">
                   <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
                   {fieldsOtherJobWork.map((field, index) => (
@@ -1662,7 +1698,7 @@ export default function EditPRForm({
                       })}
 
                       {/* Action Buttons */}
-                      <div className="flex gap-2">
+                      {/* <div className="flex gap-2">
                         <Button
                           type="button"
                           variant="outline"
@@ -1687,7 +1723,7 @@ export default function EditPRForm({
                             <Minus className="h-4 w-4" />
                           </Button>
                         )}
-                      </div>
+                      </div> */}
                     </div>
                   ))}
                 </div>

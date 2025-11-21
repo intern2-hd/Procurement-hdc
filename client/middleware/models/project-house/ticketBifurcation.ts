@@ -23,4 +23,5 @@ export type TicketBifurcation = {
     completion_date?: string; 
     status_remarks?: string;          // ISO date string
     assigned_department?:string;
+    sub_ticket_count:number;
 };
