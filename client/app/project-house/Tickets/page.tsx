@@ -46,6 +46,7 @@ export default function TicketsPageClient() {
   if (isTicketsLoading || isUsersLoading) return <TicketsSkeleton />;
 
   const tickets = ticketsRes?.data || ticketsRes || [];
+  console.log(tickets,"fetched main tickets ");
   const users = usersRes?.data || usersRes || [];
 
   return (

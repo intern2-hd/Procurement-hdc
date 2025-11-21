@@ -78,6 +78,8 @@ const prFormSchema = z.object({
         sku: z.string().min(1, "SKU is required"),
         uom: z.string().min(1, "UOM is required"),
         qty: z.coerce.number().min(1, "Quantity is required and must be positive"),
+        is_hdc: z.boolean().optional(),
+
         delivery_date: z.date({
           required_error: "PO Due Date is required",
           invalid_type_error: "Please select a valid date",
@@ -163,6 +165,10 @@ export default function AddPRForm({
   const [showOtherJobWork, setShowOtherJobWork] = useState(false);
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
+  const [hdcRows, setHdcRows] = useState<{ [key: number]: boolean }>({});
+  const [jobworkRows, setJobworkRows] = useState<{ [key: number]: boolean }>({});
+
+
   // this is my setup for Job work in add pr form so for this i had done some work but now i need your help for
 
   // Helpers for default form state
@@ -204,12 +210,52 @@ export default function AddPRForm({
     ],
   };
 
+  const createDefaultSkuItem = ()=>({
+    sku: "",
+  uom: "",
+  qty: 0,
+  delivery_date: undefined,
+  remarks: "",
+  amount_before_tax: 0,
+  tax: -1,
+  amount_after_tax: 0,
+  is_hdc: false,
+
+  })
+
+  const createDefaultExtraChargeItem = () => ({
+  extra_charges: 0,
+  extra_charges_remarks: "",
+  tax: -1,
+  extra_charges_amount: 0,
+});
+
+const createOtherJobWorkItem = () => ({
+  vendor_code: "",
+  skuid: "",
+  qty: 0,
+  cop_in_house: 0,
+  cop_in_job: 0,
+  vendor_rate: 0,
+  remarks: "",
+  bom_data: [
+    {
+      SelectedSkus: [""],
+      unit_of_measure: "",
+      quantity: 0,
+      image_url: "",
+      remarks: "",
+    },
+  ],
+});
+
   // Default form state
   const defaultFormState: Partial<prForm> = {
-    sku_bifurcation: [defaultSkuItem],
-    extra_charges_bifurcation: [defaultExtraChargeItem],
-    other_job_work: [],
-  };
+  sku_bifurcation: [createDefaultSkuItem()],
+  extra_charges_bifurcation: [createDefaultExtraChargeItem()],
+  other_job_work: [],
+};
+
 
   // Form Definition
   const form = useForm<prForm>({
@@ -566,33 +612,36 @@ export default function AddPRForm({
                         placeholder="Type at least 3 characters to search SKU"
                         minSearchChars={3}
                         // Update UOM when SKU is selected
-                        onChange={async (selectedValue: string) => {
-                          field.onChange(selectedValue);
+                       onChange={async (selectedValue) => {
+  field.onChange(selectedValue);
 
-                          // Find the selected SKU to get its UOM
-                          const selectedSku = skuLookup[selectedValue];
+  const selectedSku = skuLookup[selectedValue];
 
-                          // Update UOM
-                          if (selectedSku) {
-                            form.setValue(
-                              `sku_bifurcation.${index}.uom`,
-                              selectedSku.unit_of_measure,
-                            );
+  // Update UOM
+  if (selectedSku) {
+    form.setValue(
+      `sku_bifurcation.${index}.uom`,
+      selectedSku.unit_of_measure
+    );
+  }
 
-                            if (selectedSku.id) {
-                              await previousPurchases(
-                                selectedSku.id,
-                                selectedValue,
-                              );
-                            }
+  // Find if HDC
+  const isHdc = selectedValue.toLowerCase() === "hdc";
 
-                            setShowExtraCharges(
-                              selectedValue.toLowerCase() === "hdc",
-                            );
-                          } else {
-                            form.setValue(`sku_bifurcation.${index}.uom`, "");
-                          }
-                        }}
+  // 🚀 Set per-row HDC visibility
+  setHdcRows((prev) => ({
+    ...prev,
+    [index]: isHdc,
+  }));
+
+  // 🚀 Set per-row Job Work visibility
+  setJobworkRows((prev) => ({
+    ...prev,
+    [index]: isHdc,   // only show when HDC
+  }));
+}}
+
+
                       />
                       <FormMessage />
                     </FormItem>
@@ -709,7 +758,7 @@ export default function AddPRForm({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => insertSku(index + 1, defaultSkuItem)}
+                  onClick={() => insertSku(index + 1, createDefaultSkuItem())}
                   className="flex items-center justify-center p-2"
                 >
                   <Plus className="h-4 w-4" />
@@ -927,7 +976,7 @@ export default function AddPRForm({
                 })()}
               {/* displaying the extra charges bifurcation */}
 
-              {showExtraCharges && (
+              {hdcRows[index] && (
                 <div className="col-span-full mt-4">
                   <h3 className="text-lg font-medium">Service Details</h3>
 
@@ -1177,7 +1226,7 @@ export default function AddPRForm({
                 </div>
               )}
 
-              {showOtherJobWork && (
+              {jobworkRows[index] && (
                 <div className="col-span-full mt-4">
                   <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
                   {fieldsOtherJobWork.map((field, index) => (

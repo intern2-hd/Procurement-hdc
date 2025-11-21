@@ -107,7 +107,8 @@ const POSelect = ({
 
   const filteredPO = useMemo(() => {
     return poList.filter((p) => {
-      if (p.party_name !== selectedVendor) return false;
+      if (p.party_name?.toLowerCase() !== selectedVendor?.toLowerCase()) return false;
+
       const s = poSearch.toLowerCase();
       return p.order_number.toLowerCase().includes(s) || p.item_name.toLowerCase().includes(s);
     });
@@ -279,6 +280,7 @@ export default function GateEntryBifurcation({ entry }) {
       setPoLoading(true);
       const res = await GateEntryPointService.openPoList();
       setPoList(res?.open_purchase_orders || []);
+      console.log("Fetched POs:", res);
     } catch (err) {
       console.error("PO fetch error:", err);
     } finally {
