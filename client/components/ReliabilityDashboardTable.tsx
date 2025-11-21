@@ -33,6 +33,7 @@ interface ReliabilityData {
   vendor_count: number;
   vendor_names?: string;
   reliability_status: boolean;
+  procurement_types?: string[];
 }
 
 interface ReliabilityDashboardTableProps {
@@ -66,6 +67,7 @@ export const ReliabilityDashboardTable = ({
             <TableHead className="text-right">Avg DRR</TableHead>
             <TableHead>Value</TableHead>
             <TableHead>Utilization</TableHead>
+            <TableHead>Procurement Type</TableHead>
             <TableHead>Vendors</TableHead>
             <TableHead className="text-center">Reliability</TableHead>
           </TableRow>
@@ -106,6 +108,9 @@ export const ReliabilityDashboardTable = ({
               </TableCell>
               <TableCell>{product.value}</TableCell>
               <TableCell>{product.utilization}</TableCell>
+              <TableCell>
+                {product.procurement_types?.join(", ") || "N/A"}
+              </TableCell>
               <TableCell>{formatVendorNames(product.vendor_names)}</TableCell>
               <TableCell className="text-center">
                 <TooltipProvider delayDuration={100}>

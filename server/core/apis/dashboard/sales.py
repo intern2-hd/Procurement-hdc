@@ -7,7 +7,7 @@ from core.libs.user_helper import role_required, api_key_required
 from core.libs.bulk_import_sales import bulk_import_sales_data
 from sqlalchemy.orm import subqueryload
 from sqlalchemy import func, case, and_, or_
-from core import db
+from core import db, cache
 from sqlalchemy import select
 from core.models.product.product import (
     Product,

@@ -51,6 +51,41 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+const advanceBifurcationSchema = z
+  .object({
+    unit_type: z.enum(["Percentage", "Amount"]),
+    value: z.coerce
+      .number()
+      .min(0, "Value must be positive")
+      .max(100, "Percentage cannot exceed 100")
+      .optional(), // Percentage value
+    due_date: z.date({
+      required_error: "Due Date is required",
+      invalid_type_error: "Please select a valid date",
+    }),
+    calculated_amount: z.coerce
+      .number()
+      .min(0, "Calculated Amount must be positive"), // Actual calculated amount
+  })
+  .superRefine((data, ctx) => {
+    // Custom validation for 'Percentage' type
+    if (data.unit_type === "Percentage" && (!data.value || data.value <= 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Percentage value is required and must be positive.",
+        path: ["value"],
+      });
+    }
+    // Custom validation for 'Amount' type
+    if (data.unit_type === "Amount" && data.calculated_amount <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Fixed Amount is required and must be positive.",
+        path: ["calculated_amount"],
+      });
+    }
+  });
+
 const mrFormSchema = z
   .object({
     details: z.string().min(1, "MR Details is required").max(500),
@@ -62,6 +97,8 @@ const mrFormSchema = z
     }),
     purchase_state: z.string().min(1, "Purchase State is required").max(100),
     payment_terms: z.string().min(1, "Payment Terms is required").max(200),
+    is_advance: z.boolean().default(false), // The checkbox state
+    advance_bifurcation: z.any(),
 
     grn: z.boolean().optional(),
 
@@ -157,8 +194,22 @@ const mrFormSchema = z
         path: ["total_amount"],
       });
     }
-  });
+  })
+  .superRefine((data, ctx) => {
+    // 1. If advance is NOT checked, skip validation and wipe errors
+    if (!data.is_advance) {
+      return;
+    }
 
+    // 2. If advance IS checked, advance_bifurcation must be valid
+    if (!data.advance_bifurcation || data.advance_bifurcation.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Advance bifurcation is required when advance is selected",
+        path: ["advance_bifurcation"],
+      });
+    }
+  });
 interface AddMRProps {
   allVendors: Array<User>;
   allSkus: Array<Product>;
@@ -208,6 +259,12 @@ export default function AddMRForm({
     amount: 0,
     amount_month: new Date("2025-08-15"),
   };
+  const defaultAdvanceItem = {
+    unit_type: "Percentage",
+    value: 0,
+    due_date: new Date(),
+    calculated_amount: 0,
+  };
 
   // Default Form State
   const defaultFormState: Partial<mrForm> = {
@@ -217,6 +274,8 @@ export default function AddMRForm({
     po_due_date: undefined,
     purchase_state: "",
     payment_terms: "",
+    is_advance: false,
+    advance_bifurcation: [defaultAdvanceItem],
     sku_bifurcation: [defaultSkuItem],
     extra_charges_bifurcation: [defaultExtraChargeItem],
     amount_bifurcation: [defaultAmountBifurcationItem],
@@ -259,6 +318,14 @@ export default function AddMRForm({
     control: form.control,
     name: "amount_bifurcation",
   });
+  const {
+    fields: fieldsAdvance,
+    insert: insertAdvance,
+    remove: removeAdvance,
+  } = useFieldArray({
+    control: form.control,
+    name: "advance_bifurcation",
+  });
 
   // Submit Handler
   const router = useRouter();
@@ -277,15 +344,56 @@ export default function AddMRForm({
         ...amount,
         amount_month: convertDBDateFormat(amount.amount_month),
       })),
+      advance_bifurcation: values.is_advance
+        ? (values.advance_bifurcation ?? []).map((advance) => ({
+            ...advance,
+            due_date: convertDBDateFormat(advance.due_date),
+            value: Number((Number(advance.value) || 0).toFixed(2)), // Ensure value is rounded/sent as number
+            calculated_amount: Number(
+              (Number(advance.calculated_amount) || 0).toFixed(2),
+            ),
+          }))
+        : [],
     };
     console.log(dataToSend);
-    MRService.postCreateMR(dataToSend)
-      .then((response) => {
-        router.push("/procurement/mrs");
-        toast.success("MR Form submitted successfully!");
-      })
-      .catch((error) => console.error("MR Submitting Error: ", error))
-      .finally(() => setSubmitting(false));
+    try {
+      // Await so we can handle errors synchronously
+      await MRService.postCreateMR(dataToSend);
+      toast.success("MR Form submitted successfully!");
+      router.push("/procurement/mrs");
+    } catch (err: any) {
+      // Standardize extraction of server message:
+      // - OpenAPI client may attach error.body or error.response
+      // - fetch/axios shaped errors vary
+      let serverMessage = "Failed to submit MR. Please try again.";
+
+      // try common shapes
+      if (!err) {
+        serverMessage = "Unknown error occurred.";
+      } else if (typeof err === "string") {
+        serverMessage = err;
+      } else if (err?.body?.message) {
+        serverMessage = err.body.message;
+      } else if (err?.response?.data?.message) {
+        serverMessage = err.response.data.message;
+      } else if (err?.response?.body?.message) {
+        serverMessage = err.response.body.message;
+      } else if (err?.message) {
+        // sometimes message contains HTTP status text
+        serverMessage = err.message;
+      } else if (err?.status && err?.statusText) {
+        serverMessage = `${err.status} ${err.statusText}`;
+      }
+
+      // Show toast and optionally mark form error
+      toast.error(serverMessage);
+
+      // You can also populate react-hook-form global error (optional)
+      // form.setError("details", { type: "server", message: serverMessage });
+      console.error("MR Submitting Error: ", err);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   // Handle form errors and show toasts
@@ -431,6 +539,12 @@ export default function AddMRForm({
 
     // Update Total Amount
     calculateTotalAmount();
+    // if (form.getValues("is_advance")) {
+    //     // Iterate over all existing advance rows to recalculate them with the new Base Amount
+    //     form.getValues("advance_bifurcation")?.forEach((_, advanceIndex) => {
+    //         calculateAdvanceAmount(advanceIndex, calculateBaseAmount);
+    //     });
+    // }
   };
 
   // Function to calculate Amount Before Tax
@@ -444,7 +558,53 @@ export default function AddMRForm({
 
     // Update Amount After Tax
     calculateAmountAfterTax(index);
+    // if (form.getValues("is_advance")) {
+    //     form.getValues("advance_bifurcation")?.forEach((_, advanceIndex) => {
+    //         calculateAdvanceAmount(advanceIndex, calculateBaseAmount);
+    //     });
+    // }
   };
+
+  const [baseAmount, setBaseAmount] = useState(0);
+
+  useEffect(() => {
+    const subscription = form.watch((values) => {
+      const skus = values.sku_bifurcation || [];
+      const newBase = skus.reduce(
+        (sum, sku) => sum + (sku.amount_before_tax || 0),
+        0,
+      );
+      setBaseAmount(newBase);
+    });
+
+    return () => subscription.unsubscribe();
+  }, [form]);
+  // Recalculate whenever SKUs change
+
+  // 2. Function to calculate a single advance amount
+  const calculateAdvanceAmount = (index: number) => {
+    const unitType = form.getValues(`advance_bifurcation.${index}.unit_type`);
+    const value = Number(form.getValues(`advance_bifurcation.${index}.value`)) || 0;
+
+    if (unitType === "Percentage") {
+      const calculated = (baseAmount * value) / 100;
+      form.setValue(
+        `advance_bifurcation.${index}.calculated_amount`,
+        Number(calculated.toFixed(2)),
+        { shouldValidate: true, shouldDirty: true },
+      );
+    }
+  };
+
+  // 3. Effect to automatically update advance amounts when base amount changes
+  // Recalculate whenever baseAmount changes
+  useEffect(() => {
+    if (form.getValues("is_advance")) {
+      fieldsAdvance.forEach((_, index) => {
+        calculateAdvanceAmount(index);
+      });
+    }
+  }, [baseAmount, form.watch("is_advance")]);
 
   return (
     <Form {...form}>
@@ -576,7 +736,220 @@ export default function AddMRForm({
               )}
             />
           </div>
+          <div className="w-full">
+            <FormField
+              control={form.control}
+              name="is_advance"
+              render={({ field }) => (
+                <FormItem className="flex flex-row items-center space-x-3 space-y-0 p-4 border border-gray-100 rounded-lg h-full">
+                  <FormControl>
+                    <input
+                      type="checkbox"
+                      checked={field.value}
+                      onChange={(e) => {
+                        const isChecked = e.target.checked;
+                        field.onChange(isChecked);
+
+                        if (!isChecked) {
+                          // Remove data so validation is skipped
+                          form.setValue("advance_bifurcation", []);
+                        } else {
+                          // Prefill one default row
+                          form.setValue("advance_bifurcation", [
+                            defaultAdvanceItem,
+                          ]);
+                        }
+                      }}
+                      className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600"
+                    />
+                  </FormControl>
+                  <div className="space-y-1 leading-none">
+                    <FormLabel>Advance Payment</FormLabel>
+                    <FormMessage />
+                  </div>
+                </FormItem>
+              )}
+            />
+          </div>
         </div>
+        {form.watch("is_advance") && (
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium">Advance Payment Terms</h3>
+            {/* <p className="text-sm text-gray-500">
+            Base Amount for Percentage Calculation:
+            **₹{calculateBaseAmount.toFixed(2)}** (Sum of all 'Amount Before Tax' from SKUs)
+        </p> */}
+
+            {fieldsAdvance.map((field, index) => (
+              <div
+                key={field.id}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+              >
+                {/* 1. Unit Type (Percentage / Amount) */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`advance_bifurcation.${index}.unit_type`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Unit Type</FormLabel>
+                        <Select
+                          onValueChange={(val: "Percentage" | "Amount") => {
+                            field.onChange(val);
+                            // Reset calculation/trigger validation on change
+                            form.setValue(`advance_bifurcation.${index}.value`, 0);
+                            form.setValue(
+                              `advance_bifurcation.${index}.calculated_amount`,
+                              0,
+                            );
+                            calculateAdvanceAmount(index);
+                          }}
+                          defaultValue={field.value}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select Unit Type" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="Percentage">Percentage</SelectItem>
+                            <SelectItem value="Amount">Amount</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* 2. Value (Percentage Input) - Visible only if Percentage is selected */}
+                {form.watch(`advance_bifurcation.${index}.unit_type`) ===
+                  "Percentage" && (
+                  <div className="w-full">
+                    <FormField
+                      control={form.control}
+                      name={`advance_bifurcation.${index}.value`}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="required">
+                            Percentage Value (%)
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              placeholder="Enter Percentage"
+                              type="number"
+                              {...field}
+                              onChange={(e) => {
+                                field.onChange(e);
+                                calculateAdvanceAmount(index);
+                              }}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                )}
+
+                {/* 3. Calculated Amount / Fixed Amount (always visible) */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`advance_bifurcation.${index}.calculated_amount`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">
+                          {form.watch(`advance_bifurcation.${index}.unit_type`) ===
+                          "Percentage"
+                            ? "Advance Amount"
+                            : "Advance Amount (₹)"}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Amount"
+                            type="number"
+                            readOnly={
+                              form.watch(
+                                `advance_bifurcation.${index}.unit_type`,
+                              ) === "Percentage"
+                            }
+                            {...field}
+                            onChange={(e) => {
+                              field.onChange(e);
+                              // Manual entry for Amount type triggers validation on final bifurcation
+                              if (
+                                form.watch(
+                                  `advance_bifurcation.${index}.unit_type`,
+                                ) === "Amount"
+                              ) {
+                                form.trigger("amount_bifurcation");
+                              }
+                            }}
+                            // Use calculated value if Percentage, use entered value if Amount
+                            value={
+                              form.watch(
+                                `advance_bifurcation.${index}.unit_type`,
+                              ) === "Percentage"
+                                ? form.watch(
+                                    `advance_bifurcation.${index}.calculated_amount`,
+                                  )
+                                : field.value
+                            }
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* 4. Due Date */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`advance_bifurcation.${index}.due_date`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Due Date</FormLabel>
+                        <DatePicker
+                          value={field.value}
+                          onChange={field.onChange}
+                          placeholder="Select Due Date"
+                        />
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* 5. Action Buttons (Insert/Remove) */}
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => insertAdvance(index + 1, defaultAdvanceItem)}
+                    className="flex items-center justify-center p-2"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                  {fieldsAdvance.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => removeAdvance(index)}
+                      className="flex items-center justify-center p-2"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* SKU Bifurcation Section */}
         <div className="space-y-4">
@@ -626,7 +999,6 @@ export default function AddMRForm({
                             newSkuValues.includes("hdc") ||
                             selectedValue.toLowerCase() === "hdc";
                           form.setValue("grn", !containsHdc);
-
                         }}
                       />
                       {(() => {
@@ -1298,7 +1670,6 @@ export default function AddMRForm({
         </div>
         <div className="w-full">
           <div className="w-full">
-
             <FormField
               control={form.control}
               name="grn"
@@ -1314,7 +1685,6 @@ export default function AddMRForm({
               )}
             />
           </div>
-
         </div>
 
         {/* Submit Button */}

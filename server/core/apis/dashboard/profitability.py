@@ -67,6 +67,12 @@ profitability_scorecard_schema = ProfitabilityScorecardSchema()
 def _get_filtered_profitability_products():
     # ... (This function is unchanged)
     base_product_query = Product.query
+    base_product_query = base_product_query.filter(
+        or_(
+            Product.status != "inactive",
+            Product.status == None,  # Explicitly check for NULL/None status
+        )
+    )
     owner_name = request.args.get("owner_name", type=str)
     collection_id = request.args.get("collection_id", type=int)
     product_type = request.args.get("product_type", type=str)

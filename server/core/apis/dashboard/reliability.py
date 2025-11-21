@@ -13,6 +13,8 @@ from core.models.product.product import (
     ProductValueEnum,
     ProductUtilizationEnum,
     ProductPreferredVendor,
+    ProcurementType,
+    ProductProcurementType,
 )
 from core.models.product.tag import Tag
 from core.models.user.user import User
@@ -44,6 +46,7 @@ class ReliabilityDashboardSchema(ma.Schema):
     vendor_count = fields.Int()
     vendor_names = fields.Str(allow_none=True)
     reliability_status = fields.Boolean()
+    procurement_types = fields.List(fields.Str(), allow_none=True)
 
 
 reliability_dashboard_list_schema = ReliabilityDashboardSchema(many=True)
@@ -53,20 +56,37 @@ reliability_scorecard_schema = ReliabilityScorecardSchema()
 # --- Reusable Helper for Filtering ---
 def _get_filtered_reliability_products():
     base_product_query = Product.query
+    base_product_query = base_product_query.filter(
+        or_(
+            Product.status != "inactive",
+            Product.status == None,  # Explicitly check for NULL/None status
+        )
+    )
     owner_name = request.args.get("owner_name", type=str)
     collection_id = request.args.get("collection_id", type=int)
     product_type = request.args.get("product_type", type=str)
     value = request.args.get("value", type=str)
     utilization = request.args.get("utilization", type=str)
     search_term = request.args.get("search_term", type=str)
+    procurement_type_ids = request.args.getlist("procurement_type_ids[]", type=int)
+    if not procurement_type_ids:
+        procurement_type_ids = request.args.getlist("procurement_type_ids", type=int)
 
     # NOTE: No x_factor here
 
     if search_term:
         search_pattern = f"%{search_term}%"
-        base_product_query = base_product_query.filter(
-            or_(Product.name.ilike(search_pattern), Product.sku.ilike(search_pattern))
-        )
+
+        # Define the conditions to check.
+        search_conditions = [
+            Product.name.ilike(search_pattern),
+            Product.sku.ilike(search_pattern),
+            # Expand search to include Tag fields (using OUTERJOIN makes this safe)
+            Tag.name.ilike(search_pattern),
+            Tag.owners.ilike(search_pattern),
+        ]
+
+        base_product_query = base_product_query.filter(or_(*search_conditions))
     if product_type:
         base_product_query = base_product_query.filter(Product.type == product_type)
     if value:
@@ -84,7 +104,10 @@ def _get_filtered_reliability_products():
             base_product_query = base_product_query.filter(Tag.id == collection_id)
         if owner_name:
             base_product_query = base_product_query.filter(Tag.owners == owner_name)
-
+    if procurement_type_ids:
+        base_product_query = base_product_query.join(
+            ProductProcurementType, Product.id == ProductProcurementType.product_id
+        ).filter(ProductProcurementType.procurement_type_id.in_(procurement_type_ids))
     return base_product_query
 
 
@@ -142,6 +165,9 @@ def get_reliability_items(user_id, user_role):
     page = request.args.get("page", 1, type=int)
     per_page = request.args.get("per_page", 30, type=int)
     end_date_str = request.args.get("end_date")
+    procurement_type_ids = request.args.getlist("procurement_type_ids[]", type=int)
+    if not procurement_type_ids:
+        procurement_type_ids = request.args.getlist("procurement_type_ids", type=int)
 
     end_date = (
         datetime.datetime.strptime(end_date_str, "%Y-%m-%d").date()
@@ -175,12 +201,19 @@ def get_reliability_items(user_id, user_role):
         .subquery()
     )
 
-    paginated_query = (
-        filtered_query.outerjoin(
-            avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id
+    paginated_query = filtered_query.outerjoin(
+        avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id
+    ).outerjoin(vendor_info_subquery, Product.id == vendor_info_subquery.c.product_id)
+
+    if not procurement_type_ids:
+        paginated_query = paginated_query.outerjoin(
+            ProductProcurementType, Product.id == ProductProcurementType.product_id
         )
-        .outerjoin(
-            vendor_info_subquery, Product.id == vendor_info_subquery.c.product_id
+
+    paginated_query = (
+        paginated_query.outerjoin(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
         )
         .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
         .with_entities(
@@ -192,6 +225,13 @@ def get_reliability_items(user_id, user_role):
                 (func.coalesce(vendor_info_subquery.c.vendor_count, 0) >= 3, True),
                 else_=False,
             ).label("reliability_status"),
+            func.string_agg(ProcurementType.name, ", ").label("procurement_types_list"),
+        )
+        .group_by(
+            Product.id,
+            avg_rate_subquery.c.average_run_rate,
+            vendor_info_subquery.c.vendor_count,
+            vendor_info_subquery.c.vendor_names,
         )
     )
 
@@ -215,8 +255,16 @@ def get_reliability_items(user_id, user_role):
     results = paginated_results.items
 
     data_for_schema = []
-    for product, avg_rate, vendor_count, vendor_names, reliability_status in results:
+    for (
+        product,
+        avg_rate,
+        vendor_count,
+        vendor_names,
+        reliability_status,
+        procurement_types_list,
+    ) in results:
         tag = product.tag_links[0].tag if product.tag_links else None
+        proc_list = procurement_types_list.split(", ") if procurement_types_list else []
         data_for_schema.append(
             {
                 "id": product.id,
@@ -232,6 +280,7 @@ def get_reliability_items(user_id, user_role):
                 "vendor_count": vendor_count,
                 "vendor_names": vendor_names,
                 "reliability_status": reliability_status,
+                "procurement_types": proc_list,
             }
         )
 
