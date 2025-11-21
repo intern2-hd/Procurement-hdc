@@ -580,10 +580,10 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
 
       {/* Table Section */}
       <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
-        <div className="overflow-x-auto max-w-full scrollbar-thin dark:scrollbar-thumb-gray-700 scrollbar-thumb-gray-300">
+        <div className="relative max-w-full overflow-x-auto overflow-y-auto h-[80vh] scrollbar-thin dark:scrollbar-thumb-gray-700 scrollbar-thumb-gray-300 ">
 
-          <table className="min-w-full text-sm">
-            <thead className="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
+          <table className="min-w-max border-collapse text-sm">
+            <thead className="sticky top-0 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
               <tr>
                 <th className="px-6 py-3 text-left">Actions</th>
                 <th
@@ -592,6 +592,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                 >
                   ID {getSortIcon("project_id")}
                 </th>
+                <th className="px-6 py-3 text-left">sub_ticket_count</th>
                 <th className="px-6 py-3 text-left">Ticket Type</th>
                 <th className="px-6 py-3 text-left">Department</th>
                 <th className="px-6 py-3 text-left">Project Name</th>
@@ -621,9 +622,18 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                 filteredTickets.map((ticket) => (
                   <tr
                     key={ticket.project_id}
-                    className="hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors duration-150"
+                    className="hover:bg-blue-50 dark:hover:bg-gray-800 transition-all duration-200"
+
                   >
-                    <td className="px-4 py-4 dark:text-gray-400 text-center">
+                    <td className="sticky left-0
+    bg-white dark:bg-gray-800
+    border-r border-gray-200 dark:border-gray-700
+    z-10
+    backdrop-blur-md
+    shadow-[6px_0_10px_-4px_rgba(0,0,0,0.25)]
+    dark:shadow-[6px_0_10px_-4px_rgba(0,0,0,0.55)]
+    px-4 py-4">
+
                       <Link
                         href={`/project-house/sub_project/${ticket.project_id}`}
                         className=" dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400"
@@ -631,9 +641,22 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                         <Eye size={18} />
                       </Link>
                     </td>
-                    <td className="px-4 py-4  dark:text-blue-400">
+                    <td className="sticky left-[80px]
+    bg-white dark:bg-gray-800
+    border-r border-gray-200 dark:border-gray-700
+    z-10
+    shadow-[4px_0_6px_-2px_rgba(0,0,0,0.20)]
+    dark:shadow-[4px_0_6px_-2px_rgba(0,0,0,0.55)]
+    px-4 py-4">
                       #{ticket.project_id}
                     </td>
+                    <td className="sticky left-[140px]
+    bg-white dark:bg-gray-800
+    border-r border-gray-200 dark:border-gray-700
+    z-10
+    shadow-[2px_0_6px_-2px_rgba(0,0,0,0.20)]
+    dark:shadow-[4px_0_6px_-2px_rgba(0,0,0,0.55)]
+    px-4 py-4 dark:text-blue-400">{ticket.sub_ticket_count || "0"}</td>
                     <td className="px-4 py-4 dark:text-purple-500">
                       {ticket.ticket_type || "General"}{" "}
                     </td>
