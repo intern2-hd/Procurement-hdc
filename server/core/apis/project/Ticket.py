@@ -268,6 +268,7 @@ def list_all(user_id, user_role):
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,
+                "sub_ticket_count": sub_counts.get(t.project_id, 0),
                 "skus": [
                     {
                         "sku_id": s.sku_id,
