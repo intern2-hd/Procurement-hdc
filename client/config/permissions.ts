@@ -124,13 +124,9 @@ export const procurementNavLinks: NavLink[] = [
     url: "/procurement/add-new-purchse-order",
     roles: [1, 2, 4, 7, 10],
   },
-  {name:"Process", url:"/procurement/process", roles:[1,2,7,12,4]},
+  { name: "Process", url: "/procurement/process", roles: [1, 2, 7, 12, 4] },
 
-  { name: "Pay", url: "/procurement/pay", roles: [1,7,10]},
-
-
-
-  
+  { name: "Pay", url: "/procurement/pay", roles: [1, 2, 7, 10] },
 ];
 
 // ===================================
