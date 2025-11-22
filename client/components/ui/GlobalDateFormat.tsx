@@ -8,5 +8,5 @@ export function formatDateGlobal(date: string | Date | null | undefined) {
   const monthShort = d.toLocaleString("en-US", { month: "short" });
   const year = d.getFullYear();
 
-  return `${day}-${monthShort}-${year}`; // example: 10-Oct-2025
+  return `${day} ${monthShort}, ${year}`; // example: 10-Oct-2025
 }

@@ -1,5 +1,6 @@
 from core import db
 from sqlalchemy.types import Enum as SQLEnum
+from sqlalchemy import or_
 
 
 class POAdvance(db.Model):
@@ -53,10 +54,12 @@ class Payment(db.Model):
 
     # Due in how many days (optional shortcut for sorting)
     due_by_days = db.Column(db.Integer, nullable=True)
+    approval = db.Column(db.Boolean, nullable=False, default=False)
+    utr = db.Column(db.String(100), nullable=True)
 
     # Status: Pending, Paid, Overdue, etc.
     status = db.Column(
-        SQLEnum("Pending", "Paid", "Overdue", name="payment_status"),
+        SQLEnum("Pending", "Paid", name="payment_status"),
         nullable=False,
         default="Pending",
         index=True,

@@ -62,6 +62,7 @@ from core.apis.project.SubProject import subProject_resources
 from core.apis.project.TicketNotification import ticketNotification_resources
 from core.apis.project.pendency import pendency_resources
 from core.apis.procurement.gate_entry_point import gate_entry_resource
+from core.apis.procurement.payments import payment_status_resources
 
 
 ALL_API_ROUTES = [
@@ -108,4 +109,5 @@ ALL_API_ROUTES = [
     (ticketNotification_resources, "/project/ticket-notification"),
     (pendency_resources, "/project/orders"),
     (gate_entry_resource, "/procurement/gate-entry"),
+    (payment_status_resources, "/procurement/payments"),
 ]
