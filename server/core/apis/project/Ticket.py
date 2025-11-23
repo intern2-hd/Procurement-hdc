@@ -393,7 +393,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-from sqlalchemy.orm import selectinload
+
 
 @ticket_resources.route(
     "/ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False
@@ -719,6 +719,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+# --- Imports and setup remain the same ---
+
 @ticket_resources.route(
     "/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False
 )
@@ -727,7 +729,6 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 def get_tickets_subtickets(user_id, user_role, ticket_id):
     """
     Optimized: Fetch main ticket + subtickets + all SKUs with product details.
-    Only 2–3 queries total.
     """
     try:
         # 1️⃣ Load main ticket with SKUs + SKU Product
@@ -746,10 +747,30 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
             )
 
         # ----------------------------
-        # Serializer for tickets
+        # Serializer for SKUs (Reusable)
         # ----------------------------
-        def serialize_ticket(t: Ticket):
-            return {
+        def serialize_skus(ticket_skus):
+            """Returns a list of simplified SKU dicts."""
+            return [
+                {
+                    "id": ts.id,
+                    "sku_id": ts.sku_id,
+                    # Accessing ts.sku is fine due to selectinload
+                    "sku_name": ts.sku.sku if ts.sku else None,
+                    "qty": ts.qty,
+                    "uom": ts.uom,
+                    "completion_qty": ts.completion_qty or 0
+                }
+                for ts in ticket_skus
+            ]
+
+        # ----------------------------
+        # Serializer for Sub-Tickets (LIGHTWEIGHT)
+        # ----------------------------
+        def serialize_sub_ticket(t: Ticket):
+            """Returns a dict with all ticket fields AND skus."""
+            # Use dict literal for slightly faster creation than the function call overhead
+            data = {
                 "project_id": t.project_id,
                 "project_name": t.project_name,
                 "parent_id": t.parent_id,
@@ -766,24 +787,19 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "completion_date": t.completion_date,
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
-                "skus": [],
-                "sub_tickets": []
+                # Include SKUs immediately for efficiency
+                "skus": serialize_skus(t.skus)
             }
+            return data
+
 
         # ----------------------------
-        # 2️⃣ Serialize main ticket + its SKUs
+        # 2️⃣ Serialize main ticket + its SKUs (FULL Payload)
         # ----------------------------
-        main_data = serialize_ticket(main_ticket)
+        # This uses the full field list defined in serialize_sub_ticket, plus sub_tickets list
+        main_data = serialize_sub_ticket(main_ticket)
+        main_data["sub_tickets"] = [] # Prepare container for children
 
-        for ts in main_ticket.skus:
-            main_data["skus"].append({
-                "id": ts.id,
-                "sku_id": ts.sku_id,
-                "sku_name": ts.sku.sku if ts.sku else None,
-                "qty": ts.qty,
-                "uom": ts.uom,
-                "completion_qty": ts.completion_qty or 0
-            })
 
         # ----------------------------
         # 3️⃣ Fetch all subtickets + their SKUs in ONE query
@@ -799,22 +815,14 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
         )
 
         # ----------------------------
-        # 4️⃣ Serialize all subtickets + their SKUs
+        # 4️⃣ Serialize all subtickets + their SKUs (Efficient Loop)
         # ----------------------------
-        for sub in sub_tickets:
-            sub_data = serialize_ticket(sub)
+        # Using a list comprehension for slightly faster loop serialization
+        main_data["sub_tickets"] = [
+            serialize_sub_ticket(sub)
+            for sub in sub_tickets
+        ]
 
-            for ts in sub.skus:
-                sub_data["skus"].append({
-                    "id": ts.id,
-                    "sku_id": ts.sku_id,
-                    "sku_name": ts.sku.sku if ts.sku else None,
-                    "qty": ts.qty,
-                    "uom": ts.uom,
-                    "completion_qty": ts.completion_qty or 0
-                })
-
-            main_data["sub_tickets"].append(sub_data)
 
         # ----------------------------
         # 5️⃣ Return optimized response
