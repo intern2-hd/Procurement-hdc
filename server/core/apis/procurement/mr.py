@@ -44,7 +44,7 @@ from sqlalchemy.sql import text
 
 # from core import task_queue
 
-from .schemas import mr_schema, mrs_schema
+from .schemas import mr_schema, mrs_schema, mr_light_schema
 
 mr_resources = Blueprint("mr_resources", __name__)
 
@@ -108,7 +108,7 @@ def list_all_mrs(user_id, user_role):
         mr = MR.get_all()
         if not mr:
             return APIResponse.respond({"message": "No MR in Database"}, 204)
-        return APIResponse.respond(mrs_schema.dump(mr), 200)
+        return APIResponse.respond(mr_light_schema.dump(mr), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -123,7 +123,7 @@ def list_new_mrs(user_id, user_role):
         mr = MR.get_new_mrs()
         if not mr:
             return APIResponse.respond({"message": "No MR in Database"}, 204)
-        return APIResponse.respond(mrs_schema.dump(mr), 200)
+        return APIResponse.respond(mr_light_schema.dump(mr), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 

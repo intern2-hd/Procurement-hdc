@@ -125,7 +125,7 @@ def delete(user_id, user_role):
     "/spending_report", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 7, 10])  # Using the same roles as your /list endpoint
+@role_required([1, 2, 7, 10])  # Using the same roles as your /list endpoint
 def get_department_spending_report(user_id, user_role):
     """
     Fetches a department-wise monthly spending report for a given year.
@@ -156,7 +156,7 @@ def get_department_spending_report(user_id, user_role):
     "/spending_report/details", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1, 7, 10])  # Use the same roles
+@role_required([1, 2, 7, 10])  # Use the same roles
 def get_department_spending_details(user_id, user_role):
     """
     Fetches the detailed MRs for a specific department, year, and month.

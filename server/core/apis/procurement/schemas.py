@@ -22,7 +22,7 @@ from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.procurement.pr import PR
 from marshmallow import Schema, fields, validate
-from core.models.procurement.payment import POAdvance
+from core.models.procurement.payment import POAdvance, Payment
 
 from core.models.procurement.sku_pr_bifurcation import (
     SkuPRBifurcation as SkuPRBifurcationModel,
@@ -73,6 +73,45 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     snooze_date = ma.auto_field()
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
+
+
+class MRLightSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = MR
+        load_instance = True
+        include_relationships = False  # critical: no joins
+
+    # explicitly include only what you need for the list page
+    id = ma.auto_field()
+    owner = ma.auto_field()
+    date = ma.auto_field()
+    details = ma.auto_field()
+    grn = ma.auto_field()
+    vendor_code = ma.auto_field()
+    purchase_state = ma.auto_field()
+    total_amount = ma.auto_field()
+    type = ma.auto_field()
+    department = ma.auto_field()
+    reason = ma.auto_field()
+    location = ma.auto_field()
+    payment_terms = ma.auto_field()
+    po_number = ma.auto_field()
+    po_created_date = ma.auto_field()
+    po_created_by = ma.auto_field()
+    po_review_date = ma.auto_field()
+    po_review_by = ma.auto_field()
+    po_approved_date = ma.auto_field()
+    po_approved_by = ma.auto_field()
+    remarks = ma.auto_field()
+    purchase_booking_ref_number = ma.auto_field()
+    purchase_booking_ref_date = ma.auto_field()
+    snooze_date = ma.auto_field()
+    date = ma.auto_field()
+    created_at = ma.auto_field()
+    updated_at = ma.auto_field()
+
+
+mr_light_schema = MRLightSchema(many=True)
 
 
 # import these for creating dump dbs
@@ -342,6 +381,32 @@ class SkuVendorRFQBifurcationSchema(ma.SQLAlchemyAutoSchema):
 # import these for creating dump dbs
 sku_vendor_rfq_bifurcation_schema = SkuVendorRFQBifurcationSchema()
 sku_vendor_rfq_bifurcations_schema = SkuVendorRFQBifurcationSchema(many=True)
+
+
+class PaymentStatusSchema(ma.SQLAlchemyAutoSchema):
+    """Schema for the new payment status table."""
+
+    class Meta:
+        model = Payment
+        load_instance = True
+        exclude = ("created_at", "updated_at")
+
+    id = ma.auto_field()
+    date = ma.auto_field()
+    ref_no = ma.auto_field()
+    po_number = ma.auto_field()
+    party_name = ma.auto_field()
+    nature_of_expense = ma.auto_field()
+    payment_type = ma.auto_field()
+    amount = ma.auto_field()
+    due_date = ma.auto_field()
+    approval = ma.auto_field()
+    utr = ma.auto_field()
+    status = ma.auto_field()
+
+
+payment_status_schema = PaymentStatusSchema()
+payments_status_schema = PaymentStatusSchema(many=True)
 
 
 class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
