@@ -1,26 +1,25 @@
-"use client"
+"use client";
 
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Package, X, Loader2 } from "lucide-react"; // Added Loader2
+import { Package, X, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { toast } from "sonner";
 import { useGlobalCapacity } from "../ui/GlobalSkusCapacity"; // 👈 IMPORT THE HOOK
 
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import { TooltipPortal } from "@radix-ui/react-tooltip";
-
 
 // Interface definitions (assuming they are globally available or imported)
 interface AllocationSku {
     sku_id: number;
     sku_name: string;
     parent_qty: number;
-    inventory: number; // This will now be overridden by global capacity
-    sub_ticket_allocations: Map<number, number>;
+    inventory: number; // This is the old inventory, now potentially overridden by global capacity
+    sub_ticket_allocations: Map<number, number>; // Original map for sub-ticket allocations
     commitments_detail: any[] | null;
 }
 interface TicketAndSubTickets {
@@ -45,7 +44,6 @@ interface SkuQty {
     qty: number;
 }
 
-
 interface SkuAllocationModalProps {
     open: boolean;
     onClose: () => void;
@@ -67,8 +65,8 @@ const getUserName = (id: number | null, allUsers: User[]) => {
 
 const DEPARTMENT_COLUMNS = [
     'wh-inventory', // Column 3
-    'production',   // Column 4
-    'procurement',  // Column 5
+    'production', // Column 4
+    'procurement', // Column 5
 ];
 
 /**
@@ -76,7 +74,7 @@ const DEPARTMENT_COLUMNS = [
  * NOTE: The logic provided only aggregates from the 'commitments_detail' of the main ticket SKU.
  * This function will be reused to parse the `globalCommitments` from the hook if that data structure is the same.
  */
-const calculateDeptCommitments = (commitments: any[]) => {
+const calculateDeptCommitments = (commitments: any[] | null) => {
     const deptCommitments: Record<string, { requested: number; completed: number }> = {};
     
     // 1. Initialize commitment counters
@@ -118,19 +116,29 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
     const { globalSkuSummaryMap, isLoading: isGlobalLoading, error: globalError, getSkuCapacity } = useGlobalCapacity();
 
     // State to hold and manage the editable quantities
-    const [allocations, setAllocations] = useState<Map<number, Map<number, number>>>(new Map()); // Map<sku_id, Map<sub_ticket_id, qty>>
+    // Map<sku_id, Map<sub_ticket_id, qty>>
+    const [allocations, setAllocations] = useState<Map<number, Map<number, number>>>(new Map()); 
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Initialize state when data changes (when modal is opened)
+    // Initialize state when data changes (when modal is opened/data refreshed)
     useEffect(() => {
-        if (!data || data.length === 0) return;
         const newAllocations = new Map<number, Map<number, number>>();
         data.forEach(sku => {
             const subMap = new Map<number, number>();
-            // Note: The original code had subMap.set(subTId, qty) twice. Corrected to once.
-            sku.sub_ticket_allocations.forEach((qty, subTId) => {
-                subMap.set(subTId, qty); 
-            });
+            
+            // Iterate over the sub_ticket_allocations map from the sku data
+            if (sku.sub_ticket_allocations instanceof Map) {
+                 sku.sub_ticket_allocations.forEach((qty, subTId) => {
+                    subMap.set(subTId, qty);
+                 });
+            } else if (Array.isArray(sku.sub_ticket_allocations)) {
+                // Handle potential array data structure if Map initialization was not clean
+                // Assuming it's an array of [sub_ticket_id, qty] tuples if it's not a true Map
+                (sku.sub_ticket_allocations as [number, number][]).forEach(([subTId, qty]) => {
+                    subMap.set(subTId, qty);
+                });
+            }
+            
             newAllocations.set(sku.sku_id, subMap);
         });
         setAllocations(newAllocations);
@@ -250,7 +258,7 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
     <TableRow className="bg-gray-100 dark:bg-gray-800 sticky top-0 z-10">
         {/* Fixed Columns */}
         <TableHead className="w-[200px] sticky left-0 z-20 bg-gray-100 dark:bg-gray-800">SKU / Image</TableHead>
-        <TableHead className="text-center">Global Inventory Stock</TableHead> {/* 👈 UPDATED LABEL */}
+        <TableHead className="text-center">Global Inventory Stock</TableHead>
         <TableHead className="text-center bg-blue-50 dark:bg-blue-950/50 border-l border-r border-blue-200 dark:border-blue-800">
             <span className="font-bold text-blue-700 dark:text-blue-300">Parent Required Qty</span>
         </TableHead>
@@ -299,8 +307,7 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
         // 👇 CALCULATE DEPARTMENT COMMITMENTS from the GLOBAL data
         // We use the global commitments array if available, otherwise fallback to the current ticket's commitments
         const deptCommitments = calculateDeptCommitments(globalSku?.commitments_detail || sku.commitments_detail || []); 
-        // 👆
-
+        
         const inventoryStock = globalSku?.available_stock !== undefined ? globalSku.available_stock : sku.inventory;
 
 
@@ -309,47 +316,47 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
                 
                 {/* SKU Name & Image */}
                 <TableCell className="sticky left-0 bg-white dark:bg-gray-900 border-r min-w-[200px]">
-                                            <div className="flex items-center space-x-2">
-                                                
-                                                {/* Tooltip implementation starts here */}
-                                                {hasImage ? (
-                                                    <Tooltip>
-                                                        <TooltipTrigger asChild>
-                                                            {/* Wrapper for the small image */}
-                                                            <div className="relative"> 
-                                                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                                <img
-                                                                    src={imageUrl}
-                                                                    alt={sku.sku_name}
-                                                                    className="w-8 h-8 rounded object-cover cursor-zoom-in"
-                                                                />
-                                                            </div>
-                                                        </TooltipTrigger>
-                                                        <TooltipPortal>
-                                                            <TooltipContent 
-                                                                side="right" 
-                                                                className="p-1 max-w-lg bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl"
-                                                            >
-                                                                {/* Full-size image inside the tooltip */}
-                                                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                                <img
-                                                                    src={imageUrl}
-                                                                    alt={sku.sku_name}
-                                                                    className="w-[350px] h-auto rounded object-contain"
-                                                                />
-                                                            </TooltipContent>
-                                                        </TooltipPortal>
-                                                    </Tooltip>
-                                                ) : (
-                                                    // Fallback when no image URL exists
-                                                    <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 text-xs">
-                                                        <Package size={16} />
-                                                    </div>
-                                                )}
-                                                
-                                                <span className="font-medium text-sm">{sku.sku_name}</span>
-                                            </div>
-                                        </TableCell>
+                                                <div className="flex items-center space-x-2">
+                                                    
+                                                    {/* Tooltip implementation starts here */}
+                                                    {hasImage ? (
+                                                        <Tooltip>
+                                                            <TooltipTrigger asChild>
+                                                                {/* Wrapper for the small image */}
+                                                                <div className="relative"> 
+                                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                                    <img
+                                                                        src={imageUrl}
+                                                                        alt={sku.sku_name}
+                                                                        className="w-8 h-8 rounded object-cover cursor-zoom-in"
+                                                                    />
+                                                                </div>
+                                                            </TooltipTrigger>
+                                                            <TooltipPortal>
+                                                                <TooltipContent 
+                                                                    side="right" 
+                                                                    className="p-1 max-w-lg bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl"
+                                                                >
+                                                                    {/* Full-size image inside the tooltip */}
+                                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                                    <img
+                                                                        src={imageUrl}
+                                                                        alt={sku.sku_name}
+                                                                        className="w-[350px] h-auto rounded object-contain"
+                                                                    />
+                                                                </TooltipContent>
+                                                            </TooltipPortal>
+                                                        </Tooltip>
+                                                    ) : (
+                                                        // Fallback when no image URL exists
+                                                        <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 text-xs">
+                                                            <Package size={16} />
+                                                        </div>
+                                                    )}
+                                                    
+                                                    <span className="font-medium text-sm">{sku.sku_name}</span>
+                                                </div>
+                                            </TableCell>
 
                 {/* Inventory (Global) */}
                 <TableCell className="text-center text-green-600 font-bold">
@@ -410,7 +417,7 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
                         disabled={isSubmitting}
                         className="bg-purple-600 hover:bg-purple-700 text-white w-full sm:w-auto"
                     >
-                        {isSubmitting ? 'Saving Allocations...' : 'Submit All Allocations'}
+                        {isSubmitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving Allocations...</> : 'Submit All Allocations'}
                     </Button>
                     <Button 
                         variant="outline" 
