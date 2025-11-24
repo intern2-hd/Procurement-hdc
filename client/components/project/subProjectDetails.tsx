@@ -283,7 +283,7 @@ const ProjectSkuMatrix: React.FC<{
                 {columns.map((col) => {
                   const data = dataMap[sku.name]?.[col.id];
                   const inventoryQty = inventoryData.get(sku.id) ?? 0;
-                  console.log("Inventory Data:kkkkkk", inventoryData);
+                  
 
 
                   return (
