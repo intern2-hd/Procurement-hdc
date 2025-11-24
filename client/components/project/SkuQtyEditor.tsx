@@ -32,7 +32,7 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { useGlobalCapacity } from "../ui/GlobalSkusCapacity";
 import CommitmentDetailDialog from "../project/CommitmentDetailDialog"
 
-import Image from "next/image";
+
 
 
 

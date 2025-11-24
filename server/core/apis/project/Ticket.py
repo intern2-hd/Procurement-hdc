@@ -746,9 +746,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 {"message": f"Ticket ID {ticket_id} not found"}, 404
             )
 
-        # ----------------------------
-        # Serializer for SKUs (Reusable)
-        # ----------------------------
+        
         def serialize_skus(ticket_skus):
             """Returns a list of simplified SKU dicts."""
             return [
