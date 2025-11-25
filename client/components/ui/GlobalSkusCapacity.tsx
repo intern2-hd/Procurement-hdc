@@ -2,6 +2,7 @@
 
 "use client";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, useMemo } from "react";
 
 // --- Data Fetching Function ---
@@ -44,56 +45,44 @@ const fetchGlobalCapacity = async () => {
 
 
 export const useGlobalCapacity = () => {
-    // 1. State to store the fetched data (array of capacity objects)
-    const [globalCapacityArray, setGlobalCapacityArray] = useState(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState(null);
+    const queryKey = ["skuGlobalCapacity"]; // 👈 Unique key for the cache
 
-    // 2. Fetch data on component mount (once)
-    useEffect(() => {
-        const loadCapacityData = async () => {
-            try {
-                setIsLoading(true);
-                const data = await fetchGlobalCapacity();
-                setGlobalCapacityArray(data);
-                setError(null);
-            } catch (err) {
-                console.error("Error loading global capacity:", err);
-                setError(err.message || 'An unknown error occurred.');
-                setGlobalCapacityArray([]); // Set to empty array on failure
-            } finally {
-                setIsLoading(false);
-            }
-        };
+    // 1. Fetch data using useQuery
+    const {
+        data: rawCapacityData, // The raw array data from the service
+        isLoading,
+        error,
+        refetch, // Built-in refetch function
+    } = useQuery({
+        queryKey: queryKey,
+        queryFn: TicketServices.GlobalTicketSkus, // 👈 Your API fetching function
+        staleTime: 1000 * 60 * 5, // Cache for 5 minutes
+        // The data is automatically refetched when the window is focused
+    });
 
-        // Note: You might want a dependency array ([]) if you want it to run once
-        // or a list of dependencies if the fetch criteria changes.
-        loadCapacityData();
-    }, []); // Empty dependency array ensures it runs only once on mount
-
-    // 3. Memoize the array into a Map for O(1) Fast Lookup
+    // 2. Memoize the array into a Map for O(1) Fast Lookup
     const globalSkuSummaryMap = useMemo(() => {
         const map = new Map();
-        if (globalCapacityArray && Array.isArray(globalCapacityArray)) {
-            globalCapacityArray.forEach(item => {
-                // Key the map by sku_id for instant retrieval (as planned)
+        if (rawCapacityData && Array.isArray(rawCapacityData)) {
+            rawCapacityData.forEach(item => {
+                // Key the map by sku_id
                 map.set(item.sku_id, item);
             });
         }
         return map;
-    }, [globalCapacityArray]);
+    }, [rawCapacityData]);
 
-    // 4. Utility function to retrieve data
+    // 3. Utility function to retrieve data
     const getSkuCapacity = (skuId) => {
-        // Return null if the map isn't ready or the SKU isn't found
         return globalSkuSummaryMap.get(skuId) || null;
     };
 
-    // 5. Return the "global" state and utilities
+   
     return { 
         globalSkuSummaryMap,
         isLoading,
-        error,
-        getSkuCapacity // The global lookup function you requested
+        error: error ? error.message : null, 
+        getSkuCapacity, 
+        refetch, 
     };
 };

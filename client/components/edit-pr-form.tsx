@@ -35,7 +35,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { InventoryInfo } from "./ui/inventory-info";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
-import { differenceInDays } from "date-fns";
+import { differenceInDays, set } from "date-fns";
 import { FaSpinner } from "react-icons/fa";
 import { Textarea } from "./ui/textarea";
 
@@ -188,6 +188,14 @@ export default function EditPRForm({
       const [hdcRows, setHdcRows] = useState<{ [key: number]: boolean }>({});
       const [jobworkRows, setJobworkRows] = useState<{ [key: number]: boolean }>({});
 
+      const prddd = prData;
+      useEffect(()=>{
+        console.log("PR Data in Edit Form:", prddd);
+      });
+
+
+      
+
   // Helpers for default form state
   const defaultSkuItem = {
     sku: "",
@@ -337,9 +345,7 @@ export default function EditPRForm({
     }
 
     // detect Other Job Work
-    if (remark.includes("other job work")) {
-      newJobworkRows[index] = true;
-    }
+    
   });
 
   setHdcRows(newHdcRows);
@@ -519,31 +525,7 @@ export default function EditPRForm({
     }
   }
 
-  const [showOtherJobWork, setShowOtherJobWork] = useState(false);
-
-  useEffect(() => {
-    if (showOtherJobWork && fieldsOtherJobWork.length === 0) {
-      // If the section should be visible but there are no items, add one
-      insertOtherJobWork(OtherJobWorkItem);
-    } else if (!showOtherJobWork && fieldsOtherJobWork.length > 0) {
-      // If the section should be hidden but has items, remove them all
-      removeOtherJobWork();
-    }
-  }, [
-    showOtherJobWork,
-    fieldsOtherJobWork,
-    insertOtherJobWork,
-    removeOtherJobWork,
-  ]);
-
-  const extraCharges = form.watch("extra_charges_bifurcation");
-
-  useEffect(() => {
-    const shouldShow = extraCharges.some(
-      (item) => item.extra_charges_remarks === "Raw Material Processing Charges",
-    );
-    setShowOtherJobWork(shouldShow);
-  }, [extraCharges]);
+  
 
   // PR Approve Function
   async function onPRApprove() {
@@ -609,6 +591,47 @@ export default function EditPRForm({
   const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
 
   const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
+
+
+
+
+  useEffect(() => {
+  if (!fieldsSku.length) return;
+
+  const newHdcRows: Record<number, boolean> = {};
+
+  fieldsSku.forEach((f, index) => {
+    const sku = form.getValues(`sku_bifurcation.${index}.sku`);
+    newHdcRows[index] = sku?.toLowerCase() === "hdc";
+  });
+
+  setHdcRows(newHdcRows);
+}, [fieldsSku]);
+
+
+
+
+const [hasHdcSku, setHasHdcSku] = useState(false);
+const [hasJobWork, setHasJobWork] = useState(false);
+
+// Add new useEffect to track global HDC presence
+useEffect(() => {
+  const currentSkus = form.getValues('sku_bifurcation');
+  const hdcFound = currentSkus.some(
+    (sku) => sku.sku?.toLowerCase() === "hdc"
+  );
+  const currentExtraCharges = form.getValues('extra_charges_bifurcation');
+  const extraWorkFound = currentExtraCharges.some(
+    (item)=>item.extra_charges_remarks?.toLowerCase() ==="raw material processing charges"
+  )
+  console.log("HDC Found in SKU Bifurcation:", hdcFound);
+  console.log("Extra Work Found in Extra Charges:", extraWorkFound);
+  setHasHdcSku(hdcFound);
+  setHasJobWork(extraWorkFound);
+}, [form.watch('sku_bifurcation')]);
+
+
+
 
   // useEffect(() => {
   //   async function fetchAllMR() {
@@ -676,6 +699,43 @@ export default function EditPRForm({
     setCarouselImages(urls);
     setIsCarouselOpen(true);
   };
+
+  const serviceOptions = [
+  { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
+                      { label: "Discount / Commission on Sales", value: "Discount / Commission on Sales" },
+                      { label: "Freight Charges-Inward", value: "Freight Charges-Inward" },
+                      { label: "Raw Material Processing Charges", value: "Raw Material Processing Charges" },
+                      { label: "Sample/ Raw Material Consumable", value: "Sample/ Raw Material Consumable" },
+                      { label: "Advertising Expenses", value: "Advertising Expenses" },
+                      { label: "Commision Expenss", value: "Commision Expeeness" },
+                      { label: "Courier Charges", value: "Courier Charges" },
+                      { label: "Data Entry Charges", value: "Data Entry Charges" },
+                      { label: "Freight Charges-Outward", value: "Freight Charges-Outward" },
+                      { label: "HR Recruitment and Training Expenses", value: "HR Recruitment and Training Expenses" },
+                      { label: "INTERNET EXPENSE", value: "INTERNET EXPENSE" },
+                      { label: "it maintenance", value: "it maintenance" },
+                      { label: "Marketing Expenses", value: "Marketing Expenses" },
+                      { label: "Office Expenses", value: "Office Expenses" },
+                      { label: "Packing & Forwarding Expenses", value: "Packing & Forwarding Expenses" },
+                      { label: "Printing & Stationary", value: "Printing & Stationary" },
+                      { label: "Professional Fee", value: "Professional Fee" },
+                      { label: "Rent", value: "Rent" },
+                      { label: "Rent for exhibition", value: "Rent for exhibition" },
+                      { label: "Repair & Maintenance", value: "Repair & Maintenance" },
+                      { label: "Retainership Charger", value: "Retainership Charger" },
+                      { label: "Staff Welfare", value: "Staff Welfare" },
+                      { label: "Traveling Expenses", value: "Traveling Expenses" },
+                      { label: "Web Maintenance", value: "Web Maintenance" },
+];
+
+// Example: Filter the options before rendering the JSX
+const filteredServiceOptions = serviceOptions.filter(option => {
+  // Check if hasHdcSku is true. If not, filter out the "Raw Material Processing Charges" option.
+  if (option.value === "Raw Material Processing Charges" && !hasHdcSku) {
+    return false;
+  }
+  return true;
+});
 
   return (
     <Form {...form}>
@@ -754,6 +814,10 @@ export default function EditPRForm({
           <div className="w-full">
             PR Created: {updatePrData?.date || "Unknown"}
           </div>
+
+          <div className="w-full">
+            PR Id: {updatePrData?.id || "Unknown"}
+          </div>
         </div>
 
         {/* SKU Bifurcation Section */}
@@ -775,34 +839,29 @@ export default function EditPRForm({
                       <FormItem>
                         <FormLabel className="required">SKU</FormLabel>
                         <OptimizedCombobox
-                          options={skuOption}
-                          value={field.value}
-                          placeholder="Type at least 3 characters to search SKU"
-                          disabled={true}
-                          minSearchChars={3}
-                          // Update UOM when SKU is selected
-                          onChange={async (selectedValue) => {
-  field.onChange(selectedValue);
+                    options={skuOption}
+                    value={field.value}
+                    placeholder="Type at least 3 characters to search SKU"
+                    disabled={true}   // ALWAYS disabled in edit mode
+                    minSearchChars={3}
+                    onChange={(val) => {
+                      field.onChange(val);
 
-  const selectedSku = skuLookup[selectedValue];
+                      const skuData = skuLookup[val];
+                      if (skuData) {
+                        form.setValue(
+                          `sku_bifurcation.${index}.uom`,
+                          skuData.unit_of_measure
+                        );
+                      }
 
-  if (selectedSku) {
-    form.setValue(
-      `sku_bifurcation.${index}.uom`,
-      selectedSku.unit_of_measure
-    );
-  }
+                      setHdcRows((prev) => ({
+                        ...prev,
+                        [index]: val.toLowerCase() === "hdc",
+                      }));
+                    }}
+                  />
 
-  // HDC detection
-  const isHdc = selectedValue.toLowerCase() === "hdc";
-
-  setHdcRows((prev) => ({
-    ...prev,
-    [index]: isHdc,
-  }));
-}}
-
-                        />
                         {(() => {
                           const currentSkuValue = form.watch(
                             `sku_bifurcation.${index}.sku`,
@@ -1196,245 +1255,140 @@ export default function EditPRForm({
               </div>
 
               {hdcRows[index] && (
-                <div className="col-span-full mt-4">
-                  <h3 className="text-lg font-medium">Service Details</h3>
+  <div className="col-span-full mt-4">
+    <h3 className="text-lg font-medium">Service Details</h3>
 
-                  {fieldsExtraCharges.map((field, index) => (
-                    <div
-                      key={field.id}
-                      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-                    >
-                      {/* Extra Charges Remarks */}
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Service Category</FormLabel>
-                              <Combobox
-                                options={[
-                                  {
-                                    label: "Design & Develoment Charges",
-                                    value: "Design & Develoment Charges",
-                                  },
-                                  {
-                                    label: "Discount / Commission on Sales",
-                                    value: "Discount / Commission on Sales",
-                                  },
-                                  {
-                                    label: "Freight Charges-Inward",
-                                    value: "Freight Charges-Inward",
-                                  },
-                                  {
-                                    label: "Raw Material Processing Charges",
-                                    value: "Raw Material Processing Charges",
-                                  },
-                                  {
-                                    label: "Sample/ Raw Material Consumable",
-                                    value: "Sample/ Raw Material Consumable",
-                                  },
-                                  {
-                                    label: "Advertising Expenses",
-                                    value: "Advertising Expenses",
-                                  },
-                                  {
-                                    label: "Commision Expenss",
-                                    value: "Commision Expeeness",
-                                  },
-                                  {
-                                    label: "Courier Charges",
-                                    value: "Courier Charges",
-                                  },
-                                  {
-                                    label: "Data Entry Charges",
-                                    value: "Data Entry Charges",
-                                  },
-                                  {
-                                    label: "Freight Charges-Outward",
-                                    value: "Freight Charges-Outward",
-                                  },
-                                  {
-                                    label: "HR Recruitment and Training Expenses",
-                                    value: "HR Recruitment and Training Expenses",
-                                  },
-                                  {
-                                    label: "INTERNET EXPENSE",
-                                    value: "INTERNET EXPENSE",
-                                  },
-                                  {
-                                    label: "it maintenance",
-                                    value: "it maintenance",
-                                  },
-                                  {
-                                    label: "Marketing Expenses",
-                                    value: "Marketing Expenses",
-                                  },
-                                  {
-                                    label: "Office Expenses",
-                                    value: "Office Expenses",
-                                  },
-                                  {
-                                    label: "Packing & Forwarding Expenses",
-                                    value: "Packing & Forwarding Expenses",
-                                  },
-                                  {
-                                    label: "Printing & Stationary",
-                                    value: "Printing & Stationary",
-                                  },
-                                  {
-                                    label: "Professional Fee",
-                                    value: "Professional Fee",
-                                  },
-                                  { label: "Rent", value: "Rent" },
-                                  {
-                                    label: "Rent for exhibition",
-                                    value: "Rent for exhibition",
-                                  },
-                                  {
-                                    label: "Repair & Maintenance",
-                                    value: "Repair & Maintenance",
-                                  },
-                                  {
-                                    label: "Retainership Charger",
-                                    value: "Retainership Charger",
-                                  },
-                                  {
-                                    label: "Staff Welfare",
-                                    value: "Staff Welfare",
-                                  },
-                                  {
-                                    label: "Traveling Expenses",
-                                    value: "Traveling Expenses",
-                                  },
-                                  {
-                                    label: "Web Maintenance",
-                                    value: "Web Maintenance",
-                                  },
-                                ]}
-                                value={String(field.value)}
-                                disabled={!isEditable}
-                                onChange={(e) => field.onChange(e)}
-                                placeholder="Select Othere Services Remarks"
-                              />
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      {/* Extra Charges */}
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`extra_charges_bifurcation.${index}.extra_charges`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Charges</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter Extra Charges"
-                                  type="number"
-                                  {...field}
-                                  disabled={!isEditable}
-                                  onChange={(e) => {
-                                    field.onChange(e);
-                                    calculateExtraChargesAmount(index);
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
+    {fieldsExtraCharges.map((field, extraIndex) => {
+      const selectedServiceCategory = form.watch(
+        `extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`
+      );
 
-                      {/* Tax on Extra Charges */}
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`extra_charges_bifurcation.${index}.tax`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Tax %</FormLabel>
-                              <Combobox
-                                options={[
-                                  { label: "0%", value: "0" },
-                                  { label: "3%", value: "3" },
-                                  { label: "5%", value: "5" },
-                                  { label: "12%", value: "12" },
-                                  { label: "18%", value: "18" },
-                                  { label: "28%", value: "28" },
-                                ]}
-                                value={String(field.value)}
-                                disabled={!isEditable}
-                                onChange={(e) => {
-                                  field.onChange(e);
-                                  calculateExtraChargesAmount(index);
-                                }}
-                                placeholder="Select Tax on Extra Charges"
-                              />
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
+      return (
+        <div
+          key={field.id}
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+        >
+          {/* Service Category */}
+          <div className="w-full">
+  <FormField
+    control={form.control}
+    name={`extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`}
+    render={({ field }) => (
+      <FormItem>
+        <FormLabel>Service Category</FormLabel>
+        <Combobox
+          // Use the pre-filtered array here. 
+          // If you cannot pre-filter, you can define and filter the array inline:
+          options={serviceOptions.filter(option => {
+            if (option.value === "Raw Material Processing Charges" && !hasHdcSku) {
+              return false;
+            }
+            return true;
+          })}
+          value={String(field.value)}
+          disabled={!isEditable}
+          onChange={(e) => field.onChange(e)}
+          placeholder="Select Service Category"
+        />
+        <FormMessage />
+      </FormItem>
+    )}
+  />
+</div>
 
-                      {/* Extra Charges Amount */}
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel> Amount</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Extra Charges Amount"
-                                  type="number"
-                                  readOnly
-                                  disabled={!isEditable}
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-
-                      {/* Action Buttons */}
-                      {/* <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            insertExtraCharges(index + 1, defaultExtraChargeItem)
-                          }
-                          className="flex items-center justify-center p-2"
-                          disabled={!isEditable}
-                        >
-                          <Plus className="h-4 w-4" />
-                        </Button>
-                        {fieldsExtraCharges.length > 1 && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => removeExtraCharges(index)}
-                            className="flex items-center justify-center p-2"
-                            disabled={!isEditable}
-                          >
-                            <Minus className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div> */}
-                    </div>
-                  ))}
-                </div>
+          {/* Charges */}
+          <div className="w-full">
+            <FormField
+              control={form.control}
+              name={`extra_charges_bifurcation.${extraIndex}.extra_charges`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Charges</FormLabel>
+                  <FormControl>
+                    <Input
+                      placeholder="Enter Extra Charges"
+                      type="number"
+                      {...field}
+                      disabled={!isEditable}
+                      onChange={(e) => {
+                        field.onChange(e);
+                        calculateExtraChargesAmount(extraIndex);
+                      }}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
               )}
+            />
+          </div>
 
-              {jobworkRows[index] && (
+          {/* Tax */}
+          <div className="w-full">
+            <FormField
+              control={form.control}
+              name={`extra_charges_bifurcation.${extraIndex}.tax`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Tax %</FormLabel>
+                  <Combobox
+                    options={[
+                      { label: "0%", value: "0" },
+                      { label: "3%", value: "3" },
+                      { label: "5%", value: "5" },
+                      { label: "12%", value: "12" },
+                      { label: "18%", value: "18" },
+                      { label: "28%", value: "28" },
+                    ]}
+                    value={String(field.value)}
+                    disabled={!isEditable}
+                    onChange={(e) => {
+                      field.onChange(e);
+                      calculateExtraChargesAmount(extraIndex);
+                    }}
+                    placeholder="Select Tax"
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          {/* Amount */}
+          <div className="w-full">
+            <FormField
+              control={form.control}
+              name={`extra_charges_bifurcation.${extraIndex}.extra_charges_amount`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Amount</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      readOnly
+                      disabled={!isEditable}
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          {/* ✅ SHOW JOB WORK ONLY IF CATEGORY IS RAW MATERIAL */}
+          {selectedServiceCategory === "Raw Material Processing Charges" && (
+            <div className="col-span-full mt-4">
+              
+              
+            </div>
+          )}
+        </div>
+      );
+    })}
+  </div>
+)}
+
+              {hasJobWork && (
                 <div className="col-span-full mt-4">
                   <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
                   {fieldsOtherJobWork.map((field, index) => (
@@ -1625,7 +1579,7 @@ export default function EditPRForm({
                                 <Textarea
                                   placeholder="Enter Remarks"
                                   className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto
-                             overflow-x-auto"
+                                  overflow-x-auto"
                                   {...field}
                                 />
                               </FormControl>
@@ -1634,6 +1588,8 @@ export default function EditPRForm({
                           )}
                         />
                       </div>
+
+                      
                       {fieldsOtherJobWork.map((field, index) => {
                         const bomForRow = field.bom_data || [];
 
@@ -1697,33 +1653,7 @@ export default function EditPRForm({
                         );
                       })}
 
-                      {/* Action Buttons */}
-                      {/* <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            insertOtherJobWork(index + 1, OtherJobWorkItem)
-                          }
-                          className="flex items-center justify-center p-2"
-                          disabled={!isEditable}
-                        >
-                          <Plus className="h-4 w-4" />
-                        </Button>
-                        {fieldsOtherJobWork.length > 1 && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => removeOtherJobWork(index)}
-                            className="flex items-center justify-center p-2"
-                            disabled={!isEditable}
-                          >
-                            <Minus className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div> */}
+                    
                     </div>
                   ))}
                 </div>
