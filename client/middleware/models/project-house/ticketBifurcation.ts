@@ -1,5 +1,6 @@
 export type TicketBifurcation = {
     project_id: number; 
+    parent_id:number;
     project_name: string;        // primary key
     sku_id: number;             // SKU/Product ID
     requester_id: number;       // User ID who requested
