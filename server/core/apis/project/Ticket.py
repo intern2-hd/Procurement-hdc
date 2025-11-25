@@ -575,11 +575,11 @@ def update_ticket_status(user_id, user_role, ticket_id):
 
         # Sanitize and validate the status value (e.g., check against a list of allowed statuses)
         allowed_statuses = [
-            "New",
-            "In-Progress",
+            "Raised",
+            "Accepted",
             "Completed",
             "Cancelled",
-            "Raised",
+            
         ]  # Extend as needed
         if new_status not in allowed_statuses:
             return APIResponse.respond(

@@ -103,17 +103,17 @@ export default function PreviewSubTicket({
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
 
-  const ownerStatuses = ["New", "In-Progress", "Completed", "Cancelled"];
 
-  const [activeFilter, setActiveFilter] = useState<"open" | "closed" | "All">(
-    "open",
+
+  const [activeFilter, setActiveFilter] = useState<"raised" | "closed" | "All">(
+    "raised",
   );
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [viewRemarks, setViewRemarks] = useState<string | null>(null);
 
 
-  const openStatuses = ["New", "In-Progress"];
+  const openStatuses = ["Accepted","Raised"];
   const closedStatuses = ["Completed", "Cancelled"];
 
   const isSaving = statusUpdating === subTickets.project_id;
@@ -173,7 +173,7 @@ export default function PreviewSubTicket({
     });
 
     // 2. Apply Status Filter (Open/Closed/All)
-    if (activeFilter === "open") {
+    if (activeFilter === "raised") {
       // Note the lowercase
       workingTickets = workingTickets.filter((ticket) =>
         openStatuses.includes(ticket.status || ticket.state),
@@ -371,11 +371,11 @@ export default function PreviewSubTicket({
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(["Open", "Closed"] as const).map((filter) => (
+        {(["Raised", "Closed"] as const).map((filter) => (
           <button
             key={filter} // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
             onClick={() =>
-              setActiveFilter(filter.toLowerCase() as "open" | "closed")
+              setActiveFilter(filter.toLowerCase() as "raised" | "closed")
             }
             className={`
               py-2 px-4 text-sm font-medium transition-colors duration-200
@@ -507,7 +507,7 @@ export default function PreviewSubTicket({
                           ${
                             ticket.status === "Completed"
                               ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
-                              : ticket.status === "In-Progress"
+                              : ticket.status === "Accepted" 
                                 ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
                                 : ticket.status === "Cancelled"
                                   ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
