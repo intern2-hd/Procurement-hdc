@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { set } from "date-fns";
 import StatusDialog from "./statusDialog";
 import { formatDateGlobal } from '../ui/GlobalDateFormat';
+import { Tiro_Kannada } from "next/font/google";
 
 
 interface SkuQty {
@@ -96,8 +97,8 @@ export default function TicketPreview({
 
   
 
-  const [activeFilter, setActiveFilter] = useState<"raised" | "closed" | "All">(
-    "raised",
+  const [activeFilter, setActiveFilter] = useState<"raised/bulk" | "closed" | "inventory"|"All"|"marketing">(
+    "raised/bulk",
   );
 
   const openStatuses = ["Accepted","Raised"];
@@ -350,61 +351,80 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
   const filteredTickets = React.useMemo(() => {
-    const normalizedSearch = searchTerm.toLowerCase();
+  const normalizedSearch = searchTerm.toLowerCase();
 
-    // 1. Apply Search Filter
-     let workingTickets = statusTickets.filter((ticket) => {
-      if (!normalizedSearch) return true;
-      const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
-      const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+  let workingTickets = statusTickets.filter((ticket) => {
+    if (!normalizedSearch) return true;
+
+    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+
+    return (
+      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+      ticket.project_id.toString().includes(normalizedSearch) ||
+      requester.includes(normalizedSearch) ||
+      owner.includes(normalizedSearch)
+    );
+  });
+
+  // ✅ RAISED / BULK TAB
+  if (activeFilter === "raised/bulk") {
+    workingTickets = workingTickets.filter((ticket) => {
+      const status = ticket.status || ticket.state;
+
       return (
-        ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
-        ticket.project_id.toString().includes(normalizedSearch) ||
-        requester.includes(normalizedSearch) ||
-        owner.includes(normalizedSearch)
+        openStatuses.includes(status) &&
+        ticket.ticket_type === "Bulk"
       );
     });
+  }
 
-    // 2. Apply Status Filter (Open/Closed/All)
-    if (activeFilter === "raised") {
-      // Note the lowercase
-      workingTickets = workingTickets.filter((ticket) =>
-        openStatuses.includes(ticket.status || ticket.state),
-      );
-    } else if (activeFilter === "closed") {
-      // Note the lowercase
-      workingTickets = workingTickets.filter((ticket) =>
-        closedStatuses.includes(ticket.status || ticket.state),
-      );
+  // ✅ INVENTORY TAB
+  else if (activeFilter === "inventory") {
+    workingTickets = workingTickets.filter((ticket) => {
+      return ticket.ticket_type === "Inventory";
+    });
+  }
+
+  // ✅ MARKETING TAB (if exists)
+    else if (activeFilter === "marketing") {
+      workingTickets = workingTickets.filter((ticket) => {
+        const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
+        return typeof ticket.ticket_type === "string" && marketingTypes.includes(ticket.ticket_type);
+      });
     }
 
-    // 3. Apply Deadline Sort (Ascending)
-    // Tickets with deadlines come first, sorted by earliest date.
-    // Tickets without deadlines are pushed to the end.
-    workingTickets.sort((a, b) => {
-      let comparison = 0;
-      const { field, order } = sortConfig;
-
-      if (field === "project_id") {
-        // Sort by Ticket ID
-        comparison = a.project_id - b.project_id;
-      } else if (field === "deadline_date") {
-        // Your existing deadline sort logic
-        const deadlineA = a.deadline_date
-          ? new Date(a.deadline_date).getTime()
-          : Infinity;
-        const deadlineB = b.deadline_date
-          ? new Date(b.deadline_date).getTime()
-          : Infinity;
-        comparison = deadlineA - deadlineB;
-      }
-
-      // Apply ASC or DESC order
-      return order === "asc" ? comparison : -comparison;
+  // ✅ CLOSED TAB
+  else if (activeFilter === "closed") {
+    workingTickets = workingTickets.filter((ticket) => {
+      const status = ticket.status || ticket.state;
+      return closedStatuses.includes(status);
     });
+  }
 
-    return workingTickets;
-  }, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
+  // SORT
+  workingTickets.sort((a, b) => {
+    let comparison = 0;
+    const { field, order } = sortConfig;
+
+    if (field === "project_id") {
+      comparison = a.project_id - b.project_id;
+    } else if (field === "deadline_date") {
+      const deadlineA = a.deadline_date
+        ? new Date(a.deadline_date).getTime()
+        : Infinity;
+      const deadlineB = b.deadline_date
+        ? new Date(b.deadline_date).getTime()
+        : Infinity;
+
+      comparison = deadlineA - deadlineB;
+    }
+
+    return order === "asc" ? comparison : -comparison;
+  });
+
+  return workingTickets;
+}, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
 
   const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
@@ -531,11 +551,11 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(["Raised", "Closed"] as const).map((filter) => (
+        {(["Raised/Bulk", "Inventory","Marketing","Closed"] as const).map((filter) => (
           <button
             key={filter} // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
             onClick={() =>
-              setActiveFilter(filter.toLowerCase() as "raised" | "closed")
+              setActiveFilter(filter.toLowerCase() as "raised/bulk" |"inventory" |"closed" |"marketing")
             }
             className={`
               py-2 px-4 text-sm font-medium transition-colors duration-200

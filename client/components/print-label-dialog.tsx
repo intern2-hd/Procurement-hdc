@@ -228,23 +228,15 @@ export function PrintLabelDialog({
                       </SelectContent>
                     </Select>
                   </TableCell>
-                  <TableCell>
-                    <Input
-                      type="text"
-                      maxLength={13}
-                      value={barcodes[index] ?? ""}
-                      onChange={(e) => {
-                        const input = e.target.value;
-                        const cleaned = input
-                          .replace(/[^a-zA-Z0-9]/g, "")
-                          .slice(0, 13);
+                 <TableCell>
+  <Input
+    type="text"
+    value={barcodes[index] ?? ""}
+    readOnly
+    className="bg-gray-100 cursor-not-allowed"
+  />
+</TableCell>
 
-                        const updatedBarcodes = [...barcodes];
-                        updatedBarcodes[index] = cleaned;
-                        setBarcodes(updatedBarcodes);
-                      }}
-                    />
-                  </TableCell>
                   <TableCell>
                     <Input type="number" defaultValue={1} />
                   </TableCell>

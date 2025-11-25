@@ -79,9 +79,9 @@ const getStatusColor = (status: string) => {
     switch (status.toLowerCase()) {
         case "completed":
             return "bg-green-600";
-        case "in-progress":
+        case "accepted":
             return "bg-blue-600";
-        case "new":
+        case "raised":
             return "bg-gray-400";
         case "raised":
             return "bg-yellow-600";
@@ -115,7 +115,7 @@ const getEmailPrefix = (email: string): string => {
 };
 
 // **Available statuses for the filter**
-const STATUS_OPTIONS = ["Default", "New", "In-Progress", "Completed", "Cancelled", ];
+const STATUS_OPTIONS = ["Default", "Raised", "Accepted", "Completed", "Cancelled", ];
 
 // ---------------- Small Components ----------------
 const ProgressCircle = ({
@@ -303,7 +303,7 @@ export default function ProjectReview({
             if (selectedStatus === "Default") {
                 const status = t.status.toLowerCase();
                 // Show New, In-Progress, Raised by default
-                return status === "new" || status === "in-progress" || status === "raised"; 
+                return status === "raised" || status === "accepted" ; 
             } else {
                 return t.status.toLowerCase() === selectedStatus.toLowerCase();
             }
