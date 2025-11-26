@@ -116,8 +116,8 @@ export default function PreviewSubTicket({
 
 
 
-  const [activeFilter, setActiveFilter] = useState<"raised/bulk" | "closed" | "inventory"|"All"|"marketing">(
-      "raised/bulk",
+  const [activeFilter, setActiveFilter] = useState<"bulk" | "closed" | "inventory"|"All"|"marketing">(
+      "bulk",
     );
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
@@ -168,80 +168,86 @@ export default function PreviewSubTicket({
   };
 
   const filteredTickets = React.useMemo(() => {
-    const normalizedSearch = searchTerm.toLowerCase();
-  
-    let workingTickets = statusTickets.filter((ticket) => {
-      if (!normalizedSearch) return true;
-  
-      const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
-      const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
-  
-      return (
-        ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
-        ticket.project_id.toString().includes(normalizedSearch) ||
-        requester.includes(normalizedSearch) ||
-        owner.includes(normalizedSearch)
-      );
-    });
-  
-    // ✅ RAISED / BULK TAB
-    if (activeFilter === "raised/bulk") {
-      workingTickets = workingTickets.filter((ticket) => {
-        const status = ticket.status || ticket.state;
-  
-        return (
-          openStatuses.includes(status) &&
-          ticket.ticket_type === "Bulk"
-        );
-      });
+  const normalizedSearch = searchTerm.toLowerCase();
+
+  let workingTickets = statusTickets.filter((ticket) => {
+    if (!normalizedSearch) return true;
+
+    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+
+    return (
+      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+      ticket.project_id.toString().includes(normalizedSearch) ||
+      requester.includes(normalizedSearch) ||
+      owner.includes(normalizedSearch)
+    );
+  });
+
+  const getStatus = (ticket: any) => ticket.status || ticket.state;
+
+  // ✅ BULK TAB
+  if (activeFilter === "bulk") {
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      ticket.ticket_type === "Bulk"
+    );
+  }
+
+  // ✅ INVENTORY TAB
+  else if (activeFilter === "inventory") {
+    const inventoryTypes = ["Inventory", "Pendency"];
+
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      inventoryTypes.includes(ticket.ticket_type)
+    );
+  }
+
+  // ✅ MARKETING TAB
+  else if (activeFilter === "marketing") {
+    const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
+
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      marketingTypes.includes(ticket.ticket_type)
+    );
+  }
+
+  // ✅ CLOSED TAB
+  else if (activeFilter === "closed") {
+    workingTickets = workingTickets.filter((ticket) =>
+      closedStatuses.includes(getStatus(ticket))
+    );
+  }
+
+  // ✅ SORTING
+  workingTickets.sort((a, b) => {
+    const { field, order } = sortConfig;
+
+    let comparison = 0;
+
+    if (field === "project_id") {
+      comparison = a.project_id - b.project_id;
+    } 
+    else if (field === "deadline_date") {
+      const deadlineA = a.deadline_date
+        ? new Date(a.deadline_date).getTime()
+        : Infinity;
+
+      const deadlineB = b.deadline_date
+        ? new Date(b.deadline_date).getTime()
+        : Infinity;
+
+      comparison = deadlineA - deadlineB;
     }
-  
-    // ✅ INVENTORY TAB
-    else if (activeFilter === "inventory") {
-      workingTickets = workingTickets.filter((ticket) => {
-        return ticket.ticket_type === "Inventory";
-      });
-    }
-  
-    // ✅ MARKETING TAB (if exists)
-      else if (activeFilter === "marketing") {
-        workingTickets = workingTickets.filter((ticket) => {
-          const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
-          return typeof ticket.ticket_type === "string" && marketingTypes.includes(ticket.ticket_type);
-        });
-      }
-  
-    // ✅ CLOSED TAB
-    else if (activeFilter === "closed") {
-      workingTickets = workingTickets.filter((ticket) => {
-        const status = ticket.status || ticket.state;
-        return closedStatuses.includes(status);
-      });
-    }
-  
-    // SORT
-    workingTickets.sort((a, b) => {
-      let comparison = 0;
-      const { field, order } = sortConfig;
-  
-      if (field === "project_id") {
-        comparison = a.project_id - b.project_id;
-      } else if (field === "deadline_date") {
-        const deadlineA = a.deadline_date
-          ? new Date(a.deadline_date).getTime()
-          : Infinity;
-        const deadlineB = b.deadline_date
-          ? new Date(b.deadline_date).getTime()
-          : Infinity;
-  
-        comparison = deadlineA - deadlineB;
-      }
-  
-      return order === "asc" ? comparison : -comparison;
-    });
-  
-    return workingTickets;
-  }, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
+
+    return order === "asc" ? comparison : -comparison;
+  });
+
+  return workingTickets;
+}, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
+
 
   const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
@@ -428,11 +434,11 @@ export default function PreviewSubTicket({
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(["Raised/Bulk", "Inventory","Marketing","Closed"]  as const).map((filter) => (
+        {(["Bulk", "Inventory","Marketing","Closed"]  as const).map((filter) => (
           <button
             key={filter} // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
             onClick={() =>
-              setActiveFilter(filter.toLowerCase() as "raised/bulk" |"inventory" |"closed" |"marketing")
+              setActiveFilter(filter.toLowerCase() as "bulk" |"inventory" |"closed" |"marketing")
             }
             className={`
               py-2 px-4 text-sm font-medium transition-colors duration-200

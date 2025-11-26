@@ -19,6 +19,7 @@ export type TicketFormProps = {
 const TICKET_TYPES = [
   { label: "Bulk", value: "Bulk" },
   { label: "Inventory", value: "Inventory" },
+  {label:"Pendency",value:"Pendency"},
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },

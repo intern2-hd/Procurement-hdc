@@ -618,7 +618,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
             ticket.status_remarks = remarks
         # 'updated_at' should be handled automatically by onupdate in the model definition
 
-        if new_status == "In-Progress" and ticket.start_date is None:
+        if new_status == "Accepted" and ticket.start_date is None:
             ticket.start_date = helpers.get_ist_now()
             print(ticket.start_date)
 
@@ -960,7 +960,7 @@ def send_owner_reminders():
     """
     try:
 
-        action_statuses = ["New", "In-Progress"]
+        action_statuses = ["Raised", "Accepted"]
 
         today = helpers.get_ist_now_datetime().date()
 
@@ -1091,7 +1091,7 @@ def get_sku_global_capacity_with_details(user_id, user_role):
             Ticket, TicketSku.ticket_id == Ticket.project_id
         ).filter(
             # 🚨 CRITICAL FILTER: Only include tickets that are still open
-            Ticket.status.in_(["New", "In-Progress"]) 
+            Ticket.status.in_(["Raised", "Accepted"]) 
         ).group_by(TicketSku.sku_id).subquery()
         
         capacity_query = (db.session.query(
@@ -1140,7 +1140,7 @@ def get_sku_global_capacity_with_details(user_id, user_role):
                     User, Ticket.owner_id == User.id # Link to User model
                 ).filter(
                     TicketSku.sku_id == sku_id,
-                    Ticket.status.in_(["New", "In-Progress"])  
+                    Ticket.status.in_(["Raised", "Accepted"])  
                 ).all()
 
                 for detail in commitment_details_query:
