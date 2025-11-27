@@ -18,6 +18,7 @@ import { FaSpinner } from "react-icons/fa";
 import { ChevronLeft, ChevronRight, X as XIcon } from "lucide-react";
 
 import { ProductBombingSku } from "@/middleware/services/product-master/ProductBomingService";
+import { is } from "date-fns/locale";
 
 interface BomRow {
   id?: number;
@@ -37,6 +38,7 @@ interface BOMFormProps {
   handleBombingFormChange: (field: string, value: any) => void;
   isLoadingSkus?: boolean;
   bombingMessage?: { type: string; text: string };
+  isBundle: boolean;
 }
 
 export default function BOMForm({
@@ -45,6 +47,7 @@ export default function BOMForm({
   handleBombingFormChange,
   isLoadingSkus,
   bombingMessage,
+  isBundle,
 }: BOMFormProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [drawerIndex, setDrawerIndex] = useState(0);
@@ -56,11 +59,20 @@ export default function BOMForm({
   // Build options for MultiSelect
   const multiOptions = useMemo(
     () =>
-      (bomingSkus ?? []).map((item) => ({
-        value: item.sku,
-        label: item.sku,
-      })),
-    [bomingSkus]
+      (bomingSkus ?? [])
+        .filter((item) => {
+          if (isBundle) {
+            // If it's a bundle, only allow Finished Goods components
+            return item.type === "finished_goods";
+          }
+          // Otherwise (if it's a regular BOM), allow all types (raw_material, etc.)
+          return true;
+        })
+        .map((item) => ({
+          value: item.sku,
+          label: item.sku,
+        })),
+    [bomingSkus, isBundle],
   );
 
   // Build selected for MultiSelect from bombing data
@@ -70,7 +82,7 @@ export default function BOMForm({
         value: item.sku,
         label: item.sku,
       })),
-    [bombingData]
+    [bombingData],
   );
 
   // Open drawer with images (we'll show all selected SKUs' images, with clicked one first)
@@ -79,15 +91,19 @@ export default function BOMForm({
       const imgs: string[] = [];
       // prefer clicked sku's image first
       const clicked = bombingData.find((b) => b.sku === clickedSku);
-      if (clicked?.image_url) imgs.push(...clicked.image_url.split(",").map((u) => u.trim()));
+      if (clicked?.image_url)
+        imgs.push(...clicked.image_url.split(",").map((u) => u.trim()));
 
       // then add others (unique)
       bombingData.forEach((b) => {
         if (b.sku === clickedSku) return;
         if (b.image_url) {
-          b.image_url.split(",").map((u) => u.trim()).forEach((u) => {
-            if (!imgs.includes(u)) imgs.push(u);
-          });
+          b.image_url
+            .split(",")
+            .map((u) => u.trim())
+            .forEach((u) => {
+              if (!imgs.includes(u)) imgs.push(u);
+            });
         }
       });
 
@@ -100,7 +116,7 @@ export default function BOMForm({
       setDrawerIndex(0);
       setIsDrawerOpen(true);
     },
-    [bombingData]
+    [bombingData],
   );
 
   // Close drawer & clear
@@ -130,7 +146,7 @@ export default function BOMForm({
 
       // Keep only currently selected bom rows
       const newBombingData: BomRow[] = (bombingData || []).filter((item) =>
-        currentSelectedSkus.includes(item.sku)
+        currentSelectedSkus.includes(item.sku),
       );
 
       // Add new SKUs (no id, backend will create)
@@ -151,18 +167,18 @@ export default function BOMForm({
       handleBombingFormChange("bombingData", newBombingData);
       handleBombingFormChange("selectedSkus", currentSelectedSkus);
     },
-    [bomingSkus, bombingData, handleBombingFormChange]
+    [bomingSkus, bombingData, handleBombingFormChange],
   );
 
   // Quantity stepper helpers
   const updateQuantityForSku = useCallback(
     (sku: string, newQuantity: number) => {
       const updated = (bombingData || []).map((row) =>
-        row.sku === sku ? { ...row, quantity: Math.max(Number(newQuantity)) } : row
+        row.sku === sku ? { ...row, quantity: Math.max(Number(newQuantity)) } : row,
       );
       handleBombingFormChange("bombingData", updated);
     },
-    [bombingData, handleBombingFormChange]
+    [bombingData, handleBombingFormChange],
   );
 
   const increment = (sku: string) => {
@@ -236,7 +252,9 @@ export default function BOMForm({
                   <TableRow>
                     <TableHead className="w-[220px]">SKU</TableHead>
                     <TableHead className="w-[140px]">Unit</TableHead>
-                    <TableHead className="w-[160px] text-center">Quantity</TableHead>
+                    <TableHead className="w-[160px] text-center">
+                      Quantity
+                    </TableHead>
                     <TableHead className="w-[100px]">Images</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -287,7 +305,9 @@ export default function BOMForm({
                           <Input
                             type="number"
                             value={String(item.quantity ?? 0)}
-                            onChange={(e) => handleQuantityChange(item.sku, e.target.value)}
+                            onChange={(e) =>
+                              handleQuantityChange(item.sku, e.target.value)
+                            }
                             className="w-20 mx-2 text-center p-1"
                             min={0}
                           />
@@ -373,7 +393,9 @@ export default function BOMForm({
                 <ChevronLeft className="w-5 h-5" />
               </button>
               <button
-                onClick={() => setDrawerIndex((i) => Math.min(drawerImages.length - 1, i + 1))}
+                onClick={() =>
+                  setDrawerIndex((i) => Math.min(drawerImages.length - 1, i + 1))
+                }
                 disabled={drawerIndex >= drawerImages.length - 1}
                 aria-label="next"
                 className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
@@ -390,7 +412,8 @@ export default function BOMForm({
                 alt={`bom-image-${drawerIndex}`}
                 className="max-h-[60vh] object-contain rounded-md shadow"
                 onError={(e) => {
-                  e.currentTarget.src = "https://placehold.co/600x400/e2e8f0/7b7b7b?text=No+Image";
+                  e.currentTarget.src =
+                    "https://placehold.co/600x400/e2e8f0/7b7b7b?text=No+Image";
                 }}
               />
             </div>
@@ -422,7 +445,8 @@ export default function BOMForm({
 
             {/* small meta */}
             <div className="mt-4 text-sm text-muted-foreground">
-              Tip: Use arrow keys or the left/right buttons to navigate. Close with ESC.
+              Tip: Use arrow keys or the left/right buttons to navigate. Close with
+              ESC.
             </div>
           </div>
         </div>

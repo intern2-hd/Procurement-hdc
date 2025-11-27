@@ -83,8 +83,7 @@ import { FaSpinner } from "react-icons/fa";
 import BOMForm from "@/components/product-creation-boming";
 
 import imageCompression from "browser-image-compression";
-import { Loader2 } from "lucide-react"
-
+import { Loader2 } from "lucide-react";
 
 type MessageState = {
   type: "success" | "error";
@@ -902,8 +901,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   // New function to load the BOM data
   const loadProductBombingData = async (productId: number) => {
-
-    
     try {
       setBomLoading(true);
       const data = await ProductBomingService.getBomingByProductId(productId);
@@ -914,19 +911,19 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       const message = error instanceof Error ? error.message : "Unknown error";
       toast.error(`Failed to load product BOM data: ${message}`);
       setProductBombingData([]);
-    }
-    finally{
+    } finally {
       setBomLoading(false);
     }
   };
 
-  {bomLoading && (
-  <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 py-3">
-      <Loader2 className="animate-spin w-5 h-5 text-primary" />
-      Loading BOM...
-  </div>
-)}
-
+  {
+    bomLoading && (
+      <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 py-3">
+        <Loader2 className="animate-spin w-5 h-5 text-primary" />
+        Loading BOM...
+      </div>
+    );
+  }
 
   // useEffect(() => {
   //   if (!id) return;
@@ -1104,81 +1101,75 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     loadProductBombingData(id); // reset BOM data too
   };
 
-const handleSave = async () => {
-  try {
-    setEditSaving(true);
+  const handleSave = async () => {
+    try {
+      setEditSaving(true);
 
-    const sanitizedFormState = {
-      ...formState,
-      name: formState.name || "",
-      mrp: formState.mrp ?? 0,
-      cop: formState.cop ?? 0,
-      fabricIds: selectedFabrics,
-      tagIds: selectedTags,
-      owner: selectedOwner,
-      preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
-      procurement_type_ids: formState.procurement_type_ids ?? [],
-    };
+      const sanitizedFormState = {
+        ...formState,
+        name: formState.name || "",
+        mrp: formState.mrp ?? 0,
+        cop: formState.cop ?? 0,
+        fabricIds: selectedFabrics,
+        tagIds: selectedTags,
+        owner: selectedOwner,
+        preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
+        procurement_type_ids: formState.procurement_type_ids ?? [],
+      };
 
-    const parsedForm = productSchema.parse(sanitizedFormState);
+      const parsedForm = productSchema.parse(sanitizedFormState);
 
-    const adjustedForm = {
-      ...parsedForm,
-      brand: String(parsedForm.brand),
-      category: String(parsedForm.category),
-      sub_category: String(parsedForm.sub_category),
-      hsn: String(parsedForm.hsn),
-      classification: String(parsedForm.classification),
-      size: String(parsedForm.size),
-      status: String(parsedForm.status),
-      type: String(parsedForm.type),
-      priority: String(parsedForm.priority),
-      imageUrls: productImages,
+      const adjustedForm = {
+        ...parsedForm,
+        brand: String(parsedForm.brand),
+        category: String(parsedForm.category),
+        sub_category: String(parsedForm.sub_category),
+        hsn: String(parsedForm.hsn),
+        classification: String(parsedForm.classification),
+        size: String(parsedForm.size),
+        status: String(parsedForm.status),
+        type: String(parsedForm.type),
+        priority: String(parsedForm.priority),
+        imageUrls: productImages,
+        is_bundle: formState.is_bundle,
 
-      // ✅ THIS is the entire new contract
-      // backend handles - create / update / delete using ID differential internally
-      bombing: bombingFormState.bombingData
-    };
+        // ✅ THIS is the entire new contract
+        // backend handles - create / update / delete using ID differential internally
+        bombing: bombingFormState.bombingData,
+      };
 
-    const updated = await ProductsService.patchProductEdit(adjustedForm);
-    console.log("Updated product response api call:", updated);
+      // 1. Always save BOM first
+      await ProductBomingService.patchBomingEdit({
+        product_id: id,
+        bombing: bombingFormState.bombingData,
+      });
 
-    await ProductBomingService.patchBomingEdit({
-  product_id: updated.id,
-  bombing: bombingFormState.bombingData
-});
+      // 2. Then save the product
+      await ProductsService.patchProductEdit(adjustedForm);
 
-    const updatedState = {
-      ...updated,
-      preferred_vendor_ids:
-        updated.preferred_vendors?.map((vendor: any) => vendor.id) || [],
-      procurement_type_ids:
-        updated.procurement_types?.map((type: any) => type.id) || [],
-    };
-    console.log("updatedStatekkkkk:", updatedState);
+      const reloadedProduct = await ProductsService.getProductGet(id);
+      await loadProductFabrics(id);
+      await loadProductTags(id);
+      await loadProductBombingData(id); // Reload BOM table
 
-    setProduct(updatedState);
-    setFormState(updatedState);
+      // 🌟 FIX 1B: Use the fresh data to update both states 🌟
+      setProduct(reloadedProduct);
+      setFormState(reloadedProduct); // This contains the fresh, saved is_bundle status
 
-    await loadProductFabrics(id);
-    await loadProductTags(id);
-    await loadProductBombingData(id); // <- reload new bom table
+      setIsEditing(false);
+      toast.success("Product and BOM saved successfully");
+    } catch (err: any) {
+      console.error("Failed to save product:", err);
 
-    setIsEditing(false);
-    toast.success("Product and BOM saved successfully");
-  } catch (err: any) {
-    console.error("Failed to save product:", err);
-
-    if (err instanceof ZodError) {
-      toast.error("Validation failed. Please check the form for errors.");
-    } else {
-      toast.error(err.message || "Failed to save product");
+      if (err instanceof ZodError) {
+        toast.error("Validation failed. Please check the form for errors.");
+      } else {
+        toast.error(err.message || "Failed to save product");
+      }
+    } finally {
+      setEditSaving(false);
     }
-  } finally {
-    setEditSaving(false);
-  }
-};
-
+  };
 
   const handleDelete = async () => {
     try {
@@ -1255,8 +1246,12 @@ const handleSave = async () => {
           {isEditing ? (
             <>
               <Button onClick={handleSave} disabled={editSaving}>
-  {editSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Changes"}
-</Button>
+                {editSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  "Save Changes"
+                )}
+              </Button>
 
               <Button variant="outline" onClick={handleCancel}>
                 Cancel
@@ -1744,6 +1739,35 @@ const handleSave = async () => {
                   </p>
                 )}
               </div>
+              <div className="space-y-2 flex items-center pt-2">
+                <div className="flex items-center space-x-2 p-2 border rounded-md w-full">
+                  <input
+                    type="checkbox"
+                    id="is_bundle"
+                    // Bind to formState.is_bundle
+                    checked={formState.is_bundle ?? false}
+                    // Use the existing handleChange method
+                    onChange={(e) => handleChange("is_bundle", e.target.checked)}
+                    className="h-4 w-4 text-primary rounded border-gray-300 focus:ring-primary cursor-pointer"
+                    disabled={!isEditing}
+                  />
+                  <Label
+                    htmlFor="is_bundle"
+                    className="font-medium text-sm cursor-pointer"
+                  >
+                    Is Product Bundle?
+                  </Label>
+                  {/* Show current status outside of editing mode */}
+                  {!isEditing && (
+                    <Badge
+                      variant={product?.is_bundle ? "default" : "secondary"}
+                      className="ml-auto"
+                    >
+                      {product?.is_bundle ? "BUNDLE" : "STANDARD"}
+                    </Badge>
+                  )}
+                </div>
+              </div>
             </CardContent>
           </div>
 
@@ -2058,67 +2082,69 @@ const handleSave = async () => {
 
       {/* New BOM Data Table Section */}
       <Card className="mt-6 relative">
-  <CardHeader>
-    <CardTitle>Bill of Materials</CardTitle>
-  </CardHeader>
+        <CardHeader>
+          <CardTitle>Bill of Materials</CardTitle>
+        </CardHeader>
 
-  <CardContent className="relative min-h-[120px]">
-    {bomLoading ? (
-      <div className="absolute inset-0 flex items-center justify-center bg-white/50 dark:bg-black/40 backdrop-blur-sm z-50 rounded-xl">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    ) : isEditing ? (
-      <BOMForm
-        bomingSkus={bomingSkus}
-        bombingFormState={bombingFormState}
-        handleBombingFormChange={handleBombingFormChange}
-        isLoadingSkus={isLoadingSkus}
-        bombingMessage={bombingMessage}
-        handleSave={handleSave}
-      />
-    ) : productBombingData.length > 0 ? (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>SKU</TableHead>
-            <TableHead>Unit of Measure</TableHead>
-            <TableHead>Quantity</TableHead>
-            <TableHead>Images</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {productBombingData.map((item) => (
-            <TableRow key={item.sku}>
-              <TableCell>{item.sku}</TableCell>
-              <TableCell>{item.unit_of_measure}</TableCell>
-              <TableCell>{item.quantity}</TableCell>
-              <TableCell>
-                {item.image_url ? (
-                  <img
-                    src={item.image_url}
-                    alt={item.sku}
-                    className="w-12 h-12 object-cover cursor-pointer rounded-md"
-                    onClick={() => handleOpenCarousel(item.image_url)}
-                    onError={(e) => {
-                      e.currentTarget.src =
-                        "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
-                    }}
-                  />
-                ) : (
-                  <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
-                    N/A
-                  </div>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    ) : (
-      <p className="text-muted-foreground">No BOM found.</p>
-    )}
-  </CardContent>
-</Card>
+        <CardContent className="relative min-h-[120px]">
+          {bomLoading ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-white/50 dark:bg-black/40 backdrop-blur-sm z-50 rounded-xl">
+              <Loader2 className="w-8 h-8 animate-spin text-primary" />
+            </div>
+          ) : isEditing ? (
+            <BOMForm
+              bomingSkus={bomingSkus}
+              bombingFormState={bombingFormState}
+              handleBombingFormChange={handleBombingFormChange}
+              isLoadingSkus={isLoadingSkus}
+              bombingMessage={bombingMessage}
+              handleSave={handleSave}
+              isBundle={formState.is_bundle ?? false}
+              parentProductType={formState.type}
+            />
+          ) : productBombingData.length > 0 ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>SKU</TableHead>
+                  <TableHead>Unit of Measure</TableHead>
+                  <TableHead>Quantity</TableHead>
+                  <TableHead>Images</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {productBombingData.map((item) => (
+                  <TableRow key={item.sku}>
+                    <TableCell>{item.sku}</TableCell>
+                    <TableCell>{item.unit_of_measure}</TableCell>
+                    <TableCell>{item.quantity}</TableCell>
+                    <TableCell>
+                      {item.image_url ? (
+                        <img
+                          src={item.image_url}
+                          alt={item.sku}
+                          className="w-12 h-12 object-cover cursor-pointer rounded-md"
+                          onClick={() => handleOpenCarousel(item.image_url)}
+                          onError={(e) => {
+                            e.currentTarget.src =
+                              "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+                          }}
+                        />
+                      ) : (
+                        <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
+                          N/A
+                        </div>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <p className="text-muted-foreground">No BOM found.</p>
+          )}
+        </CardContent>
+      </Card>
 
       <ImageBombingCarouselDialog
         open={isCarouselOpen}

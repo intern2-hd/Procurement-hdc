@@ -20,8 +20,6 @@ class ProductBombing(db.Model):
         nullable=True,
     )
 
-    
-
     @classmethod
     def create(cls, product_id, sku, unit_of_measure, quantity, image_url):
         """Create a new Product Bombing record."""
@@ -60,3 +58,15 @@ class ProductBombing(db.Model):
     def delete(self):
         db.session.delete(self)
         db.session.commit()
+
+    @classmethod
+    def get_component_skus(cls, product_id: int) -> list[str]:
+        """Retrieves a list of SKUs that are components for the given product."""
+        results = db.session.query(cls.sku).filter(cls.product_id == product_id).all()
+        return [sku for (sku,) in results]
+
+    @classmethod
+    def has_components(cls, product_id: int) -> bool:
+        """Checks if a product has any related bombing/bundle components (used for mandatory bundle check)."""
+        # Using count() is generally most efficient for an existence check
+        return cls.query.filter(cls.product_id == product_id).count() > 0

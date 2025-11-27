@@ -23,6 +23,7 @@ export type Product = {
    * The brand of the product.
    */
   brand?: number;
+  is_bundle?: boolean;
   /**
    * The category of the product.
    */

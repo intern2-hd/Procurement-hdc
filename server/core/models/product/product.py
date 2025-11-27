@@ -155,6 +155,7 @@ class Product(db.Model):
     remark = db.Column(db.String(1000), nullable=True)
 
     brand = db.Column(db.Integer, db.ForeignKey(Brand.id), nullable=True, index=True)
+    is_bundle = db.Column(db.Boolean, nullable=False, default=False, index=True)
     classification = db.Column(
         db.Integer, db.ForeignKey(Classification.id), nullable=True
     )
@@ -277,7 +278,7 @@ class Product(db.Model):
     def get_all_sku_uom(cls):
         "Retrieves id, sku and unit_of_measure of all products."
         return db.session.query(
-            cls.id, cls.sku, cls.unit_of_measure, cls.image_url,cls.available_stock
+            cls.id, cls.sku, cls.unit_of_measure, cls.image_url, cls.available_stock
         ).all()
 
     @classmethod
@@ -294,5 +295,25 @@ class Product(db.Model):
         """
 
         return db.session.query(
-            cls.id, cls.sku, cls.unit_of_measure, cls.image_url
+            cls.id, cls.sku, cls.unit_of_measure, cls.image_url, cls.type
         ).all()
+
+    @classmethod
+    def get_type_by_skus(cls, skus: list[str]) -> dict[str, TypeEnum]:
+        """
+        Retrieves the product type for a list of SKUs.
+
+        Args:
+            skus: A list of SKUs to look up.
+
+        Returns:
+            A dictionary mapping SKU to its TypeEnum (e.g., {'A123': TypeEnum.finished_goods}).
+        """
+        if not skus:
+            return {}
+
+        results = db.session.query(cls.sku, cls.type).filter(cls.sku.in_(skus)).all()
+
+        # Convert the list of tuples [('sku1', TypeEnum.finished_goods), ...]
+        # into a dictionary for easy lookup
+        return {sku: product_type for sku, product_type in results}

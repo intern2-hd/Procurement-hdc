@@ -5,6 +5,7 @@ from core.libs.response import APIResponse
 from core import db
 from flask import Blueprint, request
 from core.libs.user_helper import role_required
+from core.models.product.product import Product, TypeEnum
 
 from .schemas import product_bombing_schema, product_bombings_schema
 from core.models.product.product import Product
@@ -35,7 +36,30 @@ def create(user_id, user_role):
 
         print("payload", payload)
         return APIResponse.respond({"message": "missing required fields"}, 400)
+    parent_product = Product.get_by_id(product_id)
+    if not parent_product:
+        return APIResponse.respond(
+            {"message": f"Parent Product ID {product_id} not found."}, 404
+        )
 
+    if parent_product.is_bundle:
+        # 2. If parent is a bundle, check component type
+        component_product = Product.get_by_sku(skus)
+
+        if not component_product:
+            return APIResponse.respond(
+                {"message": f"Component SKU '{skus}' not found in product database."},
+                400,
+            )
+
+        # Check if the component's type is FINISHED_GOODS
+        if component_product.type.value != TypeEnum.finished_goods.value:
+            return APIResponse.respond(
+                {
+                    "message": f"Bundle component SKU '{skus}' must be a Finished Goods product (is {component_product.type.value})."
+                },
+                400,
+            )
     try:
         product_boming = ProductBombing.create(
             product_id=product_id,
@@ -92,13 +116,50 @@ def edit_bombing(user_id, user_role):
 
     product_id = payload.get("product_id")
     incoming_boming_list = payload.get("bombing", [])  # <-- FE final state
+    parent_product = Product.get_by_id(product_id)
+    if not parent_product:
+        return APIResponse.respond(
+            {"message": f"Parent Product ID {product_id} not found."}, 404
+        )
 
+    if parent_product.is_bundle:
+        # Collect all unique SKUs in the incoming list
+        incoming_skus = {
+            item.get("sku") for item in incoming_boming_list if item.get("sku")
+        }
+
+        # Check all component SKUs at once (using the helper method we discussed)
+        # Assumes Product.get_type_by_skus(skus) is implemented in Product model
+        sku_types = Product.get_type_by_skus(list(incoming_skus))
+
+        for sku in incoming_skus:
+            component_type = sku_types.get(sku)
+
+            # Check 1: Component existence in the product master
+            if not component_type:
+                return APIResponse.respond(
+                    {
+                        "message": f"Component SKU '{sku}' not found in product master during BOM validation."
+                    },
+                    400,
+                )
+
+            # Check 2: Component type is Finished Goods
+            if component_type.value != TypeEnum.finished_goods.value:
+                return APIResponse.respond(
+                    {
+                        "message": f"Bundle component SKU '{sku}' must be a Finished Goods product (is {component_type.value})."
+                    },
+                    400,
+                )
     try:
         # fetch all existing for this product
         existing = ProductBombing.query.filter_by(product_id=product_id).all()
         existing_id_map = {row.id: row for row in existing}
 
-        incoming_ids = {item.get("id") for item in incoming_boming_list if item.get("id")}
+        incoming_ids = {
+            item.get("id") for item in incoming_boming_list if item.get("id")
+        }
 
         # delete removed
         for existing_id, existing_row in existing_id_map.items():
@@ -113,7 +174,9 @@ def edit_bombing(user_id, user_role):
             if bom_id and bom_id in existing_id_map:
                 # UPDATE existing
                 record = existing_id_map[bom_id]
-                record.unit_of_measure = item.get("unit_of_measure", record.unit_of_measure)
+                record.unit_of_measure = item.get(
+                    "unit_of_measure", record.unit_of_measure
+                )
                 record.quantity = item.get("quantity", record.quantity)
                 record.image_url = item.get("image_url", record.image_url)
 
@@ -124,7 +187,7 @@ def edit_bombing(user_id, user_role):
                     sku=item.get("sku"),
                     unit_of_measure=item.get("unit_of_measure"),
                     quantity=item.get("quantity", 0),
-                    image_url=item.get("image_url")
+                    image_url=item.get("image_url"),
                 )
                 db.session.add(new_row)
 
@@ -135,7 +198,6 @@ def edit_bombing(user_id, user_role):
 
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
-
 
 
 @product_bombing_resource.route("/delete", methods=["DELETE"], strict_slashes=False)
@@ -178,6 +240,7 @@ def get_bombing_skus(user_id, user_role):
                 "sku": r.sku,
                 "unit_of_measure": r.unit_of_measure,
                 "image_url": r.image_url,
+                "type": r.type.name if r.type else None,
             }
             for r in records
         ]

@@ -11,6 +11,7 @@ from core.models.product.product import (
     TypeEnum,
     ProductProcurementType,
 )
+from core.models.product.bombing import ProductBombing
 from core.models.product.tag import Tag
 from flask import Blueprint, request, url_for
 
@@ -71,7 +72,13 @@ def create(user_id, user_role):
 
         db.session.add(product)
         db.session.flush()  # Ensure `product.id` is available before M2M inserts
-
+        # is_bundle = payload.get("is_bundle", False)
+        # if is_bundle:
+        #     # For a newly created bundle, we rely on the EDIT endpoint to enforce BOM presence,
+        #     # but we can prevent creating a bundle product that is NOT a Finished Good itself
+        #     # (though the model structure suggests the bundle is a 'Product', usually a Finished Good).
+        #     # The more critical check is in /edit when status changes or when BOM is added/modified.
+        #     pass
         # Handle Many-to-Many: Fabrics
         fabric_ids = payload.get("fabricIds", [])
         for fid in fabric_ids:
@@ -135,6 +142,36 @@ def edit(user_id, user_role):
         # --- Step 2: Update basic fields using ORM ---
         for key, value in column_data.items():
             setattr(product, key, value)
+        is_bundle_intended = column_data.get("is_bundle", product.is_bundle)
+        if is_bundle_intended:
+            # We assume ProductBombing.has_components is available for efficiency
+            if not ProductBombing.has_components(product.id):
+                db.session.rollback()  # Rollback the product update before error
+                return APIResponse.respond(
+                    {
+                        "message": "Bundle product must have at least one component (BOM entry)."
+                    },
+                    400,
+                )
+                pass
+
+            # Check 2: Finished Goods Type (All components must be Finished Goods)
+            component_skus = ProductBombing.get_component_skus(product.id)
+
+            # Assuming Product.get_type_by_skus(skus) is implemented in Product model
+            sku_types = Product.get_type_by_skus(component_skus)
+
+            for sku, product_type in sku_types.items():
+                # Compare against the enum value, e.g., 'finished_goods'
+                # Note: TypeEnum.finished_goods.value might be needed if TypeEnum comparison fails
+                if product_type.value != TypeEnum.finished_goods.value:
+                    db.session.rollback()  # Rollback the product update before error
+                    return APIResponse.respond(
+                        {
+                            "message": f"Component SKU '{sku}' is a '{product_type.value}' product. Bundles can only contain Finished Goods."
+                        },
+                        400,
+                    )
 
         # --- Step 3: Handle relationships separately ---
         new_links = []
