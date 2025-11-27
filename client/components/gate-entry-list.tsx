@@ -63,25 +63,14 @@ export default function GateEntryList({
   // 🔃 SORTING (asc / desc)
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
-  
-
-  // Tabs (local)
-  
-
-  // Tabs
-  const [activeTab, setActiveTab] = useState("pending"); 
-  
-
-
-  // Tabs
-  const [activeTab, setActiveTab] = useState("pending"); 
+ 
   
 
 
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
-  const filteredEntries = useMemo(() => {
+ const filteredEntries = useMemo(() => {
     let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
 
     // ✅ TAB FILTER
@@ -113,19 +102,10 @@ export default function GateEntryList({
       if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
       return (b.id || 0) - (a.id || 0);
     });
-  }
-
-  // 🔽 SORT
-  list.sort((a, b) => {
-    if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
-    return (b.id || 0) - (a.id || 0);
-  });
-
-  return list;
-}, [entries, searchText, sortOrder, activeTab]);
 
     return list;
   }, [entries, searchText, sortOrder, activeTab]);
+  
 
   // small helpers
   const poUploadedIndicator = (poNumber?: string | null) =>
