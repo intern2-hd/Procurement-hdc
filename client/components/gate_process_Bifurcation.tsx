@@ -438,6 +438,32 @@ export default function GateEntryBifurcation({ entry }) {
   }, [invoiceData]);
   // --- END NEW LOGIC ---
 
+  const {targetInvoiceFlow,shouldShowGrnUpload} = useMemo(()=>{
+    const isInPoFlow = processType ==="purchase_goods" || processType === "job_work";
+    const poSelected = Boolean(form.po_number);
+
+    if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
+        return { targetInvoiceForGrn: null, shouldShowGrnUpload: false };
+    }
+
+
+    const allInvoices = [...newlyUploaded, ...previouslyUploaded];
+
+    const invoiceToProcess = allInvoices.find(inv => 
+        !inv.grn_number && !inv.grn_date
+    );
+
+    const showGrnUpload = invoiceToProcess && poSelected && !isLocked;
+
+    return {
+        targetInvoiceForGrn: invoiceToProcess,
+        shouldShowGrnUpload: showGrnUpload,
+    };
+
+
+
+  },[processType,form.po_number,newlyUploaded,previouslyUploaded,isLocked,invoiceData])
+
 
   return (
     <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg max-w-lg mx-auto">
