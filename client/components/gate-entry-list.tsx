@@ -18,22 +18,42 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 
-/**
- * Improved GateEntryList
- * - Adds Vendor Name column
- * - Shows PO Uploaded indicator (✔ / ✖) based on presence of po_number
- * - Better search across multiple fields (vendor_name, parcel_name, bill_no, po_number, gate_entry_no, id)
- * - Reload button and improved skeletons
- * - Responsive desktop table + mobile cards
- */
+type GateEntry = {
+  id: number;
+  gate_entry_no?: string;
+  created_at?: string;
+  vendor_name?: string;
+  parcel_name?: string;
+  no_of_packets?: number;
+  bill_no?: string;
+  po_number?: string | null;
+  grn_number?: string | null;
+  remarks?: string;
+  document_remarks?: string;
+  process_type?: string;
+  // any other fields...
+};
 
 export default function GateEntryList({
   entries = [],
   isLoading = false,
   page = 1,
+  total_count = 0,
   totalPages = 1,
+  activeTab = "pending",
+  setActiveTab = () => {},
   setPage = () => {},
   reload = () => {},
+}: {
+  entries?: GateEntry[];
+  isLoading?: boolean;
+  page?: number;
+  activeTab?: "pending" | "grn";
+  setActiveTab?: (tab: "pending" | "grn") => void;
+  total_count?: number;
+  totalPages?: number;
+  setPage?: (p: number) => void;
+  reload?: () => void;
 }) {
   const router = useRouter();
 
@@ -41,7 +61,17 @@ export default function GateEntryList({
   const [searchText, setSearchText] = useState("");
 
   // 🔃 SORTING (asc / desc)
-  const [sortOrder, setSortOrder] = useState("asc"); // asc | desc
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+
+  
+
+  // Tabs (local)
+  
+
+  // Tabs
+  const [activeTab, setActiveTab] = useState("pending"); 
+  
+
 
   // Tabs
   const [activeTab, setActiveTab] = useState("pending"); 
@@ -51,31 +81,37 @@ export default function GateEntryList({
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
- const filteredEntries = useMemo(() => {
-  let list = Array.isArray(entries) ? [...entries] : [];
+  const filteredEntries = useMemo(() => {
+    let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
 
-  // ✅ TAB FILTER
-  if (activeTab === "pending") {
-    list = list.filter(e => !e.po_number && String(e.po_number).trim() !== "");
-  }
+    // ✅ TAB FILTER
+    if (activeTab === "pending") {
+      // show only entries WITHOUT a PO uploaded
+      list = list.filter((e) => !e.po_number || String(e.po_number).trim() === "");
+    } else if (activeTab === "grn") {
+      // show only entries WITH a PO uploaded
+      list = list.filter((e) => e.po_number && String(e.po_number).trim() !== "");
+    }
 
-  if (activeTab === "grn") {
-    // PO GRN → PO uploaded
-    list = list.filter(e => e.po_number && String(e.po_number).trim() !== "");
-  }
+    // 🔍 SEARCH FILTER (applies on already tab-filtered list)
+    if (searchText.trim() !== "") {
+      const t = searchText.toLowerCase();
+      list = list.filter((e) => {
+        return (
+          String(e.vendor_name || "").toLowerCase().includes(t) ||
+          String(e.parcel_name || "").toLowerCase().includes(t) ||
+          String(e.bill_no || "").toLowerCase().includes(t) ||
+          String(e.po_number || "").toLowerCase().includes(t) ||
+          String(e.gate_entry_no || "").toLowerCase().includes(t) ||
+          String(e.id || "").toLowerCase().includes(t)
+        );
+      });
+    }
 
-  // 🔍 SEARCH FILTER
-  if (searchText.trim() !== "") {
-    const t = searchText.toLowerCase();
-    list = list.filter((e) => {
-      return (
-        String(e.vendor_name || "").toLowerCase().includes(t) ||
-        String(e.parcel_name || "").toLowerCase().includes(t) ||
-        String(e.bill_no || "").toLowerCase().includes(t) ||
-        String(e.po_number || "").toLowerCase().includes(t) ||
-        String(e.gate_entry_no || "").toLowerCase().includes(t) ||
-        String(e.id || "").toLowerCase().includes(t)
-      );
+    // 🔽 SORT (by id here; change to created_at if needed)
+    list.sort((a, b) => {
+      if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
+      return (b.id || 0) - (a.id || 0);
     });
   }
 
@@ -88,68 +124,66 @@ export default function GateEntryList({
   return list;
 }, [entries, searchText, sortOrder, activeTab]);
 
+    return list;
+  }, [entries, searchText, sortOrder, activeTab]);
 
   // small helpers
-  const poUploadedIndicator = (poNumber) =>
+  const poUploadedIndicator = (poNumber?: string | null) =>
     poNumber && String(poNumber).trim() !== "" ? "✔" : "✖";
 
+  const grnUploadedIndicator = (grnNumber?: string | null) =>
+    grnNumber && String(grnNumber).trim() !== "" ? "✔" : "✖";
 
-  const grnUploadedIndicator = (poNumber)=>{
-    return poNumber && String(poNumber).trim() !== "" ? "✔" : "✖";
-  }
+  // number of table columns (keep in sync)
+  const COLUMN_COUNT = 11;
 
   return (
     <div className="p-4 sm:p-6">
-
       {/* HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold">Gate Entry Points</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold">Gate Entry points - Inward processing</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Recent gate entries — click a row to process.
           </p>
         </div>
 
         <div className="flex gap-2 w-full sm:w-auto">
-          <Button
-            className="w-full sm:w-auto"
-            onClick={() => router.push("/procurement/add-gate-entry")}
-          >
+          <Button className="w-full sm:w-auto" onClick={() => router.push("/procurement/add-gate-entry")}>
             + Add Gate Entry
           </Button>
 
-          <Button
-            variant="outline"
-            className="w-full sm:w-auto"
-            onClick={reload}
-          >
+          <Button variant="outline" className="w-full sm:w-auto" onClick={reload}>
             Reload
           </Button>
         </div>
       </div>
 
-
       {/* TABS */}
-<div className="flex gap-2 mb-4">
-  <Button
-    variant={activeTab === "pending" ? "default" : "outline"}
-    onClick={() => setActiveTab("pending")}
-  >
-    Gate Entry (PO Pending)
-  </Button>
+      <div className="flex gap-2 mb-4">
+        <Button
+  variant={activeTab === "pending" ? "default" : "outline"}
+  onClick={() => {
+    setActiveTab("pending");
+    setPage(1);
+  }}
+>
+  Gate Entry (Invoice Pending) ({activeTab === "pending" ? total_count : ""})
+</Button>
 
-  <Button
-    variant={activeTab === "grn" ? "default" : "outline"}
-    onClick={() => setActiveTab("grn")}
-  >
-    PO GRN (Uploaded)
-  </Button>
-</div>
-
+<Button
+  variant={activeTab === "grn" ? "default" : "outline"}
+  onClick={() => {
+    setActiveTab("grn");
+    setPage(1);
+  }}
+>
+  PO GRN (Uploaded) ({activeTab === "grn" ? total_count : ""})
+</Button>
+      </div>
 
       {/* FILTER BAR */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5 items-start sm:items-center">
-        {/* Search Input */}
         <Input
           placeholder="Search Vendor / Name on parcel / Bill / PO / Entry No / ID"
           value={searchText}
@@ -158,7 +192,6 @@ export default function GateEntryList({
         />
 
         <div className="flex gap-2 w-full sm:w-auto">
-          {/* Sort Button */}
           <Button
             variant="outline"
             className="w-full sm:w-40"
@@ -177,23 +210,25 @@ export default function GateEntryList({
             <TableRow>
               <TableHead>Gate-Entry No</TableHead>
               <TableHead>Received Date</TableHead>
+              <TableHead>Inward-Type</TableHead>
               <TableHead>Vendor Name</TableHead>
               <TableHead>Name on Parcel</TableHead>
               <TableHead>No. Of Cartons</TableHead>
               <TableHead>Bill No</TableHead>
               <TableHead>PO Number</TableHead>
-              <TableHead>PO Uploaded</TableHead>
-              <TableHead>GRN Uploaded</TableHead>
+              <TableHead>Grn No</TableHead>
+              <TableHead>Invoice Status</TableHead>
+              <TableHead>GRN Status</TableHead>
               <TableHead>Remarks</TableHead>
             </TableRow>
           </TableHeader>
 
           <TableBody>
             {isLoading ? (
-              // nicer skeleton rows (9 columns)
+              // skeleton rows with correct column count
               [...Array(6)].map((_, i) => (
                 <TableRow key={i}>
-                  {[...Array(9)].map((_, j) => (
+                  {[...Array(COLUMN_COUNT)].map((_, j) => (
                     <TableCell key={j}>
                       <Skeleton className="h-5 w-full max-w-[120px]" />
                     </TableCell>
@@ -210,11 +245,14 @@ export default function GateEntryList({
                   >
                     <TableCell className="font-medium">{e.gate_entry_no}</TableCell>
                     <TableCell>{formatDateGlobal(e.created_at)}</TableCell>
+                    <TableCell>{e.process_type}</TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
                     <TableCell>{e.parcel_name || "—"}</TableCell>
                     <TableCell>{e.no_of_packets ?? "—"}</TableCell>
                     <TableCell>{e.bill_no || "—"}</TableCell>
                     <TableCell className="max-w-[160px] truncate">{e.po_number || "—"}</TableCell>
+                    <TableCell className="max-w-[160px] truncate">{e.grn_number || "—"}</TableCell>
+
                     <TableCell title={e.po_number ? "PO uploaded" : "PO not uploaded"}>
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -224,18 +262,17 @@ export default function GateEntryList({
                         {poUploadedIndicator(e.po_number)}
                       </span>
                     </TableCell>
+
                     <TableCell title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}>
-                      
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
-                          }`}
-                        >
-                          {grnUploadedIndicator(e.grn_number)}
-                        </span>
-                        </TableCell>
-                        
-                    
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                          e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                        }`}
+                      >
+                        {grnUploadedIndicator(e.grn_number)}
+                      </span>
+                    </TableCell>
+
                     <TableCell className="max-w-[240px] truncate">
                       {e.remarks || e.document_remarks || "—"}
                     </TableCell>
@@ -244,7 +281,7 @@ export default function GateEntryList({
 
                 {filteredEntries.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center py-6 text-gray-500">
+                    <TableCell colSpan={COLUMN_COUNT} className="text-center py-6 text-gray-500">
                       No entries found
                     </TableCell>
                   </TableRow>
@@ -289,6 +326,10 @@ export default function GateEntryList({
                     {formatDateGlobal(e.created_at)}
                   </div>
                 </div>
+                <div>
+                    <div className="text-sm text-muted-foreground">Inward-Type</div>
+                    <div className="font-semibold text-lg">{e.process_type}</div>
+                  </div>
 
                 <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
                   <div>
@@ -297,22 +338,36 @@ export default function GateEntryList({
                   <div>
                     <span className="font-semibold">Name on parcel:</span> {e.parcel_name || "—"}
                   </div>
-                  <div className="flex items-center justify-between">
+
+                  <div className="flex items-center justify-between mt-2">
                     <div>
-                      <span className="font-semibold">PO:</span> {e.po_number || "—"}
+                      <div><span className="font-semibold">PO No:</span> {e.po_number || "—"}</div>
+                      <div><span className="font-semibold">Grn No:</span> {e.grn_number || "—"}</div>
                     </div>
-                    <div>
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
-                        }`}
-                      >
-                        {poUploadedIndicator(e.po_number)}
-                      </span>
+
+                    <div className="flex flex-col items-end space-y-1">
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {poUploadedIndicator(e.po_number)}
+                        </span>
+                      </div>
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {grnUploadedIndicator(e.grn_number)}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div>
+                  <div className="mt-2">
                     <span className="font-semibold">Remarks:</span> {e.remarks || e.document_remarks || "—"}
                   </div>
                 </div>
