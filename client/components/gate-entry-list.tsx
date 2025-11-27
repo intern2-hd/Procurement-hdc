@@ -73,6 +73,11 @@ export default function GateEntryList({
   
 
 
+  // Tabs
+  const [activeTab, setActiveTab] = useState("pending"); 
+  
+
+
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
