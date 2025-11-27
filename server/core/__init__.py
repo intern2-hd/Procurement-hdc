@@ -34,7 +34,13 @@ cache = Cache(
 app = Flask(__name__)
 
 
-socketio = SocketIO(app, cors_allowed_origins="*", message_queue=os.getenv("REDIS_URL"))
+socketio = SocketIO(
+    app,
+    cors_allowed_origins="*",
+    message_queue=os.getenv("REDIS_URL"),
+    
+)
+
 
 
 # logging config
@@ -76,8 +82,16 @@ elif db_variant == "postgres":
     pg_db = os.getenv("PG_DATABASE")
     pg_port = os.getenv("PG_PORT", "5432")
 
+    # 1. Option to set the search path to 'public' (Supabase default schema)
+    search_path_option = "-c search_path=public"
+    
+    # 2. Safely encode the option for the URI query string
+    quoted_option = urllib.parse.quote_plus(search_path_option)
+    
+    # 3. Construct the URI including the required 'options' parameter
     app.config["SQLALCHEMY_DATABASE_URI"] = (
         f"postgresql://{pg_user}:{pg_pass}@{pg_host}:{pg_port}/{pg_db}"
+        f"?options={quoted_option}"
     )
     app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
         # Sets the base number of connections to keep open (e.g., 5)
