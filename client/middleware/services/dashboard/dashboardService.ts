@@ -23,6 +23,27 @@ interface InventoryScorecard {
   zeros: number;
   total_metrics: number;
 }
+export interface BomComponent {
+  component_sku: string;
+  component_name: string;
+  required_qty: number; // Quantity needed for one bundle (from ProductBombing.quantity)
+  available_qty: number; // Current component stock (from Product.available_stock)
+  image_url: string | null;
+}
+
+export interface BundleProduct {
+  id: number; // Product.id
+  sku: string; // Product.sku
+  name: string; // Product.name
+  image_url: string | null;
+  available_qty: number; // Available stock of the bundle itself (Product.available_stock)
+
+  // The calculated field is crucial
+  calculated_available_qty: number; // Max number of bundles that can be assembled
+
+  bom_components: BomComponent[];
+}
+export type BundleInventoryResponse = BundleProduct[];
 
 interface InventoryItemsResponse {
   data: any[];
@@ -278,6 +299,16 @@ export class DashboardService {
         search_term: filters.search_term || undefined,
         procurement_type_ids: filters.procurement_type_ids || undefined,
       },
+    });
+  }
+  public static getBundleInventory() // The service method now takes no arguments,
+  // as the backend only needs Product.is_bundle=True.
+  : CancelablePromise<BundleInventoryResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/inventory/bundles",
+      // Crucially, the 'query' object is now EMPTY (or not included)
+      // as we don't want to send end_date, product_type, etc.
     });
   }
 }

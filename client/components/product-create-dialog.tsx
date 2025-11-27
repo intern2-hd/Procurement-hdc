@@ -68,6 +68,7 @@ interface ProductFormState {
   size?: number;
   hsn?: number;
   classification?: number;
+  is_bundle?: boolean;
 }
 
 interface BombingDataItem {
@@ -840,6 +841,25 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   />
                 </div>
               ))}
+              <div className="space-y-2 flex h-10">
+                <div className="flex items-center space-x-2 p-2 border rounded-md h-10 w-full">
+                  <input
+                    type="checkbox"
+                    id="is_bundle"
+                    checked={formState.is_bundle ?? false}
+                    onChange={(e) =>
+                      handleFormChange("is_bundle", e.target.checked)
+                    }
+                    className="h-4 w-4 text-primary rounded border-gray-300 focus:ring-primary cursor-pointer"
+                  />
+                  <Label
+                    htmlFor="is_bundle"
+                    className="font-medium text-sm cursor-pointer"
+                  >
+                    Is Product Bundle?
+                  </Label>
+                </div>
+              </div>
             </div>
             {showCamera && (
               <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
@@ -877,6 +897,9 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
           handleBombingFormChange={handleBombingFormChange}
           isLoadingSkus={isLoadingSkus}
           bombingMessage={bombingMessage}
+          isBundle={formState.is_bundle ?? false}
+          // We can also pass the product type, which is relevant for the BOM list visibility:
+          parentProductType={formState.type}
         />
 
         <ImageBombingCarouselDialog

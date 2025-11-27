@@ -14,6 +14,7 @@ from core.models.product.product import (
     ProductProcurementType,
     ProcurementType,
 )
+from core.models.product.bombing import ProductBombing
 from core.models.product.tag import Tag
 from core.models.product.category.category import productCategory
 from core.models.product.category.sub_category import productSubCategory
@@ -888,3 +889,123 @@ def export_inventory_items_csv(user_id, user_role):
             "Content-Disposition": f"attachment;filename=inventory_dashboard_export_{end_date_str}.csv"
         },
     )
+
+
+@inventory_dashboard_bp.route("/inventory/bundles", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+@cache.cached(timeout=900, query_string=True)
+def get_bundle_inventory(user_id, user_role):
+    """
+    Fetches ALL bundle products and calculates the max number of bundles
+    that can be built based on the available stock of their components (BOM),
+    IGNORING standard inventory dashboard filters.
+    """
+
+    # 1. Base Query: Find ALL Active/Non-Inactive Bundle Products
+
+    # We only filter by is_bundle=True and active/null status
+    base_bundle_query = Product.query.filter(
+        Product.is_bundle == True,
+        or_(
+            Product.status != "inactive",
+            Product.status == None,
+        ),
+    )
+
+    # Extract IDs for use in subsequent queries
+    bundle_ids_subquery = base_bundle_query.with_entities(Product.id).subquery()
+
+    # Alias for the BOM components (Product table again)
+    Component = aliased(Product)
+
+    # 2. Component Data CTE (Calculates Limiting Count)
+
+    component_data_cte = (
+        db.session.query(
+            ProductBombing.product_id,  # The ID of the main bundle
+            ProductBombing.sku.label("component_sku"),
+            ProductBombing.quantity.label("required_qty"),
+            Component.name.label("component_name"),
+            Component.available_stock.label("available_qty"),
+            Component.image_url.label("component_image_url"),
+            # Calculate how many bundles this component *limits* us to.
+            func.floor(
+                cast(Component.available_stock, Float)
+                / func.nullif(cast(ProductBombing.quantity, Float), 0)
+            ).label("limiting_count"),
+        )
+        # Join to Product (Component) to get its available_stock and name
+        .join(Component, ProductBombing.sku == Component.sku)
+        # Filter to only include components of the bundles we care about
+        .filter(ProductBombing.product_id.in_(bundle_ids_subquery)).cte(
+            "component_data_cte"
+        )
+    )
+
+    # 3. Final Query: Aggregate and find MIN limiting count
+
+    final_query = (
+        db.session.query(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.available_stock,
+            # Find the minimum of the calculated limiting counts
+            func.min(component_data_cte.c.limiting_count).label(
+                "calculated_available_qty"
+            ),
+            # Aggregate all component data into a JSON array for the expanded view
+            func.jsonb_agg(
+                func.jsonb_build_object(
+                    "component_sku",
+                    component_data_cte.c.component_sku,
+                    "component_name",
+                    component_data_cte.c.component_name,
+                    "required_qty",
+                    component_data_cte.c.required_qty,
+                    "available_qty",
+                    component_data_cte.c.available_qty,
+                    "image_url",
+                    component_data_cte.c.component_image_url,
+                )
+            ).label("bom_components"),
+        )
+        .filter(Product.id.in_(bundle_ids_subquery))
+        .outerjoin(component_data_cte, Product.id == component_data_cte.c.product_id)
+        .group_by(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.available_stock,
+        )
+        .order_by(Product.name)  # Order by name for consistency
+        .all()
+    )
+
+    # 4. Format the final response (as per TypeScript interface)
+
+    response_data = []
+    for row in final_query:
+        # If calculated_available_qty is None (no BOM or no components found), default to 0
+        calculated_qty = (
+            int(row.calculated_available_qty)
+            if row.calculated_available_qty is not None
+            else 0
+        )
+
+        response_data.append(
+            {
+                "id": row.id,
+                "sku": row.sku,
+                "name": row.name,
+                "image_url": row.image_url,
+                "available_qty": row.available_stock or 0,
+                "calculated_available_qty": calculated_qty,
+                "bom_components": row.bom_components or [],
+            }
+        )
+
+    return APIResponse.respond(response_data, 200)

@@ -68,6 +68,7 @@ const ProductSchema = z.object({
   // Optional fields
   fnsku: z.string().optional().nullable(),
   brand: z.number().nullable().optional(),
+  is_bundle: z.boolean().optional(),
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
   barcode: z.string().nullable().optional(),
@@ -108,7 +109,17 @@ const ProductSchema = z.object({
   preferred_vendor_ids: z.array(z.number()).optional(),
   procurement_type_ids: z.array(z.number()).optional(),
 });
-
+const ProductCreateSchema = ProductSchema.superRefine((data, ctx) => {
+  // 1. Check if it's a Bundle AND we are performing a Create operation
+  if (data.is_bundle === true) {
+    // We must ensure the BOM list exists and has items.
+    // NOTE: bombingFormState is defined outside this schema, so we rely on
+    // passing that state into the validation block where handleSaveProduct is executed.
+    // We cannot easily access bombingFormState directly inside Zod's .superRefine here.
+    // For simplicity and direct control, we will handle the BOM check directly
+    // inside the handleSaveProduct function, not in Zod.
+  }
+});
 type ProductForm = z.infer<typeof ProductSchema>; // Define ProductForm type
 
 function ProductsPage() {
@@ -522,7 +533,16 @@ function ProductsPage() {
       return;
     }
     setIsSubmitting(true);
+    const isBundle = formState.is_bundle === true;
+    const hasComponents = bombingFormState.bombingData?.length > 0;
 
+    if (isBundle && !hasComponents) {
+      setIsSubmitting(false);
+      toast.error(
+        "Product is marked as a Bundle but has no components (BOM). Please add components.",
+      );
+      return; // Stop the save process
+    }
     try {
       // 1. Create the product first to get a product ID
       const newProduct = await ProductsService.postProductCreate(formState);
@@ -637,6 +657,13 @@ function ProductsPage() {
   };
 
   const handleFormChange = (field: keyof ProductForm, value: any) => {
+    if (field === "is_bundle") {
+      setFormState((prev: any) => ({
+        ...prev,
+        [field]: Boolean(value),
+      }));
+      return; // CRITICAL: Stop the function here.
+    }
     // Use keyof ProductForm for field
     const fieldConfig = formFieldConfigs.find((config) => config.name === field);
     if (!fieldConfig) return;

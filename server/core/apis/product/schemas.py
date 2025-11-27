@@ -40,6 +40,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     fnsku = ma.auto_field()
     name = ma.auto_field()
     brand = ma.auto_field()
+    is_bundle = ma.auto_field()
     category = ma.auto_field()
     sub_category = ma.auto_field()
     barcode = ma.auto_field()
@@ -103,7 +104,8 @@ class SkuProductSchema(ma.SQLAlchemyAutoSchema):
     id = ma.auto_field()
     sku = ma.auto_field()
     unit_of_measure = ma.auto_field()
-    available_stock=ma.auto_field()
+    available_stock = ma.auto_field()
+    is_bundle = ma.auto_field()
 
 
 # import these for creating dump dbs
