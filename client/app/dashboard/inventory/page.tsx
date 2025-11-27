@@ -24,6 +24,7 @@ import { ProductSubCategory } from "@/middleware/models/product-master/ProductSu
 import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { InventoryDashboardTable } from "@/components/InventoryDashboardTable";
+import BundleInventoryTable from "@/components/BundleInventoryTable";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
@@ -213,6 +214,7 @@ const InventoryDashboardPage = () => {
   );
   const [thirtyDayScorecard, setThirtyDayScorecard] =
     useState<ScorecardData | null>(null);
+  const [activeTab, setActiveTab] = useState<"inventory" | "bundle">("inventory");
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
@@ -599,265 +601,306 @@ const InventoryDashboardPage = () => {
 
   return (
     <div>
-      <div className="flex justify-between mb-4">
-        <h1 className="text-2xl font-bold mb-4">Inventory Dashboard</h1>
+      <div className="flex items-center space-x-4 border-b mb-6">
+        <h1 className="text-2xl font-bold">Inventory Management</h1>
         <Button
-          type="button"
-          onClick={handleExport}
-          disabled={
-            isLoading ||
-            isOneDayScorecardLoading ||
-            isSevenDayScorecardLoading ||
-            isThirtyDayScorecardLoading ||
-            isExporting
-          }
+          variant="ghost"
+          onClick={() => setActiveTab("inventory")}
+          className={cn(
+            "font-semibold transition-colors rounded-b-none border-b-2",
+            activeTab === "inventory"
+              ? "text-primary border-primary"
+              : "text-muted-foreground border-transparent hover:border-muted",
+          )}
         >
-          {isExporting ? "Exporting..." : "Export Data"}
+          Inventory Dashboard
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => setActiveTab("bundle")}
+          className={cn(
+            "font-semibold transition-colors rounded-b-none border-b-2",
+            activeTab === "bundle"
+              ? "text-primary border-primary"
+              : "text-muted-foreground border-transparent hover:border-muted",
+          )}
+        >
+          Bundle Inventory
         </Button>
       </div>
-      <form
-        onSubmit={handleApplyFilters}
-        className="flex items-end flex-wrap gap-4 mb-4 p-4 border rounded-lg bg-card"
-      >
-        {/* Date Picker */}
-        <div className="flex flex-col space-y-2">
-          <Label>End Date</Label>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant={"outline"}
-                className={cn(
-                  "w-[180px] justify-start text-left font-normal",
-                  !selectedEndDate && "text-muted-foreground",
-                )}
-              >
-                <CalendarIcon className="mr-2 h-4 w-4" />
-                {selectedEndDate ? (
-                  format(selectedEndDate, "MMM d, yyyy")
-                ) : (
-                  <span>Pick a date</span>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0">
-              <Calendar
-                mode="single"
-                selected={selectedEndDate}
-                disabled={{ after: new Date() }}
-                onSelect={(date) => setSelectedEndDate(date || new Date())}
-                initialFocus
-              />
-            </PopoverContent>
-          </Popover>
-        </div>
-        {/* Product Type */}
-        <div className="flex flex-col space-y-2">
-          <Label>Product Type</Label>
-          <Select
-            onValueChange={(value) => handleFilterChange("product_type", value)}
-            value={filterSelections.product_type || "all"}
-          >
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All Types" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Types</SelectItem>
-              {productTypes.map((type) => (
-                <SelectItem key={type} value={type}>
-                  {type.replace("_", " ").toLocaleUpperCase()}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {/* Value */}
-        <div className="flex flex-col space-y-2">
-          <Label>Value</Label>
-          <Select
-            onValueChange={(value) => handleFilterChange("value", value)}
-            value={filterSelections.value || "all"}
-          >
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All Values" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Values</SelectItem>
-              {productValues.map((val) => (
-                <SelectItem key={val} value={val}>
-                  {val}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {/* Utilization */}
-        <div className="flex flex-col space-y-2">
-          <Label>Utilization</Label>
-          <Select
-            onValueChange={(value) => handleFilterChange("utilization", value)}
-            value={filterSelections.utilization || "all"}
-          >
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All Utilizations" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Utilizations</SelectItem>
-              {productUtilizations.map((util) => (
-                <SelectItem key={util} value={util}>
-                  {util}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {/* Owner */}
-        <div className="flex flex-col space-y-2">
-          <Label>Owner</Label>
-          <Select
-            onValueChange={(value) => handleFilterChange("owner_name", value)}
-            value={filterSelections.owner_name || "all"}
-          >
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All Owners" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Owners</SelectItem>
-              {owners.map((owner) => (
-                <SelectItem key={owner} value={owner}>
-                  {owner}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {/* Collection */}
-        <div className="flex flex-col space-y-2">
-          <Label>Collection</Label>
-          <Select
-            onValueChange={(value) => handleFilterChange("collection_id", value)}
-            value={filterSelections.collection_id || "all"}
-          >
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All Collections" />
-            </SelectTrigger>
-            <SelectContent className="max-h-[250px]">
-              <SelectItem value="all">All Collections</SelectItem>
-              {collections.map((col) => (
-                <SelectItem key={col.id} value={String(col.id)}>
-                  {col.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {/* Procurement Type */}
-        <div className="flex flex-col space-y-2">
-          <Label>Procurement Type</Label>
-          <MultiSelect
-            options={procurementTypes.map((type) => ({
-              value: String(type.id),
-              label: type.name,
-            }))}
-            selected={filterSelections.procurement_type_ids.map((id) => {
-              const type = procurementTypes.find((t) => t.id === id);
-              return { value: String(id), label: type?.name || String(id) };
-            })}
-            onChange={(selectedOptions) =>
-              handleFilterChange(
-                "procurement_type_ids",
-                selectedOptions.map((opt) => Number(opt.value)),
-              )
+      <div className="flex justify-end mb-4">
+        {/* Move the export button here, but conditionally render it */}
+        {activeTab === "inventory" && (
+          <Button
+            type="button"
+            onClick={handleExport}
+            disabled={
+              isLoading ||
+              isOneDayScorecardLoading ||
+              isSevenDayScorecardLoading ||
+              isThirtyDayScorecardLoading ||
+              isExporting
             }
-            placeholder="All Types"
-            className="w-[180px]"
-          />
-        </div>
-        {/* Category */}
-        <div className="flex flex-col space-y-2">
-          <Label>Category</Label>
-          <Combobox
-            options={categories.map((cat) => ({
-              value: String(cat.id),
-              label: cat.code,
-            }))}
-            onChange={(value) => handleFilterChange("category_id", value)}
-            value={filterSelections.category_id}
-            placeholder="All Categories"
-            searchPlaceholder="Search categories..."
-            emptyMessage="No category found."
-            widthClass="w-[180px]"
-          />
-        </div>
-        {/* Subcategory */}
-        <div className="flex flex-col space-y-2">
-          <Label>Subcategory</Label>
-          <Select
-            onValueChange={(value) => handleFilterChange("subcategory_id", value)}
-            value={filterSelections.subcategory_id || "all"}
-            disabled={!filterSelections.category_id}
           >
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="All Subcategories" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Subcategories</SelectItem>
-              {subcategories.map((subcat) => (
-                <SelectItem key={subcat.id} value={String(subcat.id)}>
-                  {subcat.code}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Button
-          type="submit"
-          disabled={
-            isLoading ||
-            isOneDayScorecardLoading ||
-            isSevenDayScorecardLoading ||
-            isThirtyDayScorecardLoading
-          }
-        >
-          Apply Filters
-        </Button>
-      </form>
-
-      {/* Scorecard Display */}
-      {isOneDayScorecardLoading ||
-      isSevenDayScorecardLoading ||
-      isThirtyDayScorecardLoading ? (
-        <div className="mb-4 p-4 border rounded-lg bg-card flex items-center justify-between flex-wrap gap-4">
-          <div className="flex items-center space-x-4">
-            <Skeleton className="h-8 w-8 rounded-full" />
-            <div>
-              <Skeleton className="h-7 w-20 rounded" />
-              <Skeleton className="h-4 w-32 rounded mt-1" />
+            {isExporting ? "Exporting..." : "Export Data"}
+          </Button>
+        )}
+      </div>
+      {activeTab === "inventory" && (
+        <>
+          <form
+            onSubmit={handleApplyFilters}
+            className="flex items-end flex-wrap gap-4 mb-4 p-4 border rounded-lg bg-card"
+          >
+            {/* Date Picker */}
+            <div className="flex flex-col space-y-2">
+              <Label>End Date</Label>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant={"outline"}
+                    className={cn(
+                      "w-[180px] justify-start text-left font-normal",
+                      !selectedEndDate && "text-muted-foreground",
+                    )}
+                  >
+                    <CalendarIcon className="mr-2 h-4 w-4" />
+                    {selectedEndDate ? (
+                      format(selectedEndDate, "MMM d, yyyy")
+                    ) : (
+                      <span>Pick a date</span>
+                    )}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0">
+                  <Calendar
+                    mode="single"
+                    selected={selectedEndDate}
+                    disabled={{ after: new Date() }}
+                    onSelect={(date) => setSelectedEndDate(date || new Date())}
+                    initialFocus
+                  />
+                </PopoverContent>
+              </Popover>
             </div>
-          </div>
-          <div className="flex space-x-6 text-sm">
-            <Skeleton className="h-5 w-24 rounded" />
-            <Skeleton className="h-5 w-24 rounded" />
-            <Skeleton className="h-5 w-24 rounded" />
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-col md:flex-row gap-4">
-          {oneDayScorecard && (
-            <ScorecardDisplay
-              scorecard={oneDayScorecard}
-              title="Today's"
-              onStatusClick={handleStatusClick}
-            />
+            {/* Product Type */}
+            <div className="flex flex-col space-y-2">
+              <Label>Product Type</Label>
+              <Select
+                onValueChange={(value) => handleFilterChange("product_type", value)}
+                value={filterSelections.product_type || "all"}
+              >
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All Types" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Types</SelectItem>
+                  {productTypes.map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {type.replace("_", " ").toLocaleUpperCase()}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {/* Value */}
+            <div className="flex flex-col space-y-2">
+              <Label>Value</Label>
+              <Select
+                onValueChange={(value) => handleFilterChange("value", value)}
+                value={filterSelections.value || "all"}
+              >
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All Values" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Values</SelectItem>
+                  {productValues.map((val) => (
+                    <SelectItem key={val} value={val}>
+                      {val}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {/* Utilization */}
+            <div className="flex flex-col space-y-2">
+              <Label>Utilization</Label>
+              <Select
+                onValueChange={(value) => handleFilterChange("utilization", value)}
+                value={filterSelections.utilization || "all"}
+              >
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All Utilizations" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Utilizations</SelectItem>
+                  {productUtilizations.map((util) => (
+                    <SelectItem key={util} value={util}>
+                      {util}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {/* Owner */}
+            <div className="flex flex-col space-y-2">
+              <Label>Owner</Label>
+              <Select
+                onValueChange={(value) => handleFilterChange("owner_name", value)}
+                value={filterSelections.owner_name || "all"}
+              >
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All Owners" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Owners</SelectItem>
+                  {owners.map((owner) => (
+                    <SelectItem key={owner} value={owner}>
+                      {owner}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {/* Collection */}
+            <div className="flex flex-col space-y-2">
+              <Label>Collection</Label>
+              <Select
+                onValueChange={(value) =>
+                  handleFilterChange("collection_id", value)
+                }
+                value={filterSelections.collection_id || "all"}
+              >
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All Collections" />
+                </SelectTrigger>
+                <SelectContent className="max-h-[250px]">
+                  <SelectItem value="all">All Collections</SelectItem>
+                  {collections.map((col) => (
+                    <SelectItem key={col.id} value={String(col.id)}>
+                      {col.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {/* Procurement Type */}
+            <div className="flex flex-col space-y-2">
+              <Label>Procurement Type</Label>
+              <MultiSelect
+                options={procurementTypes.map((type) => ({
+                  value: String(type.id),
+                  label: type.name,
+                }))}
+                selected={filterSelections.procurement_type_ids.map((id) => {
+                  const type = procurementTypes.find((t) => t.id === id);
+                  return { value: String(id), label: type?.name || String(id) };
+                })}
+                onChange={(selectedOptions) =>
+                  handleFilterChange(
+                    "procurement_type_ids",
+                    selectedOptions.map((opt) => Number(opt.value)),
+                  )
+                }
+                placeholder="All Types"
+                className="w-[180px]"
+              />
+            </div>
+            {/* Category */}
+            <div className="flex flex-col space-y-2">
+              <Label>Category</Label>
+              <Combobox
+                options={categories.map((cat) => ({
+                  value: String(cat.id),
+                  label: cat.code,
+                }))}
+                onChange={(value) => handleFilterChange("category_id", value)}
+                value={filterSelections.category_id}
+                placeholder="All Categories"
+                searchPlaceholder="Search categories..."
+                emptyMessage="No category found."
+                widthClass="w-[180px]"
+              />
+            </div>
+            {/* Subcategory */}
+            <div className="flex flex-col space-y-2">
+              <Label>Subcategory</Label>
+              <Select
+                onValueChange={(value) =>
+                  handleFilterChange("subcategory_id", value)
+                }
+                value={filterSelections.subcategory_id || "all"}
+                disabled={!filterSelections.category_id}
+              >
+                <SelectTrigger className="w-[180px]">
+                  <SelectValue placeholder="All Subcategories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Subcategories</SelectItem>
+                  {subcategories.map((subcat) => (
+                    <SelectItem key={subcat.id} value={String(subcat.id)}>
+                      {subcat.code}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button
+              type="submit"
+              disabled={
+                isLoading ||
+                isOneDayScorecardLoading ||
+                isSevenDayScorecardLoading ||
+                isThirtyDayScorecardLoading
+              }
+            >
+              Apply Filters
+            </Button>
+          </form>
+
+          {/* Scorecard Display */}
+          {isOneDayScorecardLoading ||
+          isSevenDayScorecardLoading ||
+          isThirtyDayScorecardLoading ? (
+            <div className="mb-4 p-4 border rounded-lg bg-card flex items-center justify-between flex-wrap gap-4">
+              <div className="flex items-center space-x-4">
+                <Skeleton className="h-8 w-8 rounded-full" />
+                <div>
+                  <Skeleton className="h-7 w-20 rounded" />
+                  <Skeleton className="h-4 w-32 rounded mt-1" />
+                </div>
+              </div>
+              <div className="flex space-x-6 text-sm">
+                <Skeleton className="h-5 w-24 rounded" />
+                <Skeleton className="h-5 w-24 rounded" />
+                <Skeleton className="h-5 w-24 rounded" />
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col md:flex-row gap-4">
+              {oneDayScorecard && (
+                <ScorecardDisplay
+                  scorecard={oneDayScorecard}
+                  title="Today's"
+                  onStatusClick={handleStatusClick}
+                />
+              )}
+              {sevenDayScorecard && (
+                <ScorecardDisplay
+                  scorecard={sevenDayScorecard}
+                  title="Last 7 Days"
+                />
+              )}
+              {thirtyDayScorecard && (
+                <ScorecardDisplay
+                  scorecard={thirtyDayScorecard}
+                  title="Last 30 Days"
+                />
+              )}
+            </div>
           )}
-          {sevenDayScorecard && (
-            <ScorecardDisplay scorecard={sevenDayScorecard} title="Last 7 Days" />
-          )}
-          {thirtyDayScorecard && (
-            <ScorecardDisplay scorecard={thirtyDayScorecard} title="Last 30 Days" />
-          )}
-        </div>
-      )}
-      {/* <div className="flex justify-end mb-4">
+          {/* <div className="flex justify-end mb-4">
         <Button
           type="button"
           variant="outline"
@@ -868,73 +911,82 @@ const InventoryDashboardPage = () => {
           {viewMode === "icons" ? "Stock" : "Status"}
         </Button>
       </div> */}
-      {/* Table and Pagination */}
-      {isLoading && currentData.length === 0 ? (
-        <div className="flex justify-center items-center h-64">
-          <p>Loading...</p>
-        </div>
-      ) : currentData.length > 0 ? (
-        <>
-          <InventoryDashboardTable
-            data={currentData}
-            endDate={selectedEndDate}
-            viewMode={viewMode}
-            setViewMode={setViewMode}
-            isViewChanging={isViewChanging}
-            setIsViewChanging={setIsViewChanging}
-          />
-          {pagination && (
-            <div className="flex items-center justify-between mt-4">
-              <p className="text-sm text-muted-foreground">
-                Showing {pagination.per_page * (pagination.current_page - 1) + 1}-
-                {Math.min(
-                  pagination.per_page * pagination.current_page,
-                  pagination.total_items,
-                )}{" "}
-                of {pagination.total_items} items
+          {/* Table and Pagination */}
+          {isLoading && currentData.length === 0 ? (
+            <div className="flex justify-center items-center h-64">
+              <p>Loading...</p>
+            </div>
+          ) : currentData.length > 0 ? (
+            <>
+              <InventoryDashboardTable
+                data={currentData}
+                endDate={selectedEndDate}
+                viewMode={viewMode}
+                setViewMode={setViewMode}
+                isViewChanging={isViewChanging}
+                setIsViewChanging={setIsViewChanging}
+              />
+              {pagination && (
+                <div className="flex items-center justify-between mt-4">
+                  <p className="text-sm text-muted-foreground">
+                    Showing{" "}
+                    {pagination.per_page * (pagination.current_page - 1) + 1}-
+                    {Math.min(
+                      pagination.per_page * pagination.current_page,
+                      pagination.total_items,
+                    )}{" "}
+                    of {pagination.total_items} items
+                  </p>
+                  <div className="flex items-center space-x-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => setCurrentPage((prev) => prev - 1)}
+                      disabled={currentPage === 1 || !pagination?.has_prev}
+                    >
+                      Previous
+                    </Button>
+                    <form
+                      onSubmit={handleGoToPage}
+                      className="flex items-center space-x-1"
+                    >
+                      <span className="text-sm">Page</span>
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        value={pageInput}
+                        onChange={(e) => setPageInput(e.target.value)}
+                        onBlur={handleGoToPage} // Also trigger on losing focus
+                        className="h-6 w-12 text-center"
+                      />
+                      <span className="text-sm text-muted-foreground">
+                        of {pagination.total_pages}
+                      </span>
+                    </form>
+                    <Button
+                      variant="outline"
+                      onClick={() => setCurrentPage((prev) => prev + 1)}
+                      disabled={!pagination.has_next}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex justify-center items-center h-64">
+              <p className="text-muted-foreground">
+                No data found for the selected filters.
               </p>
-              <div className="flex items-center space-x-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setCurrentPage((prev) => prev - 1)}
-                  disabled={currentPage === 1 || !pagination?.has_prev}
-                >
-                  Previous
-                </Button>
-                <form
-                  onSubmit={handleGoToPage}
-                  className="flex items-center space-x-1"
-                >
-                  <span className="text-sm">Page</span>
-                  <Input
-                    type="text"
-                    inputMode="numeric"
-                    value={pageInput}
-                    onChange={(e) => setPageInput(e.target.value)}
-                    onBlur={handleGoToPage} // Also trigger on losing focus
-                    className="h-6 w-12 text-center"
-                  />
-                  <span className="text-sm text-muted-foreground">
-                    of {pagination.total_pages}
-                  </span>
-                </form>
-                <Button
-                  variant="outline"
-                  onClick={() => setCurrentPage((prev) => prev + 1)}
-                  disabled={!pagination.has_next}
-                >
-                  Next
-                </Button>
-              </div>
             </div>
           )}
         </>
-      ) : (
-        <div className="flex justify-center items-center h-64">
-          <p className="text-muted-foreground">
-            No data found for the selected filters.
-          </p>
-        </div>
+      )}
+      {activeTab === "bundle" && (
+        <BundleInventoryTable
+          appliedFilters={appliedFilters}
+          searchTerm={searchTerm}
+        />
       )}
       <Dialog
         open={modalData.isOpen}

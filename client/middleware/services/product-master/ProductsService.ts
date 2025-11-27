@@ -164,6 +164,7 @@ export class ProductsService {
     tagIds?: Array<number>;
     preferred_vendor_ids?: Array<number>;
     procurement_type_ids?: Array<number>;
+    is_bundle?: boolean;
   }): CancelablePromise<{
     id?: number;
     name?: string;
@@ -297,6 +298,7 @@ export class ProductsService {
     tagIds?: Array<number>;
     preferred_vendor_ids?: Array<number>;
     procurement_type_ids?: Array<number>;
+    is_bundle?: boolean;
   }): CancelablePromise<{
     message?: string;
   }> {
