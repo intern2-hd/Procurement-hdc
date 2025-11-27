@@ -63,15 +63,14 @@ export default function GateEntryList({
   // 🔃 SORTING (asc / desc)
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
+ 
   
 
-  // Tabs (local)
-  
 
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
-  const filteredEntries = useMemo(() => {
+ const filteredEntries = useMemo(() => {
     let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
 
     // ✅ TAB FILTER
@@ -106,6 +105,7 @@ export default function GateEntryList({
 
     return list;
   }, [entries, searchText, sortOrder, activeTab]);
+  
 
   // small helpers
   const poUploadedIndicator = (poNumber?: string | null) =>
