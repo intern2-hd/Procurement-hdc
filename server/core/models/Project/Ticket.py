@@ -49,7 +49,7 @@ class Ticket(db.Model):
     )
     status = db.Column(
         db.String(100),
-        default="New",
+        default="Raised",
         nullable=False,
     )
     approved_date = db.Column(db.Date(), nullable=True)

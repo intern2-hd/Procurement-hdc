@@ -45,6 +45,9 @@ interface SkuCompletionQty {
   qty: number;
 }
 
+type SortField = "project_id" | "deadline_date" | "none";
+type SortOrder = "asc" | "desc";
+
 const formatDate = (dateString: string | null | undefined): string => {
   if (!dateString) return "N/A";
   try {
@@ -103,17 +106,25 @@ export default function PreviewSubTicket({
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
 
-  const ownerStatuses = ["New", "In-Progress", "Completed", "Cancelled"];
+   const [sortConfig, setSortConfig] = useState<{
+      field: SortField;
+      order: SortOrder;
+    }>({
+      field: "deadline_date", // Default sort
+      order: "asc",
+    });
 
-  const [activeFilter, setActiveFilter] = useState<"open" | "closed" | "All">(
-    "open",
-  );
+
+
+  const [activeFilter, setActiveFilter] = useState<"bulk" | "closed" | "inventory"|"All"|"marketing">(
+      "bulk",
+    );
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [viewRemarks, setViewRemarks] = useState<string | null>(null);
 
 
-  const openStatuses = ["New", "In-Progress"];
+  const openStatuses = ["Accepted","Raised"];
   const closedStatuses = ["Completed", "Cancelled"];
 
   const isSaving = statusUpdating === subTickets.project_id;
@@ -157,51 +168,103 @@ export default function PreviewSubTicket({
   };
 
   const filteredTickets = React.useMemo(() => {
-    const normalizedSearch = searchTerm.toLowerCase();
+  const normalizedSearch = searchTerm.toLowerCase();
 
-    // 1. Apply Search Filter
-    let workingTickets = statusTickets.filter((ticket) => {
-      if (!normalizedSearch) return true;
-      const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
-      const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
-      return (
-        ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
-        ticket.project_id.toString().includes(normalizedSearch) ||
-        requester.includes(normalizedSearch) ||
-        owner.includes(normalizedSearch)
-      );
-    });
+  let workingTickets = statusTickets.filter((ticket) => {
+    if (!normalizedSearch) return true;
 
-    // 2. Apply Status Filter (Open/Closed/All)
-    if (activeFilter === "open") {
-      // Note the lowercase
-      workingTickets = workingTickets.filter((ticket) =>
-        openStatuses.includes(ticket.status || ticket.state),
-      );
-    } else if (activeFilter === "closed") {
-      // Note the lowercase
-      workingTickets = workingTickets.filter((ticket) =>
-        closedStatuses.includes(ticket.status || ticket.state),
-      );
-    }
+    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
 
-    // 3. Apply Deadline Sort (Ascending)
-    // Tickets with deadlines come first, sorted by earliest date.
-    // Tickets without deadlines are pushed to the end.
-    workingTickets.sort((a, b) => {
+    return (
+      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+      ticket.project_id.toString().includes(normalizedSearch) ||
+      requester.includes(normalizedSearch) ||
+      owner.includes(normalizedSearch)
+    );
+  });
+
+  const getStatus = (ticket: any) => ticket.status || ticket.state;
+
+  // ✅ BULK TAB
+  if (activeFilter === "bulk") {
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      ticket.ticket_type === "Bulk"
+    );
+  }
+
+  // ✅ INVENTORY TAB
+  else if (activeFilter === "inventory") {
+    const inventoryTypes = ["Inventory", "Pendency"];
+
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      inventoryTypes.includes(ticket.ticket_type)
+    );
+  }
+
+  // ✅ MARKETING TAB
+  else if (activeFilter === "marketing") {
+    const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
+
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      marketingTypes.includes(ticket.ticket_type)
+    );
+  }
+
+  // ✅ CLOSED TAB
+  else if (activeFilter === "closed") {
+    workingTickets = workingTickets.filter((ticket) =>
+      closedStatuses.includes(getStatus(ticket))
+    );
+  }
+
+  // ✅ SORTING
+  workingTickets.sort((a, b) => {
+    const { field, order } = sortConfig;
+
+    let comparison = 0;
+
+    if (field === "project_id") {
+      comparison = a.project_id - b.project_id;
+    } 
+    else if (field === "deadline_date") {
       const deadlineA = a.deadline_date
         ? new Date(a.deadline_date).getTime()
         : Infinity;
+
       const deadlineB = b.deadline_date
         ? new Date(b.deadline_date).getTime()
         : Infinity;
 
-      // Sort Ascending (Earliest deadline first)
-      return deadlineA - deadlineB;
-    });
+      comparison = deadlineA - deadlineB;
+    }
 
-    return workingTickets;
-  }, [statusTickets, allUsers, searchTerm, activeFilter]);
+    return order === "asc" ? comparison : -comparison;
+  });
+
+  return workingTickets;
+}, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
+
+
+  const getSortIcon = (field: SortField) => {
+    if (sortConfig.field !== field) return null;
+    return <span className="ml-1">{sortConfig.order === "asc" ? "▲" : "▼"}</span>;
+  };
+
+  const handleSort = (field: SortField) => {
+    let order: SortOrder = "asc";
+
+    // If the current field is clicked again, toggle the order
+    if (sortConfig.field === field && sortConfig.order === "asc") {
+      order = "desc";
+    }
+
+    // Set the new configuration
+    setSortConfig({ field, order });
+  };
 
   const skuLookup = (id: number) => {
     const sku = allSkus.find((s) => s.id === id);
@@ -371,11 +434,11 @@ export default function PreviewSubTicket({
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(["Open", "Closed"] as const).map((filter) => (
+        {(["Bulk", "Inventory","Marketing","Closed"]  as const).map((filter) => (
           <button
             key={filter} // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
             onClick={() =>
-              setActiveFilter(filter.toLowerCase() as "open" | "closed")
+              setActiveFilter(filter.toLowerCase() as "bulk" |"inventory" |"closed" |"marketing")
             }
             className={`
               py-2 px-4 text-sm font-medium transition-colors duration-200
@@ -413,32 +476,42 @@ export default function PreviewSubTicket({
         <div className="overflow-x-auto rounded-xl border border-gray-800 shadow-inner">
           <table className="min-w-full text-sm">
             <thead className="bg-gradient-to-r from-gray-800 to-gray-700 text-gray-200 uppercase tracking-wide text-xs">
-              <tr>
-                {[
-                  "Action",
-                  "ID",
-                  "Parent ID",
-                  "Ticket Type",
-                  "Department",
-                  "Project Name",
-                  "Requester",
-                  "Owner",
-                  "Raised On",
-                  "Status",
-                  "Deadline",
-                  "SKU Metrics",
-                  "SKU / Qty",
-                  "Completion Qty",
-                  "Remarks",
-                  "Start_Date",
-                  "Completion_Date"
-                ].map((h) => (
-                  <th key={h} className="px-6 py-3 text-left font-semibold">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
+    <tr>
+      <th className="px-6 py-3 text-left font-semibold">Action</th>
+
+      {/* ✅ SORTABLE ID HEADER */}
+      <th
+        onClick={() => handleSort("project_id")}
+        className="px-6 py-3 text-left font-semibold cursor-pointer hover:text-white"
+      >
+        ID {sortConfig.field === "project_id" && (sortConfig.order === "asc" ? "↑" : "↓")}
+      </th>
+
+      <th className="px-6 py-3 text-left font-semibold">Parent ID</th>
+      <th className="px-6 py-3 text-left font-semibold">Ticket Type</th>
+      <th className="px-6 py-3 text-left font-semibold">Department</th>
+      <th className="px-6 py-3 text-left font-semibold">Project Name</th>
+      <th className="px-6 py-3 text-left font-semibold">Requester</th>
+      <th className="px-6 py-3 text-left font-semibold">Owner</th>
+      <th className="px-6 py-3 text-left font-semibold">Raised On</th>
+      <th className="px-6 py-3 text-left font-semibold">Status</th>
+
+      {/* ✅ SORTABLE DEADLINE HEADER */}
+      <th
+        onClick={() => handleSort("deadline_date")}
+        className="px-6 py-3 text-left font-semibold cursor-pointer hover:text-white"
+      >
+        Deadline {sortConfig.field === "deadline_date" && (sortConfig.order === "asc" ? "↑" : "↓")}
+      </th>
+
+      <th className="px-6 py-3 text-left font-semibold">SKU Metrics</th>
+      <th className="px-6 py-3 text-left font-semibold">SKU / Qty</th>
+      <th className="px-6 py-3 text-left font-semibold">Completion Qty</th>
+      <th className="px-6 py-3 text-left font-semibold">Remarks</th>
+      <th className="px-6 py-3 text-left font-semibold">Start Date</th>
+      <th className="px-6 py-3 text-left font-semibold">Completion Date</th>
+    </tr>
+  </thead>
             <tbody className="divide-y divide-gray-800">
               {filteredTickets.map((ticket) => {
                    
@@ -507,7 +580,7 @@ export default function PreviewSubTicket({
                           ${
                             ticket.status === "Completed"
                               ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
-                              : ticket.status === "In-Progress"
+                              : ticket.status === "Accepted" 
                                 ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
                                 : ticket.status === "Cancelled"
                                   ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"

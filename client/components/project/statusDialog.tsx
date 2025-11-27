@@ -25,7 +25,7 @@ export const TICKET_REMARKS = [
 
 type RemarkOption = typeof TICKET_REMARKS[number] | "Other" | "";
 
-type StatusValue = "New" | "In-Progress" | "Completed" | "Cancelled";
+type StatusValue = "Accepted" | "Raised" | "Completed" | "Cancelled";
 
 export type StatusDialogProps = {
   open: boolean;
@@ -48,7 +48,7 @@ export default function StatusDialog({
   open,
   onOpenChange,
   ticketId,
-  currentStatus = "New",
+  currentStatus = "Raised",
   deadline_date,
   status_remarks,
   onSave,
@@ -103,7 +103,7 @@ export default function StatusDialog({
   // When dialog opens, reset defaults from props and pre-fill remarks
   useEffect(() => {
     if (open) {
-      const initialStatus = (currentStatus || "New") as StatusValue;
+      const initialStatus = (currentStatus || "Raised") as StatusValue;
       let initialRemarkSelect: RemarkOption = "";
       let initialRemarkText = ""; // Remarks are now pre-filled only if they need to be edited
 
@@ -197,8 +197,8 @@ export default function StatusDialog({
                   {...field}
                   className="w-full rounded-md border px-3 py-2 text-sm bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700"
                 >
-                  <option value="New">New</option>
-                  <option value="In-Progress">In-Progress</option>
+                  <option value="Raised">Raised</option>
+                  <option value="Accepted">Accepted</option>
                   <option value="Completed">Completed</option>
                   <option value="Cancelled">Cancelled</option>
                 </select>

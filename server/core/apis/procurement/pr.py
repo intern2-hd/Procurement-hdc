@@ -118,6 +118,7 @@ def get_pr(user_id, user_role, id):
             )
 
         pr_data = pr_schema.dump(pr)
+        print(pr_data,"pr dataa,,")
         cache.set(cache_key, pr_data, timeout=900)  # Cache for 15 minutes
         return APIResponse.respond(pr_data, 200)
     except Exception as e:

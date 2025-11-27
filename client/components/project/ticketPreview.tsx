@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { set } from "date-fns";
 import StatusDialog from "./statusDialog";
 import { formatDateGlobal } from '../ui/GlobalDateFormat';
+import { Tiro_Kannada } from "next/font/google";
 
 
 interface SkuQty {
@@ -94,13 +95,13 @@ export default function TicketPreview({
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
 
-  const ownerStatuses = ["New", "In-Progress", "Completed", "Cancelled"];
+  
 
-  const [activeFilter, setActiveFilter] = useState<"open" | "closed" | "All">(
-    "open",
+  const [activeFilter, setActiveFilter] = useState<"bulk" | "closed" | "inventory"|"All"|"marketing">(
+    "bulk",
   );
 
-  const openStatuses = ["New", "In-Progress"];
+  const openStatuses = ["Accepted","Raised"];
   const closedStatuses = ["Completed", "Cancelled"];
 
   const [editingStartId, setEditingStartId] = useState<number | null>(null);
@@ -167,9 +168,8 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
             ...t,
             status,
             remarks: remarks ?? t.remarks,
-            // backend will set completion_date or start_date
-            // but since we don't refresh - we mimic changes locally
-            ...(status === "In-Progress" && !t.start_date
+           
+            ...(status === "Accepted" && !t.start_date
               ? { start_date: new Date().toISOString() }
               : {}),
             ...(["Completed", "Cancelled"].includes(status) && !t.completion_date
@@ -306,29 +306,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
   
 
 
-  const handleUpdateStatus = async (ticketId: number, status: string) => {
-    setStatusUpdating(ticketId);
-    try {
-      // 1. Prepare the request body
-      const body: StatusUpdateBody = { status: status };
-
-      // 2. Call the new API service method
-      await TicketServices.updateTicketStatus(ticketId, body);
-
-      // 3. Refresh the ticket list and clear state
-      await onRefresh();
-      setStatusUpdating(null);
-      setNewStatus(null);
-    } catch (error) {
-      console.error(`❌ Error updating status for Ticket #${ticketId}`, error);
-      setStatusUpdating(null); // Clear the loading state even on error
-      alert(
-        `Failed to update status: ${
-          error instanceof Error ? error.message : "Unknown error"
-        }`,
-      );
-    }
-  };
+  
 
   const saveStartDate = async (ticketId: number, date: string) => {
   if (!date) {
@@ -373,61 +351,85 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
   const filteredTickets = React.useMemo(() => {
-    const normalizedSearch = searchTerm.toLowerCase();
+  const normalizedSearch = searchTerm.toLowerCase();
 
-    // 1. Apply Search Filter
-     let workingTickets = statusTickets.filter((ticket) => {
-      if (!normalizedSearch) return true;
-      const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
-      const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
-      return (
-        ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
-        ticket.project_id.toString().includes(normalizedSearch) ||
-        requester.includes(normalizedSearch) ||
-        owner.includes(normalizedSearch)
-      );
-    });
+  let workingTickets = statusTickets.filter((ticket) => {
+    if (!normalizedSearch) return true;
 
-    // 2. Apply Status Filter (Open/Closed/All)
-    if (activeFilter === "open") {
-      // Note the lowercase
-      workingTickets = workingTickets.filter((ticket) =>
-        openStatuses.includes(ticket.status || ticket.state),
-      );
-    } else if (activeFilter === "closed") {
-      // Note the lowercase
-      workingTickets = workingTickets.filter((ticket) =>
-        closedStatuses.includes(ticket.status || ticket.state),
-      );
+    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+
+    return (
+      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+      ticket.project_id.toString().includes(normalizedSearch) ||
+      requester.includes(normalizedSearch) ||
+      owner.includes(normalizedSearch)
+    );
+  });
+
+  const getStatus = (ticket: any) => ticket.status || ticket.state;
+
+  // ✅ BULK TAB
+  if (activeFilter === "bulk") {
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      ticket.ticket_type === "Bulk"
+    );
+  }
+
+  // ✅ INVENTORY TAB
+  else if (activeFilter === "inventory") {
+    const inventoryTypes = ["Inventory", "Pendency"];
+
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      inventoryTypes.includes(ticket.ticket_type)
+    );
+  }
+
+  // ✅ MARKETING TAB
+  else if (activeFilter === "marketing") {
+    const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
+
+    workingTickets = workingTickets.filter((ticket) =>
+      openStatuses.includes(getStatus(ticket)) &&
+      marketingTypes.includes(ticket.ticket_type)
+    );
+  }
+
+  // ✅ CLOSED TAB
+  else if (activeFilter === "closed") {
+    workingTickets = workingTickets.filter((ticket) =>
+      closedStatuses.includes(getStatus(ticket))
+    );
+  }
+
+  // ✅ SORTING
+  workingTickets.sort((a, b) => {
+    const { field, order } = sortConfig;
+
+    let comparison = 0;
+
+    if (field === "project_id") {
+      comparison = a.project_id - b.project_id;
+    } 
+    else if (field === "deadline_date") {
+      const deadlineA = a.deadline_date
+        ? new Date(a.deadline_date).getTime()
+        : Infinity;
+
+      const deadlineB = b.deadline_date
+        ? new Date(b.deadline_date).getTime()
+        : Infinity;
+
+      comparison = deadlineA - deadlineB;
     }
 
-    // 3. Apply Deadline Sort (Ascending)
-    // Tickets with deadlines come first, sorted by earliest date.
-    // Tickets without deadlines are pushed to the end.
-    workingTickets.sort((a, b) => {
-      let comparison = 0;
-      const { field, order } = sortConfig;
+    return order === "asc" ? comparison : -comparison;
+  });
 
-      if (field === "project_id") {
-        // Sort by Ticket ID
-        comparison = a.project_id - b.project_id;
-      } else if (field === "deadline_date") {
-        // Your existing deadline sort logic
-        const deadlineA = a.deadline_date
-          ? new Date(a.deadline_date).getTime()
-          : Infinity;
-        const deadlineB = b.deadline_date
-          ? new Date(b.deadline_date).getTime()
-          : Infinity;
-        comparison = deadlineA - deadlineB;
-      }
-
-      // Apply ASC or DESC order
-      return order === "asc" ? comparison : -comparison;
-    });
-
-    return workingTickets;
-  }, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
+  return workingTickets;
+}, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
 
   const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
@@ -554,11 +556,11 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(["Open", "Closed"] as const).map((filter) => (
+        {(["Bulk", "Inventory","Marketing","Closed"] as const).map((filter) => (
           <button
             key={filter} // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
             onClick={() =>
-              setActiveFilter(filter.toLowerCase() as "open" | "closed")
+              setActiveFilter(filter.toLowerCase() as "bulk" |"inventory" |"closed" |"marketing")
             }
             className={`
               py-2 px-4 text-sm font-medium transition-colors duration-200
@@ -682,7 +684,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
       ${
         ticket.status === "Completed"
           ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
-          : ticket.status === "In-Progress"
+          : ticket.status === "Accepted"
             ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
             : ticket.status === "Cancelled"
               ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"

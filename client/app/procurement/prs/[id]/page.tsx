@@ -140,7 +140,10 @@ function PRViewPage() {
       setOtherChargesBifurcation(extraChargeRes || []);
       setJobWork(normalizedJobWork);
       console.log("Job Work: ", normalizedJobWork);
+      console.log("extraCharges",extraChargeRes)
       console.log("Inventory: ", inventory);
+      console.log("✅ PR Data loaded successfully.", updatedPR);
+
     } catch (err) {
       console.error("Error loading PR Data:", err);
     } finally {
@@ -175,7 +178,7 @@ function PRViewPage() {
       </div>
     );
   }
-  console.log("jobwork : data ", jobWork);
+ 
 
   return (
     <EditPRForm

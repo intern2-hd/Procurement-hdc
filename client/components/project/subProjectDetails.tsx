@@ -30,6 +30,8 @@ import { TicketServices } from "@/middleware/services/project-house/ticketServic
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 
+import {SkuAllocationModal} from "@/components/project/skuAllocationModel"
+
 // --- Interfaces ---
 interface TicketAndSubTickets {
   project_id: number;
@@ -68,6 +70,15 @@ interface SkuQty {
 interface UniqueSku {
   name: string;
   imageUrl: string | null;
+}
+
+interface AllocationSku {
+    sku_id: number;
+    sku_name: string;
+    parent_qty: number;
+    inventory: number;
+    // Map to store current allocated quantity for each sub-ticket
+    sub_ticket_allocations: Map<number, number>; 
 }
 
 // --- Helpers ---
@@ -272,7 +283,7 @@ const ProjectSkuMatrix: React.FC<{
                 {columns.map((col) => {
                   const data = dataMap[sku.name]?.[col.id];
                   const inventoryQty = inventoryData.get(sku.id) ?? 0;
-                  console.log("Inventory Data:kkkkkk", inventoryData);
+                  
 
 
                   return (
@@ -323,6 +334,49 @@ export default function SubProjectDetails({
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
   const [inventoryData, setInventoryData] = useState<Map<number, number>>(new Map());
+
+  const [skuAllocationDialogOpen,setSkuAllocationDialogOpen] = useState(false);
+  const [skuAllocationData, setSkuAllocationData] = useState<AllocationSku[]>([]);
+
+  // helper method to give data
+
+  const prepareAllocationData = () => {
+    const parentSkus = mainTicket.skus;
+    const subTickets = mainTicket.sub_tickets || [];
+
+    const allSkusMap = new Map<number, AllocationSku>();
+
+    // 1. Process Parent SKUs (Base Data)
+    parentSkus.forEach(s => {
+        const skuId = s.sku_id;
+        const skuName = skuLookup(skuId, s.sku_name);
+        const inventory = inventoryData.get(skuId) ?? 0;
+        
+        allSkusMap.set(skuId, {
+            sku_id: skuId,
+            sku_name: skuName,
+            parent_qty: s.qty,
+            inventory: inventory,
+            sub_ticket_allocations: new Map(), // Initialize map for sub-ticket allocation
+        });
+    });
+
+    subTickets.forEach(subT => {
+        const subTId = subT.project_id;
+        (subT.skus || []).forEach(subTSku => {
+            const skuId = subTSku.sku_id;
+            const allocation = subTSku.qty; // Sub-ticket's current requested quantity
+
+            if (allSkusMap.has(skuId)) {
+                allSkusMap.get(skuId)?.sub_ticket_allocations.set(subTId, allocation);
+            }
+            // Note: SKUs requested in sub-tickets but not parent are ignored here
+            // as per the requirement to manage parent SKUs.
+        });
+    });
+
+    setSkuAllocationData(Array.from(allSkusMap.values()));
+};
 
   const formatDate = (dateString: string | null | undefined): string => {
   if (!dateString) return "N/A";
@@ -512,7 +566,23 @@ const getInventoryQty = (skuName: string): number => {
       <div className="mt-8">
         <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
           Sub-Tickets ({children.length})
+
         </h2>
+        {children.length > 0 && (
+      <Button
+        variant="default"
+        className="bg-purple-600 hover:bg-purple-700 text-white"
+        onClick={() => {
+          // Assuming prepareAllocationData() and setSkuAllocationDialogOpen() are defined in the component
+          prepareAllocationData();
+          setSkuAllocationDialogOpen(true);
+        }}
+      >
+        <ArrowLeftRight className="h-4 w-4 mr-1" /> Manage SKU Allocation
+      </Button>
+    )}
+
+        
 
         {children.length === 0 ? (
           <div className="text-center py-10 border-dashed border-2 rounded-2xl dark:border-gray-700 dark:text-gray-400 bg-gray-100/40 dark:bg-gray-800/40 mt-4">
@@ -822,6 +892,19 @@ const getInventoryQty = (skuName: string): number => {
         initialValues={editingSkus}
         onSave={handleSaveSkus}
       />
+
+      <SkuAllocationModal
+            open={skuAllocationDialogOpen}
+            onClose={() => setSkuAllocationDialogOpen(false)}
+            data={skuAllocationData}
+            mainTicket={mainTicket}
+            subTickets={children}
+            allSkus={allSkus}
+            onRefresh={onRefresh}
+            skuLookup={skuLookup}
+            allUsers={allUsers}
+        />
+
     </div>
   );
 }
