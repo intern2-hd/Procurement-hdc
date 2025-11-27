@@ -67,6 +67,11 @@ export default function GateEntryList({
   
 
 
+  // Tabs
+  const [activeTab, setActiveTab] = useState("pending"); 
+  
+
+
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
@@ -102,6 +107,16 @@ export default function GateEntryList({
       if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
       return (b.id || 0) - (a.id || 0);
     });
+  }
+
+  // 🔽 SORT
+  list.sort((a, b) => {
+    if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
+    return (b.id || 0) - (a.id || 0);
+  });
+
+  return list;
+}, [entries, searchText, sortOrder, activeTab]);
 
     return list;
   }, [entries, searchText, sortOrder, activeTab]);
