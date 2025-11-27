@@ -43,52 +43,60 @@ export default function GateEntryList({
   // 🔃 SORTING (asc / desc)
   const [sortOrder, setSortOrder] = useState("asc"); // asc | desc
 
+  // Tabs
+  const [activeTab, setActiveTab] = useState("pending"); 
+  
+
+
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
-  const filteredEntries = useMemo(() => {
-    let list = Array.isArray(entries) ? [...entries] : [];
+ const filteredEntries = useMemo(() => {
+  let list = Array.isArray(entries) ? [...entries] : [];
 
-    // 🔍 SEARCH FILTER (search across many columns)
-    if (searchText.trim() !== "") {
-      const t = searchText.toLowerCase();
+  // ✅ TAB FILTER
+  if (activeTab === "pending") {
+    list = list.filter(e => !e.po_number && String(e.po_number).trim() !== "");
+  }
 
-      list = list.filter((e) => {
-        return (
-          String(e.vendor_name || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.parcel_name || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.bill_no || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.po_number || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.gate_entry_no || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.id || "")
-            .toLowerCase()
-            .includes(t)
-        );
-      });
-    }
+  if (activeTab === "grn") {
+    // PO GRN → PO uploaded
+    list = list.filter(e => e.po_number && String(e.po_number).trim() !== "");
+  }
 
-    // 🔽 SORTING BY ID (entry order)
-    list.sort((a, b) => {
-      if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
-      return (b.id || 0) - (a.id || 0);
+  // 🔍 SEARCH FILTER
+  if (searchText.trim() !== "") {
+    const t = searchText.toLowerCase();
+    list = list.filter((e) => {
+      return (
+        String(e.vendor_name || "").toLowerCase().includes(t) ||
+        String(e.parcel_name || "").toLowerCase().includes(t) ||
+        String(e.bill_no || "").toLowerCase().includes(t) ||
+        String(e.po_number || "").toLowerCase().includes(t) ||
+        String(e.gate_entry_no || "").toLowerCase().includes(t) ||
+        String(e.id || "").toLowerCase().includes(t)
+      );
     });
+  }
 
-    return list;
-  }, [entries, searchText, sortOrder]);
+  // 🔽 SORT
+  list.sort((a, b) => {
+    if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
+    return (b.id || 0) - (a.id || 0);
+  });
+
+  return list;
+}, [entries, searchText, sortOrder, activeTab]);
+
 
   // small helpers
   const poUploadedIndicator = (poNumber) =>
     poNumber && String(poNumber).trim() !== "" ? "✔" : "✖";
+
+
+  const grnUploadedIndicator = (poNumber)=>{
+    return poNumber && String(poNumber).trim() !== "" ? "✔" : "✖";
+  }
 
   return (
     <div className="p-4 sm:p-6">
@@ -119,6 +127,25 @@ export default function GateEntryList({
           </Button>
         </div>
       </div>
+
+
+      {/* TABS */}
+<div className="flex gap-2 mb-4">
+  <Button
+    variant={activeTab === "pending" ? "default" : "outline"}
+    onClick={() => setActiveTab("pending")}
+  >
+    Gate Entry (PO Pending)
+  </Button>
+
+  <Button
+    variant={activeTab === "grn" ? "default" : "outline"}
+    onClick={() => setActiveTab("grn")}
+  >
+    PO GRN (Uploaded)
+  </Button>
+</div>
+
 
       {/* FILTER BAR */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5 items-start sm:items-center">
@@ -156,6 +183,7 @@ export default function GateEntryList({
               <TableHead>Bill No</TableHead>
               <TableHead>PO Number</TableHead>
               <TableHead>PO Uploaded</TableHead>
+              <TableHead>GRN Uploaded</TableHead>
               <TableHead>Remarks</TableHead>
             </TableRow>
           </TableHeader>
@@ -196,6 +224,18 @@ export default function GateEntryList({
                         {poUploadedIndicator(e.po_number)}
                       </span>
                     </TableCell>
+                    <TableCell title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}>
+                      
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {grnUploadedIndicator(e.grn_number)}
+                        </span>
+                        </TableCell>
+                        
+                    
                     <TableCell className="max-w-[240px] truncate">
                       {e.remarks || e.document_remarks || "—"}
                     </TableCell>
