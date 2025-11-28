@@ -31,7 +31,8 @@ type GateEntry = {
   remarks?: string;
   document_remarks?: string;
   process_type?: string;
-  // any other fields...
+  purchase_booking_number?: string | null;
+ 
 };
 
 export default function GateEntryList({
@@ -48,8 +49,8 @@ export default function GateEntryList({
   entries?: GateEntry[];
   isLoading?: boolean;
   page?: number;
-  activeTab?: "pending" | "grn";
-  setActiveTab?: (tab: "pending" | "grn") => void;
+  activeTab?: "pending" | "invoice-uploaded"  | "grn-uploaded" | "closed";
+  setActiveTab?: (tab: "pending" |"invoice-uploaded" | "grn-uploaded" | "closed") => void;
   total_count?: number;
   totalPages?: number;
   setPage?: (p: number) => void;
@@ -67,45 +68,24 @@ export default function GateEntryList({
   
 
 
-  // Tabs
-  const [activeTab, setActiveTab] = useState("pending"); 
-  
-
-
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
  const filteredEntries = useMemo(() => {
-    let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
+  let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
 
-    // ✅ TAB FILTER
-    if (activeTab === "pending") {
-      // show only entries WITHOUT a PO uploaded
-      list = list.filter((e) => !e.po_number || String(e.po_number).trim() === "");
-    } else if (activeTab === "grn") {
-      // show only entries WITH a PO uploaded
-      list = list.filter((e) => e.po_number && String(e.po_number).trim() !== "");
-    }
-
-    // 🔍 SEARCH FILTER (applies on already tab-filtered list)
-    if (searchText.trim() !== "") {
-      const t = searchText.toLowerCase();
-      list = list.filter((e) => {
-        return (
-          String(e.vendor_name || "").toLowerCase().includes(t) ||
-          String(e.parcel_name || "").toLowerCase().includes(t) ||
-          String(e.bill_no || "").toLowerCase().includes(t) ||
-          String(e.po_number || "").toLowerCase().includes(t) ||
-          String(e.gate_entry_no || "").toLowerCase().includes(t) ||
-          String(e.id || "").toLowerCase().includes(t)
-        );
-      });
-    }
-
-    // 🔽 SORT (by id here; change to created_at if needed)
-    list.sort((a, b) => {
-      if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
-      return (b.id || 0) - (a.id || 0);
+  // 🔍 SEARCH FILTER ONLY
+  if (searchText.trim() !== "") {
+    const t = searchText.toLowerCase();
+    list = list.filter((e) => {
+      return (
+        String(e.vendor_name || "").toLowerCase().includes(t) ||
+        String(e.parcel_name || "").toLowerCase().includes(t) ||
+        String(e.bill_no || "").toLowerCase().includes(t) ||
+        String(e.po_number || "").toLowerCase().includes(t) ||
+        String(e.gate_entry_no || "").toLowerCase().includes(t) ||
+        String(e.id || "").toLowerCase().includes(t)
+      );
     });
   }
 
@@ -116,10 +96,8 @@ export default function GateEntryList({
   });
 
   return list;
-}, [entries, searchText, sortOrder, activeTab]);
+}, [entries, searchText, sortOrder]);
 
-    return list;
-  }, [entries, searchText, sortOrder, activeTab]);
   
 
   // small helpers
@@ -128,6 +106,9 @@ export default function GateEntryList({
 
   const grnUploadedIndicator = (grnNumber?: string | null) =>
     grnNumber && String(grnNumber).trim() !== "" ? "✔" : "✖";
+
+  const pbUploadedIndicator = (pbNumber?: string | null) =>
+    pbNumber && String(pbNumber).trim() !== "" ? "✔" : "✖";
 
   // number of table columns (keep in sync)
   const COLUMN_COUNT = 11;
@@ -155,27 +136,50 @@ export default function GateEntryList({
       </div>
 
       {/* TABS */}
-      <div className="flex gap-2 mb-4">
-        <Button
+      <div className="flex gap-2 mb-4 flex-wrap">
+
+<Button
   variant={activeTab === "pending" ? "default" : "outline"}
   onClick={() => {
     setActiveTab("pending");
     setPage(1);
   }}
 >
-  Gate Entry (Invoice Pending) ({activeTab === "pending" ? total_count : ""})
+  Invoice Pending ({activeTab === "pending" ? total_count : ""})
 </Button>
 
 <Button
-  variant={activeTab === "grn" ? "default" : "outline"}
+  variant={activeTab === "invoice-uploaded" ? "default" : "outline"}
   onClick={() => {
-    setActiveTab("grn");
+    setActiveTab("invoice-uploaded");
     setPage(1);
   }}
 >
-  PO GRN (Uploaded) ({activeTab === "grn" ? total_count : ""})
+  PO Uploaded ({activeTab === "invoice-uploaded" ? total_count : ""})
 </Button>
-      </div>
+
+<Button
+  variant={activeTab === "grn-uploaded" ? "default" : "outline"}
+  onClick={() => {
+    setActiveTab("grn-uploaded");
+    setPage(1);
+  }}
+>
+  GRN Uploaded ({activeTab === "grn-uploaded" ? total_count : ""})
+</Button>
+
+<Button
+  variant={activeTab === "closed" ? "default" : "outline"}
+  onClick={() => {
+    setActiveTab("closed");
+    setPage(1);
+  }}
+>
+  Closed ({activeTab === "closed" ? total_count : ""})
+</Button>
+
+</div>
+
 
       {/* FILTER BAR */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5 items-start sm:items-center">
@@ -212,8 +216,10 @@ export default function GateEntryList({
               <TableHead>Bill No</TableHead>
               <TableHead>PO Number</TableHead>
               <TableHead>Grn No</TableHead>
+              <TableHead>Purchase Booking No.</TableHead>
               <TableHead>Invoice Status</TableHead>
               <TableHead>GRN Status</TableHead>
+              <TableHead>PB Status</TableHead>
               <TableHead>Remarks</TableHead>
             </TableRow>
           </TableHeader>
@@ -247,6 +253,7 @@ export default function GateEntryList({
                     <TableCell>{e.bill_no || "—"}</TableCell>
                     <TableCell className="max-w-[160px] truncate">{e.po_number || "—"}</TableCell>
                     <TableCell className="max-w-[160px] truncate">{e.grn_number || "—"}</TableCell>
+                    <TableCell className="max-w-[160px] truncate">{e.purchase_booking_number || "—"}</TableCell>
 
                     <TableCell title={e.po_number ? "PO uploaded" : "PO not uploaded"}>
                       <span
@@ -265,6 +272,16 @@ export default function GateEntryList({
                         }`}
                       >
                         {grnUploadedIndicator(e.grn_number)}
+                      </span>
+                    </TableCell>
+
+                    <TableCell title={e.puchase_booking_number ? "GRN uploaded" : "GRN not uploaded"}>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                          e.purchase_booking_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                        }`}
+                      >
+                        {pbUploadedIndicator(e.grn_number)}
                       </span>
                     </TableCell>
 
