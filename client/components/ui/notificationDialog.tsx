@@ -105,7 +105,7 @@ export function NotificationDialog() {
     const uniqueUserId = user?.email;
     if (!token || !uniqueUserId) return;
 
-    fetchNotifications();
+    
 
     const socket: Socket = io(SOCKET_SERVER_URL, {
       transports: ["websocket"],
@@ -172,6 +172,14 @@ export function NotificationDialog() {
       setSocketConnected(false);
     };
   }, [token, user]);
+
+
+  useEffect(() => {
+  if (dialogOpen && token) {
+    fetchNotifications();
+  }
+}, [dialogOpen]);
+
 
   // 🔔 Single notification card
   const NotificationItemComponent = ({

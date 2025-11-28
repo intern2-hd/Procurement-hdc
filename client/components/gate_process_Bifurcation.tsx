@@ -24,6 +24,10 @@ import { Loader2, Search, X, LockOpen } from "lucide-react"; // Import LockOpen 
 import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
+import GrnUploadComponent from "./grn-upload-invoice";
+import PurchaseBookingComponent from "./purchase-booking-componant";
+
+
 
 // --- Custom Components for better UX (Unchanged) ---
 
@@ -184,31 +188,53 @@ const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDe
       invoices.map((inv) => (
         <div
           key={inv.invoice_id}
-          // Use flex-col on small screens, flex-row on larger ones. Added gap-2 for spacing.
+          // The main container remains the same, ensuring two sections: details (flex-1) and button (flex-shrink-0)
           className="flex flex-col sm:flex-row justify-between items-start sm:items-center border dark:border-gray-700 p-3 rounded-md bg-gray-50 dark:bg-gray-800"
         >
-          {/* File Details Section - ensure it takes remaining space and allows truncation */}
+          {/* File Details Section - This is the primary flexible area */}
           <div className="flex-1 min-w-0 pr-2">
+            {/* Invoice File Link */}
             <Button
               variant="link"
-              // Adjust styling for better click area and text alignment
               className="p-0 text-left h-auto justify-start text-sm font-medium truncate w-full dark:text-gray-300"
               onClick={() => window.open(inv.file_url, "_blank")}
             >
               <Search className="w-4 h-4 mr-1 text-blue-500 flex-shrink-0" />
               <span className="truncate">{inv.file_name}</span> 
             </Button>
+            
+            {/* Upload Date */}
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Uploaded: {formatDateGlobal(inv.created_at)}
             </p>
+            
+            {/* 🚨 CONSOLIDATED GRN DETAILS HERE 🚨 */}
+            {(inv.grn_number && inv.grn_date) && (
+              <div className="mt-1 text-xs font-semibold text-green-700 dark:text-green-400 bg-green-100 dark:bg-green-900/50 p-1 rounded-sm inline-block">
+                GRN: {inv.grn_number} (on {formatDateGlobal(inv.grn_date)})
+              </div>
+            )}
+            {/* ------------------------------------ */}
+            {/* Purchase Booking Status Badge (NEW) */}
+                {(inv.purchase_booking_number && inv.purchase_booking_date) && (
+                    <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/50 p-1 rounded-sm inline-block">
+                    PB: {inv.purchase_booking_number}
+                  </div>
+                )}
+                
+                {/* Add a pending status if GRN is missing but PB is not yet available (optional) */}
+                {(!inv.grn_number && !inv.purchase_booking_number) && (
+                    <div className="text-xs font-medium text-yellow-700 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/50 p-1 rounded-sm inline-block">
+                    Pending Processing
+                  </div>
+                )}
           </div>
 
-          {/* Delete Button Section - prevent it from shrinking and ensure proper margin/padding */}
+          {/* Delete Button Section - This stays on the right and doesn't shrink */}
           <div className="mt-2 sm:mt-0 flex-shrink-0">
             <Button
               variant="destructive"
               size="sm"
-              // Ensure button is always aligned to the right on smaller screens if needed
               className="w-full sm:w-auto"
               disabled={isLocked || deleteLoading === inv.invoice_id}
               onClick={() => handleDeleteInvoice(inv.invoice_id)}
@@ -226,6 +252,73 @@ const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDe
     )}
   </div>
 );
+
+const InvoiceManagementSection = ({
+  newlyUploaded,
+  previouslyUploaded,
+  isLocked,
+  deleteLoading,
+  handleDeleteInvoice,
+  setIsInvoiceDialogOpen,
+  handleInvoiceUpload,
+  isInvoiceDialogOpen,
+}) => {
+  const hasInvoices = newlyUploaded.length > 0 || previouslyUploaded.length > 0;
+
+  return (
+    <section className="space-y-4 p-4 border rounded-lg dark:border-gray-700">
+      <h3 className="font-semibold text-base">Invoice Management 🧾</h3>
+
+      {/* Upload Button */}
+      <Button
+        className="w-full"
+        disabled={isLocked}
+        onClick={() => setIsInvoiceDialogOpen(true)}
+      >
+        Upload New Invoice
+      </Button>
+
+      {/* Upload Dialog */}
+      <InvoiceDialog
+        open={isInvoiceDialogOpen}
+        setOpen={setIsInvoiceDialogOpen}
+        onUpload={handleInvoiceUpload}
+      />
+
+      {/* --- Invoice Lists --- */}
+      {hasInvoices ? (
+        <>
+          {/* Newly Uploaded Invoices List */}
+          {newlyUploaded.length > 0 && (
+            <InvoiceListSection
+              title="Newly Uploaded Invoices "
+              invoices={newlyUploaded}
+              isLocked={isLocked}
+              deleteLoading={deleteLoading}
+              handleDeleteInvoice={handleDeleteInvoice}
+            />
+          )}
+
+          {/* Previously Uploaded Invoices List */}
+          {previouslyUploaded.length > 0 && (
+            <InvoiceListSection
+              title="Previously Uploaded Invoices"
+              invoices={previouslyUploaded}
+              isLocked={isLocked}
+              deleteLoading={deleteLoading}
+              handleDeleteInvoice={handleDeleteInvoice}
+            />
+          )}
+        </>
+      ) : (
+        // No Invoices Uploaded Yet
+        <p className="text-center text-sm text-gray-500 dark:text-gray-400">
+          No invoices uploaded for this Purchase Order yet.
+        </p>
+      )}
+    </section>
+  );
+};
 
 
 // 3. Main Component
@@ -294,6 +387,7 @@ export default function GateEntryBifurcation({ entry }) {
     try {
       const list = await ProcurementPoProcessingInvoiceService.getPoInvoice(orderNumber);
       setInvoiceData(list || []);
+      console.log("Fetched Invoices:", list);
     } catch {
       setInvoiceData([]);
     }
@@ -374,32 +468,61 @@ export default function GateEntryBifurcation({ entry }) {
 
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
-    const payload = {
-      process_type: processType,
-      vendor_name: selectedVendor,
-      document_remarks: form.document_remarks,
-      po_number: form.po_number,
-      remarks:
-        processType === "free_sample" ? freeSampleRemarks : form.document_remarks,
-    };
+    
+    // 1. Find the latest GRN number from the list of invoices
+    let grnNumber = null;
+    
+    if (form.po_number && (processType === "purchase_goods" || processType === "job_work")) {
+      // Assuming the latest invoice is the one we want the GRN from, or the first one with a GRN
+      const invoiceWithGrn = [...invoiceData].find(inv => inv.grn_number);
+      if (invoiceWithGrn) {
+        grnNumber = invoiceWithGrn.grn_number;
+      }
+    }
 
-    try {
-      setSubmitLoading(true);
-      await GateEntryPointService.updateGateEntry(entry.id, payload);
-      toast.success(isLocked ? "Process updated" : "Process submitted");
+let PurchaseBookingNo = null;
 
-      // Set lock true after initial submit or update, and redirect
-      setIsLocked(true); 
-      setTimeout(() => {
-        window.location.replace("/procurement/process");
-      }, 1000);
-    } catch (err) {
-      console.error(err);
-      toast.error(isLocked ? "Update failed" : "Submit failed");
-    } finally {
-      setSubmitLoading(false);
+    if(form.po_number && (processType === "purchase_goods" || processType === "job_work")) {
+      const invoiceWithPb = [...invoiceData].find(inv=> inv.purchase_booking_number);
+      if(invoiceWithPb) {
+        PurchaseBookingNo = invoiceWithPb.purchase_booking_number;
+      }
     }
-  };
+
+
+
+   const payload = {
+      process_type: processType,
+      vendor_name: selectedVendor,
+      // If document/free_sample, use document_remarks. If PO/Job Work, use the new 'remarks' field.
+      document_remarks: form.document_remarks, 
+      po_number: form.po_number,
+      remarks: 
+        (processType === "purchase_goods" || processType === "job_work") 
+          ? form.remarks // Use the specific 'remarks' field for PO/Job Work
+          : form.document_remarks, // For document/free_sample, use document_remarks for backward compatibility
+      // 2. Add GRN Number to the payload if found and if applicable
+      ...(grnNumber && { grn_number: grnNumber }),
+      ...(PurchaseBookingNo && { purchase_booking_number: PurchaseBookingNo }),
+    };
+
+    try {
+      setSubmitLoading(true);
+      await GateEntryPointService.updateGateEntry(entry.id, payload);
+      toast.success(isLocked ? "Process updated" : "Process submitted");
+
+      // Set lock true after initial submit or update, and redirect
+      setIsLocked(true); 
+      setTimeout(() => {
+        window.location.replace("/procurement/process");
+      }, 1000);
+    } catch (err) {
+      console.error(err);
+      toast.error(isLocked ? "Update failed" : "Submit failed");
+    } finally {
+      setSubmitLoading(false);
+    }
+  };
 
   const handlePoSelection = (orderNumber) => {
     updateField("po_number", orderNumber);
@@ -410,6 +533,10 @@ export default function GateEntryBifurcation({ entry }) {
     updateField("po_number", "");
     setInvoiceData([]);
   }
+
+  const [showGrnUI, setShowGrnUI] = useState(true);
+  const [showPbUI, setShowPbUI] = useState(true);
+
 
   // --- NEW LOGIC: Separate Invoices ---
   const { newlyUploaded, previouslyUploaded } = useMemo(() => {
@@ -437,6 +564,65 @@ export default function GateEntryBifurcation({ entry }) {
     return { newlyUploaded: newly, previouslyUploaded: previous };
   }, [invoiceData]);
   // --- END NEW LOGIC ---
+
+  const {targetInvoiceForGrn,shouldShowGrnUpload} = useMemo(()=>{
+    const isInPoFlow = processType ==="purchase_goods" || processType === "job_work";
+    const poSelected = Boolean(form.po_number);
+
+    if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
+        return { targetInvoiceForGrn: null, shouldShowGrnUpload: false };
+    }
+    
+    const isInitialSubmission = !entry?.process_type;
+
+    const allInvoices = [...newlyUploaded, ...previouslyUploaded];
+
+    const invoiceToProcess = allInvoices.find(inv => 
+        !inv.grn_number && !inv.grn_date 
+    );
+
+    const showGrnUpload = invoiceToProcess && !isLocked && !isInitialSubmission && showGrnUI;
+
+    return {
+        targetInvoiceForGrn: invoiceToProcess,
+        shouldShowGrnUpload: showGrnUpload,
+      };
+
+
+
+  },[processType,form.po_number,newlyUploaded,previouslyUploaded,isLocked,invoiceData,showGrnUI])
+
+  // --- NEW LOGIC: Determine Purchase Booking Target ---
+const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
+    const isInPoFlow = processType === "purchase_goods" || processType === "job_work";
+    const poSelected = Boolean(form.po_number);
+
+    if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
+        return { targetInvoiceForPB: null, shouldShowPBUpload: false };
+    }
+
+    const allInvoices = [...newlyUploaded, ...previouslyUploaded];
+
+    const isInitialSubmission = !entry?.process_type;
+
+    // Find the first invoice that has a GRN but is missing the PB number/date
+    const invoiceToProcess = allInvoices.find(inv =>
+        // Must have GRN completed
+        Boolean(inv.grn_number) && 
+        // Must NOT have Purchase Booking completed
+        !inv.purchase_booking_number && 
+        !inv.purchase_booking_date
+    );
+
+    // Show the PB component if there's an invoice needing PB, and the form is not locked.
+    const showPBUpload = Boolean(invoiceToProcess) && !isLocked && !isInitialSubmission && showPbUI;
+
+    return {
+        targetInvoiceForPB: invoiceToProcess,
+        shouldShowPBUpload: showPBUpload,
+    };
+}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData,showPbUI]);
+// --- END NEW LOGIC ---
 
 
   return (
@@ -598,63 +784,87 @@ export default function GateEntryBifurcation({ entry }) {
                 <Input placeholder="Select a vendor first" disabled className="dark:bg-gray-800 dark:border-gray-700" />
             )}
           </div>
+
+          <div className="space-y-2 pt-2">
+            <Label htmlFor="inward-remarks">Inward Remarks (PO/Job Work)</Label>
+            <Input
+              id="inward-remarks"
+              value={form.remarks}
+              onChange={(e) => updateField("remarks", e.target.value)}
+              className="dark:bg-gray-800 dark:border-gray-700"
+              placeholder="Add any specific remarks for this inward process..."
+              disabled={isLocked}
+            />
+          </div>
         </section>
       )}
 
       {/* INVOICE UPLOAD & LISTING (Modified) */}
-      {form.po_number && (
-        <section className="space-y-4 p-4 border rounded-lg dark:border-gray-700">
-          <h3 className="font-semibold text-base">Invoice Management 🧾</h3>
+    
+{/* INVOICE / GRN FLOW - Appears only if PO is selected */}
+{form.po_number && (
+    <section className="space-y-4">
+        {shouldShowGrnUpload ? (
+            // 🚨 CASE 1: GRN Upload is the next required step
+            <div className="bg-yellow-50 dark:bg-yellow-950/50 p-4 rounded-lg border border-yellow-200 dark:border-yellow-800">
+                <h4 className="font-bold text-yellow-800 dark:text-yellow-300 mb-3 flex items-center">
+                    <span>
+    Grn  Required for GateEntry: {targetInvoiceForGrn.file_name}
+  </span>
 
-          {/* Upload Button/Dialog */}
-          <Button
-            className="w-full"
-            disabled={isLocked}
-            onClick={() => setIsInvoiceDialogOpen(true)}
-          >
-            Upload New Invoice
-          </Button>
+  <button
+    onClick={() => setShowGrnUI(false)}
+    className="text-red-600 hover:text-red-800 transition"
+  >
+    <X className="w-5 h-5" />
+  </button>
+                </h4>
 
-          <InvoiceDialog
-            open={isInvoiceDialogOpen}
-            setOpen={setIsInvoiceDialogOpen}
-            onUpload={handleInvoiceUpload}
-          />
 
-          {/* Newly Uploaded Invoices List */}
-          {(newlyUploaded.length > 0 || previouslyUploaded.length > 0) && (
-            <>
-              {newlyUploaded.length > 0 && (
-                <InvoiceListSection
-                  title="Newly Uploaded Invoices "
-                  invoices={newlyUploaded}
-                  isLocked={isLocked}
-                  deleteLoading={deleteLoading}
-                  handleDeleteInvoice={handleDeleteInvoice}
+                <GrnUploadComponent
+                    gateEntryData={entry}
+                    invoiceData={targetInvoiceForGrn} 
+                    onGrnSubmitSuccess={() => fetchInvoice(form.po_number)}
+                    
                 />
-              )}
+            </div>
+        ) :
+        shouldShowPBUpload ? (
+            // 🚨 CASE 2: PURCHASE BOOKING is the next required step (Next Priority)
+            <div className="bg-blue-50 dark:bg-blue-950/50 p-4 rounded-lg border border-blue-200 dark:border-blue-800">
+                <h4 className="font-bold text-blue-800 dark:text-blue-300 mb-3 flex items-center">
+                    <span>
+    Purchase Booking Required for Invoice: {targetInvoiceForPB.file_name}
+  </span>
 
-              {/* Previously Uploaded Invoices List */}
-              {previouslyUploaded.length > 0 && (
-                <InvoiceListSection
-                  title="Previously Uploaded Invoices"
-                  invoices={previouslyUploaded}
-                  isLocked={isLocked}
-                  deleteLoading={deleteLoading}
-                  handleDeleteInvoice={handleDeleteInvoice}
+  <button
+    onClick={() => setShowPbUI(false)}
+    className="text-red-600 hover:text-red-800 transition"
+  >
+    <X className="w-5 h-5" />
+  </button>
+                </h4>
+                <PurchaseBookingComponent
+                    invoiceData={targetInvoiceForPB} 
+                    onPBSubmitSuccess={() => fetchInvoice(form.po_number)}
+                    isLocked={isLocked}
                 />
-              )}
-            </>
-          )}
-
-          {(newlyUploaded.length === 0 && previouslyUploaded.length === 0) && (
-            <p className="text-center text-sm text-gray-500 dark:text-gray-400">
-              No invoices uploaded for this Purchase Order yet.
-            </p>
-          )}
-
-        </section>
-      )}
+            </div>
+        ) : (
+            // 🚨 CASE 2: RENDER STANDARD INVOICE UPLOAD/LISTING
+            <InvoiceManagementSection
+                newlyUploaded={newlyUploaded}
+                previouslyUploaded={previouslyUploaded}
+                isLocked={isLocked}
+                deleteLoading={deleteLoading}
+                handleDeleteInvoice={handleDeleteInvoice}
+                setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
+                handleInvoiceUpload={handleInvoiceUpload} 
+                isInvoiceDialogOpen={isInvoiceDialogOpen} 
+            />
+        )}
+    </section>
+)}
 
       {/* SUBMIT / UPDATE / UNLOCK BUTTONS (Modified based on new invoice check) */}
       {isLocked ? (

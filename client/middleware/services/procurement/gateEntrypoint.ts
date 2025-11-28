@@ -17,10 +17,52 @@ export class GateEntryPointService{
 
     }
 
-    public static getAllGateEntries(page: number, limit: number): CancelablePromise<any> {
+    public static getGateEntryPoPending(page: number, limit: number): CancelablePromise<any> {
   return __request(OpenAPI, {
     method: "GET",
     url: "/procurement/gate-entry/list",
+    query: {
+      page,
+      limit,
+    },
+    errors: {
+      500: "Internal Server Error",
+    },
+  });
+}
+
+public static getGateEntryByInvoiceUpload(page: number, limit: number): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/procurement/gate-entry/list/po-uploaded",
+    query: {
+      page,
+      limit,
+    },
+    errors: {
+      500: "Internal Server Error",
+    },
+  });
+}
+
+public static getGateEntryByGrnUpload(page: number, limit: number): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/procurement/gate-entry/list/pb-uploaded",
+    query: {
+      page,
+      limit,
+    },
+    errors: {
+      500: "Internal Server Error",
+    },
+  });
+}
+
+public static getGateEntryByClosed(page: number, limit: number): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/procurement/gate-entry/list/process-closed",
     query: {
       page,
       limit,

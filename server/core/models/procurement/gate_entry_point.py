@@ -29,6 +29,11 @@ class GateEntry(db.Model):
     # Status & workflow
     status = db.Column(db.String(50), default="received", nullable=False)
 
+    grn_number = db.Column(db.String(200), nullable=True)
+
+    purchase_booking_number = db.Column(db.String(200), nullable=True)
+
+
     # Audit fields
     in_time = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)

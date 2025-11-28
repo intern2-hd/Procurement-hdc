@@ -8,11 +8,32 @@ from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
 from core.models.procurement.gate_entry_point import GateEntry
-from sqlalchemy import func
+from sqlalchemy import func,or_,and_
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from datetime import date
 
 gate_entry_resource = Blueprint("gate_entry_resource", __name__)
+
+def serialize_gate_entry(g):
+    return {
+        "id": g.id,
+        "gate_entry_no": g.gate_entry_no,
+        "parcel_name": g.parcel_name,
+        "no_of_packets": g.no_of_packets,
+        "bill_no": g.bill_no,
+        "po_number": g.po_number,
+        "status": g.status,
+        "in_time": g.in_time.isoformat() if g.in_time else None,
+        "created_at": g.created_at.isoformat(),
+        "updated_at": g.updated_at.isoformat(),
+        "document_remarks": g.document_remarks,
+        "process_type": g.process_type,
+        "remarks": g.remarks,
+        "vendor_name": g.vendor_name,
+        "grn_number": g.grn_number,
+        "purchase_booking_number": g.purchase_booking_number
+    }
+
 
 
 @gate_entry_resource.route("/create", methods=["POST"], strict_slashes=False)
@@ -84,61 +105,189 @@ def create_gate_entry(user_id,user_role):
 @gate_entry_resource.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
-def list_gate_entries(user_id, user_role):
+def list_po_pending_entries(user_id, user_role):
     try:
-        # Read pagination params
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
-
         offset = (page - 1) * limit
 
-        # Count total records
-        total_count = db.session.query(func.count(GateEntry.id)).scalar()
+        base_filter = or_(
+            GateEntry.po_number == None,
+            GateEntry.po_number == "",
+        )
+
+        total_count = db.session.query(func.count(GateEntry.id)) \
+            .filter(base_filter).scalar()
+
         total_pages = max((total_count + limit - 1) // limit, 1)
 
-        # Fetch paginated data
         query = (
             db.select(GateEntry)
-            .order_by(GateEntry.created_at.desc())
+            .where(base_filter)
+            .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
         )
 
         gate_entries = db.session.execute(query).scalars().all()
 
-        # Serialize rows
-        serialized = []
-        for g in gate_entries:
-            serialized.append({
-                "id": g.id,
-                "gate_entry_no": g.gate_entry_no,
-                "parcel_name": g.parcel_name,
-                "no_of_packets": g.no_of_packets,
-                "bill_no": g.bill_no,
-                "po_number": g.po_number,
-                "status": g.status,
-                "in_time": g.in_time.isoformat() if g.in_time else None,
-                "created_at": g.created_at.isoformat(),
-                "updated_at": g.updated_at.isoformat(),
-                "document_remarks": g.document_remarks,
-                "process_type": g.process_type,
-                "remarks": g.remarks,
-                "vendor_name": g.vendor_name,
-            })
+        serialized = [serialize_gate_entry(g) for g in gate_entries]
 
-        return APIResponse.respond(
-            {
-                "entries": serialized,
-                "page": page,
-                "limit": limit,
-                "total_count": total_count,
-                "total_pages": total_pages,
-            },
-            200,
-        )
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
 
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+    
+
+
+@gate_entry_resource.route("/list/po-uploaded", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
+def list_po_uploaded_entries(user_id, user_role):
+    try:
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 20))
+        offset = (page - 1) * limit
+
+        base_filter = and_(
+        GateEntry.po_number.isnot(None),
+        GateEntry.po_number != "",
+
+        or_(GateEntry.grn_number == None, GateEntry.grn_number == ""),
+        or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
+    )
+
+        total_count = db.session.query(func.count(GateEntry.id)) \
+            .filter(base_filter).scalar()
+
+        total_pages = max((total_count + limit - 1) // limit, 1)
+
+        query = (
+            db.select(GateEntry)
+            .where(base_filter)
+            .order_by(GateEntry.created_at.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+        gate_entries = db.session.execute(query).scalars().all()
+
+        serialized = [serialize_gate_entry(g) for g in gate_entries]
+
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
+
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+    
+
+@gate_entry_resource.route("/list/pb-uploaded",methods=["GET"],strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
+def list_pb_uploaded_entries(user_id,user_role):
+    try:
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 20))
+        offset = (page - 1) * limit
+
+        base_filter = and_(
+        GateEntry.po_number.isnot(None),
+        GateEntry.po_number != "",
+
+        GateEntry.grn_number.isnot(None),
+        GateEntry.grn_number != "",
+
+        or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
+    )
+
+        total_count = db.session.query(func.count(GateEntry.id)) \
+            .filter(base_filter).scalar()
+        
+        total_pages =  max((total_count + limit - 1) // limit, 1)
+        
+        query = (
+            db.select(GateEntry)
+            .where(base_filter)
+            .order_by(GateEntry.created_at.asc())
+            .limit(limit)
+            .offset(offset)
+            )
+        
+        gate_entries = db.session.execute(query).scalars().all()
+
+        serialized = [serialize_gate_entry(g) for g in gate_entries]
+
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+@gate_entry_resource.route("/list/process-closed", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def list_process_closed_entries(user_id, user_role):
+    try:
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 20))
+        offset = (page - 1) * limit
+
+        base_filter = and_(
+           GateEntry.po_number.isnot(None),
+    GateEntry.po_number != "",
+
+    GateEntry.grn_number.isnot(None),
+    GateEntry.grn_number != "",
+
+    GateEntry.purchase_booking_number.isnot(None),
+    GateEntry.purchase_booking_number != ""
+        )
+
+        total_count = db.session.query(func.count(GateEntry.id)) \
+            .filter(base_filter).scalar()
+
+        total_pages = max((total_count + limit - 1) // limit, 1)
+
+        query = (
+            db.select(GateEntry)
+            .where(base_filter)
+            .order_by(GateEntry.created_at.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+        gate_entries = db.session.execute(query).scalars().all()
+        serialized = [serialize_gate_entry(g) for g in gate_entries]
+
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
+
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+    
+    
 
 
 @gate_entry_resource.route("/detail/<int:id>", methods=["GET"], strict_slashes=False)
@@ -164,6 +313,7 @@ def gate_entry_detail(user_id, user_role, id):
             "document_remarks": gate_entry.document_remarks,
             "process_type": gate_entry.process_type,
             "remarks": gate_entry.remarks
+            
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -216,6 +366,8 @@ def update_gate_entry_status(user_id, user_role, id):
         vendor_name = gate_data.get("vendor_name")
         document_remarks = gate_data.get("document_remarks")
         remarks = gate_data.get("remarks")
+        grn_number = gate_data.get("grn_number")
+        purchase_booking_number = gate_data.get("purchase_booking_number")
 
         # -------------------------
         # Fetch Gate Entry record
@@ -245,6 +397,8 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.process_type = process_type
             entry.po_number = po_number
             entry.vendor_name = vendor_name or ""
+            entry.grn_number = grn_number
+            entry.purchase_booking_number = purchase_booking_number
 
             # Job work includes remarks
             entry.remarks = remarks or ""
@@ -268,6 +422,8 @@ def update_gate_entry_status(user_id, user_role, id):
                 "process_type": entry.process_type,
                 "po_number": entry.po_number,
                 "document_remarks": entry.document_remarks,
+                "grn_number": entry.grn_number,
+                "purchase_booking_number": entry.purchase_booking_number,
                 "vendor_name": entry.vendor_name,
                 "remarks": entry.remarks,
                 "updated_by": entry.updated_by,
