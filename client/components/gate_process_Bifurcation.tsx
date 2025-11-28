@@ -25,6 +25,9 @@ import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 import GrnUploadComponent from "./grn-upload-invoice";
+import PurchaseBookingComponent from "./purchase-booking-componant";
+
+
 
 // --- Custom Components for better UX (Unchanged) ---
 
@@ -212,7 +215,19 @@ const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDe
               </div>
             )}
             {/* ------------------------------------ */}
-            
+            {/* Purchase Booking Status Badge (NEW) */}
+                {(inv.purchase_booking_number && inv.purchase_booking_date) && (
+                    <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/50 p-1 rounded-sm inline-block">
+                    PB: {inv.purchase_booking_number}
+                  </div>
+                )}
+                
+                {/* Add a pending status if GRN is missing but PB is not yet available (optional) */}
+                {(!inv.grn_number && !inv.purchase_booking_number) && (
+                    <div className="text-xs font-medium text-yellow-700 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/50 p-1 rounded-sm inline-block">
+                    Pending Processing
+                  </div>
+                )}
           </div>
 
           {/* Delete Button Section - This stays on the right and doesn't shrink */}
@@ -465,6 +480,15 @@ export default function GateEntryBifurcation({ entry }) {
       }
     }
 
+let PurchaseBookingNo = null;
+
+    if(form.po_number && (processType === "purchase_goods" || processType === "job_work")) {
+      const invoiceWithPb = [...invoiceData].find(inv=> inv.purchase_booking_number);
+      if(invoiceWithPb) {
+        PurchaseBookingNo = invoiceWithPb.purchase_booking_number;
+      }
+    }
+
 
 
    const payload = {
@@ -479,6 +503,7 @@ export default function GateEntryBifurcation({ entry }) {
           : form.document_remarks, // For document/free_sample, use document_remarks for backward compatibility
       // 2. Add GRN Number to the payload if found and if applicable
       ...(grnNumber && { grn_number: grnNumber }),
+      ...(PurchaseBookingNo && { purchase_booking_number: PurchaseBookingNo }),
     };
 
     try {
@@ -508,6 +533,10 @@ export default function GateEntryBifurcation({ entry }) {
     updateField("po_number", "");
     setInvoiceData([]);
   }
+
+  const [showGrnUI, setShowGrnUI] = useState(true);
+  const [showPbUI, setShowPbUI] = useState(true);
+
 
   // --- NEW LOGIC: Separate Invoices ---
   const { newlyUploaded, previouslyUploaded } = useMemo(() => {
@@ -552,7 +581,7 @@ export default function GateEntryBifurcation({ entry }) {
         !inv.grn_number && !inv.grn_date 
     );
 
-    const showGrnUpload = invoiceToProcess && !isLocked && !isInitialSubmission;
+    const showGrnUpload = invoiceToProcess && !isLocked && !isInitialSubmission && showGrnUI;
 
     return {
         targetInvoiceForGrn: invoiceToProcess,
@@ -561,7 +590,39 @@ export default function GateEntryBifurcation({ entry }) {
 
 
 
-  },[processType,form.po_number,newlyUploaded,previouslyUploaded,isLocked,invoiceData])
+  },[processType,form.po_number,newlyUploaded,previouslyUploaded,isLocked,invoiceData,showGrnUI])
+
+  // --- NEW LOGIC: Determine Purchase Booking Target ---
+const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
+    const isInPoFlow = processType === "purchase_goods" || processType === "job_work";
+    const poSelected = Boolean(form.po_number);
+
+    if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
+        return { targetInvoiceForPB: null, shouldShowPBUpload: false };
+    }
+
+    const allInvoices = [...newlyUploaded, ...previouslyUploaded];
+
+    const isInitialSubmission = !entry?.process_type;
+
+    // Find the first invoice that has a GRN but is missing the PB number/date
+    const invoiceToProcess = allInvoices.find(inv =>
+        // Must have GRN completed
+        Boolean(inv.grn_number) && 
+        // Must NOT have Purchase Booking completed
+        !inv.purchase_booking_number && 
+        !inv.purchase_booking_date
+    );
+
+    // Show the PB component if there's an invoice needing PB, and the form is not locked.
+    const showPBUpload = Boolean(invoiceToProcess) && !isLocked && !isInitialSubmission && showPbUI;
+
+    return {
+        targetInvoiceForPB: invoiceToProcess,
+        shouldShowPBUpload: showPBUpload,
+    };
+}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData,showPbUI]);
+// --- END NEW LOGIC ---
 
 
   return (
@@ -747,12 +808,46 @@ export default function GateEntryBifurcation({ entry }) {
             // 🚨 CASE 1: GRN Upload is the next required step
             <div className="bg-yellow-50 dark:bg-yellow-950/50 p-4 rounded-lg border border-yellow-200 dark:border-yellow-800">
                 <h4 className="font-bold text-yellow-800 dark:text-yellow-300 mb-3 flex items-center">
-                    📝 GRN Required for Gate Entry
+                    <span>
+    Grn  Required for GateEntry: {targetInvoiceForGrn.file_name}
+  </span>
+
+  <button
+    onClick={() => setShowGrnUI(false)}
+    className="text-red-600 hover:text-red-800 transition"
+  >
+    <X className="w-5 h-5" />
+  </button>
                 </h4>
+
+
                 <GrnUploadComponent
                     gateEntryData={entry}
                     invoiceData={targetInvoiceForGrn} 
                     onGrnSubmitSuccess={() => fetchInvoice(form.po_number)}
+                    
+                />
+            </div>
+        ) :
+        shouldShowPBUpload ? (
+            // 🚨 CASE 2: PURCHASE BOOKING is the next required step (Next Priority)
+            <div className="bg-blue-50 dark:bg-blue-950/50 p-4 rounded-lg border border-blue-200 dark:border-blue-800">
+                <h4 className="font-bold text-blue-800 dark:text-blue-300 mb-3 flex items-center">
+                    <span>
+    Purchase Booking Required for Invoice: {targetInvoiceForPB.file_name}
+  </span>
+
+  <button
+    onClick={() => setShowPbUI(false)}
+    className="text-red-600 hover:text-red-800 transition"
+  >
+    <X className="w-5 h-5" />
+  </button>
+                </h4>
+                <PurchaseBookingComponent
+                    invoiceData={targetInvoiceForPB} 
+                    onPBSubmitSuccess={() => fetchInvoice(form.po_number)}
+                    isLocked={isLocked}
                 />
             </div>
         ) : (
