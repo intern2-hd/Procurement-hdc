@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import GateEntryList from "@/components/gate-entry-list";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
+type TabType = "pending" | "invoice-uploaded" | "grn-uploaded" | "closed";
+
 export default function GateEntryPage() {
   const [entries, setEntries] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -12,27 +14,36 @@ export default function GateEntryPage() {
   const limit = 20;
   const [totalPages, setTotalPages] = useState(1);
 
-  // ✅ TAB STATE MOVED HERE
-  const [activeTab, setActiveTab] = useState<"pending" | "grn">("pending");
-
+  const [activeTab, setActiveTab] = useState<TabType>("pending");
   const [totalCount, setTotalCount] = useState(0);
 
-
-  // 🔄 Fetch gate entries based on tab
   const loadGateEntries = async () => {
     try {
       setIsLoading(true);
-
       let data;
 
-      if (activeTab === "pending") {
-        data = await GateEntryPointService.getGateEntryPoPending(page, limit);
-      } else {
-        data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
+      switch (activeTab) {
+        case "pending":
+          data = await GateEntryPointService.getGateEntryPoPending(page, limit);
+          break;
+
+        case "invoice-uploaded":
+          data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
+          break;
+
+        case "grn-uploaded":
+          data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
+          break;
+
+        case "closed":
+          data = await GateEntryPointService.getGateEntryByClosed(page, limit);
+          break;
+
+        default:
+          data = { entries: [], total_pages: 1, total_count: 0 };
       }
 
       setEntries(data.entries || []);
-      console.log(data,"chekcing count ...");
       setTotalPages(data.total_pages || 1);
       setTotalCount(data.total_count || 0);
 
@@ -43,7 +54,6 @@ export default function GateEntryPage() {
     }
   };
 
-  // Reload when page or tab changes
   useEffect(() => {
     loadGateEntries();
   }, [page, activeTab]);
@@ -59,7 +69,6 @@ export default function GateEntryPage() {
       total_count={totalCount}
       activeTab={activeTab}
       setActiveTab={setActiveTab}
-      setActiveTab={setActiveTab} // ✅ pass control
     />
   );
 }
