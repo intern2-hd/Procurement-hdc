@@ -39,10 +39,10 @@ def login_link(user, link, phone_number, stype="normal"):
         "pass": password,
         "sender": sender,
         "phone": phone_number,
-        "text": "team_notified",
+        "text": "hair_drama_login_notification_1",
         "priority": priority,
         "stype": stype,
-        "params": f"{user},{link}",
+        "Params": f"{user},{link}",
     }
 
     try:
