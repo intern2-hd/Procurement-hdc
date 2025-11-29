@@ -82,6 +82,75 @@ const getLast30Days = (endDate: Date) => {
   }
   return dates;
 };
+const aggregateProducts = (products: DashboardData[]): DashboardData[] => {
+  const map = new Map<number, DashboardData>();
+
+  // Helper to normalize and merge multiple string fields
+  const mergeAndUnique = (
+    existingValue: string | string[] | undefined,
+    newValue: string | string[] | undefined,
+  ): string => {
+    // Normalize to array of unique, cleaned strings, ignoring "N/A"
+    const normalize = (value: string | string[] | undefined): string[] => {
+      if (!value) return [];
+
+      let values: string[];
+      if (Array.isArray(value)) {
+        values = value;
+      } else {
+        // Split by comma and trim whitespace
+        values = String(value)
+          .split(",")
+          .map((s) => s.trim());
+      }
+
+      return values.filter((val) => val && val.toLowerCase() !== "n/a");
+    };
+
+    const existingValues = normalize(existingValue);
+    const newValues = normalize(newValue);
+
+    // Combine and keep unique values
+    const combined = [...existingValues, ...newValues];
+    return Array.from(new Set(combined)).join(", ");
+  };
+
+  products.forEach((product) => {
+    const id = product.id;
+
+    if (map.has(id)) {
+      const existing = map.get(id)!;
+
+      // Merge owner_name
+      existing.owner_name = mergeAndUnique(existing.owner_name, product.owner_name);
+
+      // Merge collection_name
+      existing.collection_name = mergeAndUnique(
+        existing.collection_name,
+        product.collection_name,
+      );
+
+      // Merge procurement_types (handles cases where field might be string[] or string)
+      existing.procurement_types = mergeAndUnique(
+        existing.procurement_types,
+        product.procurement_types,
+      );
+
+      // You might want to decide which metric to keep if others differ (e.g., higher average_run_rate)
+      // For simplicity, we keep the first occurrence of other metrics.
+    } else {
+      // Keep the first unique product found
+      map.set(id, {
+        ...product,
+        procurement_types: Array.isArray(product.procurement_types)
+          ? product.procurement_types.join(", ")
+          : product.procurement_types,
+      });
+    }
+  });
+
+  return Array.from(map.values());
+};
 
 // const dateColumns = getLast30Days();
 
