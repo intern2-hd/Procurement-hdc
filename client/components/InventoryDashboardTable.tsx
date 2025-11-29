@@ -163,7 +163,7 @@ export const InventoryDashboardTable = ({
   setIsViewChanging,
 }: InventoryDashboardTableProps) => {
   const dateColumns = getLast30Days(endDate);
-  const data = aggregateProducts(rawData);
+  const data = rawData;
 
   const getStatusIcon = (metric: DashboardData["daily_metrics"][0]) => {
     if (metric.available_stock === 0) {
@@ -222,9 +222,11 @@ export const InventoryDashboardTable = ({
     {
       key: "procurement_types",
       label: "Procurement Type",
-      // We add a render function to join the array into a nice string
+      // Use the value directly, since the backend will now return an aggregated string
       render: (product: DashboardData) =>
-        product.procurement_types?.join(", ") || "N/A",
+        (typeof product.procurement_types === "string"
+          ? product.procurement_types
+          : product.procurement_types?.join(", ")) || "N/A",
     },
     {
       key: "average_run_rate",
