@@ -54,6 +54,7 @@ import {
 } from "@/middleware/services/product-master/ProductBomingService";
 
 import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog";
+import BulkPrintLabelDialog from "@/components/BulkPrintLabelDialog"
 
 import imageCompression from "browser-image-compression";
 
@@ -183,6 +184,7 @@ function ProductsPage() {
 
     bombingData: [],
   });
+   const [showBulkPrintLabelDialog, setShowBulkPrintLabelDialog] = useState(false);
 
   // Define form fields in a dictionary-like structure
   const formFieldConfigs = [
@@ -818,6 +820,24 @@ function ProductsPage() {
               setOpen={setUploadDialogOpen}
               showUploadOptions={true}
             />
+            {role!==undefined && (role ===1 || role === 7 || role === 4)&&(
+             <Button onClick = {()=>setShowBulkPrintLabelDialog(true)}>Bulk Print Label</Button>
+            )}
+            {/* Dialog for Bulk Print Labels */}
+<Dialog
+  open={showBulkPrintLabelDialog}
+  onOpenChange={setShowBulkPrintLabelDialog}
+>
+  <DialogContent
+    aria-describedby="bulk-print-label-dialog"
+    className="max-w-full sm:max-w-[95vw] md:max-w-5xl p-0 h-[90vh] md:h-auto"
+  >
+    <BulkPrintLabelDialog
+      onClose={() => setShowBulkPrintLabelDialog(false)}
+    />
+  </DialogContent>
+</Dialog>
+
             {/*Dialog to create new products*/}
             <ProductFormDialog
               open={dialogOpen}
