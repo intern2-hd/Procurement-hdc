@@ -118,7 +118,7 @@ export default function GateEntryList({
       {/* HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold">Gate Entry points - Inward processing</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold">Inward processing</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Recent gate entries — click a row to process.
           </p>
@@ -145,7 +145,7 @@ export default function GateEntryList({
     setPage(1);
   }}
 >
-  Invoice Pending ({activeTab === "pending" ? total_count : ""})
+  Parcel Identification Pending ({activeTab === "pending" ? total_count : ""})
 </Button>
 
 <Button
@@ -155,7 +155,7 @@ export default function GateEntryList({
     setPage(1);
   }}
 >
-  PO Uploaded ({activeTab === "invoice-uploaded" ? total_count : ""})
+  GRN Pending ({activeTab === "invoice-uploaded" ? total_count : ""})
 </Button>
 
 <Button
@@ -165,7 +165,7 @@ export default function GateEntryList({
     setPage(1);
   }}
 >
-  GRN Uploaded ({activeTab === "grn-uploaded" ? total_count : ""})
+  Purchase Booking Pending ({activeTab === "grn-uploaded" ? total_count : ""})
 </Button>
 
 <Button
@@ -214,9 +214,7 @@ export default function GateEntryList({
               <TableHead>Name on Parcel</TableHead>
               <TableHead>No. Of Cartons</TableHead>
               <TableHead>Bill No</TableHead>
-              <TableHead>PO Number</TableHead>
-              <TableHead>Grn No</TableHead>
-              <TableHead>Purchase Booking No.</TableHead>
+              
               <TableHead>Invoice Status</TableHead>
               <TableHead>GRN Status</TableHead>
               <TableHead>PB Status</TableHead>
@@ -251,10 +249,7 @@ export default function GateEntryList({
                     <TableCell>{e.parcel_name || "—"}</TableCell>
                     <TableCell>{e.no_of_packets ?? "—"}</TableCell>
                     <TableCell>{e.bill_no || "—"}</TableCell>
-                    <TableCell className="max-w-[160px] truncate">{e.po_number || "—"}</TableCell>
-                    <TableCell className="max-w-[160px] truncate">{e.grn_number || "—"}</TableCell>
-                    <TableCell className="max-w-[160px] truncate">{e.purchase_booking_number || "—"}</TableCell>
-
+                    
                     <TableCell title={e.po_number ? "PO uploaded" : "PO not uploaded"}>
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -355,6 +350,7 @@ export default function GateEntryList({
                     <div>
                       <div><span className="font-semibold">PO No:</span> {e.po_number || "—"}</div>
                       <div><span className="font-semibold">Grn No:</span> {e.grn_number || "—"}</div>
+                      <div><span className="font-semibold">Pb No:</span> {e.purchase_booking_number || "—"}</div>
                     </div>
 
                     <div className="flex flex-col items-end space-y-1">
@@ -374,6 +370,16 @@ export default function GateEntryList({
                           }`}
                         >
                           {grnUploadedIndicator(e.grn_number)}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {pbUploadedIndicator(e.purchase_booking_number)}
                         </span>
                       </div>
                     </div>

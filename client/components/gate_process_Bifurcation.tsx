@@ -174,8 +174,7 @@ const POSelect = ({
   );
 };
 
-// --- Helper component for Invoice Listing ---
-// --- Helper component for Invoice Listing (IMPROVED UI) ---
+
 const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDeleteInvoice }) => (
   <div className="mt-4 space-y-3">
     <p className="font-medium text-sm border-b pb-2 dark:border-gray-700 text-gray-700 dark:text-gray-300">
@@ -592,7 +591,7 @@ let PurchaseBookingNo = null;
 
   },[processType,form.po_number,newlyUploaded,previouslyUploaded,isLocked,invoiceData,showGrnUI])
 
-  // --- NEW LOGIC: Determine Purchase Booking Target ---
+  
 const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
     const isInPoFlow = processType === "purchase_goods" || processType === "job_work";
     const poSelected = Boolean(form.po_number);
