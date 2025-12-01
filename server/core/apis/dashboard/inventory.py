@@ -1,6 +1,6 @@
 from flask import Blueprint, request
 from sqlalchemy import func, case, Float, cast, and_, or_, select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, subqueryload
 from sqlalchemy import literal_column
 from sqlalchemy.dialects.postgresql import array_agg
 from sqlalchemy import literal_column
@@ -512,27 +512,32 @@ def get_inventory_items(user_id, user_role):
     # We use OUTERJOINs to ensure we get all products, even those without tags.
     # Then, we filter the results using the subquery of IDs from step 1.
     paginated_query = (
-        db.session.query(
-            Product,
-            avg_rate_subquery.c.average_run_rate,
-            highest_rate_subquery.c.highest_run_rate,
-            highest_rate_subquery.c.highest_run_rate_date,
-            metrics_cte.c.daily_metrics_json,
-            tag_alias.owners.label("owner_name"),
-            tag_alias.name.label("collection_name"),
-            category_alias.code.label("category_code"),
-            subcategory_alias.code.label("subcategory_code"),
+        base_filtered_query.outerjoin(  # Use the query object from helper which contains filters
+            metrics_cte, Product.id == metrics_cte.c.product_id
         )
-        .outerjoin(Product.tag_links)
-        .outerjoin(tag_alias, ProductTag.tag)
-        .outerjoin(metrics_cte, Product.id == metrics_cte.c.product_id)
         .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
         .outerjoin(
             highest_rate_subquery, Product.id == highest_rate_subquery.c.product_id
         )
-        .outerjoin(category_alias, Product.category == category_alias.id)
-        .outerjoin(subcategory_alias, Product.sub_category == subcategory_alias.id)
-        .filter(Product.id.in_(filtered_product_ids_subquery))  # The critical filter
+        .outerjoin(productCategory, Product.category == productCategory.id)
+        .outerjoin(productSubCategory, Product.sub_category == productSubCategory.id)
+        # Eagerly load the M2M relationships (Tags and Procurement Types)
+        .options(
+            subqueryload(Product.tag_links).joinedload(ProductTag.tag),
+            subqueryload(Product.procurement_type_links).joinedload(
+                ProductProcurementType.procurement_type
+            ),
+        )
+        # Select the Product object and external fields
+        .with_entities(
+            Product,  # Select the ORM object
+            avg_rate_subquery.c.average_run_rate,
+            highest_rate_subquery.c.highest_run_rate,
+            highest_rate_subquery.c.highest_run_rate_date,
+            metrics_cte.c.daily_metrics_json,
+            productCategory.code.label("category_code"),
+            productSubCategory.code.label("subcategory_code"),
+        )
     )
 
     # 6. Apply sorting logic.
@@ -557,17 +562,29 @@ def get_inventory_items(user_id, user_role):
     # 7. Process the results into the final format.
     data_for_schema = []
     for (
-        product,
+        product,  # ORM Object
         avg_rate,
         highest_run_rate,
         highest_run_rate_date,
         daily_metrics_json,
-        owner_name,
-        collection_name,
         category_code,
         subcategory_code,
     ) in paginated_results.items:
-        proc_types = [pt.name for pt in product.procurement_types]
+
+        # --- NEW LOGIC: Extract the FIRST Owner/Collection from the ORM object ---
+        tag_link = product.tag_links[0] if product.tag_links else None
+        tag = tag_link.tag if tag_link else None
+
+        owner_name = tag.owners if tag and tag.owners else "N/A"
+        collection_name = tag.name if tag and tag.name else "N/A"
+
+        # NEW LOGIC: Extract ALL Procurement Types and join them
+        proc_types = [
+            pt_link.procurement_type.name
+            for pt_link in product.procurement_type_links
+            if pt_link.procurement_type
+        ]
+
         data_for_schema.append(
             {
                 "id": product.id,
@@ -577,8 +594,9 @@ def get_inventory_items(user_id, user_role):
                 "utilization": (
                     product.utilization.value if product.utilization else None
                 ),
-                "owner_name": owner_name or "N/A",
-                "collection_name": collection_name or "N/A",
+                # Use the ORM extracted fields (Owner, Collection)
+                "owner_name": owner_name,
+                "collection_name": collection_name,
                 "average_run_rate": float(avg_rate) if avg_rate is not None else 0.0,
                 "daily_metrics": daily_metrics_json or [],
                 "highest_daily_run_rate": (
@@ -589,10 +607,9 @@ def get_inventory_items(user_id, user_role):
                 ),
                 "category_code": category_code or "N/A",
                 "subcategory_code": subcategory_code or "N/A",
-                "procurement_types": proc_types,
+                "procurement_types": proc_types,  # Sending as a Python list
             }
         )
-
     final_response = {
         "data": inventory_dashboard_list_schema.dump(data_for_schema),
         "pagination": {
