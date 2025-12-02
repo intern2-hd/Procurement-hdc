@@ -8,6 +8,10 @@ import { useRouter } from "next/navigation";
 import { withAuth } from "@/components/auth/withAuth";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import GapTicketCreatorModal from "../GapTicketCreatorModal";
+import { User } from "@/middleware/models/User";
+import { UsersService } from "@/middleware";
+import { Product, ProductsService } from "@/middleware";
 import { Button } from "@/components/ui/button";
 import { OrderSummary } from "../order-summary";
 
@@ -36,7 +40,9 @@ const RemarksDialog = dynamic(() =>
 import {
   OrderSku,
   OrderSkuService,
+  SkuTicketDetail,
 } from "@/middleware/services/project-house/pendencyServices";
+import { TicketDetailsTable } from "@/components/TicketDetailsTable";
 import { PendencyTable } from "@/components/pendency-table";
 const SkuSummary = dynamic(
   () => import("@/components/sku-summary").then((mod) => mod.SkuSummary),
@@ -78,6 +84,17 @@ function PendencyClientPage() {
   const [lastStockUploadTime, setLastStockUploadTime] = useState<string | null>(
     null,
   );
+  const [ticketModalData, setTicketModalData] = useState<{
+    isOpen: boolean;
+    title: string;
+    sku: string | null;
+    items: SkuTicketDetail[];
+  }>({ isOpen: false, title: "", sku: null, items: [] });
+  const [isTicketModalLoading, setIsTicketModalLoading] = useState(false);
+  const [gapModalSkus, setGapModalSkus] = useState<any[]>([]);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [isGapModalOpen, setIsGapModalOpen] = useState(false);
+  const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [stockDialogOpen, setStockDialogOpen] = useState(false);
@@ -85,6 +102,7 @@ function PendencyClientPage() {
   const [isPriorityDialogOpen, setIsPriorityDialogOpen] = useState(false);
   const [actionableDate, setActionableDate] = useState<Date | undefined>(undefined);
   const userRole = useStore((state) => state.user?.role);
+
   // This state will hold the item(s) to be updated
   const [remarkUpdateData, setRemarkUpdateData] = useState<{
     items: { extern_order_no: string; sku: string }[];
@@ -102,15 +120,21 @@ function PendencyClientPage() {
 
     try {
       setIsLoading(true); // Load both sets of data in parallel
-      const [skus, actionsData] = await Promise.all([
+      const [skus, actionsData, allProds, users] = await Promise.all([
         OrderSkuService.getAllOrderSkus(),
         OrderSkuService.getActionableOrders(), // Our new service call
+        ProductsService.getAllProducts(),
+        UsersService.getAllUser(),
       ]);
       setAllSkus(skus);
       setActionableSkus(actionsData); // Set the new state
+      setAllProducts(allProds);
+      setAllUsers(users);
     } catch (error) {
       setAllSkus([]);
       setActionableSkus([]); // Also clear this on error
+      setAllProducts([]);
+      setAllUsers([]);
       console.error(`Pendency Data Fetching Error: ${error}`);
       toast.error("Failed to fetch pendency data.");
     } finally {
@@ -144,6 +168,59 @@ function PendencyClientPage() {
     fetchLastUploadTime();
     fetchLastStockUploadTime();
   }, []);
+
+  const handleRaisePendencyTicket = (skuData: SkuQty[]) => {
+    if (skuData.length === 0) {
+      toast.info("Select SKUs with a positive Gap Quantity first.");
+      return;
+    }
+    setGapModalSkus(skuData);
+    setIsGapModalOpen(true);
+  };
+
+  const handleTicketSummaryClick = React.useCallback(
+    async (sku: string, totalQty: number) => {
+      if (totalQty === 0) return; // Prevent unnecessary actions if no tickets exist
+
+      setIsTicketModalLoading(true);
+      setTicketModalData({
+        isOpen: true,
+        title: `Active Tickets for ${sku}`,
+        sku: sku,
+        items: [],
+      });
+
+      try {
+        const tickets = await OrderSkuService.getSkuTickets(sku);
+        setTicketModalData((prev) => ({ ...prev, items: tickets }));
+      } catch (error) {
+        console.error(`Failed to fetch tickets for SKU ${sku}:`, error);
+        toast.error(`Failed to load ticket details for ${sku}.`);
+        setTicketModalData((prev) => ({ ...prev, items: [] }));
+      } finally {
+        setIsTicketModalLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Create memoized version to pass to SkuSummary (Optional, but good practice)
+  const memoHandleTicketSummaryClick = React.useCallback(
+    handleTicketSummaryClick,
+    [],
+  );
+
+  const handleTicketCreationSuccess = () => {
+    // 1. Reload all primary data (Pendency Skus, Actions, and Products)
+    // This will refresh the SkuSummary table, making the newly requested gap disappear.
+    loadAllData();
+
+    // 2. Clear the modal's input data and close it
+    setGapModalSkus([]);
+    setIsGapModalOpen(false);
+
+    toast.success("Summary data refreshed.");
+  };
 
   const handleEditRemark = (clickedRow: OrderSku) => {
     const selectedKeys = Object.keys(rowSelection);
@@ -641,7 +718,11 @@ function PendencyClientPage() {
 
             <TabsContent value="sku" className="mt-0">
               {/* Your existing SKU Summary Component */}
-              <SkuSummary />
+              <SkuSummary
+                onTicketClick={memoHandleTicketSummaryClick}
+                allSkus={allProducts}
+                onRaisePendencyTicket={handleRaisePendencyTicket}
+              />
             </TabsContent>
 
             <TabsContent value="order" className="mt-0">
@@ -786,6 +867,43 @@ function PendencyClientPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <Dialog
+        open={ticketModalData.isOpen}
+        onOpenChange={(isOpen) =>
+          setTicketModalData((prev) => ({
+            ...prev,
+            isOpen,
+            items: isOpen ? prev.items : [],
+          }))
+        }
+      >
+        <DialogContent className="max-w-6xl max-h-[80vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle>{ticketModalData.title}</DialogTitle>
+            <DialogDescription>
+              Showing {ticketModalData.items.length} active tickets for SKU{" "}
+              {ticketModalData.sku} (Pendency).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="overflow-y-auto flex-grow">
+            {/* Render the new table component inside the dialog */}
+            <TicketDetailsTable
+              data={ticketModalData.items}
+              isLoading={isTicketModalLoading}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+      <GapTicketCreatorModal
+        open={isGapModalOpen}
+        onClose={() => setIsGapModalOpen(false)}
+        onSuccess={handleTicketCreationSuccess}
+        initialSkus={gapModalSkus}
+        allUsers={allUsers} // Passed from the state where you fetch them
+        allProducts={allProducts} // Passed from the state where you fetch them
+      />
     </div>
   );
 }

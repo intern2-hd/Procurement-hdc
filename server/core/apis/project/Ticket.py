@@ -42,16 +42,16 @@ def get_user_email_by_id(user_id):
         return None
 
 
-@socketio.on('join')
+@socketio.on("join")
 def on_join(data):
     """
     Handles the 'join' event from the client and adds them to an email-based room.
-    
+
     The client sends: { userId: 'utsavmodi281@gmail.com' }
     """
     # 🌟 CRITICAL FIX: Use the 'userId' (email) directly as the room name
-    room = data.get('userId') 
-    
+    room = data.get("userId")
+
     if room:
         on_join(room)
         # This log confirms the client is now in the room named by their email
@@ -179,14 +179,16 @@ def ticket_creation(user_id, user_role):
             db.session.add(notification_ticket)
 
             # Prepare Real-Time Payload
-            notifications_to_emit.append({
-                'user_id': ticket.owner_id,
-                'id': ticket.project_id, # Use Ticket ID as the notification ID
-                'title': notification_title,
-                'message': notification_message,
-                'timestamp': current_time.isoformat(),
-                'read': False # Client will handle read state
-            })
+            notifications_to_emit.append(
+                {
+                    "user_id": ticket.owner_id,
+                    "id": ticket.project_id,  # Use Ticket ID as the notification ID
+                    "title": notification_title,
+                    "message": notification_message,
+                    "timestamp": current_time.isoformat(),
+                    "read": False,  # Client will handle read state
+                }
+            )
 
         # 4. Atomic Commit (Save all tickets)
         db.session.commit()
@@ -194,29 +196,28 @@ def ticket_creation(user_id, user_role):
         # 5. SocketIO Emission (The crucial step, AFTER commit)
         for payload in notifications_to_emit:
             # The room name must be specific to the user, e.g., 'user_5'
-            recipient_email = get_user_email_by_id(payload['user_id'])
-        
+            recipient_email = get_user_email_by_id(payload["user_id"])
+
         if recipient_email:
             # The room name is now the email address, which matches the frontend's join ID
-            room_name = recipient_email 
-            
+            room_name = recipient_email
+
             # Remove internal user_id before sending to client
-            del payload['user_id'] 
-            
+            del payload["user_id"]
+
             # Send the event
-            socketio.emit(
-                event='new_notification',
-                data=payload,
-                room=room_name
+            socketio.emit(event="new_notification", data=payload, room=room_name)
+            logging.info(
+                f"Emitted 'new_notification' for Ticket {payload['id']} to room: {room_name}"
             )
-            logging.info(f"Emitted 'new_notification' for Ticket {payload['id']} to room: {room_name}")
         else:
-            logging.warning(f"Could not find email for user ID {payload['user_id']}. Notification skipped.")
+            logging.warning(
+                f"Could not find email for user ID {payload['user_id']}. Notification skipped."
+            )
 
-
-    # 6. Respond
+        # 6. Respond
         return APIResponse.respond(ticket_schema.dump(created_tickets, many=True), 200)
-    
+
     except HDCoError as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -227,12 +228,11 @@ def ticket_creation(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def list_all(user_id, user_role):
     try:
-        
+
         query = (
             db.select(Ticket)
-            .options(
-                selectinload(Ticket.skus)  # Eager load skus relationship
-            ).filter(Ticket.parent_id == None)
+            .options(selectinload(Ticket.skus))  # Eager load skus relationship
+            .filter(Ticket.parent_id == None)
             .order_by(Ticket.created_at.desc())
         )
 
@@ -240,11 +240,12 @@ def list_all(user_id, user_role):
 
         if not root_tickets:
             return APIResponse.respond({"message": "No Tickets in the database"}, 204)
-        
+
         sub_counts = dict(
-            db.session.query(
-                Ticket.parent_id, func.count(Ticket.project_id)
-            ).filter(Ticket.parent_id != None).group_by(Ticket.parent_id).all()
+            db.session.query(Ticket.parent_id, func.count(Ticket.project_id))
+            .filter(Ticket.parent_id != None)
+            .group_by(Ticket.parent_id)
+            .all()
         )
 
         def serialize_ticket_for_list(t):
@@ -393,6 +394,99 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+@ticket_resources.route(
+    "/create-pendency-ticket-batch", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def create_pendency_ticket_batch(user_id, user_role):
+    data = request.get_json()
+    header = data.get("ticketHeader")
+    items = data.get("skuLineItems")
+
+    if not header or not items:
+        return APIResponse.respond({"message": "Invalid payload"}, 400)
+
+    try:
+        # -----------------------
+        # BEGIN ATOMIC TRANSACTION
+        # -----------------------
+
+        # 1. Create ticket header (NOT committed yet)
+        ticket = Ticket(
+            requester_id=user_id,
+            created_by=user_id,
+            updated_by=user_id,
+            project_name=header["project_name"],
+            owner_id=header["owner_id"],
+            ticket_type=header["ticket_type"],
+            deadline_date=header["deadline_date"],
+            remarks=header.get("remarks"),
+            assigned_department=header["Assigned_department"],
+        )
+
+        db.session.add(ticket)
+        db.session.flush()  # SMALL flush is REQUIRED here ONLY to get ticket_id
+        new_ticket_id = ticket.project_id
+
+        # 2. Prepare SKUs
+        skus_to_insert = [
+            TicketSku(ticket_id=new_ticket_id, sku_id=i["sku_id"], qty=i["qty"])
+            for i in items
+            if i.get("qty", 0) > 0
+        ]
+
+        if not skus_to_insert:
+            raise Exception("No valid SKUs to insert.")
+
+        # 3. Bulk insert SKUs (fast)
+        db.session.bulk_save_objects(skus_to_insert)
+
+        # 4. Insert notification inside same transaction
+        notification = TicketNotification(
+            ticket_id=new_ticket_id,
+            recipient_id=ticket.owner_id,
+            sender_id=user_id,
+            event_type="TICKET_ASSIGNED",
+            title=f"New Pendency Ticket #{new_ticket_id}",
+            message=f"{len(skus_to_insert)} SKU(s) included.",
+        )
+        db.session.add(notification)
+
+        # 5. COMMIT EVERYTHING TOGETHER (atomic)
+        db.session.commit()
+
+        # -----------------------
+        # SUCCESS — NOW EMIT SOCKET
+        # -----------------------
+
+        recipient_email = get_user_email_by_id(ticket.owner_id)
+        if recipient_email:
+            socketio.emit(
+                "new_notification",
+                {
+                    "id": new_ticket_id,
+                    "title": notification.title,
+                    "message": notification.message,
+                    "timestamp": helpers.get_ist_now_datetime().isoformat(),
+                    "read": False,
+                },
+                room=recipient_email,
+            )
+
+        return APIResponse.respond(
+            {
+                "message": "Ticket created (atomic) successfully",
+                "ticket_id": new_ticket_id,
+                "sku_count": len(skus_to_insert),
+            },
+            201,
+        )
+
+    except Exception as e:
+        # COMPLETE rollback on any error
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @ticket_resources.route(
@@ -424,11 +518,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
         # 2️⃣ Fetch requester + owner (2 users at once)
         user_ids = {ticket.requester_id, ticket.owner_id}
 
-        users = (
-            db.session.query(User)
-            .filter(User.id.in_(user_ids))
-            .all()
-        )
+        users = db.session.query(User).filter(User.id.in_(user_ids)).all()
         user_map = {u.id: u for u in users}
 
         requester = user_map.get(ticket.requester_id)
@@ -450,10 +540,12 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             skus_list.append(sku_data)
 
             if (ts.completion_qty or 0) > 0:
-                completion_list.append({
-                    "sku_id": ts.sku_id,
-                    "qty": ts.completion_qty,
-                })
+                completion_list.append(
+                    {
+                        "sku_id": ts.sku_id,
+                        "qty": ts.completion_qty,
+                    }
+                )
 
         # 4️⃣ Final response structure
         ticket_data = {
@@ -485,9 +577,6 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-
-
-
 @ticket_resources.route("/all-sub-tickets", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -499,9 +588,7 @@ def get_all_sub_tickets(user_id, user_role):
         # 1️⃣ Fetch all sub-tickets in one query + eager load SKUs + SKU details
         query = (
             db.session.query(Ticket)
-            .options(
-                selectinload(Ticket.skus).selectinload(TicketSku.sku)
-            )
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(Ticket.parent_id.isnot(None))
             .order_by(Ticket.created_at.desc())
         )
@@ -565,7 +652,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
         # 1. Get the new status from the request body
         data = request.json
         new_status = data.get("status")
-        remarks = data.get("status_remarks") 
+        remarks = data.get("status_remarks")
 
         if not new_status or not isinstance(new_status, str):
             # Missing or invalid status value
@@ -579,7 +666,6 @@ def update_ticket_status(user_id, user_role, ticket_id):
             "Accepted",
             "Completed",
             "Cancelled",
-            
         ]  # Extend as needed
         if new_status not in allowed_statuses:
             return APIResponse.respond(
@@ -611,9 +697,9 @@ def update_ticket_status(user_id, user_role, ticket_id):
         ticket.status = new_status
         ticket.updated_by = user_id
 
-# set dates logic below stays same
+        # set dates logic below stays same
 
-# store remarks only if sent (FE not sending for New / InProgress)
+        # store remarks only if sent (FE not sending for New / InProgress)
         if remarks and isinstance(remarks, str):
             ticket.status_remarks = remarks
         # 'updated_at' should be handled automatically by onupdate in the model definition
@@ -629,7 +715,11 @@ def update_ticket_status(user_id, user_role, ticket_id):
         # 5. Commit the changes to the database
         db.session.commit()
 
-        print(f"Previous Status: {previous_status}, New Status: {new_status}","remarks",remarks)
+        print(
+            f"Previous Status: {previous_status}, New Status: {new_status}",
+            "remarks",
+            remarks,
+        )
 
         # 6. Return a success response
         return APIResponse.respond(
@@ -638,7 +728,6 @@ def update_ticket_status(user_id, user_role, ticket_id):
             },
             200,
         )
-    
 
     except Exception as e:
         # Log the error and return a server error response
@@ -721,6 +810,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
 # --- Imports and setup remain the same ---
 
+
 @ticket_resources.route(
     "/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False
 )
@@ -734,9 +824,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
         # 1️⃣ Load main ticket with SKUs + SKU Product
         main_ticket = (
             db.session.query(Ticket)
-            .options(
-                selectinload(Ticket.skus).selectinload(TicketSku.sku)
-            )
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(Ticket.project_id == ticket_id)
             .first()
         )
@@ -746,7 +834,6 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 {"message": f"Ticket ID {ticket_id} not found"}, 404
             )
 
-        
         def serialize_skus(ticket_skus):
             """Returns a list of simplified SKU dicts."""
             return [
@@ -757,7 +844,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                     "sku_name": ts.sku.sku if ts.sku else None,
                     "qty": ts.qty,
                     "uom": ts.uom,
-                    "completion_qty": ts.completion_qty or 0
+                    "completion_qty": ts.completion_qty or 0,
                 }
                 for ts in ticket_skus
             ]
@@ -786,27 +873,23 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
                 # Include SKUs immediately for efficiency
-                "skus": serialize_skus(t.skus)
+                "skus": serialize_skus(t.skus),
             }
             return data
-
 
         # ----------------------------
         # 2️⃣ Serialize main ticket + its SKUs (FULL Payload)
         # ----------------------------
         # This uses the full field list defined in serialize_sub_ticket, plus sub_tickets list
         main_data = serialize_sub_ticket(main_ticket)
-        main_data["sub_tickets"] = [] # Prepare container for children
-
+        main_data["sub_tickets"] = []  # Prepare container for children
 
         # ----------------------------
         # 3️⃣ Fetch all subtickets + their SKUs in ONE query
         # ----------------------------
         sub_tickets = (
             db.session.query(Ticket)
-            .options(
-                selectinload(Ticket.skus).selectinload(TicketSku.sku)
-            )
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(Ticket.parent_id == ticket_id)
             .order_by(Ticket.created_at.asc())
             .all()
@@ -816,11 +899,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
         # 4️⃣ Serialize all subtickets + their SKUs (Efficient Loop)
         # ----------------------------
         # Using a list comprehension for slightly faster loop serialization
-        main_data["sub_tickets"] = [
-            serialize_sub_ticket(sub)
-            for sub in sub_tickets
-        ]
-
+        main_data["sub_tickets"] = [serialize_sub_ticket(sub) for sub in sub_tickets]
 
         # ----------------------------
         # 5️⃣ Return optimized response
@@ -831,10 +910,9 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-
-
-
-@ticket_resources.route("/all-tickets-with-subtickets", methods=["GET"], strict_slashes=False)
+@ticket_resources.route(
+    "/all-tickets-with-subtickets", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_all_tickets_and_subtickets(user_id, user_role):
@@ -879,14 +957,16 @@ def get_all_tickets_and_subtickets(user_id, user_role):
         # 4) Build lookup maps: skus_by_ticket_id and subs_by_parent_id
         skus_by_ticket = {}
         for ts in ticket_skus:
-            skus_by_ticket.setdefault(ts.ticket_id, []).append({
-                "id": ts.id,
-                "sku_id": ts.sku_id,
-                "sku_name": ts.sku.sku if getattr(ts, "sku", None) else None,
-                "qty": ts.qty,
-                "uom": ts.uom,
-                "completion_qty": ts.completion_qty or 0,
-            })
+            skus_by_ticket.setdefault(ts.ticket_id, []).append(
+                {
+                    "id": ts.id,
+                    "sku_id": ts.sku_id,
+                    "sku_name": ts.sku.sku if getattr(ts, "sku", None) else None,
+                    "qty": ts.qty,
+                    "uom": ts.uom,
+                    "completion_qty": ts.completion_qty or 0,
+                }
+            )
 
         subs_by_parent = {}
         for s in sub_tickets:
@@ -951,8 +1031,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-
-@ticket_resources.route("/send-owner-reminers",methods=["POST"],strict_slashes=False)
+@ticket_resources.route("/send-owner-reminers", methods=["POST"], strict_slashes=False)
 def send_owner_reminders():
     """
     Identifies 'Open' or 'In-Progress' tickets with deadlines, groups them by owner,
@@ -964,20 +1043,23 @@ def send_owner_reminders():
 
         today = helpers.get_ist_now_datetime().date()
 
-        tickets_for_actions = (db.session.query(Ticket).filter(Ticket.status.in_(action_statuses), Ticket.deadline_date.isnot(None)).all())
-
+        tickets_for_actions = (
+            db.session.query(Ticket)
+            .filter(
+                Ticket.status.in_(action_statuses), Ticket.deadline_date.isnot(None)
+            )
+            .all()
+        )
 
         reminder_tickets = []
         for ticket in tickets_for_actions:
             if ticket.deadline_date and ticket.deadline_date < today:
                 reminder_tickets.append(ticket)
 
-
         if not reminder_tickets:
-            return APIResponse.respond({"No overdue or urgent tickets found for reminders."}, 200)  
-
-
-
+            return APIResponse.respond(
+                {"No overdue or urgent tickets found for reminders."}, 200
+            )
 
         owner_tickets_map = {}
 
@@ -988,16 +1070,15 @@ def send_owner_reminders():
                 "project_id": ticket.project_id,
                 "project_name": ticket.project_name,
                 "status": ticket.status,
-                "deadline_date": str(ticket.deadline_date), # Convert date to string for JSON/logging
-                
+                "deadline_date": str(
+                    ticket.deadline_date
+                ),  # Convert date to string for JSON/logging
             }
-            
+
             if owner_id not in owner_tickets_map:
                 owner_tickets_map[owner_id] = []
-            
-            owner_tickets_map[owner_id].append(ticket_data)      
 
-
+            owner_tickets_map[owner_id].append(ticket_data)
 
         sent_notifications = []
 
@@ -1006,25 +1087,28 @@ def send_owner_reminders():
             if not owner_user or not owner_user.email:
                 print(f"Warning: Owner ID {owner_id} not found or has no email.")
                 continue
-                
+
             owner_email = owner_user.email
-            
+
             # --- CALL THE NEW ASYNC HELPER ---
             # IMPORTANT: Ensure 'send_ticket_reminder_email' is imported from 'helpers'
             helpers.send_ticket_reminder_email(
-                owner_email=owner_email,
-                tickets_list=tickets_list
+                owner_email=owner_email, tickets_list=tickets_list
             )
             # Since the email is sent in the background, the API response is immediate.
-            
-            sent_notifications.append({
-                "owner_id": owner_id,
-                "owner_email": owner_email,
-                "ticket_count": len(tickets_list),
-                "status": "Notification Triggered (Async)"
-            })
-            
-            print(f"Reminder triggered (async) for {owner_email} with {len(tickets_list)} tickets.")
+
+            sent_notifications.append(
+                {
+                    "owner_id": owner_id,
+                    "owner_email": owner_email,
+                    "ticket_count": len(tickets_list),
+                    "status": "Notification Triggered (Async)",
+                }
+            )
+
+            print(
+                f"Reminder triggered (async) for {owner_email} with {len(tickets_list)} tickets."
+            )
 
         return APIResponse.respond(
             {
@@ -1037,11 +1121,14 @@ def send_owner_reminders():
         )
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=e)        
-    
-@ticket_resources.route("/start-date/<int:ticket_id>", methods=["PUT"], strict_slashes=False)
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@ticket_resources.route(
+    "/start-date/<int:ticket_id>", methods=["PUT"], strict_slashes=False
+)
 @check_jwt
-@role_required([1,2,3,4,5,7,9,10])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def set_start_date(user_id, user_role, ticket_id):
     try:
         data = request.get_json()
@@ -1061,14 +1148,17 @@ def set_start_date(user_id, user_role, ticket_id):
 
         db.session.commit()
 
-        return APIResponse.respond({"message": "Start date updated successfully", "ticket_id": ticket_id, "start_date": new_start_date}, 200)
+        return APIResponse.respond(
+            {
+                "message": "Start date updated successfully",
+                "ticket_id": ticket_id,
+                "start_date": new_start_date,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(error=e)
-
-
-
-
 
 
 @ticket_resources.route("/sku-global-capacity", methods=["GET"], strict_slashes=False)
@@ -1076,34 +1166,49 @@ def set_start_date(user_id, user_role, ticket_id):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_sku_global_capacity_with_details(user_id, user_role):
     """
-    Calculates Net Available Capacity for ALL SKUs globally AND embeds the 
+    Calculates Net Available Capacity for ALL SKUs globally AND embeds the
     list of unfulfilled ticket commitments for each SKU.
     """
     try:
         # 1. Main Query: Get ALL SKUs and their total commitments (Same as before)
         # ... (This section remains unchanged as it uses Product and TicketSku)
-        ticket_commitments_subquery = db.session.query(
-            TicketSku.sku_id,
-            func.sum(cast(TicketSku.qty, Integer)).label("total_requested"),
-            func.sum(cast(TicketSku.completion_qty, Integer)).label("total_completed")
-        ).join(
-            # Join TicketSku to Ticket
-            Ticket, TicketSku.ticket_id == Ticket.project_id
-        ).filter(
-            # 🚨 CRITICAL FILTER: Only include tickets that are still open
-            Ticket.status.in_(["Raised", "Accepted"]) 
-        ).group_by(TicketSku.sku_id).subquery()
-        
-        capacity_query = (db.session.query(
-            Product.id.label("id"),
-            Product.sku.label("sku"),
-            Product.available_stock.label("available_stock"),
-            func.coalesce(ticket_commitments_subquery.c.total_requested, 0).label("total_requested"),
-            func.coalesce(ticket_commitments_subquery.c.total_completed, 0).label("total_completed"),
-        ).outerjoin(
-            ticket_commitments_subquery,
-            Product.id == ticket_commitments_subquery.c.sku_id
-        )).all()
+        ticket_commitments_subquery = (
+            db.session.query(
+                TicketSku.sku_id,
+                func.sum(cast(TicketSku.qty, Integer)).label("total_requested"),
+                func.sum(cast(TicketSku.completion_qty, Integer)).label(
+                    "total_completed"
+                ),
+            )
+            .join(
+                # Join TicketSku to Ticket
+                Ticket,
+                TicketSku.ticket_id == Ticket.project_id,
+            )
+            .filter(
+                # 🚨 CRITICAL FILTER: Only include tickets that are still open
+                Ticket.status.in_(["Raised", "Accepted"])
+            )
+            .group_by(TicketSku.sku_id)
+            .subquery()
+        )
+
+        capacity_query = (
+            db.session.query(
+                Product.id.label("id"),
+                Product.sku.label("sku"),
+                Product.available_stock.label("available_stock"),
+                func.coalesce(ticket_commitments_subquery.c.total_requested, 0).label(
+                    "total_requested"
+                ),
+                func.coalesce(ticket_commitments_subquery.c.total_completed, 0).label(
+                    "total_completed"
+                ),
+            ).outerjoin(
+                ticket_commitments_subquery,
+                Product.id == ticket_commitments_subquery.c.sku_id,
+            )
+        ).all()
         # ... (End of Main Query)
 
         final_capacity_data = []
@@ -1113,64 +1218,77 @@ def get_sku_global_capacity_with_details(user_id, user_role):
             sku_id = row.id
             total_requested = row.total_requested
             total_completed = row.total_completed
-            available_stock = row.available_stock if row.available_stock is not None else 0
+            available_stock = (
+                row.available_stock if row.available_stock is not None else 0
+            )
 
             net_commitment = total_requested - total_completed
             net_available_capacity = available_stock - net_commitment
-            
+
             # --- NEW LOGIC: Fetch Commitment Details for the current SKU ---
-            
+
             commitments_detail = []
-            
+
             # Only fetch details if there's an actual unfulfilled commitment
             if net_commitment > 0:
-                commitment_details_query = db.session.query(
-                    Ticket.project_id.label("ticket_id"),   
-                    Ticket.parent_id.label("parent_id"),
-                    Ticket.project_name.label("project_name"), 
-                    Ticket.deadline_date.label("deadline"), 
-                    Ticket.assigned_department.label("assigned_department"), 
-                    
-                    User.email.label("owner_name"), #
-                    TicketSku.qty.label("requested_qty"),
-                    TicketSku.completion_qty.label("completed_qty"),
-                ).join(
-                    Ticket, TicketSku.ticket_id == Ticket.project_id # ⬅️ Using Ticket.project_id for join
-                ).join(
-                    User, Ticket.owner_id == User.id # Link to User model
-                ).filter(
-                    TicketSku.sku_id == sku_id,
-                    Ticket.status.in_(["Raised", "Accepted"])  
-                ).all()
+                commitment_details_query = (
+                    db.session.query(
+                        Ticket.project_id.label("ticket_id"),
+                        Ticket.parent_id.label("parent_id"),
+                        Ticket.project_name.label("project_name"),
+                        Ticket.deadline_date.label("deadline"),
+                        Ticket.assigned_department.label("assigned_department"),
+                        User.email.label("owner_name"),  #
+                        TicketSku.qty.label("requested_qty"),
+                        TicketSku.completion_qty.label("completed_qty"),
+                    )
+                    .join(
+                        Ticket,
+                        TicketSku.ticket_id
+                        == Ticket.project_id,  # ⬅️ Using Ticket.project_id for join
+                    )
+                    .join(User, Ticket.owner_id == User.id)  # Link to User model
+                    .filter(
+                        TicketSku.sku_id == sku_id,
+                        Ticket.status.in_(["Raised", "Accepted"]),
+                    )
+                    .all()
+                )
 
                 for detail in commitment_details_query:
-                    
-                    commitments_detail.append({
-                        "ticket_id": detail.ticket_id,
-                        "parent_id": detail.parent_id,
-                        "project_name": detail.project_name,
-                        "owner_name": detail.owner_name, # ⬅️ Now a single name field
-                        "deadline": detail.deadline.strftime("%Y-%m-%d") if detail.deadline else "N/A",
-                        "assigned_department": detail.assigned_department,
-                        "requested_qty": detail.requested_qty,
-                        "completed_qty": detail.completed_qty
-                    })
 
-            final_capacity_data.append({
-                "sku_id": sku_id,
-                "sku_name": row.sku,
-                "available_stock": available_stock,
-                "total_requested": total_requested,
-                "total_completed": total_completed,
-                "net_commitment": net_commitment,
-                "net_available_capacity": net_available_capacity,
-                "commitments_detail": commitments_detail,
-            })
+                    commitments_detail.append(
+                        {
+                            "ticket_id": detail.ticket_id,
+                            "parent_id": detail.parent_id,
+                            "project_name": detail.project_name,
+                            "owner_name": detail.owner_name,  # ⬅️ Now a single name field
+                            "deadline": (
+                                detail.deadline.strftime("%Y-%m-%d")
+                                if detail.deadline
+                                else "N/A"
+                            ),
+                            "assigned_department": detail.assigned_department,
+                            "requested_qty": detail.requested_qty,
+                            "completed_qty": detail.completed_qty,
+                        }
+                    )
 
-        return APIResponse.respond(final_capacity_data, 200) 
-        
+            final_capacity_data.append(
+                {
+                    "sku_id": sku_id,
+                    "sku_name": row.sku,
+                    "available_stock": available_stock,
+                    "total_requested": total_requested,
+                    "total_completed": total_completed,
+                    "net_commitment": net_commitment,
+                    "net_available_capacity": net_available_capacity,
+                    "commitments_detail": commitments_detail,
+                }
+            )
+
+        return APIResponse.respond(final_capacity_data, 200)
+
     except Exception as e:
-        print(f"Server Error in global capacity with details: {e}") 
+        print(f"Server Error in global capacity with details: {e}")
         return HDCoError.server_error(rollback_db=False, error=e)
-
-
