@@ -4,168 +4,203 @@ import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
 export type StatusUpdateBody = {
-    status: string;
+  status: string;
 };
-
 
 export type SkuCompletionQty = {
-    sku_id: number;
-    qty: number;
+  sku_id: number;
+  qty: number;
 };
 
-export class TicketServices{
+export type SkuLineItem = {
+  sku_id: number;
+  qty: number;
+};
 
+export type AtomicTicketPayload = {
+  ticketHeader: {
+    owner_id: number;
+    project_name: string;
+    deadline_date: string;
+    remarks?: string;
+    Assigned_department: string;
+    // ticket_type is explicitly added by the frontend modal as 'Pendency'
+  };
+  skuLineItems: SkuLineItem[];
+};
 
-
-    public static createTicket(body:TicketBifurcation ): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/project/ticket/ticket-creation',
-            body: body,
-            errors: {
-                403: `Ticket already exists.`,
-                500: `Internal server error.`,
-            },
-        });
-    }
-
-    // Required structural change in your TicketServices class:
-
-public static getTickets(): CancelablePromise<any> {
-    
+export class TicketServices {
+  public static createAtomicPendencyTicket(
+    body: AtomicTicketPayload,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
-        method: 'GET',
-        url: '/project/ticket/all',
-        
-        errors: {
-            403: `Forbidden: Token missing or invalid.`,
-            500: `Internal server error.`,
-        },
+      method: "POST",
+      // This is the dedicated atomic endpoint your backend team MUST implement
+      url: "/project/ticket/create-pendency-ticket-batch",
+      body: body,
+      errors: {
+        400: `Bad Request: Invalid ticket header or missing SKUs.`,
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal Server Error: Atomic transaction failed (Rollback).`,
+      },
     });
-}
+  }
 
-public static getAllTicketsSubTickets(): CancelablePromise<any>{
-    return __request(OpenAPI,{
-        method:'GET',
-        url:`/project/ticket/all-tickets-with-subtickets`,
-        errors: {
-            403: `Forbidden: Token missing or invalid.`,
-            500: `Internal server error.`,
-        }
-    })
-}
-
-public static updateTicketSkus(ticketId: number, values: SkuQty[]): CancelablePromise<any> {
+  public static createTicket(body: TicketBifurcation): CancelablePromise<any> {
     return __request(OpenAPI, {
-        method: "PUT",
-        url: `/project/ticket/update-skus/${ticketId}`,
-        body: {
-            skus: values, // array of { sku_id, qty, uom }
-        },
-        errors: {
-            400: `Bad request: Invalid payload.`,
-            403: `Forbidden: Token missing or invalid.`,
-            404: `Ticket not found.`,
-            500: `Internal server error.`,
-        },
+      method: "POST",
+      url: "/project/ticket/ticket-creation",
+      body: body,
+      errors: {
+        403: `Ticket already exists.`,
+        500: `Internal server error.`,
+      },
     });
-}
+  }
 
-public static getTicketById(ticketId: number): CancelablePromise<any> {
+  // Required structural change in your TicketServices class:
+
+  public static getTickets(): CancelablePromise<any> {
     return __request(OpenAPI, {
-        method: 'GET',
-        url: `/project/ticket/ticket-details/${ticketId}`,
-        errors: {
-            403: `Forbidden: Token missing or invalid.`,
-            404: `Ticket not found.`,
-            500: `Internal server error.`,
-        },
-    });
-}
+      method: "GET",
+      url: "/project/ticket/all",
 
-public static getSubTickets(): CancelablePromise<any> {
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static getAllTicketsSubTickets(): CancelablePromise<any> {
     return __request(OpenAPI, {
-        method: 'GET',
-        url: `/project/ticket/all-sub-tickets`,
-        errors: {
-            403: `Forbidden: Token missing or invalid.`,
-            404: `Parent ticket not found.`,
-            500: `Internal server error.`,
-        },
+      method: "GET",
+      url: `/project/ticket/all-tickets-with-subtickets`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
     });
+  }
 
-}
+  public static updateTicketSkus(
+    ticketId: number,
+    values: SkuQty[],
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/update-skus/${ticketId}`,
+      body: {
+        skus: values, // array of { sku_id, qty, uom }
+      },
+      errors: {
+        400: `Bad request: Invalid payload.`,
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
-public static updateTicketStatus(ticketId: number, body: StatusUpdateBody): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'PUT',
-            // The backend endpoint was /project/ticket/ticket-status/<int:ticket_id>
-            url: `/project/ticket/ticket-status/${ticketId}`, 
-            body: body, // body is { status: "New Status" }
-            errors: {
-                400: `Bad Request: Invalid status value or payload.`,
-                403: `Forbidden: Only the ticket owner or admin can update the status.`,
-                404: `Ticket not found.`,
-                500: `Internal server error.`,
-            },
-        });
-    }
+  public static getTicketById(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/ticket-details/${ticketId}`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
-    public static updateTicketCompletionSkus(
-        ticketId: number, 
-        values: SkuCompletionQty[] // Array of { sku_id, qty (completion_qty) }
-    ): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: "PUT",
-            // Matches the new backend endpoint
-            url: `/project/ticket/update-completion-skus/${ticketId}`, 
-            body: {
-                // The backend expects an object with the key 'completion_skus'
-                completion_skus: values, 
-            },
-            errors: {
-                400: `Bad request: Invalid payload or SKU ID.`,
-                403: `Forbidden: Token missing or invalid.`,
-                404: `Ticket or SKUs not found.`,
-                500: `Internal server error.`,
-            },
-        });
-    }
+  public static getSubTickets(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/all-sub-tickets`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Parent ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
-    public static getTicketsSubTickets(ticket_id: number): CancelablePromise<any> {
-        return __request(OpenAPI,{
-            method: 'GET',
-            url: `/project/ticket/ticket-and-subtickets/${ticket_id}`,
-            errors: {
-                403: `Forbidden: Token missing or invalid.`,
-                404: `Ticket not found.`,
-                500: `Internal server error.`,
-            },
-        });
-    }
+  public static updateTicketStatus(
+    ticketId: number,
+    body: StatusUpdateBody,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      // The backend endpoint was /project/ticket/ticket-status/<int:ticket_id>
+      url: `/project/ticket/ticket-status/${ticketId}`,
+      body: body, // body is { status: "New Status" }
+      errors: {
+        400: `Bad Request: Invalid status value or payload.`,
+        403: `Forbidden: Only the ticket owner or admin can update the status.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
-    public static updateTicketStartDate(ticket_id:number,body:{start_date:string}): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'PUT',
-            url: `/project/ticket/start-date/${ticket_id}`,
-            body: body,
-            errors: {
-                403: `Forbidden: Token missing or invalid.`,
-                404: `Ticket not found.`,
-                500: `Internal server error.`,
-            },
-        });
-    }
+  public static updateTicketCompletionSkus(
+    ticketId: number,
+    values: SkuCompletionQty[], // Array of { sku_id, qty (completion_qty) }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      // Matches the new backend endpoint
+      url: `/project/ticket/update-completion-skus/${ticketId}`,
+      body: {
+        // The backend expects an object with the key 'completion_skus'
+        completion_skus: values,
+      },
+      errors: {
+        400: `Bad request: Invalid payload or SKU ID.`,
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket or SKUs not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
-    public static GlobalTicketSkus(): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: `/project/ticket/sku-global-capacity`,
-            errors: {
-                403: `Forbidden: Token missing or invalid.`,
-                500: `Internal server error.`,
-            },
-        });
-    }
+  public static getTicketsSubTickets(ticket_id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/ticket-and-subtickets/${ticket_id}`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
+  public static updateTicketStartDate(
+    ticket_id: number,
+    body: { start_date: string },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/start-date/${ticket_id}`,
+      body: body,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static GlobalTicketSkus(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/sku-global-capacity`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 }

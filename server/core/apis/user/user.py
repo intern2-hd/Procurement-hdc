@@ -169,8 +169,14 @@ def check_jwt_route(user_id, user_role):
                 {"email": User.get_by_id(user_id).name, "user_role": user_role}, 200
             )
         return APIResponse.respond(
-            {"email": User.get_by_id(user_id).email, "user_role": user_role}, 200
+            {
+                "id": user_id,
+                "email": User.get_by_id(user_id).email,
+                "user_role": user_role,
+            },
+            200,
         )
+
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
 
