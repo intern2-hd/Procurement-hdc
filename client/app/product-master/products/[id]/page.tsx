@@ -112,6 +112,7 @@ const productSchema = z.object({
   barcode: z.string().nullable().optional(),
   fnsku: z.string().nullable().optional(),
   asin: z.string().nullable().optional(),
+  blinkit_item_code:z.string().nullable().optional(),
   myntra_style_id: z.string().nullable().optional(),
   nykaa_style_id: z.string().nullable().optional(),
   nykaa_fashion_style_id: z.string().nullable().optional(),
@@ -188,6 +189,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     sub_category: 0,
     barcode: "",
     asin: "",
+    blinkit_item_code: "",
     myntra_style_id: "",
     nykaa_style_id: "",
     nykaa_fashion_style_id: "",
@@ -403,6 +405,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     { name: "description", label: "Description", type: "text" },
     { name: "barcode", label: "EAN(barcode)", type: "text" },
     { name: "asin", label: "ASIN(Amazon)", type: "text" },
+    { name: "blinkit_item_code", label: "Blinkit Item Code", type: "text"},
     { name: "myntra_style_id", label: "Myntra Style Code", type: "text" },
     { name: "nykaa_style_id", label: "Nykaa Style Code", type: "text" },
     {

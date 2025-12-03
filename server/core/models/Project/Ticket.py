@@ -8,14 +8,12 @@ class Ticket(db.Model):
     __tablename__ = "tickets"
 
     # NOTE: It's common practice to use 'id' as the PK name, 
-    # but I'll keep 'project_id' as per your original code.
+    
     project_id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     
     project_name = db.Column(db.String(500),nullable=True)
 
-    # =========================================================
-    # 🌟 RECURSIVE TICKET FIELDS 🌟
-    # ---------------------------------------------------------
+    
     # The ID of the parent ticket. NULL if this is a top-level ticket.
     parent_id = db.Column(db.Integer, db.ForeignKey('tickets.project_id'), nullable=True) 
 
@@ -72,6 +70,9 @@ class Ticket(db.Model):
     status_remarks = db.Column(db.String(500), nullable=True)
 
     assigned_department = db.Column(db.String(200),nullable=True)
+
+    channel = db.Column(db.String(200), nullable=True, index=True)
+
 
 
     # Relationships (Existing fields)

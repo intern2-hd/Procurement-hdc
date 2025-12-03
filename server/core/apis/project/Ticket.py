@@ -103,6 +103,26 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
     return max(0, available_qty)  # Ensure it doesn't return negative
 
 
+BLINKIT_REQUIRED_FIELDS = [
+    
+    "barcode",
+    "blinkit_item_code"
+]
+
+
+def validate_product_for_blinkit(product: Product):
+    missing = []
+    
+
+    for field in BLINKIT_REQUIRED_FIELDS:
+        value = getattr(product, field, None)
+        if value is None or value == "":
+            missing.append(field)
+
+    return missing     
+
+
+
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -123,6 +143,10 @@ def ticket_creation(user_id, user_role):
             ticket_type = data.get("ticket_type")  # Capture ticket_type
             remarks = data.get("remarks")  # Ensure remarks is pulled from data
             assigned_department = data.get("Assigned_department")
+
+            channel = data.get("channel") if data.get("ticket_type") == "Bulk" else None
+
+
 
             # No SKU/Qty fields from the Ticket model are used/needed here
 
@@ -147,11 +171,13 @@ def ticket_creation(user_id, user_role):
                 parent_id=parent_id,  # 🌟 ESSENTIAL: Assign parent_id
                 remarks=remarks,
                 assigned_department=assigned_department,
+                channel=channel
                 # Fields like sku_id, qty, uom are ignored here (as per your model structure)
             )
 
             db.session.add(ticket)
             created_tickets.append(ticket)
+            print("✅ Ticket created successfully",ticket)
 
             # Note: No db.session.flush() is needed if we aren't creating TicketSku records here.
 
@@ -258,6 +284,7 @@ def list_all(user_id, user_role):
                 "deadline_date": t.deadline_date,
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
+                "channel": t.channel,
                 "state": t.state,
                 "status": t.status,
                 "created_at": t.created_at,
@@ -299,12 +326,13 @@ def list_all(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def update_ticket_skus(user_id, user_role, ticket_id):
     """
-    Update SKUs/Qty for a given ticket, performing a smart merge
-    (Update existing, Insert new, Delete removed) to preserve completion_qty.
+    Update SKUs/Qty for a ticket with smart merge.
+    If channel = Blinkit, product must have barcode + blinkit_item_code.
     """
     try:
         data = request.get_json()
         skus_data = data.get("skus")
+
         if not isinstance(skus_data, list):
             return APIResponse.respond({"message": "Invalid SKUs data format"}, 400)
 
@@ -315,64 +343,77 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                 {"message": f"Ticket {ticket_id} not found"}, 404
             )
 
-        # 2. Get current SKUs and prepare mapping
-        current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
-        current_sku_map = {
-            ts.sku_id: ts for ts in current_skus
-        }  # Map SKU ID to TicketSku object
+        # ⭐ NEW — Blinkit validation BEFORE processing SKUs
+        if ticket.channel == "Blinkit":
+            invalid_skus = []
+            for s in skus_data:
+                sku_id = s.get("sku_id")
+                print(f"Validating SKU: {sku_id}")
+                if not sku_id:
+                    continue
 
-        incoming_sku_ids = {
-            s.get("sku_id") for s in skus_data if s.get("sku_id") is not None
-        }
+                product = db.session.get(Product, sku_id)
+                sku_name = product.sku or product.name or f"SKU {sku_id}"
+
+                if not product:
+                    return APIResponse.respond(
+                        {"message": f"Product (SKU: {sku_id}) not found"}, 400
+                    )
+
+                missing = validate_product_for_blinkit(product)
+                if missing:
+                    invalid_skus.append({"sku":sku_name, "missing fields": missing})
+            if invalid_skus:
+                return APIResponse.respond(
+            {
+                "message": "Some SKUs are missing required Blinkit fields",
+                "invalid_skus": invalid_skus,
+            },
+            400,
+        )        
+
+        # 2. Get current SKUs
+        current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
+        current_sku_map = {ts.sku_id: ts for ts in current_skus}
         updated_skus_list = []
 
-        # 3. Process incoming SKUs (Update or Insert)
+        # 3. Merge logic (update/insert)
         for s in skus_data:
             sku_id = s.get("sku_id")
             qty = s.get("qty")
             uom = s.get("uom")
 
             if not sku_id or qty is None:
-                # Basic validation for essential fields
                 continue
 
             if sku_id in current_sku_map:
-                # 3a. UPDATE Existing SKU
                 existing_sku = current_sku_map[sku_id]
-                # Only update qty and uom. Completion_qty remains untouched.
+
                 if existing_sku.qty != qty:
                     existing_sku.qty = qty
                 if existing_sku.uom != uom:
                     existing_sku.uom = uom
 
                 updated_skus_list.append(existing_sku)
-                del current_sku_map[
-                    sku_id
-                ]  # Mark as processed (will be empty set later)
+                del current_sku_map[sku_id]
 
             else:
-                # 3b. INSERT New SKU
                 new_sku = TicketSku(
                     ticket_id=ticket_id,
                     sku_id=sku_id,
                     qty=qty,
                     uom=uom,
-                    # When inserting, completion_qty defaults to 0 (or model default)
                 )
                 db.session.add(new_sku)
                 updated_skus_list.append(new_sku)
 
-        # 4. Process remaining SKUs (Delete Removed)
-        # Any items left in current_sku_map were NOT in the incoming list
-        skus_to_delete = list(current_sku_map.values())
-        for ts in skus_to_delete:
+        # 4. Delete removed SKUs
+        for ts in current_sku_map.values():
             db.session.delete(ts)
 
-        # 5. Update audit fields
+        # 5. audit fields
         ticket.updated_by = user_id
-        ticket.updated_at = (
-            helpers.get_ist_now()
-        )  # Ensure updated_at is explicitly set or rely on model 'onupdate'
+        ticket.updated_at = helpers.get_ist_now()
 
         db.session.commit()
 
@@ -380,7 +421,6 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             {
                 "message": "Ticket SKUs updated successfully (Merged)",
                 "ticket_id": ticket.project_id,
-                # Return the list of all processed SKUs (updated and newly inserted)
                 "skus": [
                     {"sku_id": ts.sku_id, "qty": ts.qty, "uom": ts.uom}
                     for ts in updated_skus_list

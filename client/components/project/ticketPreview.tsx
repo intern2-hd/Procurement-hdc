@@ -141,6 +141,9 @@ export default function TicketPreview({
   const [activeTicket, setActiveTicket] = useState<TicketBifurcation | null>(null);
   const [statusTickets, setStatusTickets] = useState<TicketBifurcation[]>(tickets);
 
+const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
+
+
   
   
 
@@ -499,13 +502,16 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
     }
   };
 
-  const handleSaveSkus = async (values: SkuQty[]) => {
-    if (!selectedTicketId) return;
-    try {
-     const res = await TicketServices.updateTicketSkus(selectedTicketId,values);
-      const updatedSkus = res.data?.data?.skus ?? values;
+ const handleSaveSkus = async (values: SkuQty[]) => {
+  if (!selectedTicketId) return;
 
-      setStatusTickets(prev =>
+  try {
+    const res = await TicketServices.updateTicketSkus(selectedTicketId, values);
+
+    const updatedSkus = res.data?.data?.skus ?? values;
+
+    // update UI
+    setStatusTickets(prev =>
       prev.map(t =>
         t.project_id === selectedTicketId
           ? { ...t, skus: updatedSkus }
@@ -513,13 +519,36 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
       )
     );
 
-    toast.success(`✅ SKUs updated for ticket #${selectedTicketId}`);
+    toast.success(`SKUs updated`);
     setSkuDialogOpen(false);
-    } catch (error) {
-      console.error("❌ Error updating SKUs", error);
-      toast.error("❌ Failed to update SKUs");
-    }
-  };
+    return true;
+
+  } catch (error: any) {
+  console.log("sku error ", error);
+
+  const backend = 
+    error?.response?.data?.data || 
+    error?.response?.data || 
+    error?.body?.data || 
+    error?.body || 
+    null;
+
+  let errorMsg = backend?.message || backend?.error || "Error saving SKUs";
+
+  if (backend?.invalid_skus?.length) {
+    const details = backend.invalid_skus
+      .map((i: any) => `${i.sku}: ${i["missing fields"].join(", ")}`)
+      .join("; ");
+    errorMsg += ` — ${details}`;
+  }
+
+  setSkuDialogError(errorMsg);
+  return false;
+}
+
+};
+
+
 
   const currentUserId = 1; // 👈 REPLACE THIS with the actual current user ID
 
@@ -1094,13 +1123,18 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
         </Dialog>
 
         {/* Existing SKU editor */}
-        <SkuQtyEditor
-          open={skuDialogOpen}
-          onClose={() => setSkuDialogOpen(false)}
-          allSkus={allSkus}
-          initialValues={editingSkus}
-          onSave={handleSaveSkus}
-        />
+       <SkuQtyEditor
+  open={skuDialogOpen}
+  onClose={() => {
+    setSkuDialogError(null);  // clear error on close
+    setSkuDialogOpen(false);
+  }}
+  allSkus={allSkus}
+  initialValues={editingSkus}
+  onSave={handleSaveSkus}
+  errorMessage={skuDialogError}   // ⬅ NEW PROP
+/>
+
 
         <SKUCompletionQtyEditor
           open={completionDialogOpen} // Controlled by the state you already created
