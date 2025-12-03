@@ -94,11 +94,12 @@ export class TicketServices {
         skus: values, // array of { sku_id, qty, uom }
       },
       errors: {
-        400: `Bad request: Invalid payload.`,
-        403: `Forbidden: Token missing or invalid.`,
-        404: `Ticket not found.`,
-        500: `Internal server error.`,
-      },
+  400: ``,  // allow backend message to pass through
+  403: `Forbidden`,
+  404: `Ticket not found`,
+  500: `Internal server error`,
+},
+
     });
   }
 

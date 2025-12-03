@@ -10,6 +10,8 @@ import { TicketServices } from "@/middleware/services/project-house/ticketServic
 import { toast } from "sonner";
 
 import { Combobox } from "@/components/ui/combobox";
+import { Value } from "@radix-ui/react-select";
+import MobileTicketCard from "./Mobile-Add-ticket-form";
 
 // Props
 export type TicketFormProps = {
@@ -39,6 +41,12 @@ const DepartmentsTypes = [
 
 ]
 
+const channelTypes = [
+  { label: "Blinkit", value: "Blinkit" },
+  { label: "Amazon-Fba", value: "Amazon-Fba" },
+  { label: "Retails-Stores", value: "Retails-Stores" },
+];
+
 // Schema
 const ticketFormSchema = z.object({
   tickets: z
@@ -51,6 +59,7 @@ const ticketFormSchema = z.object({
         deadline_date: z.string().optional(),
         remarks: z.string().optional(),
         Assigned_department: z.string().optional(),
+        channel: z.string().optional(), 
 
 
       })
@@ -71,7 +80,8 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
           project_name: "",
           deadline_date: "",
           remarks: "",
-          Assigned_department:""
+          Assigned_department:"",
+          channel:""
 
 
         },
@@ -85,6 +95,8 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  
   
 
   // Owner dropdown options
@@ -110,6 +122,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
 
   try {
     const payload = data.tickets;
+    console.log("Payload:", payload);
     await TicketServices.createTicket(payload);
 
     toast.success("✅ Tickets Created Successfully");
@@ -129,16 +142,41 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
 
 
 
-  return (
-    <form onSubmit={form.handleSubmit(handleFormSubmit)} className="p-4">
-      <div className="border border-gray-700 dark:border-gray-800 p-6 rounded-lg bg-white-900 dark:bg-gray-900 shadow-xl">
-        <h2 className="text-xl font-semibold mb-6 text-gray-900 dark:text-white">
-          Project Bifurcation
-        </h2>
 
-        {/* Dynamic Fields */}
-        {fields.map((field, index) => (
-          <div key={field.id} className="border-b border-gray-700 dark:border-gray-800 pb-4 mb-4">
+  return (
+  <form onSubmit={form.handleSubmit(handleFormSubmit)} className="p-4">
+    <div className="border border-gray-700 dark:border-gray-800 p-6 rounded-lg bg-white-900 dark:bg-gray-900 shadow-xl">
+      <h2 className="text-xl font-semibold mb-6 text-gray-900 dark:text-white">
+        Project Bifurcation
+      </h2>
+
+      {/* Dynamic Fields */}
+      {fields.map((field, index) => {
+
+        // ✅ REQUIRED FIX — Now index is defined and usable
+        const currentTicketType = form.watch(`tickets.${index}.ticket_type`);
+
+       
+        return (
+          <div
+            key={field.id}
+            
+          >
+            <div className="block md:hidden">
+        <MobileTicketCard
+          index={index}
+          field={field}
+          form={form}
+          ownerOptions={ownerOptions}
+          DepartmentsTypes={DepartmentsTypes}
+          TICKET_TYPES={TICKET_TYPES}
+          channelTypes={channelTypes}
+          currentTicketType={currentTicketType}
+          remove={remove}
+        />
+      </div>
+            <div className="hidden md:block">
+              <div className="border-b border-gray-700 dark:border-gray-800 pb-4 mb-4">
             <div className="grid grid-cols-4 gap-4 items-start">
               {/* Owner */}
               <div>
@@ -146,25 +184,21 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                   Owner *
                 </label>
 
-
-
-<Controller
-  name={`tickets.${index}.owner_id`}
-  control={form.control}
-  render={({ field }) => (
-    <Combobox
-      options={ownerOptions}
-      // value must be string (Combobox expects string)
-      value={String(field.value || "")}
-      // ✅ use onChange, not onSelect
-      onChange={(selectedValue: string) => {
-        field.onChange(Number(selectedValue)); // convert back to number
-      }}
-      placeholder="Select or Search Owner"
-      className="w-full"
-    />
-  )}
-/>
+                <Controller
+                  name={`tickets.${index}.owner_id`}
+                  control={form.control}
+                  render={({ field }) => (
+                    <Combobox
+                      options={ownerOptions}
+                      value={String(field.value || "")}
+                      onChange={(selectedValue: string) => {
+                        field.onChange(Number(selectedValue));
+                      }}
+                      placeholder="Select or Search Owner"
+                      className="w-full"
+                    />
+                  )}
+                />
 
                 {form.formState.errors.tickets?.[index]?.owner_id && (
                   <p className="text-red-500 text-xs mt-1">
@@ -173,48 +207,50 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                 )}
               </div>
 
+              {/* Ticket Type */}
               <div>
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">Ticket type *</label>
-                <Controller
-                name= {`tickets.${index}.ticket_type`}
-                control={form.control}
-                render={({ field }) => (
-                    <Combobox
-                      options={TICKET_TYPES}
-                      value={field.value || ""}
-                      onChange={field.onChange} // value is already string, no conversion needed
-                      placeholder="Select Type"
-                      className="w-full"
-                    />
-                  )}
-                
-                />
-                {form.formState.errors.tickets?.[index]?.ticket_type && (
-                  <p className="text-red-500 text-xs mt-1">
-                    {form.formState.errors.tickets[index].ticket_type?.message}
-                  </p>
-                )}
-                </div>
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                  Ticket type *
+                </label>
 
-              {/* project name */}
+                <Controller
+                  name={`tickets.${index}.ticket_type`}
+                  control={form.control}
+                  render={({ field }) => (
+                    <Combobox
+                      options={TICKET_TYPES}
+                      value={field.value || ""}
+                      onChange={field.onChange}
+                      placeholder="Select Type"
+                      className="w-full"
+                    />
+                  )}
+                />
+
+                {form.formState.errors.tickets?.[index]?.ticket_type && (
+                  <p className="text-red-500 text-xs mt-1">
+                    {form.formState.errors.tickets[index].ticket_type?.message}
+                  </p>
+                )}
+              </div>
+
+              {/* Project Name */}
               <div>
                 <label className="block text-sm font-medium text-gray-900 dark:text-white">
                   Project Name *
                 </label>
                 <Controller
-                name={`tickets.${index}.project_name`}
-                control={form.control}
-                render={({ field }) => (
-                  <input
-                    {...field}
-                    type="text"
-                    placeholder="Enter Project Name"
-                    className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
-                  />
-                )}
+                  name={`tickets.${index}.project_name`}
+                  control={form.control}
+                  render={({ field }) => (
+                    <input
+                      {...field}
+                      type="text"
+                      placeholder="Enter Project Name"
+                      className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  )}
                 />
-
-
               </div>
 
               {/* Deadline */}
@@ -235,34 +271,42 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                 />
               </div>
 
+              {/* Department */}
               <div>
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">Assign Department*</label>
+                <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                  Assign Department*
+                </label>
+
                 <Controller
-name={`tickets.${index}.Assigned_department`}
-                control={form.control}
-                render={({ field }) => (
-                    <Combobox
-                      options={DepartmentsTypes}
-                      value={field.value || ""}
-                      onChange={field.onChange} // value is already string, no conversion needed
-                      placeholder="Select Department"
-                      className="w-full"
-                    />
-                  )}
-                
+                  name={`tickets.${index}.Assigned_department`}
+                  control={form.control}
+                  render={({ field }) => (
+                    <Combobox
+                      options={DepartmentsTypes}
+                      value={field.value || ""}
+                      onChange={field.onChange}
+                      placeholder="Select Department"
+                      className="w-full"
+                    />
+                  )}
                 />
+
                 {form.formState.errors.tickets?.[index]?.Assigned_department && (
-                  <p className="text-red-500 text-xs mt-1">
-                    {form.formState.errors.tickets[index].Assigned_department?.message}
-                  </p>
-                )}
-                </div>
+                  <p className="text-red-500 text-xs mt-1">
+                    {
+                      form.formState.errors.tickets[index]
+                        .Assigned_department?.message
+                    }
+                  </p>
+                )}
+              </div>
 
               {/* Remarks */}
               <div className="col-span-1 md:col-span-2">
                 <label className="block text-sm font-medium text-gray-900 dark:text-white">
                   Remarks
                 </label>
+
                 <Controller
                   name={`tickets.${index}.remarks`}
                   control={form.control}
@@ -277,7 +321,34 @@ name={`tickets.${index}.Assigned_department`}
                 />
               </div>
 
-              
+              {/* Channel (Visible only for Bulk) */}
+              {currentTicketType === "Bulk" && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Channel *
+                  </label>
+
+                  <Controller
+                    name={`tickets.${index}.channel`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <Combobox
+                        options={channelTypes}
+                        value={field.value || ""}
+                        onChange={field.onChange}
+                        placeholder="Select Channel"
+                        className="w-full"
+                      />
+                    )}
+                  />
+
+                  {form.formState.errors.tickets?.[index]?.channel && (
+                    <p className="text-red-500 text-xs mt-1">
+                      {form.formState.errors.tickets[index].channel?.message}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Add/Remove Buttons */}
@@ -300,52 +371,56 @@ name={`tickets.${index}.Assigned_department`}
                 </button>
               )}
             </div>
+            </div>
+            </div>
           </div>
-        ))}
+        );
+      })}
 
-        {/* Submit Button */}
-        <div className="mt-8 flex justify-center">
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className={`font-semibold px-8 py-3 rounded-md transition-colors duration-200 flex items-center justify-center ${
-              isSubmitting
-                ? "bg-blue-800 cursor-not-allowed text-gray-400"
-                : "bg-blue-600 text-white hover:bg-blue-700"
-            }`}
-          >
-            {isSubmitting ? (
-              <>
-                <svg
-                  className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 
+      {/* Submit Button */}
+      <div className="mt-8 flex justify-center">
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className={`font-semibold px-8 py-3 rounded-md transition-colors duration-200 flex items-center justify-center ${
+            isSubmitting
+              ? "bg-blue-800 cursor-not-allowed text-gray-400"
+              : "bg-blue-600 text-white hover:bg-blue-700"
+          }`}
+        >
+          {isSubmitting ? (
+            <>
+              <svg
+                className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+              >
+                <circle
+                  className="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                />
+                <path
+                  className="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 
                     3.042 1.135 5.824 3 7.938l3-2.647z"
-                  />
-                </svg>
-                Submitting...
-              </>
-            ) : (
-              "Submit All Tickets"
-            )}
-          </button>
-        </div>
+                />
+              </svg>
+              Submitting...
+            </>
+          ) : (
+            "Submit All Tickets"
+          )}
+        </button>
       </div>
-    </form>
-  );
+    </div>
+  </form>
+);
+
 }
 
