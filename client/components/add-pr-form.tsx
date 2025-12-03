@@ -624,7 +624,10 @@ const createOtherJobWorkItem = () => ({
       selectedSku.unit_of_measure
     );
   }
-
+    if (selectedSku && selectedSku.id) {
+            // Note: This assumes `previousPurchases` is accessible in scope
+            previousPurchases(selectedSku.id, selectedValue);
+        }
   // Find if HDC
   const isHdc = selectedValue.toLowerCase() === "hdc";
 

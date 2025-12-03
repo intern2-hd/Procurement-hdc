@@ -43,41 +43,40 @@ const useStore = create<AuthStore>()(
       error: null,
 
       login: async (email: string, password: string) => {
-    set({ loading: true, error: null });
-    try {
-        const response = await UsersService.postUserLogin(email, password);
-        const token = response?.token;
+        set({ loading: true, error: null });
+        try {
+          const response = await UsersService.postUserLogin(email, password);
+          const token = response?.token;
 
-        if (!token) {
+          if (!token) {
             throw new Error("Token not received after login.");
-        }
+          }
 
-        tokenService.token = token;
-        set({
+          tokenService.token = token;
+          set({
             token: token,
             // Keep loading: true while we wait for validationToken
-        });
+          });
 
-        // 💡 CRITICAL FIX: Await validationToken to fetch user profile and role
-        const isValid = await get().validationToken(); // <-- ADDED AWAIT AND CALL
+          // 💡 CRITICAL FIX: Await validationToken to fetch user profile and role
+          const isValid = await get().validationToken(); // <-- ADDED AWAIT AND CALL
 
-        if (!isValid) {
-             // If validation fails even after getting a token, treat as a login failure
-             throw new Error("User profile validation failed after login.");
-        }
+          if (!isValid) {
+            // If validation fails even after getting a token, treat as a login failure
+            throw new Error("User profile validation failed after login.");
+          }
 
-        // Only set loading to false AFTER validation is complete
-        set({ loading: false }); 
-        
-    } catch (error: any) {
-        console.log("Login error:", error);
-        const message =
+          // Only set loading to false AFTER validation is complete
+          set({ loading: false });
+        } catch (error: any) {
+          console.log("Login error:", error);
+          const message =
             error.response?.message || error.message || "Login failed";
-        get().clearAuth();
-        set({ error: message, loading: false });
-        throw new Error(message);
-    }
-},
+          get().clearAuth();
+          set({ error: message, loading: false });
+          throw new Error(message);
+        }
+      },
 
       clearAuth: () => {
         // Immediately clear the persisted state from localStorage.
@@ -133,7 +132,6 @@ const useStore = create<AuthStore>()(
           throw new Error(message);
         }
       },
-
 
       loginWithMagicLink: async (magicToken: string) => {
         set({ loading: true, error: null });
@@ -219,16 +217,16 @@ const useStore = create<AuthStore>()(
             // Update user state with fresh data from backend
             set({
               user: {
-    email: response.email,
-    role: response.role ?? response.user_role,   // FIXED
-  },
+                id: response.id,
+                email: response.email,
+                role: response.role ?? response.user_role, // FIXED
+              },
               token: currentToken, // Keep the same token
               loading: false,
               error: null,
             });
 
             console.log("JWT validation response:", response);
-
 
             return true;
           } else {

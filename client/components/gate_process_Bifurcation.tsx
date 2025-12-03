@@ -326,7 +326,7 @@ export default function GateEntryBifurcation({ entry }) {
 
   // Vendor states
   const [vendors, setVendors] = useState([]);
-  const [selectedVendor, setSelectedVendor] = useState("");
+  const [selectedVendor, setSelectedVendor] = useState(entry?.vendor_name ||"");
 
   // PO states
   const [poList, setPoList] = useState([]);

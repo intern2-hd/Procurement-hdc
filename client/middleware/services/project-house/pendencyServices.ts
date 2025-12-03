@@ -40,6 +40,20 @@ export type SkuSummary = {
   name?: string | null;
   image_url?: string | null;
   procurement_types?: string | null;
+  total_ticket_qty: number;
+  total_completed_qty: number;
+};
+export type SkuTicketDetail = {
+  ticket_id: number;
+  project_name: string;
+  status: string; // e.g., 'Raised', 'In-Progress'
+  created_at: string | null;
+  start_date: string | null;
+  deadline_date: string | null;
+  required_qty: number;
+  completed_qty: number;
+  owner_name: string;
+  ticket_type: string;
 };
 
 // 2. Define the payload for updating the status (simplified)
@@ -79,6 +93,15 @@ export class OrderSkuService {
     return __request(OpenAPI, {
       method: "GET",
       url: "/project/orders/all", // Matches API route
+    });
+  }
+
+  public static getSkuTickets(
+    sku: string,
+  ): CancelablePromise<Array<SkuTicketDetail>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/orders/tickets/${sku}`, // Matches the new backend route
     });
   }
 

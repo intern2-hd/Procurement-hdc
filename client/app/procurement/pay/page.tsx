@@ -351,6 +351,7 @@ const PaymentTable = ({
   const APPROVAL_USER_ID = 8;
   const UTR_USER_ID = 135;
   const ADMIN_ROLE_ID = 7;
+  console.log("AuthStoreUser:", user);
 
   const isApprovalAllowed =
     currentUserRole === ADMIN_ROLE_ID || currentUserId === APPROVAL_USER_ID;
