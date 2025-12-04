@@ -13,6 +13,10 @@ import pytz
 
 import threading
 
+import pandas as pd
+import requests
+from io import BytesIO
+
 
 def setup_mail():
     current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
@@ -273,6 +277,68 @@ def send_ticket_reminder_email(owner_email, tickets_list):
     except Exception as e:
         print(f"Error in async email task for {owner_email}: {e}")
         return False
+
+
+def extract_blinkit_rows(file_url):
+    response = requests.get(file_url)
+    df = pd.read_excel(BytesIO(response.content))
+
+    rows = []
+
+    for _, r in df.iterrows():
+
+        item_code_raw = r.get("Item Code")
+        qty_raw = r.get("Quantity")
+        mrp_raw = r.get("MRP")
+        upc_raw = r.get("Product UPC")
+        desc_raw = r.get("Product Description")
+
+        # Normalize item code
+        item_code = str(item_code_raw).replace(".0", "").strip()
+
+        # Skip header/footer rows
+        if item_code.lower() in ["nan", "", "total", "total amount"]:
+            continue
+
+        # -----------------------
+        # FIX 1: Quantity
+        # -----------------------
+        qty = None
+        if pd.notna(qty_raw):
+            try:
+                qty = int(float(qty_raw))  # handles 162.0 → 162
+            except:
+                qty = None
+
+        # -----------------------
+        # FIX 2: MRP
+        # -----------------------
+        mrp = None
+        try:
+            if pd.notna(mrp_raw):
+                mrp = float(mrp_raw)
+        except:
+            mrp = None
+
+        # -----------------------
+        # FIX 3: Barcode keep as string (avoid integer overflow)
+        # -----------------------
+        barcode = None
+        if pd.notna(upc_raw):
+            barcode = str(upc_raw).replace(".0", "").strip()
+
+        rows.append({
+            "item_code": item_code,
+            "qty": qty,
+            "mrp": mrp,
+            "barcode": barcode,
+            "product_description": str(desc_raw).strip() if pd.notna(desc_raw) else None,
+        })
+
+    return rows
+
+    
+
 
 
 # def _read_file_to_dataframe(file):
