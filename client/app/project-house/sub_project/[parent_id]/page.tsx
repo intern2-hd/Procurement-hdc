@@ -74,10 +74,13 @@ export default function SubProjectDeatailsPage() {
 
   if (loading) return <TicketsSkeleton />;
 
+  
+
   return (
     <SubProjectDetails
       allUsers={allUsers}
       subTickets={ticketSubTickets}
+      
       allSkus={allSkus}
       onRefresh={loadData} // ✅ Works now
     />

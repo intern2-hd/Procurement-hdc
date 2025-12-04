@@ -1,0 +1,53 @@
+from core import db
+from core.libs import helpers
+from core.models.user.user import User
+from core.models.product import Product 
+
+
+
+class BlinkitFile(db.Model):
+    __tablename__ = "blinkit_files"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+
+    ticket_id = db.Column(db.Integer, db.ForeignKey("tickets.project_id"), nullable=False)
+
+    file_path = db.Column(db.String(500), nullable=False)
+    original_filename = db.Column(db.String(300), nullable=True)
+
+    uploaded_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
+    uploaded_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+
+    # relationship
+    ticket = db.relationship("Ticket", backref="blinkit_files")
+    user = db.relationship("User")  # optional: if you want uploader info
+    items = db.relationship(
+        "BlinkitFileItem",
+        backref="file",
+        cascade="all, delete-orphan",
+        lazy="dynamic"
+    )
+
+
+
+class BlinkitFileItem(db.Model):
+    __tablename__ = "blinkit_file_items"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+
+    file_id = db.Column(db.Integer, db.ForeignKey("blinkit_files.id"), nullable=False)
+
+    item_code = db.Column(db.String(100), nullable=False)
+
+    # map to product
+    sku_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=True)
+    product = db.relationship("Product")
+
+    # extracted fields
+    qty = db.Column(db.Integer, nullable=True)
+    mrp = db.Column(db.Float, nullable=True)
+    barcode = db.Column(db.String(50), nullable=True)
+    product_description = db.Column(db.String(500), nullable=True)
+
+    
+
