@@ -32,6 +32,17 @@ import { InventoryService } from "@/middleware/services/procurement/InventorySer
 
 import {SkuAllocationModal} from "@/components/project/skuAllocationModel"
 
+import dynamic from "next/dynamic";
+
+const BlinkitSection = dynamic(
+  () => import("@/components/project/BlinkitFileSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Blinkit module...</p>,
+    ssr: false,
+  }
+);
+
+
 // --- Interfaces ---
 interface TicketAndSubTickets {
   project_id: number;
@@ -40,6 +51,7 @@ interface TicketAndSubTickets {
   requester_id: number;
   parent_id: number | null;
   status: string;
+  channel:string;
   deadline_date: string;
   remarks: string;
   ticket_type: string;
@@ -784,9 +796,16 @@ const getInventoryQty = (skuName: string): number => {
                         {formatDate(ticket.completion_date)}
                       </TableCell>
                     </TableRow>
+
+                    
+                    
+                    
                   );
+                  
                 })}
               </TableBody>
+
+              
             </Table>
           </div>
         )}
@@ -904,7 +923,17 @@ const getInventoryQty = (skuName: string): number => {
             skuLookup={skuLookup}
             allUsers={allUsers}
         />
+        {(
+  mainTicket.channel?.toLowerCase() === "blinkit" ||
+  children.some(t => t.channel?.toLowerCase() === "blinkit")
+) && (
+  <div className="mt-10">
+    <BlinkitSection ticketId={mainTicket.project_id}
+    allSkus={allSkus} />
+  </div>
+)}
 
     </div>
+    
   );
 }

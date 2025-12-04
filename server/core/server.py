@@ -14,6 +14,8 @@ from core.models.Project.Notification_ticket import TicketNotification
 from core.models.procurement.gate_entry_point import GateEntry
 from core.models.procurement.payment import POAdvance, Payment
 
+from core.models.Project.Blinkit_file import BlinkitFile,BlinkitFileItem
+
 
 # Register all routes
 for blueprint, url_prefix in ALL_API_ROUTES:

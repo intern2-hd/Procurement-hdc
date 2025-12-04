@@ -165,6 +165,8 @@ categoryData.forEach((c: any) => (categoryMap[c.id] = c.code));
       barcodetype: rows.map((r) => r.barcodetype),
       quantity: rows.map((r) => r.qty),
     }).then((response) => {
+
+      console.log("bulk file respknse",response)
       const success = PrintLabelService.openPdf(response);
       if (!success) console.error("Error handling PDF");
 
