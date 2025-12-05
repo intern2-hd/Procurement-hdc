@@ -488,9 +488,7 @@ def create_pendency_ticket_batch(user_id, user_role):
         # 5. COMMIT EVERYTHING TOGETHER (atomic)
         db.session.commit()
 
-        # -----------------------
-        # SUCCESS — NOW EMIT SOCKET
-        # -----------------------
+        
 
         recipient_email = get_user_email_by_id(ticket.owner_id)
         if recipient_email:
