@@ -65,7 +65,7 @@ export function SkuSummary({
     const gapQty =
       (row.grand_total || 0) -
       (row.available_qty || 0) -
-      (row.total_ticket_qty || 0);
+      (row.total_pendency_ticket_qty || 0);
 
     if (gapQty <= 0 && isChecked) {
       toast.error(`No gap quantity to raise a ticket for SKU ${row.sku}.`);
@@ -88,7 +88,7 @@ export function SkuSummary({
       const gapQty =
         (skuRow.grand_total || 0) -
         (skuRow.available_qty || 0) -
-        (skuRow.total_ticket_qty || 0);
+        (skuRow.total_pendency_ticket_qty || 0);
 
       if (gapQty > 0 && skuId) {
         payload.push({
@@ -131,8 +131,10 @@ export function SkuSummary({
       days_lt_5: 0,
       grand_total: 0,
       available_qty: 0,
-      total_ticket_qty: 0,
-      total_completed_qty: 0,
+      total_pendency_ticket_qty: 0,
+      total_pendency_completed_qty: 0,
+      total_inventory_ticket_qty: 0,
+      total_inventory_completed_qty: 0,
     };
 
     filteredData.forEach((row) => {
@@ -143,8 +145,10 @@ export function SkuSummary({
       total.days_lt_5 += row.days_lt_5 || 0;
       total.grand_total += row.grand_total || 0;
       total.available_qty += row.available_qty || 0;
-      total.total_ticket_qty += row.total_ticket_qty || 0;
-      total.total_completed_qty += row.total_completed_qty || 0;
+      total.total_pendency_ticket_qty += row.total_pendency_ticket_qty || 0;
+      total.total_pendency_completed_qty += row.total_pendency_completed_qty || 0;
+      total.total_inventory_ticket_qty += row.total_inventory_ticket_qty || 0;
+      total.total_inventory_completed_qty += row.total_inventory_completed_qty || 0;
     });
 
     return total;
@@ -158,7 +162,7 @@ export function SkuSummary({
       const gap =
         (row.grand_total || 0) -
         (row.available_qty || 0) -
-        (row.total_ticket_qty || 0);
+        (row.total_pendency_ticket_qty || 0);
 
       // We only care about positive gaps (shortages) for this sum
       if (gap > 0) {
@@ -178,7 +182,7 @@ export function SkuSummary({
       const gap =
         (row.grand_total || 0) -
         (row.available_qty || 0) -
-        (row.total_ticket_qty || 0);
+        (row.total_pendency_ticket_qty || 0);
       const skuId = productLookupMap[row.sku];
       return gap > 0 && !!skuId;
     });
@@ -231,7 +235,7 @@ export function SkuSummary({
         <TableHeader>
           <TableRow>
             {/* Checkbox column */}
-            <TableHead className="w-10 sticky top-[42px] bg-background z-10">
+            <TableHead className="w-10 sticky top-[50px] bg-background z-20">
               <input
                 ref={masterCheckboxRef}
                 type="checkbox"
@@ -242,7 +246,7 @@ export function SkuSummary({
                       const gap =
                         (row.grand_total || 0) -
                         (row.available_qty || 0) -
-                        (row.total_ticket_qty || 0);
+                        (row.total_pendency_ticket_qty || 0);
                       const skuId = productLookupMap[row.sku];
                       if (gap > 0 && skuId) {
                         newSel[row.sku] = row;
@@ -254,44 +258,47 @@ export function SkuSummary({
               />
             </TableHead>
 
-            <TableHead className="font-bold sticky top-[42px] bg-background">
+            <TableHead className="font-bold sticky top-[50px] z-20 bg-background">
               SKU
             </TableHead>
-            <TableHead className="text-right font-bold text-destructive sticky top-[42px] bg-background">
+            <TableHead className="text-right font-bold text-destructive sticky top-[50px] z-20 bg-background">
               {"> 45 days"}
             </TableHead>
-            <TableHead className="text-right font-bold text-orange-600 sticky top-[42px] bg-background">
+            <TableHead className="text-right font-bold text-orange-600 sticky top-[50px] z-20 bg-background">
               30-45 days
             </TableHead>
-            <TableHead className="text-right font-bold sticky top-[42px] bg-background">
+            <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
               15-30 days
             </TableHead>
-            <TableHead className="text-right font-bold sticky top-[42px] bg-background">
+            <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
               5-15 days
             </TableHead>
-            <TableHead className="text-right font-bold sticky top-[42px] bg-background">
+            <TableHead className="text-right font-bold sticky top-[50px]  z-20 bg-background">
               &lt; 5 days
             </TableHead>
-            <TableHead className="text-right font-bold sticky top-[42px] bg-background">
+            <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
               Grand Total
             </TableHead>
-            <TableHead className="text-right font-bold sticky top-[42px] bg-background">
+            <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
               Vinculum Qty
             </TableHead>
-            <TableHead className="text-right font-bold sticky top-[42px] bg-background">
-              Tickets Summary
+            {/* GAP QTY */}
+            <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background text-red-600">
+              Gap Qty
+            </TableHead>
+            <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
+              Pendency Tickets
             </TableHead>
 
-            {/* GAP QTY */}
-            <TableHead className="text-right font-bold sticky top-[42px] bg-background text-red-600">
-              Gap Qty
+            <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
+              Inventory Tickets
             </TableHead>
           </TableRow>
         </TableHeader>
 
         <TableBody>
           {/* TOTAL ROW */}
-          <TableRow className="sticky top-[82px] bg-muted font-bold z-10">
+          <TableRow className="sticky top-[92px] bg-muted font-bold z-30">
             <TableHead className="w-10"></TableHead>
 
             <TableHead>Total</TableHead>
@@ -308,13 +315,18 @@ export function SkuSummary({
             <TableHead className="text-right text-primary">
               {totals.available_qty}
             </TableHead>
-            <TableHead className="text-right font-bold">
-              {totals.total_completed_qty} / {totals.total_ticket_qty}
-            </TableHead>
-
             {/* TOTAL GAP */}
             <TableHead className="text-right font-bold text-red-600">
-                            {totalGap}           {" "}
+              {totalGap}
+            </TableHead>
+            <TableHead className="text-right font-bold">
+              {totals.total_pendency_completed_qty} /{" "}
+              {totals.total_pendency_ticket_qty}
+            </TableHead>
+
+            <TableHead className="text-right font-bold">
+              {totals.total_inventory_completed_qty} /{" "}
+              {totals.total_inventory_ticket_qty}
             </TableHead>
           </TableRow>
 
@@ -323,7 +335,7 @@ export function SkuSummary({
             const gap =
               (row.grand_total || 0) -
               (row.available_qty || 0) -
-              (row.total_ticket_qty || 0);
+              (row.total_pendency_ticket_qty || 0);
             const isSelected = !!selectedSkus[row.sku];
             const skuId = productLookupMap[row.sku];
             const isSelectable = gap > 0 && !!skuId;
@@ -457,25 +469,6 @@ export function SkuSummary({
                 <TableCell className="text-right font-bold text-primary">
                   {row.available_qty}
                 </TableCell>
-
-                {/* Ticket Summary */}
-                <TableCell
-                  className={cn(
-                    "text-right",
-                    row.total_ticket_qty > 0
-                      ? "font-bold cursor-pointer hover:underline text-blue-600"
-                      : "text-muted-foreground",
-                  )}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onTicketClick(row.sku, row.total_ticket_qty);
-                  }}
-                >
-                  {row.total_ticket_qty > 0
-                    ? `${row.total_completed_qty || 0}/${row.total_ticket_qty}`
-                    : "-"}
-                </TableCell>
-
                 {/* GAP QTY */}
                 <TableCell
                   className={cn(
@@ -484,6 +477,47 @@ export function SkuSummary({
                   )}
                 >
                   {gap > 0 ? Math.floor(gap) : "-"}
+                </TableCell>
+
+                {/* Ticket Summary */}
+                <TableCell
+                  className={cn(
+                    "text-right",
+                    row.total_pendency_ticket_qty > 0
+                      ? "font-bold cursor-pointer hover:underline text-blue-600"
+                      : "text-muted-foreground",
+                  )}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTicketClick(row.sku, row.total_pendency_ticket_qty);
+                  }}
+                >
+                  {row.total_pendency_ticket_qty > 0
+                    ? `${row.total_pendency_completed_qty || 0}/${
+                        row.total_pendency_ticket_qty
+                      }`
+                    : "-"}
+                </TableCell>
+
+                {/* Inventory Ticket Summary */}
+                <TableCell
+                  className={cn(
+                    "text-right",
+                    row.total_inventory_ticket_qty > 0
+                      ? "font-bold cursor-pointer hover:underline text-blue-600"
+                      : "text-muted-foreground",
+                  )}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    // For now, we can reuse the same handler; we'll adjust behavior/API later
+                    onTicketClick(row.sku, row.total_inventory_ticket_qty);
+                  }}
+                >
+                  {row.total_inventory_ticket_qty > 0
+                    ? `${row.total_inventory_completed_qty || 0}/${
+                        row.total_inventory_ticket_qty
+                      }`
+                    : "-"}
                 </TableCell>
               </TableRow>
             );
