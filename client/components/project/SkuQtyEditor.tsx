@@ -47,6 +47,7 @@ interface SkuQtyEditorProps {
   allSkus: Product[]; // product must have { id, sku, unit_of_measure, image_url } at least
   initialValues?: SkuQty[];
   onSave: (values: SkuQty[]) => void;
+  errorMessage?: string;
 }
 
 
@@ -121,6 +122,7 @@ export default function SkuQtyEditor({
   allSkus,
   initialValues = [],
   onSave,
+  errorMessage,
 }: SkuQtyEditorProps) {
   const [items, setItems] = useState<SkuQty[]>(
     initialValues.map((item) => ({ ...item }))
@@ -208,19 +210,25 @@ useEffect(() => {
     setItems(items.filter((_, i) => i !== index));
 
   const handleSave = async () => {
-  const validItems = items.filter((i)=> i.qty>0 && i.sku_id>0);
-  if(validItems.length === 0){
-    toast.error("No valid SKUs to save.")
+  const validItems = items.filter((i) => i.qty > 0 && i.sku_id > 0);
+
+  if (validItems.length === 0) {
+    toast.error("No valid SKUs to save.");
     return;
   }
+
   setSaving(true);
-  try{
-    await onSave(validItems); // if onSave returns promise
-    onClose();
-  } finally{
+  try {
+    const success = await onSave(validItems);  // ⬅ expect TRUE if saved, FALSE if error
+
+    if (success) {
+      onClose(); // ⬅ ONLY CLOSE IF SUCCESS
+    }
+  } finally {
     setSaving(false);
   }
 };
+
 
 
   const handleCancel = () => {
@@ -330,6 +338,12 @@ useEffect(() => {
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="bg-white text-gray-900 dark:bg-gray-900 dark:text-white max-w-3xl">
         <DialogTitle className="mb-2">Edit SKU / Qty</DialogTitle>
+        {errorMessage && (
+  <div className="mb-4 p-3 bg-red-100 border border-red-300 text-red-700 rounded-md">
+    {errorMessage}
+  </div>
+)}
+
 
         <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
           {items.length === 0 && (

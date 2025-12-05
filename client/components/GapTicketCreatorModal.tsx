@@ -350,7 +350,7 @@ export default function GapTicketCreatorModal({
                     return (
                       <div
                         key={item.sku_id}
-                        className="flex items-center gap-3 p-3 rounded-md border bg-gray-50 hover:bg-gray-100 transition"
+                        className="flex items-center gap-3 p-3 rounded-md border bg-muted transition"
                       >
                         <div className="flex-1 min-w-0">
                           <Label className="font-semibold truncate text-base">

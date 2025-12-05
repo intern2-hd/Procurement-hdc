@@ -93,7 +93,10 @@ export class ProductsService {
     /**
      * The brand of the product.
      */
+
     brand?: string;
+    blinkit_item_code?:string
+
     /**
      * The category of the product.
      */
@@ -224,6 +227,7 @@ export class ProductsService {
     /**
      * The brand of the product.
      */
+    blinkit_item_code?:string
     brand?: string;
     /**
      * The category of the product.

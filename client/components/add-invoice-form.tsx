@@ -60,8 +60,8 @@ export default function AddInvoiceForm({
   }, [order_number, uploadedInvoiceFile]);
 
   return (
-    <div className="p-4 sm:p-6">
-      <h1 className="text-2xl font-bold mb-4 text-gray-800">
+    <div className="p-4 sm:p-6 text-gray-800 dark:text-gray-100">
+      <h1 className="text-2xl font-bold mb-4 text-gray-800 dark:text-gray-100">
         PO Processing - {order_number}
       </h1>
 
@@ -73,26 +73,26 @@ export default function AddInvoiceForm({
       </div>
 
       {/* ✅ Responsive Table */}
-      <div className="overflow-x-auto rounded-lg border border-gray-300">
+      <div className="overflow-x-auto rounded-lg border border-gray-300 dark:border-gray-700">
         <table className="w-full text-sm sm:text-base">
-          <thead className="bg-gray-100 text-gray-700">
+          <thead className="bg-gray-100 text-gray-700 dark:text-gray-200">
             <tr>
-              <th className="py-2 px-3 border">Item Name</th>
-              <th className="py-2 px-3 border">Balance Qty</th>
-              <th className="py-2 px-3 border">Ordered Qty</th>
-              <th className="py-2 px-3 border">Date</th>
-              <th className="py-2 px-3 border">Due On</th>
-              <th className="py-2 px-3 border">OverDue</th>
-              <th className="py-2 px-3 border">Is Open</th>
-              <th className="py-2 px-3 border">Rate</th>
-              <th className="py-2 px-3 border">Value</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Item Name</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Balance Qty</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Ordered Qty</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Date</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Due On</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">OverDue</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Is Open</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Rate</th>
+              <th className="py-2 px-3 border dark:bg-gray-800">Value</th>
             </tr>
           </thead>
           <tbody>
             {poDetails.po_items.map((item: any, index: number) => (
               <tr
                 key={index}
-                className="hover:bg-gray-50 transition-colors text-gray-800"
+                className="hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors text-gray-800 dark:text-gray-100"
               >
                 <td className="py-2 px-3 border">{item.item_name}</td>
                 <td className="py-2 px-3 border">{item.balance_quantity}</td>
@@ -117,7 +117,7 @@ export default function AddInvoiceForm({
 
       {invoices && invoices.length > 0 ? (
         <div className="mt-6 space-y-4">
-          <h2 className="text-lg font-bold text-gray-800">Invoice</h2>
+          <h2 className="text-lg font-bold text-gray-800 dark:text-gray-100">Invoice</h2>
 
           {invoices.map((inv) => {
             const draft = editedInvoices[inv.invoice_id] || {};
@@ -129,15 +129,15 @@ export default function AddInvoiceForm({
             return (
               <div
                 key={inv.invoice_id}
-                className="p-4 border rounded-lg bg-gray-50 shadow-sm"
+                className="p-4 border rounded-lg bg-gray-50 dark:bg-gray-800 shadow-sm"
               >
                 <strong>{inv.file_name}</strong> <br />
                 <strong>Invoice Number:</strong> {inv.invoice_id}
                 <br />
-                <span className="text-sm text-gray-600 block mt-1">
+                <span className="text-sm text-gray-600 dark:text-gray-400 block mt-1">
                   Uploaded At: {uploadedAt}
                 </span>
-                <span className="text-sm text-gray-600 block">
+                <span className="text-sm text-gray-600 dark:text-gray-400 block">
                   Uploaded By: {inv.invoice_uploaded_by_email}
                 </span>
 
@@ -145,7 +145,7 @@ export default function AddInvoiceForm({
                   <a
                     href={inv.download_url}
                     target="_blank"
-                    className="text-blue-600 underline"
+                    className="text-blue-600 dark:text-blue-400 underline"
                   >
                     Download
                   </a>
@@ -177,12 +177,12 @@ export default function AddInvoiceForm({
                       }
                     />
                     {inv.grn_date && (
-                      <span className="text-xs text-gray-500 block mt-1">
+                      <span className="text-xs text-gray-500 dark:text-gray-400 block mt-1">
                         Added on: {new Date(inv.grn_date).toUTCString()}
                       </span>
                     )}
                     {inv.grn_uploaded_by_email && (
-                      <span className="text-xs text-gray-500 block">
+                      <span className="text-xs text-gray-500 dark:text-gray-400 block">
                         Uploaded by: {inv.grn_uploaded_by_email}
                       </span>
                     )}
@@ -212,13 +212,13 @@ export default function AddInvoiceForm({
                       }
                     />
                     {inv.purchase_booking_date && (
-                      <span className="text-xs text-gray-500 block mt-1">
+                      <span className="text-xs text-gray-500 dark:text-gray-400 block mt-1">
                         Added on:{" "}
                         {new Date(inv.purchase_booking_date).toUTCString()}
                       </span>
                     )}
                     {inv.purchase_booking_uploaded_by_email && (
-                      <span className="text-xs text-gray-500 block">
+                      <span className="text-xs text-gray-500 dark:text-gray-400 block">
                         Uploaded by: {inv.purchase_booking_uploaded_by_email}
                       </span>
                     )}
@@ -351,7 +351,7 @@ export default function AddInvoiceForm({
           })}
         </div>
       ) : (
-        <p className="mt-6 text-gray-500 text-sm">No Invoice uploaded.</p>
+        <p className="mt-6 text-gray-500 dark:text-gray-400 text-sm">No Invoice uploaded.</p>
       )}
     </div>
   );

@@ -75,6 +75,7 @@ const ProductSchema = z.object({
   barcode: z.string().nullable().optional(),
   asin: z.string().nullable().optional(),
   myntra_style_id: z.string().nullable().optional(),
+  blinkit_item_code:z.string().nullable().optional(),
   nykaa_style_id: z.string().nullable().optional(),
   nykaa_fashion_style_id: z.string().nullable().optional(),
   color: z.string().optional(),
@@ -194,6 +195,7 @@ function ProductsPage() {
     { name: "description", label: "Description", type: "text", initialValue: "" },
     { name: "barcode", label: "EAN(barcode)", type: "text", initialValue: null },
     { name: "asin", label: "ASIN(Amazon)", type: "text", initialValue: null },
+    {name: "blinkit_item_code", label: "Blinkit Item Code", type: "text", initialValue: null},
     {
       name: "myntra_style_id",
       label: "Myntra Style Code",
