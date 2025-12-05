@@ -61,12 +61,26 @@ interface InventoryItemsByStatusResponse {
     sku: string;
     name: string;
     image_url: string;
+
+    // NEW — live stock (Product.available_stock)
+    live_available_stock: number;
+
+    // Historic stock (ProductDailyMetrics.available_stock)
     available_stock: number;
     min_stock: number;
     max_stock: number;
+
+    average_run_rate: number;
+
     total_balance_quantity: number;
     has_open_po: string;
     due_dates: string[];
+
+    // NEW — ticket summary fields
+    total_pendency_ticket_qty: number;
+    total_pendency_completed_qty: number;
+    total_inventory_ticket_qty: number;
+    total_inventory_completed_qty: number;
   }[];
 }
 

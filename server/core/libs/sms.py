@@ -33,7 +33,9 @@ def vendor_otp_message(otp, vendor_code, phone_number, stype="auth"):
         print("Error occurred: ", e)
 
 
-def login_link(user, link, phone_number, stype="normal"):
+def login_link(customer_name, link, phone_number, stype="normal"):
+    if not customer_name:
+        customer_name = "User"
     payload = {
         "user": user,
         "pass": password,
@@ -42,11 +44,11 @@ def login_link(user, link, phone_number, stype="normal"):
         "text": "hair_drama_login_notification_1",
         "priority": priority,
         "stype": stype,
-        "Params": f"{user},{link}",
+        "params": f"{customer_name},{link}",
     }
-
     try:
         response = requests.get(api_url, params=payload)
+        print("DEBUG URL:", response.url)
         print(f"Link Sent!!!")
         logging.info(f"{response.text}")
     except Exception as e:
@@ -54,6 +56,8 @@ def login_link(user, link, phone_number, stype="normal"):
 
 
 def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
+    if not name:
+        name = "Vendor"
     payload = {
         "user": user,
         "pass": password,

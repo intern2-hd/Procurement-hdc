@@ -37,6 +37,7 @@ interface GapTicketCreatorModalProps {
   initialSkus: SkuQty[];
   allUsers: User[];
   allProducts: Product[];
+  ticketType: "Pendency" | "Inventory";
 }
 
 const DepartmentsTypes = [
@@ -49,7 +50,9 @@ const DepartmentsTypes = [
 ];
 
 const TICKET_TYPES = [
-  { label: "Pendency", value: "Pendency" }, // Only one option for fixed field
+  { label: "Pendency", value: "Pendency" },
+  // Only one option for fixed field
+  { label: "Inventory", value: "Inventory" },
 ];
 
 // 💡 FINAL FIX: Define Zod schema object separately, and DO NOT include ticket_type
@@ -75,6 +78,7 @@ export default function GapTicketCreatorModal({
   initialSkus,
   allUsers,
   allProducts,
+  ticketType,
 }: GapTicketCreatorModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [skuLineItems, setSkuLineItems] = useState<SkuQty[]>([]);
@@ -90,7 +94,7 @@ export default function GapTicketCreatorModal({
       Assigned_department: "",
       remarks: "",
       // 💡 FIX 1: Add ticket_type to default values for Controller binding
-      ticket_type: "Pendency",
+      ticket_type: ticketType,
     },
   });
 
@@ -104,7 +108,7 @@ export default function GapTicketCreatorModal({
         deadline_date: "",
         Assigned_department: "",
         remarks: "",
-        ticket_type: "Pendency", // 💡 Ensure reset sets the fixed value
+        ticket_type: ticketType, // 💡 Ensure reset sets the fixed value
       });
     }
   }, [open, initialSkus, form]);
@@ -200,7 +204,7 @@ export default function GapTicketCreatorModal({
       <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold text-red-600">
-            Raise Batch Pendency Ticket (Gap Qty)
+            Raise Batch {ticketType} Ticket (Gap Qty)
           </DialogTitle>
         </DialogHeader>
 
@@ -212,7 +216,7 @@ export default function GapTicketCreatorModal({
             {/* --- SECTION A: TICKET HEADER FIELDS --- */}
             <div className="border-b pb-4 space-y-4">
               <h3 className="text-lg font-medium">
-                Ticket Details (Type: Pendency)
+                Ticket Details (Type: {ticketType})
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {/* 💡 FIXED FIELD: Ticket Type (Disabled/Fixed) */}
@@ -346,7 +350,7 @@ export default function GapTicketCreatorModal({
                     return (
                       <div
                         key={item.sku_id}
-                        className="flex items-center gap-3 p-3 rounded-md border bg-gray-50 hover:bg-gray-100 transition"
+                        className="flex items-center gap-3 p-3 rounded-md border bg-muted transition"
                       >
                         <div className="flex-1 min-w-0">
                           <Label className="font-semibold truncate text-base">
