@@ -88,8 +88,17 @@ function PendencyClientPage() {
     isOpen: boolean;
     title: string;
     sku: string | null;
-    items: SkuTicketDetail[];
-  }>({ isOpen: false, title: "", sku: null, items: [] });
+    activeTicketTab: "pendency" | "inventory";
+    items: {
+      pendency: SkuTicketDetail[];
+      inventory: SkuTicketDetail[];
+    } | null;
+  }>({
+    isOpen: false,
+    title: "",
+    sku: null,
+    items: null,
+  });
   const [isTicketModalLoading, setIsTicketModalLoading] = useState(false);
   const [gapModalSkus, setGapModalSkus] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<User[]>([]);
@@ -178,31 +187,32 @@ function PendencyClientPage() {
     setIsGapModalOpen(true);
   };
 
-  const handleTicketSummaryClick = React.useCallback(
-    async (sku: string, totalQty: number) => {
-      if (totalQty === 0) return; // Prevent unnecessary actions if no tickets exist
+  const handleTicketSummaryClick = async (
+    sku: string,
+    totalQty: number,
+    type: "pendency" | "inventory",
+  ) => {
+    if (totalQty === 0) return;
 
-      setIsTicketModalLoading(true);
-      setTicketModalData({
-        isOpen: true,
-        title: `Active Tickets for ${sku}`,
-        sku: sku,
-        items: [],
-      });
+    setIsTicketModalLoading(true);
+    setTicketModalData({
+      isOpen: true,
+      title: `Active Tickets for ${sku}`,
+      sku,
+      activeTicketTab: type,
+      items: null,
+    });
 
-      try {
-        const tickets = await OrderSkuService.getSkuTickets(sku);
-        setTicketModalData((prev) => ({ ...prev, items: tickets }));
-      } catch (error) {
-        console.error(`Failed to fetch tickets for SKU ${sku}:`, error);
-        toast.error(`Failed to load ticket details for ${sku}.`);
-        setTicketModalData((prev) => ({ ...prev, items: [] }));
-      } finally {
-        setIsTicketModalLoading(false);
-      }
-    },
-    [],
-  );
+    try {
+      const res = await OrderSkuService.getSkuTickets(sku);
+      setTicketModalData((prev) => ({
+        ...prev,
+        items: res,
+      }));
+    } finally {
+      setIsTicketModalLoading(false);
+    }
+  };
 
   // Create memoized version to pass to SkuSummary (Optional, but good practice)
   const memoHandleTicketSummaryClick = React.useCallback(
@@ -874,25 +884,51 @@ function PendencyClientPage() {
           setTicketModalData((prev) => ({
             ...prev,
             isOpen,
-            items: isOpen ? prev.items : [],
+            items: isOpen ? prev.items : null,
           }))
         }
       >
-        <DialogContent className="max-w-6xl max-h-[80vh] flex flex-col">
+        <DialogContent className="max-w-6xl max-h-[130vh] flex flex-col">
           <DialogHeader>
             <DialogTitle>{ticketModalData.title}</DialogTitle>
             <DialogDescription>
-              Showing {ticketModalData.items.length} active tickets for SKU{" "}
-              {ticketModalData.sku} (Pendency).
+              Showing
+              {(ticketModalData.items?.pendency?.length || 0) +
+                (ticketModalData.items?.inventory?.length || 0)}{" "}
+              active tickets for SKU {ticketModalData.sku} (Pendency/Inventory).
             </DialogDescription>
           </DialogHeader>
 
           <div className="overflow-y-auto flex-grow">
             {/* Render the new table component inside the dialog */}
-            <TicketDetailsTable
-              data={ticketModalData.items}
-              isLoading={isTicketModalLoading}
-            />
+            <Tabs
+              value={ticketModalData.activeTicketTab}
+              onValueChange={(v) =>
+                setTicketModalData((prev) => ({
+                  ...prev,
+                  activeTicketTab: v as any,
+                }))
+              }
+            >
+              <TabsList className="mb-4">
+                <TabsTrigger value="pendency">Pendency</TabsTrigger>
+                <TabsTrigger value="inventory">Inventory</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="pendency">
+                <TicketDetailsTable
+                  data={ticketModalData.items?.pendency || []}
+                  isLoading={isTicketModalLoading}
+                />
+              </TabsContent>
+
+              <TabsContent value="inventory">
+                <TicketDetailsTable
+                  data={ticketModalData.items?.inventory || []}
+                  isLoading={isTicketModalLoading}
+                />
+              </TabsContent>
+            </Tabs>
           </div>
         </DialogContent>
       </Dialog>
@@ -903,6 +939,7 @@ function PendencyClientPage() {
         initialSkus={gapModalSkus}
         allUsers={allUsers} // Passed from the state where you fetch them
         allProducts={allProducts} // Passed from the state where you fetch them
+        ticketType="Pendency"
       />
     </div>
   );
