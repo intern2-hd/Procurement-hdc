@@ -113,7 +113,7 @@ export function TicketDetailsTable({ data, isLoading }: TicketDetailsTableProps)
             </tr>
           ))}
           {/* Total Row */}
-          <tr className="bg-muted font-bold sticky bottom-0 border-t-2 border-primary">
+          <tr className="font-bold sticky bottom-0 border-t-2 border-primary">
             <td colSpan={5} className="px-6 py-3 text-right">
               Total Active Qty for SKU:
             </td>

@@ -736,14 +736,19 @@ def get_pendency_summary(user_id, user_role):
         ticket_summary_cte AS (
             SELECT
                 ts.sku_id,
-                SUM(ts.qty) AS total_ticket_qty,
-                SUM(ts.completion_qty) AS total_completed_qty
+
+                SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.qty ELSE 0 END) AS total_pendency_ticket_qty,
+                SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.completion_qty ELSE 0 END) AS total_pendency_completed_qty,
+
+                SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.qty ELSE 0 END) AS total_inventory_ticket_qty,
+                SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.completion_qty ELSE 0 END) AS total_inventory_completed_qty
+
             FROM
                 {ticket_sku_table} AS ts
             JOIN
-                {ticket_table} AS t ON ts.ticket_id = t.project_id -- Restored the original join condition
+                {ticket_table} AS t ON ts.ticket_id = t.project_id
             WHERE
-                t.ticket_type ='Pendency'
+                t.ticket_type IN ('Pendency', 'Inventory')
                 AND t.status NOT IN ('Completed', 'Cancelled')
                 AND t.parent_id IS NULL
             GROUP BY
@@ -761,8 +766,10 @@ def get_pendency_summary(user_id, user_role):
             SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
             SUM(CASE WHEN p.order_date >= (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
             SUM(p.open_qty) AS "grand_total",
-            COALESCE(tsc.total_ticket_qty, 0) AS total_ticket_qty,
-            COALESCE(tsc.total_completed_qty, 0) AS total_completed_qty
+            COALESCE(tsc.total_pendency_ticket_qty, 0) AS total_pendency_ticket_qty,
+            COALESCE(tsc.total_pendency_completed_qty, 0) AS total_pendency_completed_qty,
+            COALESCE(tsc.total_inventory_ticket_qty, 0) AS total_inventory_ticket_qty,
+            COALESCE(tsc.total_inventory_completed_qty, 0) AS total_inventory_completed_qty
         FROM
             {order_sku_table} p
         LEFT JOIN
@@ -774,7 +781,7 @@ def get_pendency_summary(user_id, user_role):
         WHERE
             p.app_status != 'Closed'
         GROUP BY
-            p.sku, pt_cte.aggregated_procurement_types, prod.available_stock, prod.name, prod.image_url, tsc.total_ticket_qty, tsc.total_completed_qty
+            p.sku, pt_cte.aggregated_procurement_types, prod.available_stock, prod.name, prod.image_url, tsc.total_pendency_ticket_qty,tsc.total_pendency_completed_qty,tsc.total_inventory_ticket_qty,tsc.total_inventory_completed_qty
         ORDER BY
             "days_gt_45" DESC,
             "days_30_45" DESC,
@@ -802,69 +809,73 @@ def get_pendency_summary(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_sku_tickets(user_id, user_role, sku):
     """
-    Fetches a list of active pendency/inventory tickets related to a specific SKU.
+    Fetch BOTH Pendency + Inventory tickets for a SKU.
+    Returns structured response:
+    {
+        "pendency": [...],
+        "inventory": [...]
+    }
     """
     try:
-        # Use SQLAlchemy ORM for easier filtering and joining
-        query = db.session.query(
-            Ticket.project_id.label("ticket_id"),
-            Ticket.project_name,
-            Ticket.status,
-            Ticket.deadline_date,
-            Ticket.created_at,
-            Ticket.start_date,
-            Ticket.ticket_type,
-            TicketSku.qty.label("required_qty"),
-            TicketSku.completion_qty,
-            # Join for owner name
-            func.split_part(User.email, "@", 1).label("owner_name"),
+        # Base query
+        query = (
+            db.session.query(
+                Ticket.project_id.label("ticket_id"),
+                Ticket.project_name,
+                Ticket.status,
+                Ticket.deadline_date,
+                Ticket.created_at,
+                Ticket.start_date,
+                Ticket.ticket_type,
+                TicketSku.qty.label("required_qty"),
+                TicketSku.completion_qty,
+                func.split_part(User.email, "@", 1).label("owner_name"),
+            )
+            .join(TicketSku, Ticket.project_id == TicketSku.ticket_id)
+            .join(Product, TicketSku.sku_id == Product.id)
+            .join(User, Ticket.owner_id == User.id)
+            .filter(
+                Product.sku == sku.upper(),
+                Ticket.ticket_type.in_(["Pendency", "Inventory"]),
+                Ticket.status.notin_(["Completed", "Cancelled"]),
+                Ticket.parent_id.is_(None),
+            )
+            .order_by(Ticket.deadline_date.asc())
         )
-
-        # Build the joins
-        query = query.join(TicketSku, Ticket.project_id == TicketSku.ticket_id)
-        query = query.join(
-            Product, TicketSku.sku_id == Product.id
-        )  # Need Product to match SKU string
-        query = query.join(User, Ticket.owner_id == User.id)
-
-        # Apply the required filters
-        query = query.filter(
-            Product.sku == sku.upper(),  # Match the SKU passed in the URL
-            Ticket.ticket_type.in_(["Pendency"]),  # Match the types shown in summary
-            Ticket.status.notin_(["Completed", "Cancelled"]),  # Exclude closed tickets
-            Ticket.parent_id.is_(None),
-        )
-
-        # Order by deadline or creation date
-        query = query.order_by(Ticket.deadline_date.asc())
 
         results = query.all()
 
-        # Format the data for the API response
-        formatted_results = []
-        for row in results:
-            formatted_results.append(
-                {
-                    "ticket_id": row.ticket_id,
-                    "project_name": row.project_name,
-                    "status": row.status,
-                    "deadline_date": (
-                        row.deadline_date.isoformat() if row.deadline_date else None
-                    ),
-                    "required_qty": row.required_qty,
-                    "completed_qty": row.completion_qty,
-                    "owner_name": row.owner_name,
-                    "created_at": (
-                        row.created_at.isoformat() if row.created_at else None
-                    ),
-                    "start_date": (
-                        row.start_date.isoformat() if row.start_date else None
-                    ),
-                    "ticket_type": row.ticket_type,
-                }
-            )
+        pendency = []
+        inventory = []
 
-        return APIResponse.respond(formatted_results, 200)
+        for row in results:
+            formatted = {
+                "ticket_id": row.ticket_id,
+                "project_name": row.project_name,
+                "status": row.status,
+                "deadline_date": (
+                    row.deadline_date.isoformat() if row.deadline_date else None
+                ),
+                "required_qty": row.required_qty,
+                "completed_qty": row.completion_qty,
+                "owner_name": row.owner_name,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "start_date": row.start_date.isoformat() if row.start_date else None,
+                "ticket_type": row.ticket_type,
+            }
+
+            if row.ticket_type == "Pendency":
+                pendency.append(formatted)
+            else:
+                inventory.append(formatted)
+
+        return APIResponse.respond(
+            {
+                "pendency": pendency,
+                "inventory": inventory,
+            },
+            200,
+        )
 
     except Exception as e:
         print(f"Error fetching SKU tickets for {sku}: {e}")

@@ -1,7 +1,9 @@
 "use client";
-
+import * as React from "react";
 import { FormEvent, useEffect, useState } from "react";
 import { format } from "date-fns";
+import { toast } from "sonner";
+
 import {
   Calendar as CalendarIcon,
   CheckCircle2,
@@ -18,6 +20,12 @@ import {
   ProductTagsService,
   ProcurementTypesService,
 } from "@/middleware";
+import { UsersService, ProductsService } from "@/middleware";
+
+import { DialogDescription } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { TicketDetailsTable } from "@/components/TicketDetailsTable";
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
 import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { ProductSubCategory } from "@/middleware/models/product-master/ProductSubCategory";
@@ -25,6 +33,7 @@ import { OpenPurchaseOrderService } from "@/middleware/services/procurement/Open
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { InventoryDashboardTable } from "@/components/InventoryDashboardTable";
 import BundleInventoryTable from "@/components/BundleInventoryTable";
+import GapTicketCreatorModal from "@/components/GapTicketCreatorModal";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
@@ -256,6 +265,79 @@ const InventoryDashboardPage = () => {
   const [viewMode, setViewMode] = useState<"icons" | "numbers">("icons");
   const [isViewChanging, setIsViewChanging] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  // TICKET DETAILS DIALOG
+  const [ticketModalData, setTicketModalData] = useState({
+    isOpen: false,
+    sku: "",
+    title: "",
+    items: null as null | { pendency: any[]; inventory: any[] },
+    activeTicketTab: "pendency" as "pendency" | "inventory",
+  });
+  // Modal open/close state
+  const [isGapModalOpen, setIsGapModalOpen] = useState(false);
+
+  // SKUs selected for ticket creation
+  const [gapModalSkus, setGapModalSkus] = useState<any[]>([]);
+
+  // Required for modal (same as Pendency page)
+  const [allUsers, setAllUsers] = useState([]);
+  const [allProducts, setAllProducts] = useState([]);
+
+  const [isTicketModalLoading, setIsTicketModalLoading] = useState(false);
+  // Stores ALL selected SKUs from ALL dialogs
+  const [globalSelectedSkus, setGlobalSelectedSkus] = useState<
+    Record<string, { sku: string; product_id: number; qty: number }>
+  >({});
+
+  // Add or update a SKU selection
+  const selectSku = (sku: string, product_id: number, qty: number) => {
+    setGlobalSelectedSkus((prev) => ({
+      ...prev,
+      [sku]: { sku, product_id, qty },
+    }));
+  };
+
+  // Remove a SKU selection
+  const unselectSku = (sku: string) => {
+    setGlobalSelectedSkus((prev) => {
+      const updated = { ...prev };
+      delete updated[sku];
+      return updated;
+    });
+  };
+
+  // OPEN TICKET DETAILS DIALOG
+  const openTicketDialog = async (sku: string, type: "Pendency" | "Inventory") => {
+    setTicketModalData({
+      isOpen: true,
+      sku,
+      title: `${type} Tickets — ${sku}`,
+      items: null,
+      activeTicketTab: type.toLowerCase() as "pendency" | "inventory",
+    });
+
+    setIsTicketModalLoading(true);
+
+    try {
+      const res = await OrderSkuService.getSkuTickets(sku);
+
+      setTicketModalData((prev) => ({
+        ...prev,
+        items: {
+          pendency: res.pendency || [],
+          inventory: res.inventory || [],
+        },
+      }));
+    } catch (err) {
+      console.error("Ticket fetch failed:", err);
+      setTicketModalData((prev) => ({
+        ...prev,
+        items: { pendency: [], inventory: [] },
+      }));
+    } finally {
+      setIsTicketModalLoading(false);
+    }
+  };
 
   const handleExport = async () => {
     setIsExporting(true);
@@ -356,6 +438,33 @@ const InventoryDashboardPage = () => {
     fetchLastUploadTime();
   }, []);
 
+  useEffect(() => {
+    const loadUsersAndProducts = async () => {
+      try {
+        const [users, products] = await Promise.all([
+          UsersService.getAllUser(),
+          ProductsService.getAllProducts(),
+        ]);
+
+        setAllUsers(users);
+        setAllProducts(products);
+      } catch (err) {
+        console.error("Failed to load users/products:", err);
+      }
+    };
+
+    loadUsersAndProducts();
+  }, []);
+
+  const productLookupMap = React.useMemo(() => {
+    return allProducts.reduce(
+      (map, product) => {
+        map[product.sku] = product.id;
+        return map;
+      },
+      {} as Record<string, number>,
+    );
+  }, [allProducts]);
   useEffect(() => {
     const fetchDropdownData = async () => {
       try {
@@ -631,19 +740,42 @@ const InventoryDashboardPage = () => {
       <div className="flex justify-end mb-4">
         {/* Move the export button here, but conditionally render it */}
         {activeTab === "inventory" && (
-          <Button
-            type="button"
-            onClick={handleExport}
-            disabled={
-              isLoading ||
-              isOneDayScorecardLoading ||
-              isSevenDayScorecardLoading ||
-              isThirtyDayScorecardLoading ||
-              isExporting
-            }
-          >
-            {isExporting ? "Exporting..." : "Export Data"}
-          </Button>
+          <>
+            <Button
+              type="button"
+              onClick={handleExport}
+              disabled={
+                isLoading ||
+                isOneDayScorecardLoading ||
+                isSevenDayScorecardLoading ||
+                isThirtyDayScorecardLoading ||
+                isExporting
+              }
+            >
+              {isExporting ? "Exporting..." : "Export Data"}
+            </Button>
+            <Button
+              className="bg-red-600 mx-2 text-white"
+              disabled={Object.keys(globalSelectedSkus).length === 0}
+              onClick={() => {
+                const payload = Object.values(globalSelectedSkus).map((item) => ({
+                  sku_id: item.product_id,
+                  qty: item.qty,
+                }));
+                if (payload.some((p) => p.sku_id <= 0)) {
+                  toast.error(
+                    "One or more selected SKUs are missing product master IDs. Please refresh the page.",
+                  );
+                  return;
+                }
+
+                setGapModalSkus(payload);
+                setIsGapModalOpen(true);
+              }}
+            >
+              Raise Inventory Ticket ({Object.keys(globalSelectedSkus).length})
+            </Button>
+          </>
         )}
       </div>
       {activeTab === "inventory" && (
@@ -1009,90 +1141,192 @@ const InventoryDashboardPage = () => {
               </div>
             ) : modalData.items.length > 0 ? (
               <table className="w-full text-sm text-left">
-                <thead className="text-xs text-muted-foreground uppercase bg-muted sticky top-0">
+                <thead className="text-xs bg-muted uppercase text-muted-foreground sticky top-0">
                   <tr>
-                    <th scope="col" className="px-6 py-3">
-                      SKU
-                    </th>
-                    <th scope="col" className="px-6 py-3">
-                      Product Name
-                    </th>
-                    <th scope="col" className="px-6 py-3 text-center">
-                      Min Stock
-                    </th>
-                    <th scope="col" className="px-6 py-3 text-center">
-                      Max Stock
-                    </th>
-                    <th scope="col" className="px-6 py-3 text-center">
-                      Available
-                    </th>
-                    <th scope="col" className="px-6 py-3 text-center">
-                      Open POs?
-                    </th>
-                    <th scope="col" className="px-6 py-3 text-center">
-                      Balance Qty to Receive
-                    </th>
-                    <th scope="col" className="px-6 py-3 min-w-[150px]">
-                      Due Dates
-                    </th>
+                    <th className="px-6 py-3 text-center">Select</th>
+
+                    <th className="px-6 py-3">SKU + Image</th>
+                    <th className="px-6 py-3 text-center">Min</th>
+                    <th className="px-6 py-3 text-center">Max</th>
+                    <th className="px-6 py-3 text-center">Available</th>
+                    <th className="px-6 py-3 text-center">Live Available</th>
+
+                    {/* --- NEW COLUMNS --- */}
+                    <th className="px-6 py-3 text-center">Gap Qty</th>
+                    <th className="px-6 py-3 text-center">Pendency</th>
+                    <th className="px-6 py-3 text-center">Inventory</th>
+
+                    <th className="px-6 py-3 text-center">Open POs?</th>
+                    <th className="px-6 py-3 text-center">Balance Qty</th>
+                    <th className="px-6 py-3 min-w-[150px]">Due Dates</th>
                   </tr>
                 </thead>
+
                 <tbody>
-                  {modalData.items.map((item) => (
-                    <tr key={item.sku} className="bg-card border-b">
-                      <td className="px-6 py-4 font-medium whitespace-nowrap">
-                        <HoverCard>
-                          <HoverCardTrigger asChild>
-                            <span className="cursor-pointer">{item.sku}</span>
-                          </HoverCardTrigger>
-                          <HoverCardContent className="w-68">
-                            {item.image_url ? (
-                              <img
-                                src={item.image_url}
-                                alt={item.sku}
-                                className="h-60 w-60 object-cover rounded-md"
-                                onError={(e) => {
-                                  (e.target as HTMLImageElement).src =
-                                    "https://placehold.co/240x240/27272a/71717a?text=No+Image";
-                                }}
-                              />
-                            ) : (
-                              <div className="flex items-center justify-center h-60 w-60 bg-muted rounded-md">
-                                <p className="text-sm text-muted-foreground">
-                                  No Image
-                                </p>
-                              </div>
-                            )}
-                          </HoverCardContent>
-                        </HoverCard>
-                      </td>
-                      <td className="px-6 py-4">{item.name}</td>
-                      <td className="px-6 py-4 text-center">{item.min_stock}</td>
-                      <td className="px-6 py-4 text-center">{item.max_stock}</td>
-                      <td className="px-6 py-4 text-center">
-                        {item.available_stock}
-                      </td>
-                      <td
-                        className={`px-6 py-4 text-center font-medium ${
-                          item.has_open_po.startsWith("Yes")
-                            ? "text-green-500"
-                            : "text-muted-foreground"
-                        }`}
+                  {modalData.items.map((item) => {
+                    const gapQty =
+                      item.max_stock -
+                      (item.total_inventory_ticket_qty ?? 0) -
+                      (item.live_available_stock ?? 0);
+
+                    const productMasterId = productLookupMap[item.sku] || 0;
+                    const isSelectable = gapQty > 0 && productMasterId > 0;
+                    const isSelected = !!globalSelectedSkus[item.sku];
+                    return (
+                      <tr
+                        key={item.sku}
+                        onClick={() => {
+                          if (isSelectable) {
+                            // Toggle selection state
+                            if (isSelected) {
+                              unselectSku(item.sku);
+                            } else {
+                              // Use the correct looked-up ID and calculated Qty
+                              selectSku(item.sku, productMasterId, gapQty);
+                            }
+                          } else if (gapQty <= 0) {
+                            toast.info(
+                              `No gap quantity to raise a ticket for SKU ${item.sku}.`,
+                            );
+                          } else {
+                            toast.error(
+                              `Cannot select SKU ${item.sku}: Missing Product Master ID.`,
+                            );
+                          }
+                        }}
+                        className={cn(
+                          "border-b transition-colors",
+                          isSelectable && "hover:bg-muted/50 cursor-pointer",
+                          isSelected && "bg-primary/20 hover:bg-primary/30",
+                          !isSelectable && "opacity-70",
+                        )}
                       >
-                        {item.has_open_po}
-                      </td>
-                      <td className="px-6 py-4 text-center">
-                        {item.total_balance_quantity}
-                      </td>
-                      <td className="px-6 py-4">
-                        {item.due_dates.length > 0
-                          ? item.due_dates
-                              .map((date) => format(new Date(date), "MMM d"))
-                              .join(", ")
-                          : "N/A"}
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="px-6 py-4 text-center">
+                          <input
+                            type="checkbox"
+                            // 💡 STEP 3: Ensure the checkbox itself is disabled
+                            disabled={!isSelectable}
+                            // 💡 STEP 4: Bind the checkbox check status to the state
+                            checked={isSelected}
+                            onChange={(e) => {
+                              // The main logic is in the row click, but this is required for accessibility/state sync
+                              e.stopPropagation(); // CRITICAL: Stop propagation to prevent row click from firing
+                              if (isSelectable) {
+                                // If user clicks checkbox directly, use its checked status
+                                if (e.target.checked) {
+                                  selectSku(item.sku, productMasterId, gapQty);
+                                } else {
+                                  unselectSku(item.sku);
+                                }
+                              }
+                            }}
+                          />
+                        </td>
+
+                        {/* IMAGE + NAME HOVERCARD (same as source dialog) */}
+                        <td className="px-6 py-4 font-medium whitespace-nowrap">
+                          <HoverCard>
+                            <HoverCardTrigger asChild>
+                              <span className="cursor-pointer">
+                                {item.sku}
+                                <br />
+                                <span className="text-xs text-muted-foreground">
+                                  {item.name}
+                                </span>
+                              </span>
+                            </HoverCardTrigger>
+
+                            <HoverCardContent className="w-68">
+                              {item.image_url ? (
+                                <img
+                                  src={item.image_url}
+                                  alt={item.sku}
+                                  className="h-60 w-60 object-cover rounded-md"
+                                  onError={(e) => {
+                                    (e.target as HTMLImageElement).src =
+                                      "https://placehold.co/240x240/27272a/71717a?text=No+Image";
+                                  }}
+                                />
+                              ) : (
+                                <div className="flex items-center justify-center h-60 w-60 bg-muted rounded-md">
+                                  <p className="text-sm text-muted-foreground">
+                                    No Image
+                                  </p>
+                                </div>
+                              )}
+                            </HoverCardContent>
+                          </HoverCard>
+                        </td>
+
+                        <td className="px-6 py-4 text-center">{item.min_stock}</td>
+                        <td className="px-6 py-4 text-center">{item.max_stock}</td>
+                        <td className="px-6 py-4 text-center">
+                          {item.available_stock}
+                        </td>
+
+                        {/* LIVE AVAILABLE STOCK */}
+                        <td className="px-6 py-4 text-center">
+                          {item.live_available_stock}
+                        </td>
+
+                        {/* GAP QTY */}
+                        <td
+                          className={`px-6 py-4 text-center font-bold ${
+                            gapQty > 0
+                              ? "text-red-600 dark:text-red-400"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {gapQty > 0 ? gapQty : "-"}
+                        </td>
+
+                        {/* PENDENCY TICKETS */}
+                        <td
+                          className={`px-6 py-4 text-center cursor-pointer ${
+                            item.total_pendency_ticket_qty > 0
+                              ? "text-blue-600 hover:underline font-semibold"
+                              : "text-muted-foreground"
+                          }`}
+                          onClick={() => openTicketDialog(item.sku, "Pendency")}
+                        >
+                          {item.total_pendency_ticket_qty > 0
+                            ? `${item.total_pendency_completed_qty}/${item.total_pendency_ticket_qty}`
+                            : "-"}
+                        </td>
+
+                        {/* INVENTORY TICKETS */}
+                        <td
+                          className={`px-6 py-4 text-center cursor-pointer ${
+                            item.total_inventory_ticket_qty > 0
+                              ? "text-blue-600 hover:underline font-semibold"
+                              : "text-muted-foreground"
+                          }`}
+                          onClick={() => openTicketDialog(item.sku, "Inventory")}
+                        >
+                          {item.total_inventory_ticket_qty > 0
+                            ? `${item.total_inventory_completed_qty}/${item.total_inventory_ticket_qty}`
+                            : "-"}
+                        </td>
+
+                        <td className="px-6 py-4 text-center">
+                          {item.has_open_po}
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          {item.total_balance_quantity}
+                        </td>
+
+                        <td className="px-6 py-4">
+                          {item.due_dates.length > 0
+                            ? item.due_dates
+                                .map((date: string) =>
+                                  format(new Date(date), "MMM d"),
+                                )
+                                .join(", ")
+                            : "N/A"}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             ) : (
@@ -1103,6 +1337,71 @@ const InventoryDashboardPage = () => {
           </div>
         </DialogContent>
       </Dialog>
+      {/* SECOND DIALOG — Ticket Details */}
+      <Dialog
+        open={ticketModalData.isOpen}
+        onOpenChange={(isOpen) =>
+          setTicketModalData((prev) => ({
+            ...prev,
+            isOpen,
+            items: isOpen ? prev.items : null,
+          }))
+        }
+      >
+        <DialogContent className="max-w-6xl max-h-[130vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle>{ticketModalData.title}</DialogTitle>
+            <DialogDescription>
+              Showing{" "}
+              {(ticketModalData.items?.pendency?.length || 0) +
+                (ticketModalData.items?.inventory?.length || 0)}{" "}
+              active tickets for SKU {ticketModalData.sku}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="overflow-y-auto flex-grow">
+            <Tabs
+              value={ticketModalData.activeTicketTab}
+              onValueChange={(tab) =>
+                setTicketModalData((prev) => ({ ...prev, activeTicketTab: tab }))
+              }
+            >
+              <TabsList className="mb-4">
+                <TabsTrigger value="pendency">Pendency</TabsTrigger>
+                <TabsTrigger value="inventory">Inventory</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="pendency">
+                <TicketDetailsTable
+                  data={ticketModalData.items?.pendency || []}
+                  isLoading={isTicketModalLoading}
+                />
+              </TabsContent>
+
+              <TabsContent value="inventory">
+                <TicketDetailsTable
+                  data={ticketModalData.items?.inventory || []}
+                  isLoading={isTicketModalLoading}
+                />
+              </TabsContent>
+            </Tabs>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <GapTicketCreatorModal
+        open={isGapModalOpen}
+        onClose={() => setIsGapModalOpen(false)}
+        onSuccess={() => {
+          setGlobalSelectedSkus({});
+          setGapModalSkus([]);
+          setIsGapModalOpen(false);
+          toast.success("Inventory Ticket Created!");
+        }}
+        initialSkus={gapModalSkus}
+        allUsers={allUsers}
+        allProducts={allProducts}
+        ticketType="Inventory"
+      />
     </div>
   );
 };

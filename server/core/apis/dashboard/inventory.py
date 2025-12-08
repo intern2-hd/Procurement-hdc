@@ -1,5 +1,5 @@
 from flask import Blueprint, request
-from sqlalchemy import func, case, Float, cast, and_, or_, select
+from sqlalchemy import func, case, Float, cast, and_, or_, select, text
 from sqlalchemy.orm import aliased, subqueryload
 from sqlalchemy import literal_column
 from sqlalchemy.dialects.postgresql import array_agg
@@ -20,6 +20,8 @@ from core.models.product.category.category import productCategory
 from core.models.product.category.sub_category import productSubCategory
 from core.models.product.daily_metrics import ProductDailyMetrics
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+from core.models.Project.Ticket import Ticket
+from core.models.Project.Ticket_sku import TicketSku
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
@@ -627,14 +629,14 @@ def get_inventory_items(user_id, user_role):
 @inventory_dashboard_bp.route("/inventory/items_by_status", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-# We DON'T cache this because it's a quick, specific lookup.
 def get_inventory_items_by_status(user_id, user_role):
     """
-    Fetches a simple list of products matching a specific status on a specific date.
-    This is used for the drill-down modal.
+    Fetch product list for drill-down modal + ticket summary fields.
     """
-    # This endpoint reuses the same powerful helper function to apply all the
-    # main page filters (search, owner, value, etc.) PLUS the new status filters.
+
+    # -------------------------------------------------------------------------
+    # 1️⃣ Subquery: OPEN PO
+    # -------------------------------------------------------------------------
     open_po_subquery = (
         db.session.query(
             OpenPurchaseOrder.item_name.label("sku"),
@@ -649,12 +651,15 @@ def get_inventory_items_by_status(user_id, user_role):
         .subquery()
     )
 
-    # Subquery for average run rate over the 30 days leading up to the status date
+    # -------------------------------------------------------------------------
+    # 2️⃣ Subquery: AVG RUN RATE (30 days window)
+    # -------------------------------------------------------------------------
     status_date_str = request.args.get("status_date", type=str)
     try:
         end_date = datetime.datetime.strptime(status_date_str, "%Y-%m-%d").date()
     except (ValueError, TypeError):
         end_date = datetime.date.today()
+
     start_date = end_date - datetime.timedelta(days=29)
 
     avg_rate_subquery = (
@@ -669,20 +674,70 @@ def get_inventory_items_by_status(user_id, user_role):
         .subquery()
     )
 
+    # -------------------------------------------------------------------------
+    # 3️⃣ ORM CTE: ticket_summary_cte (Pendency + Inventory)
+    # -------------------------------------------------------------------------
+    ticket_summary_cte = (
+        db.session.query(
+            Product.sku.label("sku"),
+            func.sum(
+                case(
+                    (Ticket.ticket_type == "Pendency", TicketSku.qty),
+                    else_=0,
+                )
+            ).label("total_pendency_ticket_qty"),
+            func.sum(
+                case(
+                    (Ticket.ticket_type == "Pendency", TicketSku.completion_qty),
+                    else_=0,
+                )
+            ).label("total_pendency_completed_qty"),
+            func.sum(
+                case(
+                    (Ticket.ticket_type == "Inventory", TicketSku.qty),
+                    else_=0,
+                )
+            ).label("total_inventory_ticket_qty"),
+            func.sum(
+                case(
+                    (Ticket.ticket_type == "Inventory", TicketSku.completion_qty),
+                    else_=0,
+                )
+            ).label("total_inventory_completed_qty"),
+        )
+        .select_from(TicketSku)
+        .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
+        .join(Product, TicketSku.sku_id == Product.id)
+        .filter(
+            Ticket.ticket_type.in_(["Pendency", "Inventory"]),
+            Ticket.status.notin_(["Completed", "Cancelled"]),
+            Ticket.parent_id.is_(None),
+        )
+        .group_by(Product.sku)
+        .cte("ticket_summary_cte")
+    )
+
+    # -------------------------------------------------------------------------
+    # 4️⃣ Filtered base query from main inventory dashboard
+    # -------------------------------------------------------------------------
     base_filtered_query, _, _ = _get_filtered_products_query()
 
-    # The helper function has already applied the necessary JOINs and filters
-    # based on the 'status_filter' and 'status_date' query parameters.
-    # Now, we just need to select the columns we want to show in the modal.
+    # -------------------------------------------------------------------------
+    # 5️⃣ Final Query (JOIN all + JOIN ticket_summary_cte)
+    # -------------------------------------------------------------------------
     results = (
         base_filtered_query.outerjoin(
             open_po_subquery, Product.sku == open_po_subquery.c.sku
         )
         .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
+        .outerjoin(ticket_summary_cte, Product.sku == ticket_summary_cte.c.sku)
         .with_entities(
             Product.sku,
             Product.name,
             Product.image_url,
+            # Live stock from Product table
+            Product.available_stock.label("live_available_stock"),
+            # Historical snapshot from metrics table
             ProductDailyMetrics.available_stock,
             ProductDailyMetrics.min_stock,
             ProductDailyMetrics.max_stock,
@@ -690,39 +745,47 @@ def get_inventory_items_by_status(user_id, user_role):
             open_po_subquery.c.open_po_count,
             open_po_subquery.c.due_dates,
             avg_rate_subquery.c.average_run_rate,
+            # Ticket summary fields
+            ticket_summary_cte.c.total_pendency_ticket_qty,
+            ticket_summary_cte.c.total_pendency_completed_qty,
+            ticket_summary_cte.c.total_inventory_ticket_qty,
+            ticket_summary_cte.c.total_inventory_completed_qty,
         )
         .order_by(avg_rate_subquery.c.average_run_rate.desc().nullslast(), Product.name)
         .all()
     )
 
+    # -------------------------------------------------------------------------
+    # 6️⃣ Build response JSON
+    # -------------------------------------------------------------------------
     data = []
     for row in results:
-        open_po_count = row.open_po_count or 0
 
-        if open_po_count > 0:
-            has_open_po_str = f"Yes ({open_po_count})"
-        else:
-            has_open_po_str = "No"
-
-        # Convert date objects in the list to ISO strings
         due_dates_list = [d.isoformat() for d in row.due_dates] if row.due_dates else []
+
+        open_po_count = row.open_po_count or 0
+        has_open_po_str = f"Yes ({open_po_count})" if open_po_count > 0 else "No"
 
         data.append(
             {
                 "sku": row.sku,
                 "name": row.name,
                 "image_url": row.image_url,
-                "available_stock": row.available_stock,
-                "min_stock": row.min_stock,
-                "max_stock": row.max_stock,
-                "average_run_rate": (
-                    float(row.average_run_rate)
-                    if row.average_run_rate is not None
-                    else 0.0
-                ),
+                # Live stock
+                "live_available_stock": row.live_available_stock or 0,
+                # Historic stock
+                "available_stock": row.available_stock or 0,
+                "min_stock": row.min_stock or 0,
+                "max_stock": row.max_stock or 0,
+                "average_run_rate": float(row.average_run_rate or 0),
                 "total_balance_quantity": row.total_balance_quantity or 0,
                 "has_open_po": has_open_po_str,
-                "due_dates": sorted(due_dates_list),  # Sort the dates for
+                "due_dates": sorted(due_dates_list),
+                # Ticket Summary
+                "total_pendency_ticket_qty": row.total_pendency_ticket_qty or 0,
+                "total_pendency_completed_qty": row.total_pendency_completed_qty or 0,
+                "total_inventory_ticket_qty": row.total_inventory_ticket_qty or 0,
+                "total_inventory_completed_qty": row.total_inventory_completed_qty or 0,
             }
         )
 

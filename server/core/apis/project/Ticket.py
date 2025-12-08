@@ -103,24 +103,18 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
     return max(0, available_qty)  # Ensure it doesn't return negative
 
 
-BLINKIT_REQUIRED_FIELDS = [
-    
-    "barcode",
-    "blinkit_item_code"
-]
+BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code"]
 
 
 def validate_product_for_blinkit(product: Product):
     missing = []
-    
 
     for field in BLINKIT_REQUIRED_FIELDS:
         value = getattr(product, field, None)
         if value is None or value == "":
             missing.append(field)
 
-    return missing     
-
+    return missing
 
 
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
@@ -146,8 +140,6 @@ def ticket_creation(user_id, user_role):
 
             channel = data.get("channel") if data.get("ticket_type") == "Bulk" else None
             shipped_to_state_id = data.get("shipped_to_state_id") if data.get("ticket_type") == "Bulk" else None
-
-
 
             # No SKU/Qty fields from the Ticket model are used/needed here
 
@@ -179,7 +171,7 @@ def ticket_creation(user_id, user_role):
 
             db.session.add(ticket)
             created_tickets.append(ticket)
-            print("✅ Ticket created successfully",ticket)
+            print("✅ Ticket created successfully", ticket)
 
             # Note: No db.session.flush() is needed if we aren't creating TicketSku records here.
 
@@ -365,15 +357,15 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
                 missing = validate_product_for_blinkit(product)
                 if missing:
-                    invalid_skus.append({"sku":sku_name, "missing fields": missing})
+                    invalid_skus.append({"sku": sku_name, "missing fields": missing})
             if invalid_skus:
                 return APIResponse.respond(
-            {
-                "message": "Some SKUs are missing required Blinkit fields",
-                "invalid_skus": invalid_skus,
-            },
-            400,
-        )        
+                    {
+                        "message": "Some SKUs are missing required Blinkit fields",
+                        "invalid_skus": invalid_skus,
+                    },
+                    400,
+                )
 
         # 2. Get current SKUs
         current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
