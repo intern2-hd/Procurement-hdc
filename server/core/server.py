@@ -16,6 +16,8 @@ from core.models.procurement.payment import POAdvance, Payment
 
 from core.models.Project.Blinkit_file import BlinkitFile,BlinkitFileItem
 
+from core.models.Project.States import State
+
 
 # Register all routes
 for blueprint, url_prefix in ALL_API_ROUTES:
