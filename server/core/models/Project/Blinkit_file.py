@@ -18,6 +18,10 @@ class BlinkitFile(db.Model):
     uploaded_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     uploaded_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
 
+    generated_excel_url = db.Column(db.String(500), nullable=True)
+    generated_excel_filename = db.Column(db.String(200), nullable=True)
+    generated_excel_onedrive_id = db.Column(db.String(200), nullable=True)
+
     # relationship
     ticket = db.relationship("Ticket", backref="blinkit_files")
     user = db.relationship("User")  # optional: if you want uploader info
@@ -48,6 +52,19 @@ class BlinkitFileItem(db.Model):
     mrp = db.Column(db.Float, nullable=True)
     barcode = db.Column(db.String(50), nullable=True)
     product_description = db.Column(db.String(500), nullable=True)
+    unit_cost = db.Column(db.Float, nullable=True)  # optional field
+
+    ro_number = db.Column(db.String(100), nullable=True)
+    ship_address = db.Column(db.Text, nullable=True)
+    ship_city = db.Column(db.String(200), nullable=True)
+    ship_pincode = db.Column(db.String(10), nullable=True)
+    ship_phone = db.Column(db.String(20), nullable=True)
+    ship_state = db.Column(db.String(100), nullable=True)
+    blinkit_customer_code = db.Column(db.String(100), nullable=True)
+
+
+
+
 
     
 

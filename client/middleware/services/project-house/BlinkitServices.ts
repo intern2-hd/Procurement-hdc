@@ -40,4 +40,57 @@ public static uploadBlinkitFile(
 
         })
     }
+
+    public static uploadBlinkitPDF(
+        file_id:string,
+        pdf:File
+    ): CancelablePromise<BlinkitFileItemExportType> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/blinkit/upload-pdf/${file_id}`,
+            formData: {
+                file: pdf, // ✅ MUST match backend "file"  
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                500: "Internal Server Error",
+                404: "Details not found for this order number",
+                400: "Bad Request",
+            },
+        });
+    }
+
+    public static generateBlinkitExcel(
+    file_id: string
+): CancelablePromise<{
+    message: string;
+    excel_url: string;
+}> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/blinkit/generate-excel/${file_id}`,
+        errors: {
+            500: "Internal Server Error",
+            404: "File ID not found",
+            400: "No items found to generate Excel",
+        },
+    });
+}
+
+public static getGeneratedExcel(
+    file_id: string
+): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/project/blinkit/generated-excel/${file_id}`,
+        errors: {
+            404: "Invalid file_id",
+            400: "Excel not generated",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+
+
 }    
