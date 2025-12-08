@@ -2,6 +2,7 @@ from core import db
 from core.libs import helpers
 from core.models.user.user import User
 from core.models.product import Product 
+from core.models.Project.States import State
 
 
 class Ticket(db.Model):
@@ -72,6 +73,11 @@ class Ticket(db.Model):
     assigned_department = db.Column(db.String(200),nullable=True)
 
     channel = db.Column(db.String(200), nullable=True, index=True)
+
+    shipped_to_state_id = db.Column(db.Integer, db.ForeignKey('states.id'), nullable=True)
+
+    shipped_to_state = db.relationship("State")
+
 
 
 

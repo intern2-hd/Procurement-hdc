@@ -47,6 +47,50 @@ const channelTypes = [
   { label: "Retails-Stores", value: "Retails-Stores" },
 ];
 
+
+export const stateOptions = [
+  { label: "Andhra Pradesh", value: "1" },
+  { label: "Arunachal Pradesh", value: "2" },
+  { label: "Assam", value: "3" },
+  { label: "Bihar", value: "4" },
+  { label: "Chhattisgarh", value: "5" },
+  { label: "Goa", value: "6" },
+  { label: "Gujarat", value: "7" },
+  { label: "Haryana", value: "8" },
+  { label: "Himachal Pradesh", value: "9" },
+  { label: "Jharkhand", value: "10" },
+  { label: "Karnataka", value: "11" },
+  { label: "Kerala", value: "12" },
+  { label: "Madhya Pradesh", value: "13" },
+  { label: "Maharashtra", value: "14" },
+  { label: "Manipur", value: "15" },
+  { label: "Meghalaya", value: "16" },
+  { label: "Mizoram", value: "17" },
+  { label: "Nagaland", value: "18" },
+  { label: "Odisha", value: "19" },
+  { label: "Punjab", value: "20" },
+  { label: "Rajasthan", value: "21" },
+  { label: "Sikkim", value: "22" },
+  { label: "Tamil Nadu", value: "23" },
+  { label: "Telangana", value: "24" },
+  { label: "Tripura", value: "25" },
+  { label: "Uttar Pradesh", value: "26" },
+  { label: "Uttarakhand", value: "27" },
+  { label: "West Bengal", value: "28" },
+
+  // Union Territories (if needed)
+  { label: "Andaman & Nicobar Islands", value: "29" },
+  { label: "Chandigarh", value: "30" },
+  { label: "Dadra & Nagar Haveli and Daman & Diu", value: "31" },
+  { label: "Delhi", value: "32" },
+  { label: "Jammu & Kashmir", value: "33" },
+  { label: "Ladakh", value: "34" },
+  { label: "Lakshadweep", value: "35" },
+  { label: "Puducherry", value: "36" },
+];
+
+
+
 // Schema
 const ticketFormSchema = z.object({
   tickets: z
@@ -60,6 +104,8 @@ const ticketFormSchema = z.object({
         remarks: z.string().optional(),
         Assigned_department: z.string().optional(),
         channel: z.string().optional(), 
+        shipped_to_state_id: z.string().optional(),
+
 
 
       })
@@ -81,7 +127,8 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
           deadline_date: "",
           remarks: "",
           Assigned_department:"",
-          channel:""
+          channel:"",
+          shipped_to_state_id:"",
 
 
         },
@@ -349,6 +396,37 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                   )}
                 </div>
               )}
+
+
+              {/* State Dropdown (ONLY when Bulk) */}
+{currentTicketType === "Bulk" && (
+  <div>
+    <label className="block text-sm font-medium text-gray-900 dark:text-white">
+      Shipped To State *
+    </label>
+
+    <Controller
+      name={`tickets.${index}.shipped_to_state_id`}
+      control={form.control}
+      render={({ field }) => (
+        <Combobox
+          options={stateOptions}
+          value={field.value || ""}
+          onChange={(value: string) => field.onChange(value)}
+          placeholder="Select State"
+          className="w-full"
+        />
+      )}
+    />
+
+    {form.formState.errors.tickets?.[index]?.shipped_to_state_id && (
+      <p className="text-red-500 text-xs mt-1">
+        {form.formState.errors.tickets[index].shipped_to_state_id?.message}
+      </p>
+    )}
+  </div>
+)}
+
             </div>
 
             {/* Add/Remove Buttons */}
