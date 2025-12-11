@@ -1,99 +1,91 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import GateEntryList from "@/components/gate-entry-list";
-import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
-import { useSearchParams, useRouter } from "next/navigation";
+import EntryForm from "@/components/EntryForm"; // you will create this
+import { UsersService } from "@/middleware";
+import { Skeleton } from "@/components/ui/skeleton";
 
-type TabType =
-  | "pending"
-  | "invoice-uploaded"
-  | "challan-uploaded"
-  | "grn-uploaded"
-  | "closed";
 
-export default function GateEntryPage() {
-  const [entries, setEntries] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+// ⭐ REUSABLE SKELETON INPUT FIELD
+const PlaceholderInput = ({ className }: { className?: string }) => (
+  <Skeleton className={`h-10 rounded-md ${className || "w-full"}`} />
+);
 
-  const [page, setPage] = useState(1);
-  const limit = 20;
-  const [totalPages, setTotalPages] = useState(1);
 
-  const searchParams = useSearchParams();
-  const router = useRouter();
-
-  const initialTab = (searchParams.get("tab") as TabType) || "pending";
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
-
-  const [totalCount, setTotalCount] = useState(0);
-
-  const loadGateEntries = async () => {
-    try {
-      setIsLoading(true);
-      let data;
-
-      switch (activeTab) {
-        case "pending":
-          data = await GateEntryPointService.getGateEntryPoPending(page, limit);
-          break;
-
-        case "invoice-uploaded":
-          data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
-          break;
-
-        case "challan-uploaded":
-          data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
-          break;
-
-        case "grn-uploaded":
-          data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
-          break;
-
-        case "closed":
-          data = await GateEntryPointService.getGateEntryByClosed(page, limit);
-          break;
-
-        default:
-          data = { entries: [], total_pages: 1, total_count: 0 };
-      }
-
-      setEntries(data.entries || []);
-      setTotalPages(data.total_pages || 1);
-      setTotalCount(data.total_count || 0);
-    } catch (err) {
-      console.error("Failed to load gate entries:", err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadGateEntries();
-  }, [page, activeTab]);
-
-  useEffect(() => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("tab", activeTab);
-    params.set("page", String(page));
-
-    router.replace(
-      `${window.location.pathname}?${params.toString()}`,
-      { scroll: false }
-    );
-  }, [activeTab, page]);
-
+// ⭐ SKELETON FOR WHOLE PAGE
+const GateEntryFormSkeleton = () => {
   return (
-    <GateEntryList
-      entries={entries}
-      isLoading={isLoading}
-      page={page}
-      totalPages={totalPages}
-      setPage={setPage}
-      reload={loadGateEntries}
-      total_count={totalCount}
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
-    />
+    <div className="p-4">
+      <div className="border border-gray-200 dark:border-gray-800 p-6 rounded-lg bg-white dark:bg-gray-900 shadow animate-pulse">
+
+        {/* Title */}
+        <div className="h-7 w-1/3 bg-gray-300 dark:bg-gray-700 rounded mb-8"></div>
+
+        {/* FORM FIELDS */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+
+          {/* Vendor Name */}
+          <div>
+            <div className="h-4 w-1/4 bg-gray-300 dark:bg-gray-700 mb-2 rounded"></div>
+            <PlaceholderInput />
+          </div>
+
+          {/* Packet Count */}
+          <div>
+            <div className="h-4 w-1/4 bg-gray-300 dark:bg-gray-700 mb-2 rounded"></div>
+            <PlaceholderInput />
+          </div>
+
+          {/* Bill No */}
+          <div>
+            <div className="h-4 w-1/4 bg-gray-300 dark:bg-gray-700 mb-2 rounded"></div>
+            <PlaceholderInput />
+          </div>
+
+          {/* PO Number */}
+          <div>
+            <div className="h-4 w-1/4 bg-gray-300 dark:bg-gray-700 mb-2 rounded"></div>
+            <PlaceholderInput />
+          </div>
+
+          {/* Remarks */}
+          <div className="sm:col-span-2">
+            <div className="h-4 w-1/6 bg-gray-300 dark:bg-gray-700 mb-2 rounded"></div>
+            <Skeleton className="h-24 rounded-md w-full" />
+          </div>
+        </div>
+
+        {/* Submit Button */}
+        <div className="mt-8 flex justify-center">
+          <Skeleton className="h-12 w-40 rounded-md" />
+        </div>
+      </div>
+    </div>
   );
+};
+
+
+export default function AddGateEntryPage() {
+  const [allUsers, setAllUsers] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        // Load basic dropdown data (if needed later)
+        const users = await UsersService.getAllUser();
+        setAllUsers(users || []);
+      } catch (error) {
+        console.error("Error loading gate entry dropdowns", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadData();
+  }, []);
+
+  if (loading) return <GateEntryFormSkeleton />;
+
+  return <EntryForm allUsers={allUsers} />;
 }
