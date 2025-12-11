@@ -424,7 +424,6 @@ def get_inventory_scorecard(user_id, user_role):
     return APIResponse.respond(response_data, 200)
 
 
-# --- PAGINATED ITEMS ENDPOINT (FIXED) ---
 @inventory_dashboard_bp.route("/inventory/items", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
@@ -610,6 +609,7 @@ def get_inventory_items(user_id, user_role):
                 "category_code": category_code or "N/A",
                 "subcategory_code": subcategory_code or "N/A",
                 "procurement_types": proc_types,  # Sending as a Python list
+                "live_available_stock": product.available_stock,
             }
         )
     final_response = {

@@ -178,6 +178,8 @@ function MRViewPage() {
         const skuCode = skuMap[skuItem.skuid].code;
         skuList.push(skuCode);
         return {
+          prid: skuItem.prid ?? "",
+          rfqid: skuItem.rfqid ?? "",
           sku: skuCode,
           uom: skuMap[skuItem.skuid].uom,
           rate: skuItem.rate,

@@ -168,7 +168,6 @@ export default function AddPRForm({
   const [hdcRows, setHdcRows] = useState<{ [key: number]: boolean }>({});
   const [jobworkRows, setJobworkRows] = useState<{ [key: number]: boolean }>({});
 
-
   // this is my setup for Job work in add pr form so for this i had done some work but now i need your help for
 
   // Helpers for default form state
@@ -210,52 +209,50 @@ export default function AddPRForm({
     ],
   };
 
-  const createDefaultSkuItem = ()=>({
+  const createDefaultSkuItem = () => ({
     sku: "",
-  uom: "",
-  qty: 0,
-  delivery_date: undefined,
-  remarks: "",
-  amount_before_tax: 0,
-  tax: -1,
-  amount_after_tax: 0,
-  is_hdc: false,
-
-  })
+    uom: "",
+    qty: 0,
+    delivery_date: undefined,
+    remarks: "",
+    amount_before_tax: 0,
+    tax: -1,
+    amount_after_tax: 0,
+    is_hdc: false,
+  });
 
   const createDefaultExtraChargeItem = () => ({
-  extra_charges: 0,
-  extra_charges_remarks: "",
-  tax: -1,
-  extra_charges_amount: 0,
-});
+    extra_charges: 0,
+    extra_charges_remarks: "",
+    tax: -1,
+    extra_charges_amount: 0,
+  });
 
-const createOtherJobWorkItem = () => ({
-  vendor_code: "",
-  skuid: "",
-  qty: 0,
-  cop_in_house: 0,
-  cop_in_job: 0,
-  vendor_rate: 0,
-  remarks: "",
-  bom_data: [
-    {
-      SelectedSkus: [""],
-      unit_of_measure: "",
-      quantity: 0,
-      image_url: "",
-      remarks: "",
-    },
-  ],
-});
+  const createOtherJobWorkItem = () => ({
+    vendor_code: "",
+    skuid: "",
+    qty: 0,
+    cop_in_house: 0,
+    cop_in_job: 0,
+    vendor_rate: 0,
+    remarks: "",
+    bom_data: [
+      {
+        SelectedSkus: [""],
+        unit_of_measure: "",
+        quantity: 0,
+        image_url: "",
+        remarks: "",
+      },
+    ],
+  });
 
   // Default form state
   const defaultFormState: Partial<prForm> = {
-  sku_bifurcation: [createDefaultSkuItem()],
-  extra_charges_bifurcation: [createDefaultExtraChargeItem()],
-  other_job_work: [],
-};
-
+    sku_bifurcation: [createDefaultSkuItem()],
+    extra_charges_bifurcation: [createDefaultExtraChargeItem()],
+    other_job_work: [],
+  };
 
   // Form Definition
   const form = useForm<prForm>({
@@ -612,39 +609,37 @@ const createOtherJobWorkItem = () => ({
                         placeholder="Type at least 3 characters to search SKU"
                         minSearchChars={3}
                         // Update UOM when SKU is selected
-                       onChange={async (selectedValue) => {
-  field.onChange(selectedValue);
+                        onChange={async (selectedValue) => {
+                          field.onChange(selectedValue);
 
-  const selectedSku = skuLookup[selectedValue];
+                          const selectedSku = skuLookup[selectedValue];
 
-  // Update UOM
-  if (selectedSku) {
-    form.setValue(
-      `sku_bifurcation.${index}.uom`,
-      selectedSku.unit_of_measure
-    );
-  }
-    if (selectedSku && selectedSku.id) {
-            // Note: This assumes `previousPurchases` is accessible in scope
-            previousPurchases(selectedSku.id, selectedValue);
-        }
-  // Find if HDC
-  const isHdc = selectedValue.toLowerCase() === "hdc";
+                          // Update UOM
+                          if (selectedSku) {
+                            form.setValue(
+                              `sku_bifurcation.${index}.uom`,
+                              selectedSku.unit_of_measure,
+                            );
+                          }
+                          if (selectedSku && selectedSku.id) {
+                            // Note: This assumes `previousPurchases` is accessible in scope
+                            previousPurchases(selectedSku.id, selectedValue);
+                          }
+                          // Find if HDC
+                          const isHdc = selectedValue.toLowerCase() === "hdc";
 
-  // 🚀 Set per-row HDC visibility
-  setHdcRows((prev) => ({
-    ...prev,
-    [index]: isHdc,
-  }));
+                          // 🚀 Set per-row HDC visibility
+                          setHdcRows((prev) => ({
+                            ...prev,
+                            [index]: isHdc,
+                          }));
 
-  // 🚀 Set per-row Job Work visibility
-  setJobworkRows((prev) => ({
-    ...prev,
-    [index]: isHdc,   // only show when HDC
-  }));
-}}
-
-
+                          // 🚀 Set per-row Job Work visibility
+                          setJobworkRows((prev) => ({
+                            ...prev,
+                            [index]: isHdc, // only show when HDC
+                          }));
+                        }}
                       />
                       <FormMessage />
                     </FormItem>
@@ -873,63 +868,77 @@ const createOtherJobWorkItem = () => ({
                                 Loading MR data...
                               </p>
                             ) : mrHistory[currentSku]?.length > 0 ? (
-                              mrHistory[currentSku].map((mr, idx) => (
-                                <div key={idx} className="px-3 py-2 text-sm">
-                                  <div className="grid grid-cols-10 gap-20 w-full">
-                                    <span>
-                                      <b>POID:</b> {mr.id}
-                                    </span>
-                                    <span className="col-span-2">
-                                      <b>Vendor:</b>{" "}
-                                      {mr.vendor_name ?? `ID: ${mr.vendor_code}`}
-                                    </span>
+                              mrHistory[currentSku]
+                                .sort((a, b) => b.is_lowest - a.is_lowest)
+                                .map((mr, idx) => (
+                                  <div
+                                    key={idx}
+                                    className={`flex justify-between items-center px-3 py-1 text-sm ${
+                                      mr.is_lowest
+                                        ? "bg-green-50 dark:bg-green-900/20 border-l-4 border-green-500"
+                                        : ""
+                                    }`}
+                                  >
+                                    <div className="grid grid-cols-10 gap-20 w-full">
+                                      <span>
+                                        <b>POID:</b> {mr.id}
+                                        {mr.is_lowest && (
+                                          <span className="px-1.5 py-[1px] text-[10px] font-medium rounded bg-green-200 text-green-800 dark:bg-green-800/30 dark:text-green-300">
+                                            Lowest
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span className="col-span-2">
+                                        <b>Vendor:</b>{" "}
+                                        {mr.vendor_name ?? `ID: ${mr.vendor_code}`}
+                                      </span>
 
-                                    <span>
-                                      <b>Rate:</b> {mr.rate}
-                                    </span>
-                                    <span>
-                                      <b>Order Qty:</b> {mr.qty}
-                                    </span>
-                                    <span>
-                                      <b>Date:</b> {mr.date}
-                                    </span>
-                                    <span className="col-span-1">
-                                      <b>Status:</b>{" "}
-                                      {mr.is_open ? (
-                                        <span className="font-semibold text-green-600 dark:text-green-400">
-                                          Open
-                                        </span>
-                                      ) : (
-                                        <span className="font-semibold text-red-600 dark:text-red-400">
-                                          Closed
-                                        </span>
-                                      )}
-                                    </span>
-                                    <span>
-                                      <b>Balance Qty:</b>{" "}
-                                      {mr.balance_quantity ?? "N/A"}
-                                    </span>
-                                    <span>
-                                      <b>Due Date:</b> {mr.due_date ?? "N/A"}
-                                    </span>
-                                    <span>
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        type="button"
-                                        onClick={() =>
-                                          window.open(
-                                            `/procurement/mrs/${mr.id}`,
-                                            "_blank",
-                                          )
-                                        }
-                                      >
-                                        <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
-                                      </Button>
-                                    </span>
+                                      <span>
+                                        <b>Rate:</b> {mr.rate}
+                                      </span>
+                                      <span>
+                                        <b>Order Qty:</b> {mr.qty}
+                                      </span>
+                                      <span>
+                                        <b>Date:</b> {mr.date}
+                                      </span>
+                                      <span className="col-span-1">
+                                        <b>Status:</b>{" "}
+                                        {mr.is_open ? (
+                                          <span className="font-semibold text-green-600 dark:text-green-400">
+                                            Open
+                                          </span>
+                                        ) : (
+                                          <span className="font-semibold text-red-600 dark:text-red-400">
+                                            Closed
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span>
+                                        <b>Balance Qty:</b>{" "}
+                                        {mr.balance_quantity ?? "N/A"}
+                                      </span>
+                                      <span>
+                                        <b>Due Date:</b> {mr.due_date ?? "N/A"}
+                                      </span>
+                                      <span>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          type="button"
+                                          onClick={() =>
+                                            window.open(
+                                              `/procurement/mrs/${mr.id}`,
+                                              "_blank",
+                                            )
+                                          }
+                                        >
+                                          <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                                        </Button>
+                                      </span>
+                                    </div>
                                   </div>
-                                </div>
-                              ))
+                                ))
                             ) : (
                               <p className="p-3 text-sm text-gray-400">
                                 No MR data available

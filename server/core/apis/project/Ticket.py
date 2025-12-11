@@ -139,7 +139,11 @@ def ticket_creation(user_id, user_role):
             assigned_department = data.get("Assigned_department")
 
             channel = data.get("channel") if data.get("ticket_type") == "Bulk" else None
-            shipped_to_state_id = data.get("shipped_to_state_id") if data.get("ticket_type") == "Bulk" else None
+            shipped_to_state_id = (
+                data.get("shipped_to_state_id")
+                if data.get("ticket_type") == "Bulk"
+                else None
+            )
 
             # No SKU/Qty fields from the Ticket model are used/needed here
 
@@ -1109,9 +1113,7 @@ def send_owner_reminders():
                 "project_id": ticket.project_id,
                 "project_name": ticket.project_name,
                 "status": ticket.status,
-                "deadline_date": str(
-                    ticket.deadline_date
-                ),  
+                "deadline_date": str(ticket.deadline_date),
             }
 
             if owner_id not in owner_tickets_map:

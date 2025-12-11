@@ -3,6 +3,7 @@
 import AddRFQForm from "@/components/add-rfq-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Product, ProductsService, UsersService } from "@/middleware";
+import { PRService } from "@/middleware/services/procurement/PRService";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { User } from "@/middleware/models/User";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
@@ -21,6 +22,7 @@ function AddRFQPage() {
   const [allSkus, setAllSkus] = useState<Array<Product>>([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [pendingPRs, setPendingPRs] = useState<any[]>([]);
 
   const { globalVendors, globalSkus, setDropdowns } = useProcurementDropdownStore();
 
@@ -37,17 +39,20 @@ function AddRFQPage() {
     let vendors: User[] = globalVendors;
     let skus: Product[] = globalSkus;
     let inventory: Inventory[] = [];
+    let approvedPendingPRs: any[] = [];
 
     try {
-      const [vendorsRes, skusRes, inventoryRes] = await Promise.all([
+      const [vendorsRes, skusRes, inventoryRes, prRes] = await Promise.all([
         fetchIfEmpty(vendors, UsersService.getAllVendors),
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         InventoryService.getAllInventory(),
+        PRService.getApprovedPendingSkus(),
       ]);
 
       vendors = vendorsRes;
       skus = skusRes;
       inventory = inventoryRes;
+      approvedPendingPRs = prRes;
 
       // Update zustand store
       setDropdowns({
@@ -58,6 +63,7 @@ function AddRFQPage() {
       setAllVendors(vendors);
       setAllSkus(skus);
       setAllInventory(inventory);
+      setPendingPRs(approvedPendingPRs);
     } catch (error) {
       console.error(`Error loading data: ${error}`);
     } finally {
@@ -107,6 +113,7 @@ function AddRFQPage() {
         allVendors={allVendors}
         allSkus={allSkus}
         allInventory={allInventory}
+        pendingPRs={pendingPRs}
       />
     </>
   );
