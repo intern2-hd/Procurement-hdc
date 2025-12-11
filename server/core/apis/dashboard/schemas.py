@@ -25,6 +25,7 @@ class InventoryDashboardSchema(ma.Schema):
     category_code = fields.Str(allow_none=True)
     subcategory_code = fields.Str(allow_none=True)
     procurement_types = fields.List(fields.Str(), allow_none=True)
+    live_available_stock = fields.Integer()
 
 
 inventory_dashboard_list_schema = InventoryDashboardSchema(many=True)
