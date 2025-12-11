@@ -1,34 +1,47 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import GateEntryList from "@/components/gate-entry-list";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
-import { useSearchParams,useRouter } from "next/navigation";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 
-
-type TabType = "pending" | "invoice-uploaded" |"challan-uploaded" | "grn-uploaded" | "closed";
+type TabType =
+  | "pending"
+  | "invoice-uploaded"
+  | "challan-uploaded"
+  | "grn-uploaded"
+  | "closed";
 
 export default function GateEntryPage() {
-  const [entries, setEntries] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [entries, setEntries] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState<number>(1);
   const limit = 20;
-  const [totalPages, setTotalPages] = useState(1);
+
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [totalCount, setTotalCount] = useState<number>(0);
 
   const searchParams = useSearchParams();
-const router = useRouter();
+  const router = useRouter();
+  const pathname = usePathname();
 
-const initialTab = (searchParams.get("tab") as TabType) || "pending";
-const [activeTab, setActiveTab] = useState<TabType>(initialTab);
+  const initialTab =
+    (searchParams.get("tab") as TabType) || "pending";
 
-  const [totalCount, setTotalCount] = useState(0);
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
 
+  // For debouncing router.replace
+  const updateTimer = useRef<NodeJS.Timeout | null>(null);
+
+  // ---------------------------------------------------------
+  // Fetch entries
+  // ---------------------------------------------------------
   const loadGateEntries = async () => {
     try {
       setIsLoading(true);
-      let data;
 
+      let data;
       switch (activeTab) {
         case "pending":
           data = await GateEntryPointService.getGateEntryPoPending(page, limit);
@@ -37,18 +50,14 @@ const [activeTab, setActiveTab] = useState<TabType>(initialTab);
         case "invoice-uploaded":
           data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
           break;
-        
+
         case "challan-uploaded":
-          data = await GateEntryPointService.getGateEntryByChallanUpload(page,limit);
-          console.log(">>> Challan Data Loaded:", data); // 👈 DEBUG
-          break;  
+          data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
+          break;
 
         case "grn-uploaded":
           data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
-          
           break;
-        
-          
 
         case "closed":
           data = await GateEntryPointService.getGateEntryByClosed(page, limit);
@@ -58,12 +67,11 @@ const [activeTab, setActiveTab] = useState<TabType>(initialTab);
           data = { entries: [], total_pages: 1, total_count: 0 };
       }
 
-      setEntries(data.entries || []);
-      setTotalPages(data.total_pages || 1);
-      setTotalCount(data.total_count || 0);
-
+      setEntries(data.entries ?? []);
+      setTotalPages(data.total_pages ?? 1);
+      setTotalCount(data.total_count ?? 0);
     } catch (err) {
-      console.error("Failed to load gate entries:", err);
+      console.error("Error loading gate entries:", err);
     } finally {
       setIsLoading(false);
     }
@@ -71,17 +79,30 @@ const [activeTab, setActiveTab] = useState<TabType>(initialTab);
 
   useEffect(() => {
     loadGateEntries();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, activeTab]);
 
+  // ---------------------------------------------------------
+  // Sync URL (Production-Ready: debounced + SSR-safe)
+  // ---------------------------------------------------------
   useEffect(() => {
-  const params = new URLSearchParams(searchParams.toString());
-  params.set("tab", activeTab);
-  params.set("page", String(page));
+    if (!pathname) return; // Avoid SSR issues
 
-  // Use the current pathname + updated query
-  router.replace(`${window.location.pathname}?${params.toString()}`, { scroll: false });
-}, [activeTab, page]);
+    if (updateTimer.current) clearTimeout(updateTimer.current);
 
+    updateTimer.current = setTimeout(() => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", activeTab);
+      params.set("page", String(page));
+
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    }, 150);
+  }, [activeTab, page]);
+
+  // Reset page when tab changes (UX-friendly)
+  useEffect(() => {
+    setPage(1);
+  }, [activeTab]);
 
   return (
     <GateEntryList
