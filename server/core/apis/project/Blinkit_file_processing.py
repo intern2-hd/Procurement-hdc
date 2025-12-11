@@ -25,6 +25,9 @@ from core.models.Project.Blinkit_file import BlinkitFile,BlinkitFileItem
 
 from datetime import datetime, timedelta, timezone
 
+from openpyxl import Workbook
+import re
+
 
 from sqlalchemy.orm import aliased
 
@@ -33,7 +36,8 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields
+from core.models.Project.States     import State
 
 
 
@@ -130,6 +134,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
                 mrp=row.get("mrp"),
                 barcode=row.get("barcode"),
                 product_description=row.get("product_description"),
+                unit_cost=row.get("unit_cost"),
             )
             db.session.add(item)
 
@@ -177,6 +182,8 @@ def get_blinkit_file(user_id, user_role, ticket_id):
                 {
                     "id": i.id,
                     "item_code": i.item_code,
+                    "ro_number": i.ro_number,
+                    "ship_address": i.ship_address,
                     "sku_id": i.sku_id,
                     "qty": i.qty,
                     "mrp": i.mrp,
@@ -195,5 +202,338 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             error=e,
             message="Unable to fetch Blinkit file details"
         )
+    
+@Blinkit_file_processing_resources.route("/upload-pdf/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def upload_blinkit_pdf(user_id, user_role, file_id):
+    try:
+        pdf_file = request.files.get("file")
+        if not pdf_file:
+            return APIResponse.respond({"message": "PDF file not provided"}, 400)
+
+        # Validate file type
+        if not pdf_file.filename.lower().endswith(".pdf"):
+            return APIResponse.respond({"message": "Only PDF is allowed"}, 400)
+
+        # Fetch Blinkit file record
+        file_record = BlinkitFile.query.get(file_id)
+        if not file_record:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        # Save temp PDF
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        pdf_path = os.path.join(temp_dir, f"{uuid4().hex}.pdf")
+        pdf_file.save(pdf_path)
+
+        # Extract fields using NEW extractor
+        extracted = extract_blinkit_pdf_fields(pdf_path)
+        print("🔍 EXTRACTED PDF DATA:", extracted)
+
+
+        # Remove temp file
+        os.remove(pdf_path)
+
+        # ------------------------------
+        # Fetch Shipped State Code
+        # ------------------------------
+        ticket = file_record.ticket
+        state_code = None
+        ship_state_name = None
+
+        if ticket.shipped_to_state_id:
+            state = State.query.get(ticket.shipped_to_state_id)
+            if state:
+                state_code = state.blinkit_customer_code
+                ship_state_name = state.state_name  # Always override PDF state
+
+        # ------------------------------
+        # Update BlinkitFile Entry
+        # ------------------------------
+        file_record.ro_number = extracted.get("ro_number")
+        file_record.ship_address = extracted.get("address_raw")
+        file_record.ship_city = extracted.get("city")
+        file_record.ship_pincode = extracted.get("pincode")
+        file_record.ship_phone = extracted.get("phone")
+        file_record.ship_state = ship_state_name   # <<< correct state
+        file_record.blinkit_customer_code = state_code
+
+        # ------------------------------
+        # Update ALL BlinkitFile Items with same data
+        # ------------------------------
+        items = BlinkitFileItem.query.filter_by(file_id=file_id).all()
+
+        for item in items:
+            item.ro_number = extracted.get("ro_number")
+            item.ship_address = extracted.get("address_raw")
+            item.ship_city = extracted.get("city")
+            item.ship_pincode = extracted.get("pincode")
+            item.ship_phone = extracted.get("phone")
+            item.ship_state = ship_state_name
+            item.blinkit_customer_code = state_code
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "PDF extracted & saved successfully",
+                "file_id": file_id,
+                "extracted": extracted,
+                "state_from_ticket": ship_state_name,
+                "customer_code": state_code,
+            },
+            200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e,
+            message="Failed to extract and save PDF information"
+        )
+
+
+
+@Blinkit_file_processing_resources.route("/generate-excel/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def generate_blinkit_excel(user_id, user_role, file_id):
+    try:
+        # 1. Fetch file
+        file = BlinkitFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        ticket_id = file.ticket_id
+
+        # 2. Get first item (contains all PDF info)
+        first_item = BlinkitFileItem.query.filter_by(file_id=file_id).first()
+        if not first_item:
+            return APIResponse.respond({"message": "No items found"}, 400)
+
+        # Extract PDF fields from items table
+        pdf_data = {
+            "ro_number": first_item.ro_number,
+            "address_raw": first_item.ship_address,
+            "city": first_item.ship_city,
+            "pincode": first_item.ship_pincode,
+            "phone": first_item.ship_phone,
+            "state": first_item.ship_state,
+            "customer_code": first_item.blinkit_customer_code
+        }
+
+        # 3. Fetch all items
+        items = BlinkitFileItem.query.filter_by(file_id=file_id).all()
+
+        # 4. Excel creation
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Order Data"
+
+        columns = [
+            "External Order Number", "Order Type", "Order Owner", "Order Currency",
+            "Customer Code", "Site Location", "Customer_TinNo", "Discount Code",
+            "Discount Amt", "Address Type", "Ship To Name", "Ship Address 1",
+            "Ship Address 2", "Ship Phone1", "Ship Email1",
+            "Ship Country", "Ship State", "Ship City", "Ship Pincode",
+            "Bill Address Same as Ship Address Flag", "Bill To Name",
+            "Bill To Address 1", "Bill To Address 2", "Bill To Phone1",
+            "Bill To Email1", "Bill To Country", "Bill To State",
+            "Bill To City", "Bill To Pincode", "Disc Credit Coupan",
+            "Shipping Charges", "Other Charge1", "Other Charge2",
+            "Email Notification Flag", "Source Wh Location", "Is Hold",
+            "Payment Fees", "Commissions", "Shipping Fees", "Status",
+            "Order Date", "SKU", "Alternate SKU Code", "Order Qty", "UOM",
+            "Unit Cost", "Tax Percent", "Discount Amount", "MRP",
+            "MFG Date", "lineLevelUdf3", "lineLevelUdf4", "lineLevelUdf5",
+            "Priority"
+        ]
+        ws.append(columns)
+
+        order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        # helper to parse address_raw into required columns
+        def parse_address_block(address_raw: str):
+            """
+            Returns tuple: (ship_to_name, ship_address_1, ship_address_2, ship_city, ship_pincode)
+            """
+            if not address_raw:
+                return ("", "", "", "", "")
+
+            # normalize and split
+            lines = [ln.strip() for ln in address_raw.splitlines() if ln.strip()]
+
+            # find line containing BLINK / BLINK COMMERCE / BLINK COMMERCE PRIVATE LIMITED
+            blink_idx = None
+            for i, ln in enumerate(lines):
+                if re.search(r"\bBLINK\b", ln, re.I):
+                    blink_idx = i
+                    break
+
+            if blink_idx is None:
+                # fallback: treat first line as ship_to_name
+                ship_to_name = lines[0]
+                addr_lines = lines[1:]
+            else:
+                ship_to_name = lines[blink_idx]
+                addr_lines = lines[blink_idx + 1 :]
+
+            # If last line matches "City 6digit" pattern, extract city & pincode
+            ship_city = ""
+            ship_pincode = ""
+            if addr_lines:
+                last_line = addr_lines[-1]
+                m = re.match(r"^([A-Za-z\s]+)\s+(\d{6})$", last_line)
+                if m:
+                    ship_city = m.group(1).strip()
+                    ship_pincode = m.group(2)
+                    # drop the last line from address lines (since it's city+pincode)
+                    addr_lines = addr_lines[:-1]
+
+            # Compose two address fields (Ship Address 1 = all remaining lines joined, Ship Address 2 = blank or last part)
+            if not addr_lines:
+                ship_address_1 = ""
+                ship_address_2 = ""
+            elif len(addr_lines) == 1:
+                ship_address_1 = addr_lines[0]
+                ship_address_2 = ""
+            else:
+                # put everything except final line in address1, final line in address2
+                ship_address_1 = "\n".join(addr_lines[:-1])
+                ship_address_2 = addr_lines[-1]
+
+            return (ship_to_name, ship_address_1, ship_address_2, ship_city, ship_pincode)
+
+        # 5. Write item rows
+        for item in items:
+            product = Product.query.filter_by(blinkit_item_code=item.item_code).first()
+            sku = product.sku if product else ""
+
+            # parse address
+            ship_to_name, ship_addr1, ship_addr2, ship_city_from_addr, ship_pincode_from_addr = parse_address_block(
+                pdf_data.get("address_raw")
+            )
+
+            # prefer pincode/city from parsed address if present else fallback to pdf_data fields
+            ship_city = ship_city_from_addr or pdf_data.get("city") or ""
+            ship_pincode = ship_pincode_from_addr or pdf_data.get("pincode") or ""
+
+            # phone from pdf_data (already cleaned earlier)
+            ship_phone = pdf_data.get("phone") or ""
+
+            # customer code (from item/pdf)
+            customer_code = pdf_data.get("customer_code") or ""
+
+            ws.append([
+                pdf_data.get("ro_number") or "",           # External Order Number
+                "Prepaid",                                 # Order Type
+                "HAIR",                                    # Order Owner
+                "INR",                                     # Order Currency
+                customer_code,                             # Customer Code
+                "Offline Orders",                          # Site Location
+                "", "", "",                                # Customer_TinNo, Discount Code, Discount Amt
+                "",                                        # Address Type
+                ship_to_name,                              # Ship To Name
+                ship_addr1,                                # Ship Address 1
+                ship_addr2,                                # Ship Address 2
+                ship_phone,                                # Ship Phone1
+                "",                                        # Ship Email1
+                "India",                                   # Ship Country
+                pdf_data.get("state") or "",               # Ship State (prefer state extracted/stored)
+                ship_city,                                 # Ship City
+                ship_pincode,                              # Ship Pincode
+                "YES", "", "", "", "",                      # Bill related and empty fields
+                "", "", "", "", "", "", "", "", "", "", "",
+                 "","","","",""
+                "Confirmed",                               # Status
+                order_date,                                # Order Date
+                sku,                                       # SKU
+                "",                                        # Alternate SKU Code
+                item.qty or 0,                             # Order Qty
+                "01",                                      # UOM (hardcoded)
+                item.unit_cost or "",                      # Unit Cost
+                "", "",                                    # Tax Percent, Discount Amount
+                item.mrp or "",                            # MRP
+                "", "", "", "",                            # MFG Date, lineLevelUdf3..5
+                "Normal"                                   # Priority
+            ])
+
+        # 6. Save local file
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+
+        excel_name = f"blinkit-final-{file_id}.xlsx"
+        excel_path = os.path.join(temp_dir, excel_name)
+        wb.save(excel_path)
+
+        # 7. Upload to OneDrive
+        token = get_token()
+        folder_id = ensure_nested_folder(token, "demo_blinkit_file", f"ticket_{ticket_id}")
+
+        item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=excel_path,
+            file_name=excel_name,
+        )
+
+        excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        os.remove(excel_path)
+
+        # 8. Save to DB
+        file.generated_excel_url = excel_url
+        file.generated_excel_file_id = item_id
+        file.generated_excel_filename = excel_name
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Excel generated & uploaded successfully",
+            "excel_url": excel_url
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+
+@Blinkit_file_processing_resources.route("/generated-excel/<int:file_id>", methods=["GET"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def get_generated_excel(user_id, user_role, file_id):
+    try:
+        file = BlinkitFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        # Check if Excel is generated
+        if not file.generated_excel_url:
+            return APIResponse.respond(
+                {"message": "Excel not generated for this file"},
+                400
+            )
+
+        return APIResponse.respond(
+            {
+                "file_id": file.id,
+                "ticket_id": file.ticket_id,
+                "generated_excel_url": file.generated_excel_url,
+                "generated_excel_onedrive_id": file.generated_excel_onedrive_id,
+                "generated_excel_filename": file.generated_excel_filename
+            },
+            200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+
+
+
+
+
 
     

@@ -139,6 +139,11 @@ def ticket_creation(user_id, user_role):
             assigned_department = data.get("Assigned_department")
 
             channel = data.get("channel") if data.get("ticket_type") == "Bulk" else None
+            shipped_to_state_id = (
+                data.get("shipped_to_state_id")
+                if data.get("ticket_type") == "Bulk"
+                else None
+            )
 
             # No SKU/Qty fields from the Ticket model are used/needed here
 
@@ -164,6 +169,7 @@ def ticket_creation(user_id, user_role):
                 remarks=remarks,
                 assigned_department=assigned_department,
                 channel=channel,
+                shipped_to_state_id=shipped_to_state_id,
                 # Fields like sku_id, qty, uom are ignored here (as per your model structure)
             )
 
@@ -277,6 +283,7 @@ def list_all(user_id, user_role):
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
+                "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,
                 "created_at": t.created_at,
@@ -642,6 +649,8 @@ def get_all_sub_tickets(user_id, user_role):
                 "deadline_date": t.deadline_date,
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
+                "channel": t.channel,
+                "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,
                 "created_at": t.created_at,
@@ -897,6 +906,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
+                "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,
                 "created_at": t.created_at,
@@ -1017,6 +1027,8 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "deadline_date": root.deadline_date,
                 "remarks": root.remarks,
                 "ticket_type": root.ticket_type,
+                "channel": root.channel,
+                "shipped_to_state_id": root.shipped_to_state_id,
                 "state": root.state,
                 "status": root.status,
                 "created_at": root.created_at,
@@ -1103,9 +1115,7 @@ def send_owner_reminders():
                 "project_id": ticket.project_id,
                 "project_name": ticket.project_name,
                 "status": ticket.status,
-                "deadline_date": str(
-                    ticket.deadline_date
-                ),  # Convert date to string for JSON/logging
+                "deadline_date": str(ticket.deadline_date),
             }
 
             if owner_id not in owner_tickets_map:
