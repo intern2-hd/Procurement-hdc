@@ -334,6 +334,13 @@ useEffect(() => {
 };
 
 
+  const totalSkuCount = useMemo(()=>items.length,[items])
+
+
+  const totalQty = useMemo(() => {
+  return items.reduce((acc, item) => acc + (Number(item.qty) || 0), 0);
+}, [items]);
+
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="bg-white text-gray-900 dark:bg-gray-900 dark:text-white max-w-3xl">
@@ -526,6 +533,17 @@ useEffect(() => {
             File format: <strong>sku</strong> (string) and <strong>qty</strong> (number) columns required. Rows with unknown SKUs or invalid qty will be ignored and reported.
           </div>
         </div>
+
+        <div className="flex justify-end text-sm font-medium mt-4 pr-2">
+  <div className="text-right">
+    <div>Total SKUs Added: <strong>{totalSkuCount}</strong></div>
+    
+    <div>Total Qty: <strong>{totalQty}</strong></div>
+  </div>
+</div>
+
+
+
 
         <DialogFooter className="mt-4 flex gap-2">
           <Button variant="outline" onClick={handleCancel}>

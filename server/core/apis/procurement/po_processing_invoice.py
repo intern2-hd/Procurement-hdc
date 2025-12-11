@@ -61,7 +61,14 @@ def allowed_file(filename):
 def upload_po_invoice(user_id, user_role, order_number):
     """upload invoice file and images for po Processing"""
 
+    is_challan = request.form.get("is_challan", "false").lower() == "true"
+    gateEntryId = request.form.get("gateEntryId", None)
     files = request.files.get("files")
+
+    print("🔍 Uploading file for is_challan:",is_challan )
+    print("🔍 Uploading file for order_number:", files)
+    
+
     print(files)
     if not files:
         return APIResponse.respond({"message": "Error uploading file to onedrive"}, 400)
@@ -113,13 +120,15 @@ def upload_po_invoice(user_id, user_role, order_number):
             file_url=view_url,
             download_url=download_url,
             invoice_uploaded_by=user_id,
+            is_challan=is_challan,
+            gate_entry_id=gateEntryId
         )
-        print(">>> Saving Invoice Data:")
-        print("Order Number:", invoice.order_number)
-        print("File Name:", invoice.file_name)
-        print("File URL:", invoice.file_url)
-        print("Download URL:", invoice.download_url)
-        print("invoice_uploaded_by:", user_id)
+        # print(">>> Saving Invoice Data:")
+        # print("Order Number:", invoice.order_number)
+        # print("File Name:", invoice.file_name)
+        # print("File URL:", invoice.file_url)
+        # print("Download URL:", invoice.download_url)
+        # print("invoice_uploaded_by:", user_id)
 
         db.session.add(invoice)
         db.session.commit()
@@ -141,6 +150,8 @@ def upload_po_invoice(user_id, user_role, order_number):
                 "file_name": invoice.file_name,
                 "file_url": invoice.file_url,
                 "download_url": invoice.download_url,
+                "is_challan": invoice.is_challan,
+
             },
             201,
         )
@@ -186,6 +197,7 @@ def get_po_invoice(order_number):
                 "purchase_booking_number": inv.PoInvoice.purchase_booking_number,
                 "purchase_booking_date": inv.PoInvoice.purchase_booking_date,
                 "remarks": inv.PoInvoice.remarks,
+                "is_challan": inv.PoInvoice.is_challan,
                 # Get the name from the aliased User objects
                 "invoice_uploaded_by_name": (
                     inv.InvoiceUser.name if inv.InvoiceUser else None
@@ -204,8 +216,8 @@ def get_po_invoice(order_number):
             for inv in invoices
         ]
 
-        print("✅ Found invoices:", len(result))
-        print("✅ Invoice Data:", result)
+        # print("✅ Found invoices:", len(result))
+        # print("✅ Invoice Data:", result)
         return APIResponse.respond(result, 200)
 
     except Exception as e:

@@ -49,8 +49,8 @@ export default function GateEntryList({
   entries?: GateEntry[];
   isLoading?: boolean;
   page?: number;
-  activeTab?: "pending" | "invoice-uploaded"  | "grn-uploaded" | "closed";
-  setActiveTab?: (tab: "pending" |"invoice-uploaded" | "grn-uploaded" | "closed") => void;
+  activeTab?: "pending" | "invoice-uploaded" |"challan-uploaded" | "grn-uploaded" | "closed";
+  setActiveTab?: (tab: "pending" | "invoice-uploaded" |"challan-uploaded" | "grn-uploaded" | "closed") => void;
   total_count?: number;
   totalPages?: number;
   setPage?: (p: number) => void;
@@ -63,6 +63,7 @@ export default function GateEntryList({
 
   // 🔃 SORTING (asc / desc)
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+  
 
  
   
@@ -156,6 +157,17 @@ export default function GateEntryList({
   }}
 >
   GRN Pending ({activeTab === "invoice-uploaded" ? total_count : ""})
+</Button>
+<Button
+variant={activeTab === "challan-uploaded" ?"default": "outline"}
+onClick={()=>{
+  setActiveTab("challan-uploaded")
+  setPage(1);
+
+}}
+>
+  Challan Pending ({activeTab === "challan-uploaded" ? total_count : ""})
+
 </Button>
 
 <Button

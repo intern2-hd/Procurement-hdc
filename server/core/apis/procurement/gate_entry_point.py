@@ -11,6 +11,7 @@ from core.models.procurement.gate_entry_point import GateEntry
 from sqlalchemy import func,or_,and_
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from datetime import date
+from core.models.procurement.po_invoice import PoInvoice
 
 gate_entry_resource = Blueprint("gate_entry_resource", __name__)
 
@@ -192,6 +193,84 @@ def list_po_uploaded_entries(user_id, user_role):
         return APIResponse.respond({"error": str(e)}, 500)
     
 
+    
+@gate_entry_resource.route("/list/challan-list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def list_challan_entries(user_id, user_role):
+    try:
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 20))
+        offset = (page - 1) * limit
+
+        # -----------------------------------------
+        # 1️⃣ Get GateEntry IDs for challan invoices
+        # -----------------------------------------
+        challan_rows = (
+            db.session.query(PoInvoice.gate_entry_id)
+            .filter(PoInvoice.is_challan == True)
+            .all()
+        )
+
+        gate_entry_ids = {row[0] for row in challan_rows if row[0] is not None}
+
+        if not gate_entry_ids:
+            return APIResponse.respond({
+                "entries": [],
+                "page": page,
+                "limit": limit,
+                "total_count": 0,
+                "total_pages": 1
+            }, 200)
+
+        # -----------------------------------------
+        # 2️⃣ Apply additional GateEntry filters
+        # -----------------------------------------
+        base_filter = and_(
+            GateEntry.id.in_(gate_entry_ids),
+
+            # Must have GRN uploaded
+            GateEntry.grn_number.isnot(None),
+            GateEntry.grn_number != "",
+
+            # Optional: Only show those where PB not uploaded yet
+            or_(GateEntry.purchase_booking_number == None,
+                GateEntry.purchase_booking_number == "")
+        )
+
+        # -----------------------------------------
+        # 3️⃣ Count entries
+        # -----------------------------------------
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
+        total_pages = max((total_count + limit - 1) // limit, 1)
+
+        # -----------------------------------------
+        # 4️⃣ Fetch paginated entries
+        # -----------------------------------------
+        query = (
+            db.select(GateEntry)
+            .where(base_filter)
+            .order_by(GateEntry.created_at.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+        entries = db.session.execute(query).scalars().all()
+        serialized = [serialize_gate_entry(g) for g in entries]
+
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
+
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+   
+    
+
 @gate_entry_resource.route("/list/pb-uploaded",methods=["GET"],strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
@@ -237,6 +316,12 @@ def list_pb_uploaded_entries(user_id,user_role):
         }, 200)
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+    
+
+
+
+
+
 
 
 @gate_entry_resource.route("/list/process-closed", methods=["GET"], strict_slashes=False)
@@ -359,6 +444,7 @@ def update_gate_entry_status(user_id, user_role, id):
     try:
         gate_data = request.get_json() or {}
 
+
         print("Gate Data:", gate_data)
 
         process_type = gate_data.get("process_type")
@@ -435,6 +521,52 @@ def update_gate_entry_status(user_id, user_role, id):
         db.session.rollback()
         print("Error:", e)
         return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+@gate_entry_resource.route("/update-extra/<int:id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def update_gate_entry_extra(user_id, user_role, id):
+    try:
+        data = request.get_json() or {}
+        print("Extra Update Data:", data)
+
+        grn_number = data.get("grn_number")
+        purchase_booking_number = data.get("purchase_booking_number")
+
+        if not grn_number and not purchase_booking_number:
+            return {"message": "grn_number or purchase_booking_number required"}, 400
+
+        entry = GateEntry.query.filter_by(id=id).first()
+        if not entry:
+            return {"message": "Gate entry not found"}, 404
+
+        # Update only the provided fields
+        if grn_number is not None:
+            entry.grn_number = grn_number
+
+        if purchase_booking_number is not None:
+            entry.purchase_booking_number = purchase_booking_number
+
+        entry.updated_by = user_id
+
+        db.session.commit()
+
+        return {
+            "message": "Gate entry updated successfully",
+            "entry": {
+                "id": entry.id,
+                "grn_number": entry.grn_number,
+                "purchase_booking_number": entry.purchase_booking_number,
+                "updated_by": entry.updated_by
+            }
+        }, 200
+
+    except Exception as e:
+        db.session.rollback()
+        print("Error:", e)
+        return {"message": "Internal Server Error", "error": str(e)}, 500
+
 
 
 

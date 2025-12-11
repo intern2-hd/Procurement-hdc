@@ -51,7 +51,7 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
 
       toast.success("GRN submitted successfully!");
       setSubmitted(true);
-      onGrnSubmitSuccess();
+      onGrnSubmitSuccess(grnNumber);
 
     } catch (error) {
       toast.error("Failed to submit GRN");

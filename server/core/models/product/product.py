@@ -279,7 +279,7 @@ class Product(db.Model):
     def get_all_sku_uom(cls):
         "Retrieves id, sku and unit_of_measure of all products."
         return db.session.query(
-            cls.id, cls.sku, cls.unit_of_measure, cls.image_url, cls.available_stock,cls.blinkit_item_code
+            cls.id, cls.sku, cls.unit_of_measure, cls.image_url, cls.available_stock,cls.blinkit_item_code,cls.category
         ).all()
 
     @classmethod

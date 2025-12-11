@@ -6,13 +6,17 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 export class ProcurementPoProcessingInvoiceService {
   public static uploadPoProcessingInvoice(
     order_number: string,
-    file: File
+    file: File,
+    isChallan: boolean,
+    gateEntryId:number
   ): CancelablePromise<ProcurementPoProcessingInvoice> {
     return __request(OpenAPI, {
       method: "POST",
       url: `/procurement/po_processing_invoice/upload/${order_number}`,
       formData: {
-        files: file, // 👈 same key name as Flask `request.files.get("files")`
+        files: file, 
+        is_challan: isChallan?"true":"false",
+        gateEntryId: gateEntryId
       },
       errors: {
         500: "Internal Server Error",
