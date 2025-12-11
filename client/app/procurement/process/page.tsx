@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
-import GateEntryList from "@/components/gate-entry-list";
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
-import { useSearchParams, useRouter, usePathname } from "next/navigation";
+
+const GateEntryList = dynamic(() => import("@/components/gate-entry-list"), { ssr: false });
 
 type TabType =
   | "pending"
@@ -22,21 +23,11 @@ export default function GateEntryPage() {
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
 
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
+  const [activeTab, setActiveTab] = useState<TabType>("pending");
 
-  const initialTab =
-    (searchParams.get("tab") as TabType) || "pending";
-
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
-
-  // For debouncing router.replace
-  const updateTimer = useRef<NodeJS.Timeout | null>(null);
-
-  // ---------------------------------------------------------
+  // -----------------------------
   // Fetch entries
-  // ---------------------------------------------------------
+  // -----------------------------
   const loadGateEntries = async () => {
     try {
       setIsLoading(true);
@@ -46,35 +37,18 @@ export default function GateEntryPage() {
         case "pending":
           data = await GateEntryPointService.getGateEntryPoPending(page, limit);
           break;
-
         case "invoice-uploaded":
           data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
           break;
-        
-        case "challan-uploaded":
-          data = await GateEntryPointService.getGateEntryByChallanUpload(page,limit);
-          console.log(">>> Challan Data Loaded:", data); // 👈 DEBUG
-          break;  
-
         case "challan-uploaded":
           data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
           break;
-
-        case "challan-uploaded":
-          data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
-          break;
-
         case "grn-uploaded":
           data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
-          
           break;
-        
-          
-
         case "closed":
           data = await GateEntryPointService.getGateEntryByClosed(page, limit);
           break;
-
         default:
           data = { entries: [], total_pages: 1, total_count: 0 };
       }
@@ -91,27 +65,9 @@ export default function GateEntryPage() {
 
   useEffect(() => {
     loadGateEntries();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, activeTab]);
 
-  // ---------------------------------------------------------
-  // Sync URL (Production-Ready: debounced + SSR-safe)
-  // ---------------------------------------------------------
-  useEffect(() => {
-    if (!pathname) return; // Avoid SSR issues
-
-    if (updateTimer.current) clearTimeout(updateTimer.current);
-
-    updateTimer.current = setTimeout(() => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("tab", activeTab);
-      params.set("page", String(page));
-
-      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
-    }, 150);
-  }, [activeTab, page]);
-
-  // Reset page when tab changes (UX-friendly)
+  // Reset page when tab changes
   useEffect(() => {
     setPage(1);
   }, [activeTab]);
