@@ -58,6 +58,8 @@ const mrFormSchema = z
     sku_bifurcation: z
       .array(
         z.object({
+          prid: z.number().optional(),
+          rfqid: z.number().optional(),
           sku: z.string().min(1, "SKU is required"),
           uom: z.string().min(1, "UOM is required"),
           rate: z.coerce
@@ -188,6 +190,8 @@ export default function EditMRForm({
 
   // Helpers for default form state
   const defaultSkuItem = {
+    prid: "",
+    rfqid: "",
     sku: "",
     uom: "",
     rate: 0,
@@ -221,6 +225,8 @@ export default function EditMRForm({
       ? skuBifurcation.map((item) => ({
           ...defaultSkuItem,
           ...item,
+          prid: item.prid,
+          rfqid: item.rfqid,
         }))
       : [{ ...defaultSkuItem }],
     extra_charges_bifurcation: extraChargesBifurcation
@@ -688,6 +694,37 @@ export default function EditMRForm({
               key={field.id}
               className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 p-4 border border-gray-400 rounded-lg items-end"
             >
+              {/* PR ID */}
+              <div className="w-full">
+                <FormField
+                  control={form.control}
+                  name={`sku_bifurcation.${index}.prid`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>PR ID</FormLabel>
+                      <FormControl>
+                        <Input {...field} disabled readOnly />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              </div>
+
+              {/* RFQ ID */}
+              <div className="w-full">
+                <FormField
+                  control={form.control}
+                  name={`sku_bifurcation.${index}.rfqid`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>RFQ ID</FormLabel>
+                      <FormControl>
+                        <Input {...field} disabled readOnly />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              </div>
               {/* SKU */}
               <div className="w-full">
                 <FormField

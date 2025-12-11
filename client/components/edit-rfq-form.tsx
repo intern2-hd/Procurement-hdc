@@ -574,6 +574,17 @@ export default function EditRFQForm({
           {fieldsSku.map((field, index) => (
             <div key={field.id} className="border border-gray-400 rounded-lg ">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 items-end">
+                {/* PR ID (Read Only) */}
+                <div className="w-full">
+                  <FormItem>
+                    <FormLabel>PR ID</FormLabel>
+                    <Input
+                      value={updatedSkuRfqBifurcation[index]?.prid ?? ""}
+                      readOnly
+                      disabled
+                    />
+                  </FormItem>
+                </div>
                 {/* SKU */}
                 <div className="w-full">
                   <FormField

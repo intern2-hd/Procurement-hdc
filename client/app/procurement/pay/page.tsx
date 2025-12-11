@@ -101,9 +101,11 @@ const monthColumns: (keyof MonthlyTotals)[] = [
 ];
 
 // Re-use the existing dialog content component (omitted for brevity, assume it's imported or defined here)
-const SpendingDetailsDialogContent = (/* ... props ... */) => {
-  // ... (Your existing SpendingDetailsDialogContent logic remains here) ...
-  /* NOTE: I'm omitting the full body here to save space, but it MUST be included in your file. */
+const SpendingDetailsDialogContent = ({
+  department,
+  month,
+  year,
+}: SpendingDetailsProps) => {
   const [details, setDetails] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +115,7 @@ const SpendingDetailsDialogContent = (/* ... props ... */) => {
     const fetchDetails = async () => {
       setIsLoading(true);
       setError(null);
+
       try {
         const monthNumber = monthColumns.indexOf(month) + 1;
         const data = await MRDepartmentService.getDepartmentSpendingDetails(

@@ -17,6 +17,14 @@ import {
   CarouselNext,
   CarouselPrevious,
 } from "@/components/ui/carousel";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectLabel,
+  SelectItem,
+} from "./ui/select";
 import { FaSpinner } from "react-icons/fa";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { User } from "@/middleware/models/User";
@@ -35,6 +43,7 @@ import { OptimizedCombobox } from "./ui/optimized-combobox";
 import { RFQService } from "@/middleware/services/procurement/RFQService";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { Product } from "@/middleware";
+import { SkuBifurcationRow } from "./SkuBifurcationRow";
 
 const rfqFormSchema = z.object({
   due_date: z.date({
@@ -45,7 +54,9 @@ const rfqFormSchema = z.object({
   sku_bifurcation: z
     .array(
       z.object({
+        prid: z.coerce.number().optional(),
         sku: z.string().min(1, "SKU is required"),
+        pr_line_item_id: z.coerce.number().optional(),
         uom: z.string().min(1, "UOM is required"),
         rate: z.coerce.number().min(0.01, "Rate is required and must be positive"),
         qty: z.coerce.number().min(1, "Quantity is required and must be positive"),
@@ -56,7 +67,7 @@ const rfqFormSchema = z.object({
           })
           .optional(),
         payment_terms: z.string().min(1, "Payment Terms is required"),
-      })
+      }),
     )
     .min(1, "At least one row is required"),
 });
@@ -65,14 +76,19 @@ interface AddRFQProps {
   allVendors: Array<User>;
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
+  pendingPRs: Array<{
+    prid: number;
+    skus: Array<{ skuid: number; sku: string; qty: number }>;
+  }>;
 }
 
-type rfqForm = z.infer<typeof rfqFormSchema>;
+export type rfqForm = z.infer<typeof rfqFormSchema>;
 
 export default function AddRFQForm({
   allVendors,
   allSkus,
   allInventory,
+  pendingPRs,
 }: AddRFQProps) {
   // States
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -81,7 +97,9 @@ export default function AddRFQForm({
 
   // Helper for default form state
   const defaultSkuItem = {
+    prid: undefined,
     sku: "",
+    pr_line_item_id: undefined,
     uom: "",
     rate: 0,
     qty: 0,
@@ -178,7 +196,7 @@ export default function AddRFQForm({
         label: vendor.name,
         value: vendor.id,
       })),
-    [allVendors]
+    [allVendors],
   );
 
   // Sku Options
@@ -188,7 +206,7 @@ export default function AddRFQForm({
         label: sku.sku,
         value: sku.sku,
       })),
-    [allSkus]
+    [allSkus],
   );
 
   // Sku Lookup for fast access
@@ -198,8 +216,67 @@ export default function AddRFQForm({
         acc[sku.sku] = sku;
         return acc;
       }, {}),
-    [allSkus]
+    [allSkus],
   );
+
+  const getUsedSkuEntries = (bifurcation: rfqForm["sku_bifurcation"]) => {
+    return bifurcation
+      .filter((r) => r.prid && r.pr_line_item_id) // Filter by the new unique ID field
+      .map((r) => ({
+        prid: r.prid,
+        id: r.pr_line_item_id, // Use the new field
+      }));
+  };
+
+  const usedPrSkus = form.watch("sku_bifurcation").map((field) => ({
+    prid: field.prid,
+    id: field.pr_line_item_id, // Watch the new unique ID field
+  }));
+
+  // PR Options (constant list for the dropdown)
+  const prOptions = useMemo(() => {
+    // Use the watched values to get current used entries
+    const used = getUsedSkuEntries(form.getValues("sku_bifurcation"));
+
+    return pendingPRs.map((pr) => {
+      const prSkusCount = pr.skus.length;
+
+      // Count how many SKUs from this specific PR are used across all rows
+      const usedCountForThisPr = used.filter((u) => u.prid === pr.prid).length;
+
+      const isPrExhausted = usedCountForThisPr >= prSkusCount && prSkusCount > 0;
+
+      return {
+        label: String(pr.prid),
+        value: String(pr.prid),
+        disabled: isPrExhausted,
+      };
+    });
+  }, [pendingPRs, usedPrSkus]);
+
+  // Function to get filtered SKU options based on selected PR ID for a specific row
+  // const getFilteredSkuOptions = (prid: number | undefined, currentIndex: number) => {
+  //   if (!prid) return skuOptions;
+
+  //   const selectedPr = pendingPRs.find(pr => pr.prid === prid);
+  //   if (!selectedPr) return skuOptions;
+
+  //   const allSkusForPr = selectedPr.skus.map(s => s.sku);
+
+  //   const used = getUsedSkuEntries()
+  //     .filter(u => u.prid === prid)
+  //     .map(u => u.sku);
+
+  //   // Get the current row's selected SKU (if any)
+  //   const currentRowSku = form.watch(`sku_bifurcation.${currentIndex}.sku`);
+
+  //   return allSkusForPr.map(sku => ({
+  //     label: sku,
+  //     value: sku,
+  //     // Disable if the SKU is in the used list and it's NOT the SKU currently selected in this row
+  //     disabled: used.includes(sku) && sku !== currentRowSku,
+  //   }));
+  // };
 
   // Inventory Lookup for fast access
   const inventoryLookup = useMemo(
@@ -208,7 +285,7 @@ export default function AddRFQForm({
         acc[inventory.sku] = inventory;
         return acc;
       }, {}),
-    [allInventory]
+    [allInventory],
   );
 
   return (
@@ -252,7 +329,7 @@ export default function AddRFQForm({
                       field.value
                         ? allVendors
                             .filter((vendor) =>
-                              field.value.split(",").includes(String(vendor.id))
+                              field.value.split(",").includes(String(vendor.id)),
                             )
                             .map((vendor) => ({
                               value: String(vendor.id),
@@ -266,7 +343,7 @@ export default function AddRFQForm({
                       const duplicateFound = selectedOptions.some((option) => {
                         const value = option.value.toString();
                         if (uniqueValues.has(value)) {
-                          return true; 
+                          return true;
                         }
                         uniqueValues.add(value);
                         return false;
@@ -275,7 +352,8 @@ export default function AddRFQForm({
                       if (duplicateFound) {
                         toast.error("Vendor already selected.");
                       }
-                      const commaSeparatedValues = Array.from(uniqueValues).join(",");
+                      const commaSeparatedValues =
+                        Array.from(uniqueValues).join(",");
                       field.onChange(commaSeparatedValues);
                     }}
                     placeholder="Select Vendors..."
@@ -291,286 +369,20 @@ export default function AddRFQForm({
         <div className="space-y-4">
           <h3 className="text-lg font-medium">SKU Bifurcation</h3>
           {fieldsSku.map((field, index) => (
-            <div
+            <SkuBifurcationRow
               key={field.id}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-            >
-              {/* SKU */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.sku`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">SKU</FormLabel>
-                      <OptimizedCombobox
-                        options={skuOptions}
-                        value={field.value}
-                        placeholder="Type at least 3 characters to search SKU"
-                        minSearchChars={3}
-                        // Update UOM when SKU is selected
-                        onChange={(selectedValue: string) => {
-                          field.onChange(selectedValue);
-
-                          // Find the selected SKU to get its UOM
-                          const selectedSku = skuLookup[selectedValue];
-
-                          // Update UOM
-                          if (selectedSku) {
-                            form.setValue(
-                              `sku_bifurcation.${index}.uom`,
-                              selectedSku.unit_of_measure
-                            );
-                          } else {
-                            form.setValue(`sku_bifurcation.${index}.uom`, "");
-                          }
-                        }}
-                      />
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* UOM */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.uom`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">UOM</FormLabel>
-                      <FormControl>
-                        <Input placeholder="Enter UOM" {...field} readOnly />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Rate */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.rate`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Rate</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Rate"
-                          type="number"
-                          {...field}
-                          onChange={(e) => {
-                            field.onChange(e);
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Qty */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.qty`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Qty</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Qty"
-                          type="number"
-                          {...field}
-                          onChange={(e) => {
-                            field.onChange(e);
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Delivery Date */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.delivery_date`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Delivery Date</FormLabel>
-                      <DatePicker
-                        value={field.value}
-                        onChange={field.onChange}
-                        placeholder="Select Delivery Date"
-                      />
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Payment Terms */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.payment_terms`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Payment Terms</FormLabel>
-                      <FormControl>
-                        <Input placeholder="Enter Payment Terms" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => insertSku(index + 1, defaultSkuItem)}
-                  className="flex items-center justify-center p-2"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-                {fieldsSku.length > 1 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      handleRemoveSku(index);
-                    }}
-                    disabled={isRemoving}
-                    className="flex items-center justify-center p-2"
-                  >
-                    {isRemoving ? (
-                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-900" />
-                    ) : (
-                      <Minus className="h-4 w-4" />
-                    )}
-                  </Button>
-                )}
-              </div>
-
-              {/* Display Sku Image and Inventory Data */}
-              {form.watch(`sku_bifurcation.${index}.sku`) &&
-                (() => {
-                  const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
-                  const inventoryData = inventoryLookup[currentSku];
-                  const imageData = skuLookup[currentSku]?.image_url ?? "";
-                  const imageUrls = imageData.split(",").filter(Boolean);
-
-                  return (
-                    <>
-                      {/* Inventory Section */}
-                      {inventoryData ? (
-                        <>
-                          <div
-                            className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium 
-                bg-yellow-200 text-yellow-900 
-                dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-                          >
-                            <div className="flex items-center gap-2">
-                              <span>
-                                Inventory: {inventoryData.total_quantity} (₹
-                                {Number(
-                                  inventoryData.total_value.toFixed(0)
-                                ).toLocaleString("en-IN")}
-                                )
-                              </span>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                type="button"
-                                onClick={() => setOpenDialogIndex(index)}
-                              >
-                                <Eye className="w-4 h-4" />
-                              </Button>
-                            </div>
-                            <span className="text-[15px] text-yellow-800 dark:text-yellow-400">
-                              Updated:{" "}
-                              {(() => {
-                                const updatedAt = new Date(
-                                  inventoryData.updated_at
-                                );
-                                const daysAgo = differenceInDays(
-                                  new Date(),
-                                  updatedAt
-                                );
-                                return daysAgo === 0
-                                  ? "Today"
-                                  : `${daysAgo} day${daysAgo > 1 ? "s" : ""} ago`;
-                              })()}
-                            </span>
-                          </div>
-
-                          <InventoryInfo
-                            isOpen={openDialogIndex === index}
-                            data={inventoryData}
-                            onClose={() => setOpenDialogIndex(null)}
-                          />
-                        </>
-                      ) : (
-                        <div
-                          className="rounded-md px-3 py-2 font-medium 
-              bg-yellow-200 text-yellow-900 
-              dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-                        >
-                          No Inventory Data
-                        </div>
-                      )}
-
-                      {/* Image Section */}
-                      <div className="w-full lg:w-[350px] space-y-2">
-                        {imageUrls.length > 0 ? (
-                          <div className="relative w-full rounded-md overflow-hidden">
-                            <Carousel className="w-full">
-                              <CarouselContent>
-                                {imageUrls.map((url: string, i: number) => (
-                                  <CarouselItem
-                                    key={`${url}-${i}`}
-                                    className="flex justify-center overflow-hidden rounded-md"
-                                  >
-                                    <img
-                                      src={url}
-                                      alt={`Product image ${i + 1}`}
-                                      className="w-full h-full max-h-36 object-contain"
-                                    />
-                                  </CarouselItem>
-                                ))}
-                              </CarouselContent>
-                              {imageUrls.length > 1 && (
-                                <>
-                                  <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                                  <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                                </>
-                              )}
-                            </Carousel>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-center h-36 bg-muted rounded-md">
-                            <p className="text-muted-foreground">
-                              No images available
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  );
-                })()}
-            </div>
+              index={index}
+              form={form} // Pass the form control
+              skuLookup={skuLookup}
+              inventoryLookup={inventoryLookup}
+              pendingPRs={pendingPRs}
+              prOptions={prOptions} // The memoized global options list
+              defaultSkuItem={defaultSkuItem}
+              handleRemoveSku={handleRemoveSku}
+              insertSku={insertSku}
+              openDialogIndex={openDialogIndex}
+              setOpenDialogIndex={setOpenDialogIndex}
+            />
           ))}
         </div>
 

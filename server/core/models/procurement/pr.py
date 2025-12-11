@@ -1,4 +1,4 @@
-from sqlalchemy import or_,String,cast
+from sqlalchemy import or_, String, cast, func, text
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
@@ -50,53 +50,107 @@ class PR(db.Model):
         return cls.query.filter(cls.owner == owner).all()
 
     @classmethod
-    def get_all_paginated(cls, limit, offset, search=""):
+    def get_all_paginated(cls, limit, offset, search="", is_new=None):
         query = cls.query.join(User, User.id == cls.owner)
+        if is_new is not None:
+            query = query.filter(cls.is_new == is_new)
 
         if search:
             search_str = f"%{search}%"
             query = query.filter(
                 or_(
-                   cast(cls.id, String).ilike(search_str),
-                   cast(cls.owner, String).ilike(search_str),
-                   User.email.ilike(search_str), 
-                   )
-        )
+                    cast(cls.id, String).ilike(search_str),
+                    cast(cls.owner, String).ilike(search_str),
+                    User.email.ilike(search_str),
+                )
+            )
 
-    # total BEFORE pagination
+        # total BEFORE pagination
         total = query.count()
 
-        prs = (
-            query.order_by(cls.id.desc())
-             .limit(limit)
-             .offset(offset)
-             .all()
-    )
+        prs = query.order_by(cls.id.desc()).limit(limit).offset(offset).all()
         return prs, total
 
     @classmethod
     def get_new_paginated(cls, limit, offset, search=""):
-       query = cls.query.filter(cls.is_new == True)
+        query = cls.query.filter(cls.is_new == True)
 
-       query = query.join(User, User.id == cls.owner)
+        query = query.join(User, User.id == cls.owner)
 
-       if search:
+        if search:
             search_str = f"%{search}%"
             query = query.filter(
                 or_(
-                   cast(cls.id, String).ilike(search_str),
-                   cast(cls.owner, String).ilike(search_str),
-                   User.email.ilike(search_str), 
-                   )
+                    cast(cls.id, String).ilike(search_str),
+                    cast(cls.owner, String).ilike(search_str),
+                    User.email.ilike(search_str),
+                )
+            )
+        # total BEFORE pagination
+        total = query.count()
+
+        prs = query.order_by(cls.id.desc()).limit(limit).offset(offset).all()
+
+        return prs, total
+
+    @classmethod
+    def get_rfqs_status_for_prs(cls, pr_ids):
+        """
+        Returns: {prid: True/False}
+        True  = all SKUs have rfqid
+        False = any SKU has NULL rfqid
+        """
+        results = (
+            db.session.execute(
+                text(
+                    """
+                SELECT
+                    spb.prid,
+                    CASE
+                        WHEN COUNT(*) = SUM(CASE WHEN spb.rfqid IS NOT NULL THEN 1 ELSE 0 END)
+                        THEN TRUE
+                        ELSE FALSE
+                    END AS rfq_raised
+                FROM sku_pr_bifurcation spb
+                WHERE spb.prid = ANY(:prids)
+                GROUP BY spb.prid
+            """
+                ),
+                {"prids": pr_ids},
+            )
+            .mappings()
+            .all()
         )
-    # total BEFORE pagination
-       total = query.count()
 
-       prs = (
-           query.order_by(cls.id.desc())
-             .limit(limit)
-             .offset(offset)
-             .all()
-    )
+        return {row["prid"]: row["rfq_raised"] for row in results}
 
-       return prs, total
+    @classmethod
+    def get_mr_status_for_prs(cls, pr_ids):
+        """
+        Returns: {prid: True/False}
+        True  = all SKUs have mrid
+        False = any SKU has NULL mrid
+        """
+        results = (
+            db.session.execute(
+                text(
+                    """
+                    SELECT
+                        spb.prid,
+                        CASE
+                            WHEN COUNT(*) = SUM(CASE WHEN spb.mrid IS NOT NULL THEN 1 ELSE 0 END)
+                            THEN TRUE
+                            ELSE FALSE
+                        END AS mr_raised
+                    FROM sku_pr_bifurcation spb
+                    WHERE spb.prid = ANY(:prids)
+                    GROUP BY spb.prid
+                    """
+                ),
+                {"prids": pr_ids},
+            )
+            .mappings()
+            .all()
+        )
+
+        return {row["prid"]: row["mr_raised"] for row in results}

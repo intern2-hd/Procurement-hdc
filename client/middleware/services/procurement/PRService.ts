@@ -6,10 +6,10 @@ import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraCh
 
 export class PRService {
   // List all PRs
-  public static getAllPRs(
+  public static getClosedPRs(
     page: number = 1,
     limit: number = 20,
-    search: string = ""
+    search: string = "",
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -17,7 +17,7 @@ export class PRService {
       query: {
         page,
         limit,
-        search,   // ⬅️ IMPORTANT
+        search, // ⬅️ IMPORTANT
       },
       errors: {
         500: "Internal Server Error",
@@ -30,7 +30,7 @@ export class PRService {
   public static getNewPRs(
     page: number = 1,
     limit: number = 20,
-    search: string = ""
+    search: string = "",
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -38,7 +38,7 @@ export class PRService {
       query: {
         page,
         limit,
-        search,  // ⬅️ IMPORTANT
+        search, // ⬅️ IMPORTANT
       },
       errors: {
         500: "Internal Server Error",
@@ -68,14 +68,11 @@ export class PRService {
       remarks: string;
     }[];
 
-    extra_charges_bifurcation:{
+    extra_charges_bifurcation: {
       amount: number;
       tax: number;
-      remarks: string
-
+      remarks: string;
     }[];
-
-
   }): CancelablePromise<PR> {
     return __request(OpenAPI, {
       method: "POST",
@@ -120,9 +117,33 @@ export class PRService {
     });
   }
 
-  public static ExtraChargesBifurcation(body:any): CancelablePromise<ExtraChargesBifurcation>{
-    return __request(OpenAPI,{
-      method:"POST",
+  public static getApprovedPendingSkus(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/pr/approved-pending-skus",
+      errors: {
+        500: "Internal Server Error",
+        204: "No eligible PRs found",
+      },
+    });
+  }
+
+  public static getApprovedRfqCompletedPendingMrs(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/pr/approved-rfq-completed-pending-mrs",
+      errors: {
+        500: "Internal Server Error",
+        204: "No pending MRs or no fully RFQ-completed PRs found",
+      },
+    });
+  }
+
+  public static ExtraChargesBifurcation(
+    body: any,
+  ): CancelablePromise<ExtraChargesBifurcation> {
+    return __request(OpenAPI, {
+      method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
@@ -131,7 +152,7 @@ export class PRService {
       errors: {
         500: "Internal Server Error",
       },
-     })
+    });
   }
 
   // Delete PR

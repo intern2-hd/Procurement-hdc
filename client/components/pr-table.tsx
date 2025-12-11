@@ -76,6 +76,38 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<PR>[] => [
       return dateToTick(date);
     },
   },
+  {
+    accessorKey: "rfq_raised",
+    header: "RFQ Raised",
+    cell: ({ row }) => {
+      const val = row.original.rfq_raised;
+      return (
+        <div className="flex items-center justify-center">
+          {val ? (
+            <span className="text-green-600">✅</span>
+          ) : (
+            <span className="text-red-600">❌</span>
+          )}
+        </div>
+      );
+    },
+  },
+  {
+    accessorKey: "mr_raised",
+    header: "PO Raised",
+    cell: ({ row }) => {
+      const val = row.original.mr_raised;
+      return (
+        <div className="flex items-center justify-center">
+          {val ? (
+            <span className="text-green-600">✅</span>
+          ) : (
+            <span className="text-red-600">❌</span>
+          )}
+        </div>
+      );
+    },
+  },
 ];
 
 export function PRTable({ data }: PRTableProps) {
@@ -93,9 +125,9 @@ export function PRTable({ data }: PRTableProps) {
   return (
     <div className="w-full pb-6">
       {/* 2. Pass the initial sorting state to your DataTable component */}
-      <DataTable 
-        columns={columns} 
-        data={data} 
+      <DataTable
+        columns={columns}
+        data={data}
         initialState={{ sorting: initialSorting }} // Pass initialState
       />
     </div>

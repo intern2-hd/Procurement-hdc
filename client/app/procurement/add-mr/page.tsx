@@ -7,6 +7,7 @@ import AddMRForm from "@/components/add-mr-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MRType } from "@/middleware/models/procurement/MRType";
 import { MRTypeService } from "@/middleware/services/procurement/MRTypeService";
+import { PRService } from "@/middleware/services/procurement/PRService";
 import { MRDepartment } from "@/middleware/models/procurement/MRDepartment";
 import { MRDepartmentService } from "@/middleware/services/procurement/MRDepartmentService";
 import { MRReason } from "@/middleware/models/procurement/MRReason";
@@ -20,6 +21,7 @@ import { Product, ProductsService, UsersService } from "@/middleware";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { withAuth } from "@/components/auth/withAuth";
+import { toast } from "sonner";
 
 function AddMRPage() {
   const validationToken = useStore((state) => state.validationToken);
@@ -33,6 +35,7 @@ function AddMRPage() {
   const [allLocations, setAllLocations] = useState<Array<MRLocation>>([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [pendingMRs, setPendingMRs] = useState<any[]>([]);
 
   const {
     globalVendors,
@@ -69,6 +72,7 @@ function AddMRPage() {
         mrreasonsRes,
         mrlocationsRes,
         inventoryRes,
+        mrPendingRes,
       ] = await Promise.all([
         fetchIfEmpty(vendors, UsersService.getAllVendors),
         fetchIfEmpty(skus, ProductsService.getAllProducts),
@@ -77,6 +81,7 @@ function AddMRPage() {
         fetchIfEmpty(mrreasons, MRReasonService.getAllMRReasons),
         fetchIfEmpty(mrlocations, MRLocationService.getAllMRLocations),
         InventoryService.getAllInventory(),
+        PRService.getApprovedRfqCompletedPendingMrs(),
       ]);
 
       // Assign updated values
@@ -105,8 +110,16 @@ function AddMRPage() {
       setAllReasons(mrreasons);
       setAllLocations(mrlocations);
       setAllInventory(inventory);
+      setPendingMRs(mrPendingRes);
     } catch (error) {
-      console.error("Error loading data:", error);
+      if (
+        error?.message?.includes("No pending MRs") ||
+        error?.response?.data?.message?.includes("No pending MRs")
+      ) {
+        toast.error("No pending MRs or RFQ-completed PRs available right now.");
+      } else {
+        toast.error("An error occurred while loading data.");
+      }
     } finally {
       setIsLoading(false);
     }
@@ -156,6 +169,7 @@ function AddMRPage() {
         allReasons={allReasons}
         allLocations={allLocations}
         allInventory={allInventory}
+        pendingMRs={pendingMRs}
       />
     </>
   );

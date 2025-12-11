@@ -9,6 +9,8 @@ import pandas as pd
 from core import app, db, cache
 from core.libs.api import require_api_key
 from core.libs.exceptions import HDCoError
+from core.models.procurement.pr import PR
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from core.libs.google_drive import get_drive_service
 from core.libs.helpers import format_number, get_today_date, get_view_date
 from core.libs.jwt import check_jwt
@@ -259,11 +261,17 @@ def create(user_id, user_role):
             "igstData": [],
             "amountData": [],
         }
-
+        pr_update_list = []
         for item in sku_bifurcation_data:
             sku = item["sku"]
             skuid = sku_lookup_map.get(sku)  # Use the efficient lookup
+            prid = item.get("prid")
+            rfqid = item.get("rfqid")
+
             tax = item["tax"]
+            pr_line_item_id = item.get("pr_line_item_id")
+            if prid and rfqid and skuid and pr_line_item_id:
+                pr_update_list.append(pr_line_item_id)
 
             # Populate email data
             email_sku_data["skuData"].append(sku)
@@ -305,6 +313,47 @@ def create(user_id, user_role):
                     preferred_vendor_query,
                     {"product_id": skuid, "vendor_id": vendor_code_db.id},
                 )
+
+        # --- UPDATE SKU_PR_BIFURCATION WITH MRID ---
+        for pr_line_item_id in pr_update_list:
+            db.session.execute(
+                text(
+                    """
+                    UPDATE sku_pr_bifurcation
+                    SET mrid = :mrid
+                    WHERE id = :line_item_id
+                """
+                ),
+                {"mrid": mrid, "line_item_id": pr_line_item_id},
+            )
+
+        # Flush once after ALL sku_pr_bifurcation updates
+        db.session.flush()
+
+        # --- CHECK PR COMPLETION ---
+        pr_ids = list(
+            {
+                item.get("prid")
+                for item in sku_bifurcation_data
+                if item.get("prid") is not None
+            }
+        )
+
+        if pr_ids:
+            status_map = PR.get_mr_status_for_prs(pr_ids)
+
+            for prid, is_done in status_map.items():
+                if is_done:
+                    db.session.execute(
+                        text(
+                            """
+                            UPDATE pr
+                            SET is_new = FALSE
+                            WHERE id = :prid
+                        """
+                        ),
+                        {"prid": prid},
+                    )
 
         # Prepare email data while processing Extra Charges
         email_extra_charges_data = {
@@ -910,6 +959,11 @@ def delete(user_id, user_role, mrid):
         )
 
     try:
+        sku_bifurcation = SkuBifurcation.get_by_mrid(mrid)
+        # Get PRs directly using MRID (MUCH cleaner)
+        pr_links = SkuPRBifurcation.query.filter_by(mrid=mrid).all()
+        pr_ids = {item.prid for item in pr_links if item.prid}
+
         # Delete Extra Charges Bifurcation
         extra_charges_bifurcation = ExtraChargesBifurcation.get_by_mrid(mrid)
         if extra_charges_bifurcation:
@@ -925,6 +979,10 @@ def delete(user_id, user_role, mrid):
         sku_bifurcation = SkuBifurcation.get_by_mrid(mrid)
         for item in sku_bifurcation:
             db.session.delete(item)
+        if pr_ids:
+            PR.query.filter(PR.id.in_(pr_ids)).update(
+                {PR.is_new: True}, synchronize_session=False
+            )
         db.session.commit()
 
         db.session.delete(mr)

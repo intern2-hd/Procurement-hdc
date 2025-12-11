@@ -5,11 +5,12 @@ from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.product.product import Product
 from core.models.user.user import User
 from flask import Blueprint, request
-from sqlalchemy import update
+from sqlalchemy import update, text
 from core.libs.sms import send_whatsapp_message
 
 from .schemas import rfq_schema, rfqs_schema, sku_vendor_rfq_bifurcations_schema
@@ -72,6 +73,7 @@ def create(user_id, user_role):
 
     due_date = data["due_date"]
     vendor_code = data["vendor_code"]
+    sku_rows = data["sku_bifurcation"]  # contains prid, sku, qty, etc.
 
     try:
         owner_email = User.get_by_id(user_id).email
@@ -85,68 +87,86 @@ def create(user_id, user_role):
             updated_by=user_id,
         )
         db.session.add(rfq)
-        db.session.commit()
-        cache.delete("all_rfqs")
-        cache.delete("new_rfqs")
+        db.session.flush()
+        rfqid = rfq.id
 
-        rfqdb = rfq_schema.dump(rfq)
-        rfqid = rfqdb["id"]
+        # Preload SKU → skuid map
+        sku_data = Product.get_all_sku_uom()
+        sku_lookup_map = {item.sku: item.id for item in sku_data}
 
-        # new_rfq_notification for the vendors
-        vendor_code_arr = vendor_code.split(",")
+        vendor_ids = [int(v) for v in vendor_code.split(",")]
 
-        for vendor_id in vendor_code_arr:
-            vendor = User.get_by_id(int(vendor_id))
+        # Track all (prid, skuid) pairs to update later
+        pr_line_item_update_ids = []
+
+        for row in sku_rows:
+            prid = row["prid"]
+            sku = row["sku"]
+            pr_line_item_id = row.get("pr_line_item_id")  # NEW: Get the unique ID
+
+            skuid = sku_lookup_map.get(sku)
+
+            if not skuid:
+                raise Exception(f"Invalid SKU: {sku}")
+
+            rate = row["rate"]
+            qty = row["qty"]
+            delivery = row.get("delivery_date")
+            payment = row["payment_terms"]
+
+            # Insert into SkuRFQBifurcation
+            sku_bif = SkuRFQBifurcation(
+                rfqid=rfqid,
+                skuid=skuid,
+                rate_suggested=rate,
+                qty_suggested=qty,
+                delivery_date_suggested=delivery,
+                payment_terms_suggested=payment,
+            )
+            db.session.add(sku_bif)
+
+            # Insert for each vendor
+            for vid in vendor_ids:
+                vendor_bif = SkuVendorRFQBifurcation(
+                    rfqid=rfqid,
+                    skuid=skuid,
+                    vendor_id=vid,
+                    created_by=user_id,
+                    updated_by=user_id,
+                )
+                db.session.add(vendor_bif)
+
+            # Add to update list
+            if pr_line_item_id:
+                pr_line_item_update_ids.append(pr_line_item_id)
+
+        for unique_id in pr_line_item_update_ids:
+            db.session.execute(
+                text(
+                    """
+                UPDATE sku_pr_bifurcation
+                SET rfqid = :rfqid
+                WHERE id = :unique_id  -- Use the unique 'id' field from the table
+                """
+                ),
+                {"rfqid": rfqid, "unique_id": unique_id},
+            )
+
+        for vendor_id in vendor_ids:
+            vendor = User.get_by_id(vendor_id)
             if vendor and vendor.phone_number:
-                # Call the new function to send the message
                 send_whatsapp_message(
                     phone_number=vendor.phone_number,
                     vendor_name=vendor.name,
                     rfq_id=rfqid,
                 )
 
-        # Adding entry to SKU RFQ Bifurcation Table
-        sku_bifurcation_data = data["sku_bifurcation"]
-        sku_data = Product.get_all_sku_uom()
-        sku_lookup_map = {item.sku: item.id for item in sku_data}
-
-        for i in range(0, len(sku_bifurcation_data)):
-            sku = sku_bifurcation_data[i]["sku"]
-            skuid = sku_lookup_map.get(sku)
-            rate = sku_bifurcation_data[i]["rate"]
-            qty = sku_bifurcation_data[i]["qty"]
-            delivery_date = sku_bifurcation_data[i]["delivery_date"]
-            payment_terms = sku_bifurcation_data[i]["payment_terms"]
-
-            sku_bifurcation = SkuRFQBifurcation(
-                rfqid=rfqid,
-                skuid=skuid,
-                rate_suggested=rate,
-                qty_suggested=qty,
-                delivery_date_suggested=delivery_date,
-                payment_terms_suggested=payment_terms,
-            )
-            db.session.add(sku_bifurcation)
-
-            vendor_code_arr = vendor_code.split(",")
-            for j in range(0, len(vendor_code_arr)):
-                sku_vendor_bifurcation = SkuVendorRFQBifurcation(
-                    rfqid=rfqid,
-                    skuid=skuid,
-                    vendor_id=int(vendor_code_arr[j]),
-                    rate=None,
-                    qty=None,
-                    delivery_date=None,
-                    payment_terms=None,
-                    created_by=user_id,
-                    updated_by=user_id,
-                )
-                db.session.add(sku_vendor_bifurcation)
-
         db.session.commit()
         cache.delete("all_rfqs")
         cache.delete("new_rfqs")
+
         return APIResponse.respond(rfq_schema.dump(rfq), 200)
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
@@ -262,6 +282,10 @@ def delete(user_id, user_role, rfqid):
         rfq = RFQ.get_by_id(rfqid)
         if not rfq:
             return APIResponse.respond({"message": f"RFQ does not exist"}, 403)
+
+        SkuPRBifurcation.query.filter_by(rfqid=rfqid).update(
+            {SkuPRBifurcation.rfqid: None}, synchronize_session=False
+        )
 
         sku_vendor_bifurcations = SkuVendorRFQBifurcation.get_by_rfqid(rfqid)
         for item in sku_vendor_bifurcations:
