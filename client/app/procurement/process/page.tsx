@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import GateEntryList from "@/components/gate-entry-list";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
+import { useSearchParams,useRouter } from "next/navigation";
 
-type TabType = "pending" | "invoice-uploaded" | "grn-uploaded" | "closed";
+
+type TabType = "pending" | "invoice-uploaded" |"challan-uploaded" | "grn-uploaded" | "closed";
 
 export default function GateEntryPage() {
   const [entries, setEntries] = useState([]);
@@ -14,7 +16,12 @@ export default function GateEntryPage() {
   const limit = 20;
   const [totalPages, setTotalPages] = useState(1);
 
-  const [activeTab, setActiveTab] = useState<TabType>("pending");
+  const searchParams = useSearchParams();
+const router = useRouter();
+
+const initialTab = (searchParams.get("tab") as TabType) || "pending";
+const [activeTab, setActiveTab] = useState<TabType>(initialTab);
+
   const [totalCount, setTotalCount] = useState(0);
 
   const loadGateEntries = async () => {
@@ -30,10 +37,18 @@ export default function GateEntryPage() {
         case "invoice-uploaded":
           data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
           break;
+        
+        case "challan-uploaded":
+          data = await GateEntryPointService.getGateEntryByChallanUpload(page,limit);
+          console.log(">>> Challan Data Loaded:", data); // 👈 DEBUG
+          break;  
 
         case "grn-uploaded":
           data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
+          
           break;
+        
+          
 
         case "closed":
           data = await GateEntryPointService.getGateEntryByClosed(page, limit);
@@ -57,6 +72,16 @@ export default function GateEntryPage() {
   useEffect(() => {
     loadGateEntries();
   }, [page, activeTab]);
+
+  useEffect(() => {
+  const params = new URLSearchParams(searchParams.toString());
+  params.set("tab", activeTab);
+  params.set("page", String(page));
+
+  // Use the current pathname + updated query
+  router.replace(`${window.location.pathname}?${params.toString()}`, { scroll: false });
+}, [activeTab, page]);
+
 
   return (
     <GateEntryList

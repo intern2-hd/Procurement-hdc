@@ -108,6 +108,8 @@ class SkuProductSchema(ma.SQLAlchemyAutoSchema):
     available_stock = ma.auto_field()
     is_bundle = ma.auto_field()
     blinkit_item_code = ma.auto_field()
+    category = ma.auto_field()
+    
 
 
 # import these for creating dump dbs

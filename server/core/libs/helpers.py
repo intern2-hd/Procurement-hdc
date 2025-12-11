@@ -350,179 +350,179 @@ def _norm(s: str) -> str:
 
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     """
-    Robust extractor that chooses the correct "Delivered To" block (not seller address).
-    Returns: { ro_number, address_raw, address_lines, pincode, city, phone }
+    Extracts: ro_number, address_raw, address_lines, pincode, city, phone
+    with correct priority for City + Pincode lines.
     """
     reader = PdfReader(pdf_path)
     text = ""
     for page in reader.pages:
-        page_text = page.extract_text() or ""
-        text += page_text + "\n"
+        text += (page.extract_text() or "") + "\n"
 
     text = text.replace("\xa0", " ").strip()
-    # build normalized non-empty lines with original index
     raw_lines = text.splitlines()
-    lines = [ _norm(l) for l in raw_lines ]
-    non_empty_idx = [i for i,l in enumerate(lines) if l]
+    lines = [_norm(l) for l in raw_lines]
+    non_empty_idx = [i for i, l in enumerate(lines) if l]
 
-    # --- RO number (global search) ---
+    # ---------------------------------------------------------
+    # RO NUMBER
+    # ---------------------------------------------------------
     ro_number = None
     m = re.search(r"R\.?O\.?\s*Number\s*[:\-]?\s*([0-9A-Za-z]+)", text, re.I)
     if m:
         ro_number = m.group(1).strip()
 
-    # --- PHONE: prefer "Blinkit SPOC Phone No" then fallback --- 
+    # ---------------------------------------------------------
+    # PHONE
+    # ---------------------------------------------------------
     phone = None
-    # 1) Blinkit SPOC Phone No pattern
+
+    # Prefer Blinkit SPOC Phone No
     spoct = re.search(r"Blinkit\s+SPOC\s+Phone\s+No[:\-]?\s*([\+\d\s\-()]+)", text, re.I)
     if spoct:
         phone_raw = spoct.group(1)
-        phone = re.sub(r"\D", "", phone_raw)[-10:]  # last 10 digits
-    # 2) fallback: first 10-digit number in the text from 6-9 start
+        phone = re.sub(r"\D", "", phone_raw)[-10:]
+
+    # Fallback: any valid 10-digit mobile number starting 6-9
     if not phone:
         p2 = re.search(r"(?:\+91[\-\s]?)?([6-9]\d{9})", text)
         if p2:
             phone = p2.group(1)
 
-    # --- Helper: collect address block starting at index `start_idx` (line index in `lines`) ---
+    # ---------------------------------------------------------
+    # ADDRESS BLOCK IDENTIFICATION
+    # ---------------------------------------------------------
     def collect_address_block(start_idx: int, max_lines: int = 20) -> List[str]:
-        # collect until blank OR a stopping keyword (items, gst, invoice, #Item etc)
-        stop_keywords = re.compile(r"\b(invoice|gst|gstin|items|item|description|total|#|HSN|Seller|Seller No|Date|R\.O\.|Item Code)\b", re.I)
+        stop_keywords = re.compile(
+            r"\b(invoice|gst|gstin|items|item|description|total|#|HSN|Seller|Date|R\.O\.)\b",
+            re.I
+        )
         block = []
-        j = start_idx
-        # limit to reasonable number of lines
-        end = min(len(lines), start_idx + max_lines)
-        while j < end:
+        for j in range(start_idx, min(len(lines), start_idx + max_lines)):
             ln = lines[j]
             if not ln:
                 break
             if stop_keywords.search(ln):
                 break
             block.append(ln)
-            j += 1
         return block
 
-    # --- Find candidate "Delivered To" start indices ---
-    candidates = []  # each: dict {start_idx, block_lines, score}
+    # Identify Delivered To block(s)
+    candidates = []
+
     for i, ln in enumerate(lines):
-        # match cases like:
-        # "Delivered" on one line, "To" next, ":" next etc.
-        if re.fullmatch(r"Delivered", ln, re.I) or re.search(r"Delivered\s*To", ln, re.I) or re.search(r"Delivered\s*By", ln, re.I):
-            # look ahead a few lines to find the "To" and ":" pattern
-            # prefer patterns: Delivered -> To -> :  OR a single line "Delivered To :"
-            # compute a probable starting index (the first real content line after the colon)
-            # find the next non-empty lines
+        if (re.fullmatch(r"Delivered", ln, re.I)
+            or re.search(r"Delivered\s*To", ln, re.I)
+            or re.search(r"Delivered\s*By", ln, re.I)):
+
+            # Same line content "Delivered To: XYZ"
+            same_line_after = re.sub(r"(?i).*Delivered\s*To[:\-]?\s*", "", ln).strip()
+            if same_line_after:
+                block = [same_line_after] + collect_address_block(i + 1)
+                candidates.append({"start_idx": i, "block": block})
+                continue
+
+            # Multi-line Delivered / To / :
             next_nonempty = None
-            for k in range(i+1, min(i+6, len(lines))):
+            for k in range(i + 1, min(i + 6, len(lines))):
                 if lines[k]:
                     next_nonempty = k
                     break
-            # heuristic: if the immediate next non-empty is "To" skip it
+
             start_line_idx = next_nonempty
+
             if start_line_idx is not None and re.fullmatch(r"To", lines[start_line_idx], re.I):
-                # content likely after this "To": find next non-empty after To
                 next_after_to = None
-                for k in range(start_line_idx+1, min(start_line_idx+6, len(lines))):
+                for k in range(start_line_idx + 1, min(start_line_idx + 6, len(lines))):
                     if lines[k]:
                         next_after_to = k
                         break
                 start_line_idx = next_after_to
 
-            # if the same line contains "Delivered To:" with content, then capture content on same line
-            same_line_after = re.sub(r"(?i).*Delivered\s*To[:\-]?\s*", "", ln).strip()
-            if same_line_after:
-                # create a block with same_line_after and following lines
-                block = [same_line_after] + collect_address_block(i+1)
-                candidates.append({"start_idx": i, "block": block})
-            elif start_line_idx is not None:
+            if start_line_idx is not None:
                 block = collect_address_block(start_line_idx)
                 candidates.append({"start_idx": start_line_idx, "block": block})
 
-    # If no explicit "Delivered" was found, try "Delivered To" anywhere:
+    # Fallback if no Delivered found
     if not candidates:
         for i, ln in enumerate(lines):
             if re.search(r"Delivered\s*To", ln, re.I):
                 after = re.sub(r"(?i).*Delivered\s*To[:\-]?\s*", "", ln).strip()
-                if after:
-                    block = [after] + collect_address_block(i+1)
-                else:
-                    block = collect_address_block(i+1)
+                block = [after] + collect_address_block(i + 1) if after else collect_address_block(i + 1)
                 candidates.append({"start_idx": i, "block": block})
 
-    # --- Score candidates and pick best ---
-    def score_block(block_lines: List[str]) -> int:
+    # Pick best block
+    def score_block(block):
+        joined = " ".join(block).lower()
         score = 0
-        joined = " ".join(block_lines).lower()
-        # presence of BLINK or BLINK COMMERCE is a very strong signal
-        if "blink commerce" in joined or "blinkit" in joined or "blink commerce private" in joined or "blink" in joined:
+
+        if "blink commerce" in joined or "blinkit" in joined or "blink" in joined:
             score += 50
-        # presence of a 6-digit pincode is good
         if re.search(r"\b\d{6}\b", joined):
             score += 30
-        # length (too short is suspicious)
-        if len(block_lines) >= 2:
+        if len(block) >= 2:
             score += 10
-        # presence of words like 'Survey', 'Taluk', 'District' increases confidence
         if re.search(r"\b(survey|taluk|district|village|street|road|lane)\b", joined):
             score += 10
+
         return score
 
     chosen_block = None
     if candidates:
-        # compute scores
-        best = None
-        best_score = -1
-        for cand in candidates:
-            sc = score_block(cand["block"])
-            cand["score"] = sc
-            if sc > best_score:
-                best_score = sc
-                best = cand
-        chosen_block = best["block"] if best else None
+        chosen_block = max(candidates, key=lambda c: score_block(c["block"]))["block"]
 
-    # DEBUG: if no chosen_block yet, try fallback: find a block containing 'BLINK' anywhere below
+    # Fallback if still nothing
     if not chosen_block:
         for i, ln in enumerate(lines):
             if "blink" in ln.lower():
-                # take this line and following lines
-                chosen_block = [lines[i]] + collect_address_block(i+1)
+                chosen_block = [ln] + collect_address_block(i + 1)
                 break
 
-    # build address_raw and address_lines
+    # ---------------------------------------------------------
+    # ADDRESS FIELD BUILD
+    # ---------------------------------------------------------
     address_lines = chosen_block or []
     address_raw = "\n".join(address_lines).strip() if address_lines else None
 
-    # pick pincode from chosen block (last 6-digit)
+    # PINCODE: last 6-digit in block
     pincode = None
     if address_raw:
-        pcs = re.findall(r"\b(\d{6})\b", address_raw)
-        if pcs:
-            pincode = pcs[-1]
+        found_pins = re.findall(r"\b(\d{6})\b", address_raw)
+        if found_pins:
+            pincode = found_pins[-1]
 
-    # city heuristics:
+    # ---------------------------------------------------------
+    # CITY: Highest priority = last line: "CityName 641402"
+    # ---------------------------------------------------------
     city = None
-    # 1) look for BCPL pattern line "BCPL - Coimbatore ..."
-    for ln in lines:
-        if "BCPL" in ln:
-            # e.g. "BCPL - Coimbatore C1 Feeder Warehouse"
-            if "-" in ln:
-                after_dash = ln.split("-",1)[1].strip()
-                city = after_dash.split()[0]
-            else:
-                # try token after BCPL
-                tokens = ln.split()
-                idx = None
-                for t_i, t in enumerate(tokens):
-                    if "BCPL" == t:
-                        idx = t_i
-                        break
-                if idx is not None and idx+1 < len(tokens):
-                    city = tokens[idx+1]
-            if city:
-                city = re.sub(r"[^A-Za-z\s]", "", city).strip()
-                break
+    if address_lines:
+        last_line = address_lines[-1].strip()
+        m = re.match(r"^([A-Za-z\s]+)\s+(\d{6})$", last_line)
+        if m:
+            city = m.group(1).strip()
+            if not pincode:
+                pincode = m.group(2).strip()
 
-    # 2) fallback: if pincode present, take token before pincode in last address line
+    # ---------------------------------------------------------
+    # CITY FALLBACK 1: "BCPL - CityName"
+    # ---------------------------------------------------------
+    if not city:
+        for ln in lines:
+            if "BCPL" in ln:
+                if "-" in ln:
+                    after_dash = ln.split("-", 1)[1].strip()
+                    city = after_dash.split()[0]
+                else:
+                    parts = ln.split()
+                    if "BCPL" in parts and parts.index("BCPL") + 1 < len(parts):
+                        city = parts[parts.index("BCPL") + 1]
+
+                if city:
+                    city = re.sub(r"[^A-Za-z\s]", "", city).strip()
+                    break
+
+    # ---------------------------------------------------------
+    # CITY FALLBACK 2: previous pincode-based heuristic
+    # ---------------------------------------------------------
     if not city and address_lines:
         last = address_lines[-1]
         if pincode and pincode in last:
@@ -530,29 +530,9 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
             if before:
                 city = before.split()[0].strip(",")
         else:
-            # sometimes last line is "Coimbatore 641402"
             m = re.match(r"([A-Za-z\s]+)\s+\d{6}", last)
             if m:
                 city = m.group(1).strip()
-
-    # Normalize empty -> None
-    if address_raw == "":
-        address_raw = None
-    if not city:
-        city = None
-    if phone == "":
-        phone = None
-
-    # DEBUG prints - remove or comment out in production
-    print("=== PDF EXTRACTION DEBUG ===")
-    print("RO:", ro_number)
-    print("PHONE:", phone)
-    print("ALL CANDIDATES:")
-    for c in candidates:
-        print("-> start_idx:", c["start_idx"], "score:", c.get("score"), "block:", c["block"])
-    print("CHOSEN BLOCK:", address_lines)
-    print("PINCODE:", pincode, "CITY:", city)
-    print("============================")
 
     return {
         "ro_number": ro_number,
@@ -562,6 +542,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         "city": city,
         "phone": phone,
     }
+
 
     
 

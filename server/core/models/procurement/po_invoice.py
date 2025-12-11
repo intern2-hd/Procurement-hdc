@@ -1,6 +1,7 @@
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
+from core.models.procurement.gate_entry_point import GateEntry
 
 
 class PoInvoice(db.Model):
@@ -38,6 +39,16 @@ class PoInvoice(db.Model):
     purchase_booking_uploaded_by = db.Column(
         db.Integer, db.ForeignKey("users.id"), nullable=True, index=True
     )
+
+
+    is_challan = db.Column(db.Boolean, default=False, nullable=True)
+
+    gate_entry_id = db.Column(db.Integer, db.ForeignKey("gate_entries.id"),nullable=True)
+
+
+
+    gate_entry = db.relationship("GateEntry",backref="po_invoices")
+
 
     # new  back Refernce to the Users table
 

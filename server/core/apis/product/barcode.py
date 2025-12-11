@@ -20,7 +20,7 @@ product_barcode_resources = Blueprint("product_barcode_resources", __name__)
 
 @product_barcode_resources.route("/print", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 4, 7])
+@role_required([1, 4, 7,3,2])
 def print_barcode(user, role):
     """Print Barcode label of products"""
 
