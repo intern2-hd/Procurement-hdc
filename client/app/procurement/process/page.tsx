@@ -50,6 +50,11 @@ export default function GateEntryPage() {
         case "invoice-uploaded":
           data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
           break;
+        
+        case "challan-uploaded":
+          data = await GateEntryPointService.getGateEntryByChallanUpload(page,limit);
+          console.log(">>> Challan Data Loaded:", data); // 👈 DEBUG
+          break;  
 
         case "challan-uploaded":
           data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
@@ -57,7 +62,10 @@ export default function GateEntryPage() {
 
         case "grn-uploaded":
           data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
+          
           break;
+        
+          
 
         case "closed":
           data = await GateEntryPointService.getGateEntryByClosed(page, limit);
