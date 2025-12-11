@@ -288,6 +288,14 @@ export default function AddRFQForm({
     [allInventory],
   );
 
+  if (!pendingPRs || pendingPRs.length === 0) {
+    return (
+      <p className="flex items-center justify-center text-sm text-red-600 font-medium">
+        No pending RFQs available to create a new RFQ.
+      </p>
+    );
+  }
+
   return (
     <Form {...form}>
       <form
