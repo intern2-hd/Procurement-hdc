@@ -349,6 +349,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
             "MFG Date", "lineLevelUdf3", "lineLevelUdf4", "lineLevelUdf5",
             "Priority"
         ]
+        ws.append([])
         ws.append(columns)
 
         order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -438,7 +439,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
                 ship_addr1,                                # Ship Address 1
                 ship_addr2,                                # Ship Address 2
                 ship_phone,                                # Ship Phone1
-                "",                                        # Ship Email1
+                "Abhishek@hairdramacompany.com",                                        # Ship Email1
                 "India",                                   # Ship Country
                 pdf_data.get("state") or "",               # Ship State (prefer state extracted/stored)
                 ship_city,                                 # Ship City
@@ -454,7 +455,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
                 "01",                                      # UOM (hardcoded)
                 item.unit_cost or "",                      # Unit Cost
                 "", "",                                    # Tax Percent, Discount Amount
-                item.mrp or "",                            # MRP
+                 "",                            # MRP
                 "", "", "", "",                            # MFG Date, lineLevelUdf3..5
                 "Normal"                                   # Priority
             ])

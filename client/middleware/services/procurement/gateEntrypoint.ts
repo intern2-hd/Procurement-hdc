@@ -44,6 +44,21 @@ public static getGateEntryByInvoiceUpload(page: number, limit: number): Cancelab
     },
   });
 }
+public static getGateEntryByChallanUpload(page:number,limit:number):CancelablePromise<any>{
+    return __request(OpenAPI,{
+      method:"GET",
+      url:"/procurement/gate-entry/list/challan-list",
+      query:{
+        page,
+        limit,
+
+      },
+      errors:{
+        500:"Internal Server Error",
+      }
+
+    })
+}
 
 public static getGateEntryByGrnUpload(page: number, limit: number): CancelablePromise<any> {
   return __request(OpenAPI, {
@@ -104,4 +119,16 @@ public static updateGateEntry(id:number,body:GateEntryBifurcation):CancelablePro
           },
     })
 }
+
+public static updateGateEntryExtra(id: number, body: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "PUT",
+        url: `/procurement/gate-entry/update-extra/${id}`,
+        body: body,
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }
