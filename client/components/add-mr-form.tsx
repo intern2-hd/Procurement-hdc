@@ -42,6 +42,7 @@ import { User } from "@/middleware/models/User";
 import { differenceInDays } from "date-fns";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { Product, UsersService } from "@/middleware";
+import { MrSkuBifurcationRow } from "./MrSkuBifurcationRow";
 
 import {
   Select,
@@ -80,7 +81,7 @@ const advanceBifurcationSchema = z
     if (data.unit_type === "Amount" && data.calculated_amount <= 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Fixed Amount is required and must be positive.",
+        message: "Fixed Amount is required and must be greater than zero.",
         path: ["calculated_amount"],
       });
     }
@@ -97,7 +98,7 @@ const mrFormSchema = z
     }),
     purchase_state: z.string().min(1, "Purchase State is required").max(100),
     payment_terms: z.string().min(1, "Payment Terms is required").max(200),
-    is_advance: z.boolean().default(false), // The checkbox state
+    is_advance: z.string().min(1, "Advance Payment selection is required"),
     advance_bifurcation: z.any(),
 
     grn: z.boolean().optional(),
@@ -105,6 +106,9 @@ const mrFormSchema = z
     sku_bifurcation: z
       .array(
         z.object({
+          prid: z.coerce.number().optional(),
+          rfqid: z.coerce.number().optional(),
+          pr_line_item_id: z.coerce.number().optional(),
           sku: z.string().min(1, "SKU is required"),
           uom: z.string().min(1, "UOM is required"),
           rate: z.coerce
@@ -197,7 +201,7 @@ const mrFormSchema = z
   })
   .superRefine((data, ctx) => {
     // 1. If advance is NOT checked, skip validation and wipe errors
-    if (!data.is_advance) {
+    if (data.is_advance !== "true") {
       return;
     }
 
@@ -209,7 +213,24 @@ const mrFormSchema = z
         path: ["advance_bifurcation"],
       });
     }
+  })
+  .superRefine((data, ctx) => {
+    if (data.is_advance === "true") {
+      const totalAdvance = (data.advance_bifurcation || []).reduce(
+        (sum: number, adv: any) => sum + (Number(adv.calculated_amount) || 0),
+        0,
+      );
+
+      if (totalAdvance <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Advance amount cannot be 0 when advance payment is enabled.",
+          path: ["advance_bifurcation"],
+        });
+      }
+    }
   });
+
 interface AddMRProps {
   allVendors: Array<User>;
   allSkus: Array<Product>;
@@ -218,9 +239,64 @@ interface AddMRProps {
   allReasons: Array<MRReason>;
   allLocations: Array<MRLocation>;
   allInventory: Array<Inventory>;
+  pendingMRs: Array<{
+    prid: number;
+    skus: Array<{
+      id: number;
+      skuid: number;
+      sku: string;
+      qty: number;
+      rfqid: number;
+    }>;
+  }>;
 }
 
-type mrForm = z.infer<typeof mrFormSchema>;
+export type mrForm = z.infer<typeof mrFormSchema>;
+
+// Helper to efficiently get all used PR/RFQ/Unique ID pairs
+const getUsedSkus = (bifurcation: mrForm["sku_bifurcation"]) => {
+  return bifurcation
+    .filter((r) => r.prid && r.rfqid && r.pr_line_item_id) // Filter by unique ID field
+    .map((r) => ({
+      prid: r.prid,
+      rfqid: r.rfqid,
+      id: r.pr_line_item_id, // Use the unique ID for tracking usage
+    }));
+};
+
+// CRITICAL: Export the filtering function so the child component can use it and memoize the call.
+export const getFilteredSkuOptions = (
+  prid: number,
+  rfqid: number,
+  currentIndex: number,
+  pendingMRs: AddMRProps["pendingMRs"],
+  formWatch: (typeof useForm<mrForm>)["watch"],
+  currentFormFields: mrForm["sku_bifurcation"],
+) => {
+  const pr = pendingMRs.find((p) => p.prid === prid);
+  if (!pr) return [];
+
+  // Filter based on the unique line item ID
+  const usedIds = currentFormFields
+    .filter(
+      (r, i) =>
+        i !== currentIndex &&
+        r.prid === prid &&
+        r.rfqid === rfqid &&
+        r.pr_line_item_id,
+    )
+    .map((r) => r.pr_line_item_id);
+
+  const currentRowId = formWatch(`sku_bifurcation.${currentIndex}.pr_line_item_id`);
+
+  return pr.skus
+    .filter((s) => s.rfqid === rfqid)
+    .map((item) => ({
+      label: `${item.sku} (${item.qty} Qty)`, // Unique ID as value
+      value: String(item.id), // Unique ID as value
+      disabled: usedIds.includes(item.id) && item.id !== currentRowId,
+    }));
+};
 
 export default function AddMRForm({
   allVendors,
@@ -230,6 +306,7 @@ export default function AddMRForm({
   allReasons,
   allLocations,
   allInventory,
+  pendingMRs,
 }: AddMRProps) {
   // States
   const [submitting, setSubmitting] = useState(false);
@@ -238,6 +315,9 @@ export default function AddMRForm({
 
   // Helpers for default form state
   const defaultSkuItem = {
+    prid: undefined,
+    rfqid: undefined,
+    pr_line_item_id: undefined,
     sku: "",
     uom: "",
     rate: 0,
@@ -274,7 +354,7 @@ export default function AddMRForm({
     po_due_date: undefined,
     purchase_state: "",
     payment_terms: "",
-    is_advance: false,
+    is_advance: "",
     advance_bifurcation: [defaultAdvanceItem],
     sku_bifurcation: [defaultSkuItem],
     extra_charges_bifurcation: [defaultExtraChargeItem],
@@ -344,16 +424,18 @@ export default function AddMRForm({
         ...amount,
         amount_month: convertDBDateFormat(amount.amount_month),
       })),
-      advance_bifurcation: values.is_advance
-        ? (values.advance_bifurcation ?? []).map((advance) => ({
-            ...advance,
-            due_date: convertDBDateFormat(advance.due_date),
-            value: Number((Number(advance.value) || 0).toFixed(2)), // Ensure value is rounded/sent as number
-            calculated_amount: Number(
-              (Number(advance.calculated_amount) || 0).toFixed(2),
-            ),
-          }))
-        : [],
+      is_advance: values.is_advance === "true",
+      advance_bifurcation:
+        values.is_advance === "true"
+          ? (values.advance_bifurcation ?? []).map((advance) => ({
+              ...advance,
+              due_date: convertDBDateFormat(advance.due_date),
+              value: Number((Number(advance.value) || 0).toFixed(2)), // Ensure value is rounded/sent as number
+              calculated_amount: Number(
+                (Number(advance.calculated_amount) || 0).toFixed(2),
+              ),
+            }))
+          : [],
     };
     console.log(dataToSend);
     try {
@@ -570,10 +652,18 @@ export default function AddMRForm({
   useEffect(() => {
     const subscription = form.watch((values) => {
       const skus = values.sku_bifurcation || [];
-      const newBase = skus.reduce(
-        (sum, sku) => sum + (sku.amount_before_tax || 0),
+      const skuTotal = skus.reduce(
+        // FIX: Ensure we parse the value to a number
+        (sum, sku) => sum + (Number(sku.amount_before_tax) || 0),
         0,
       );
+      const extraCharges = values.extra_charges_bifurcation || [];
+      const extraChargesTotal = extraCharges.reduce(
+        // FIX: Ensure we parse the value to a number
+        (sum, extra_charge) => sum + (Number(extra_charge.extra_charges) || 0),
+        0,
+      );
+      const newBase = skuTotal + extraChargesTotal;
       setBaseAmount(newBase);
     });
 
@@ -599,12 +689,67 @@ export default function AddMRForm({
   // 3. Effect to automatically update advance amounts when base amount changes
   // Recalculate whenever baseAmount changes
   useEffect(() => {
-    if (form.getValues("is_advance")) {
+    if (form.getValues("is_advance") === "true") {
       fieldsAdvance.forEach((_, index) => {
         calculateAdvanceAmount(index);
       });
     }
   }, [baseAmount, form.watch("is_advance")]);
+
+  const usedSkusForDependency = form.watch("sku_bifurcation").map((field) => ({
+    prid: field.prid,
+    rfqid: field.rfqid,
+    id: field.pr_line_item_id, // Watch the new field
+  })); // Rework getRfqOptions to use the unique ID check
+
+  const getRfqOptions = (prid: number, currentIndex: number) => {
+    const pr = pendingMRs.find((p) => p.prid === prid);
+    if (!pr) return []; // Recalculate based on current form state
+
+    const used = getUsedSkus(form.getValues("sku_bifurcation")); // Group PR line item IDs by RFQ
+
+    const rfqGroups = pr.skus.reduce((acc: any, s) => {
+      // Store the unique line item ID (s.id) in the group
+      acc[s.rfqid] = acc[s.rfqid] ? [...acc[s.rfqid], s.id] : [s.id];
+      return acc;
+    }, {});
+
+    return Object.keys(rfqGroups).map((rfqidStr) => {
+      const rfqid = Number(rfqidStr);
+      const allUniqueIds = rfqGroups[rfqid]; // Check how many of these unique IDs are used by other rows
+      const usedUniqueIds = used
+        .filter((u) => u.prid === prid && u.rfqid === rfqid)
+        .map((u) => u.id); // Get the unique IDs used in other rows
+
+      const isRfqExhausted = usedUniqueIds.length >= allUniqueIds.length;
+
+      return {
+        label: rfqidStr,
+        value: rfqidStr,
+        disabled: isRfqExhausted,
+      };
+    });
+  }; // The PrOptions relies on the optimized dependency array
+
+  const prOptions = useMemo(() => {
+    return pendingMRs.map((pr) => {
+      const rfqOptions = getRfqOptions(pr.prid, -1);
+      const isPrExhausted = rfqOptions.every((r) => r.disabled);
+      return {
+        label: String(pr.prid),
+        value: String(pr.prid),
+        disabled: isPrExhausted,
+      };
+    });
+  }, [pendingMRs, usedSkusForDependency]);
+
+  if (!pendingMRs || pendingMRs.length === 0) {
+    return (
+      <p className="flex items-center justify-center text-sm text-red-600 font-medium">
+        No pending POs available to create PO.
+      </p>
+    );
+  }
 
   return (
     <Form {...form}>
@@ -736,43 +881,46 @@ export default function AddMRForm({
               )}
             />
           </div>
+          {/* Advance Payment Dropdown */}
           <div className="w-full">
             <FormField
               control={form.control}
               name="is_advance"
               render={({ field }) => (
-                <FormItem className="flex flex-row items-center space-x-3 space-y-0 p-4 border border-gray-100 rounded-lg h-full">
-                  <FormControl>
-                    <input
-                      type="checkbox"
-                      checked={field.value}
-                      onChange={(e) => {
-                        const isChecked = e.target.checked;
-                        field.onChange(isChecked);
+                <FormItem>
+                  <FormLabel className="required">
+                    Advance Payment Required ?
+                  </FormLabel>
+                  <Select
+                    onValueChange={(val: "true" | "false") => {
+                      field.onChange(val);
 
-                        if (!isChecked) {
-                          // Remove data so validation is skipped
-                          form.setValue("advance_bifurcation", []);
-                        } else {
-                          // Prefill one default row
-                          form.setValue("advance_bifurcation", [
-                            defaultAdvanceItem,
-                          ]);
-                        }
-                      }}
-                      className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600"
-                    />
-                  </FormControl>
-                  <div className="space-y-1 leading-none">
-                    <FormLabel>Advance Payment</FormLabel>
-                    <FormMessage />
-                  </div>
+                      // Logic to clear/add advance bifurcation based on selection
+                      if (val === "false") {
+                        form.setValue("advance_bifurcation", []);
+                      } else {
+                        form.setValue("advance_bifurcation", [defaultAdvanceItem]);
+                      }
+                    }}
+                    value={field.value}
+                  >
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select Advance Status" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="true">Yes, Required</SelectItem>
+                      <SelectItem value="false">No, Not Required</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
                 </FormItem>
               )}
             />
           </div>
         </div>
-        {form.watch("is_advance") && (
+        {form.watch("is_advance") === "true" && (
           <div className="space-y-4">
             <h3 className="text-lg font-medium">Advance Payment Terms</h3>
             {/* <p className="text-sm text-gray-500">
@@ -950,384 +1098,32 @@ export default function AddMRForm({
             ))}
           </div>
         )}
-
-        {/* SKU Bifurcation Section */}
+        {/* SKU Bifurcation Section */}       {" "}
         <div className="space-y-4">
-          <h3 className="text-lg font-medium">SKU Bifurcation</h3>
+                    <h3 className="text-lg font-medium">SKU Bifurcation</h3>       
+           {" "}
           {fieldsSku.map((field, index) => (
-            <div
+            <MrSkuBifurcationRow
               key={field.id}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-            >
-              {/* SKU */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.sku`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">SKU</FormLabel>
-                      <OptimizedCombobox
-                        options={skuOptions}
-                        value={field.value}
-                        placeholder="Type at least 3 characters to search SKU"
-                        minSearchChars={3}
-                        // Update UOM when SKU is selected
-                        onChange={(selectedValue: string) => {
-                          field.onChange(selectedValue);
-
-                          // Find the selected SKU to get its UOM
-                          const selectedSku = skuLookup[selectedValue];
-
-                          // Update UOM
-                          if (selectedSku) {
-                            form.setValue(
-                              `sku_bifurcation.${index}.uom`,
-                              selectedSku.unit_of_measure,
-                            );
-                          } else {
-                            form.setValue(`sku_bifurcation.${index}.uom`, "");
-                          }
-
-                          const currentSkuBifurcation =
-                            form.getValues("sku_bifurcation");
-                          const newSkuValues = currentSkuBifurcation.map(
-                            (s, idx) => (idx === index ? selectedValue : s.sku),
-                          );
-
-                          const containsHdc =
-                            newSkuValues.includes("hdc") ||
-                            selectedValue.toLowerCase() === "hdc";
-                          form.setValue("grn", !containsHdc);
-                        }}
-                      />
-                      {(() => {
-                        const currentSkuValue = form.watch(
-                          `sku_bifurcation.${index}.sku`,
-                        );
-                        const selectedSku = skuLookup[currentSkuValue];
-                        if (selectedSku && selectedSku.id) {
-                          return (
-                            <Link
-                              href={`/product-master/products/${selectedSku.id}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-sm text-blue-600 hover:underline mt-1 inline-block"
-                            >
-                              View Product Details
-                            </Link>
-                          );
-                        }
-                        return null;
-                      })()}
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* UOM */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.uom`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">UOM</FormLabel>
-                      <FormControl>
-                        <Input placeholder="Enter UOM" {...field} readOnly />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Rate */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.rate`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Rate</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Rate"
-                          type="number"
-                          {...field}
-                          // Calculate Amount Before Tax
-                          onChange={(e) => {
-                            field.onChange(e);
-                            calculateAmountBeforeTax(index);
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Qty */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.qty`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Qty</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Qty"
-                          type="number"
-                          {...field}
-                          // Calculate Amount Before Tax
-                          onChange={(e) => {
-                            field.onChange(e);
-                            calculateAmountBeforeTax(index);
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Amount Before Tax */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.amount_before_tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Amount Before Tax</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Amoount Before Tax"
-                          type="number"
-                          readOnly
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Tax on SKU */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Tax</FormLabel>
-                      <Combobox
-                        options={[
-                          { label: "0%", value: "0" },
-                          { label: "3%", value: "3" },
-                          { label: "5%", value: "5" },
-                          { label: "12%", value: "12" },
-                          { label: "18%", value: "18" },
-                          { label: "28%", value: "28" },
-                        ]}
-                        value={String(field.value)}
-                        // Calculate Amount After Tax
-                        onChange={(e) => {
-                          field.onChange(e);
-                          calculateAmountAfterTax(index);
-                        }}
-                        placeholder="Select Tax on SKU"
-                      />
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Amount After Tax */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.amount_after_tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Amount After Tax</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Amoount After Tax"
-                          type="number"
-                          readOnly
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Comparative Statement */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.comparative_statement`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Comparision Study</FormLabel>
-                      <FormControl>
-                        <Input placeholder="Enter Comparision Study" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => insertSku(index + 1, defaultSkuItem)}
-                  className="flex items-center justify-center p-2"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-                {fieldsSku.length > 1 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      handleRemoveSku(index);
-                    }}
-                    disabled={isRemoving}
-                    className="flex items-center justify-center p-2"
-                  >
-                    {isRemoving ? (
-                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-900" />
-                    ) : (
-                      <Minus className="h-4 w-4" />
-                    )}
-                  </Button>
-                )}
-              </div>
-
-              {/* Display Sku Image and Inventory Data */}
-              {form.watch(`sku_bifurcation.${index}.sku`) &&
-                (() => {
-                  const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
-                  const inventoryData = inventoryLookup[currentSku];
-                  const imageData = skuLookup[currentSku]?.image_url ?? "";
-                  const imageUrls = imageData.split(",").filter(Boolean);
-
-                  return (
-                    <>
-                      {/* Inventory Section */}
-                      {inventoryData ? (
-                        <>
-                          <div
-                            className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium
-                bg-yellow-200 text-yellow-900
-                dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-                          >
-                            <div className="flex items-center gap-2">
-                              <span>
-                                Inventory: {inventoryData.total_quantity} (₹
-                                {Number(
-                                  inventoryData.total_value.toFixed(0),
-                                ).toLocaleString("en-IN")}
-                                )
-                              </span>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                type="button"
-                                onClick={() => setOpenDialogIndex(index)}
-                              >
-                                <Eye className="w-4 h-4" />
-                              </Button>
-                            </div>
-                            <span className="text-[15px] text-yellow-800 dark:text-yellow-400">
-                              Updated:{" "}
-                              {(() => {
-                                const updatedAt = new Date(
-                                  inventoryData.updated_at,
-                                );
-                                const daysAgo = differenceInDays(
-                                  new Date(),
-                                  updatedAt,
-                                );
-                                return daysAgo === 0
-                                  ? "Today"
-                                  : `${daysAgo} day${daysAgo > 1 ? "s" : ""} ago`;
-                              })()}
-                            </span>
-                          </div>
-
-                          <InventoryInfo
-                            isOpen={openDialogIndex === index}
-                            data={inventoryData}
-                            onClose={() => setOpenDialogIndex(null)}
-                          />
-                        </>
-                      ) : (
-                        <div
-                          className="rounded-md px-3 py-2 font-medium
-              bg-yellow-200 text-yellow-900
-              dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-                        >
-                          No Inventory Data
-                        </div>
-                      )}
-
-                      {/* Image Section */}
-                      <div className="w-full lg:w-[350px] space-y-2">
-                        {imageUrls.length > 0 ? (
-                          <div className="relative w-full rounded-md overflow-hidden">
-                            <Carousel className="w-full">
-                              <CarouselContent>
-                                {imageUrls.map((url: string, i: number) => (
-                                  <CarouselItem
-                                    key={`${url}-${i}`}
-                                    className="flex justify-center overflow-hidden rounded-md"
-                                  >
-                                    <img
-                                      src={url}
-                                      alt={`Product image ${i + 1}`}
-                                      className="w-full h-full max-h-36 object-contain"
-                                    />
-                                  </CarouselItem>
-                                ))}
-                              </CarouselContent>
-                              {imageUrls.length > 1 && (
-                                <>
-                                  <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                                  <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                                </>
-                              )}
-                            </Carousel>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-center h-36 bg-muted rounded-md">
-                            <p className="text-muted-foreground">
-                              No images available
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  );
-                })()}
-            </div>
+              index={index}
+              form={form}
+              skuLookup={skuLookup}
+              inventoryLookup={inventoryLookup}
+              pendingMRs={pendingMRs}
+              prOptions={prOptions}
+              getRfqOptions={getRfqOptions}
+              defaultSkuItem={defaultSkuItem}
+              handleRemoveSku={handleRemoveSku}
+              insertSku={insertSku}
+              // Pass calculation functions needed in the row
+              calculateAmountBeforeTax={calculateAmountBeforeTax}
+              calculateAmountAfterTax={calculateAmountAfterTax}
+              openDialogIndex={openDialogIndex}
+              setOpenDialogIndex={setOpenDialogIndex}
+            />
           ))}
+                 {" "}
         </div>
-
         {/* Extra Charges Bifurcation Section */}
         <div className="space-y-4">
           <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
@@ -1464,7 +1260,6 @@ export default function AddMRForm({
             </div>
           ))}
         </div>
-
         {/* Amount Bifurcation Section */}
         <div className="space-y-4">
           <h3 className="text-lg font-medium">Amount Bifurcation</h3>
@@ -1551,9 +1346,8 @@ export default function AddMRForm({
             </div>
           ))}
         </div>
-
         {/* MR Extra Information Section */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 w-full">
           {/* Total Amount */}
           <div className="w-full">
             <FormField
@@ -1686,7 +1480,6 @@ export default function AddMRForm({
             />
           </div>
         </div>
-
         {/* Submit Button */}
         <div className="flex justify-center">
           <Button type="submit" className="w-60 h-70 text-lg" disabled={submitting}>

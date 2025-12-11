@@ -184,17 +184,13 @@ export default function EditPRForm({
   const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
     useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
+  const [hdcRows, setHdcRows] = useState<{ [key: number]: boolean }>({});
+  const [jobworkRows, setJobworkRows] = useState<{ [key: number]: boolean }>({});
 
-      const [hdcRows, setHdcRows] = useState<{ [key: number]: boolean }>({});
-      const [jobworkRows, setJobworkRows] = useState<{ [key: number]: boolean }>({});
-
-      const prddd = prData;
-      useEffect(()=>{
-        console.log("PR Data in Edit Form:", prddd);
-      });
-
-
-      
+  const prddd = prData;
+  useEffect(() => {
+    console.log("PR Data in Edit Form:", prddd);
+  });
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -329,29 +325,27 @@ export default function EditPRForm({
   }, [initialDefaultFormState]);
 
   useEffect(() => {
-  const extraCharges = initialDefaultFormState.extra_charges_bifurcation ;
-  
-  const newHdcRows: Record<number, boolean> = {};
-  const newJobworkRows: Record<number, boolean> = {};
+    const extraCharges = initialDefaultFormState.extra_charges_bifurcation;
 
-  extraCharges.forEach((item, index) => {
-    if (!item?.extra_charges_remarks) return;
+    const newHdcRows: Record<number, boolean> = {};
+    const newJobworkRows: Record<number, boolean> = {};
 
-    const remark = item.extra_charges_remarks.toLowerCase();
+    extraCharges.forEach((item, index) => {
+      if (!item?.extra_charges_remarks) return;
 
-    // detect HDC
-    if (remark.includes("hdc") || remark === "hdc") {
-      newHdcRows[index] = true;
-    }
+      const remark = item.extra_charges_remarks.toLowerCase();
 
-    // detect Other Job Work
-    
-  });
+      // detect HDC
+      if (remark.includes("hdc") || remark === "hdc") {
+        newHdcRows[index] = true;
+      }
 
-  setHdcRows(newHdcRows);
-  setJobworkRows(newJobworkRows);
-}, [initialDefaultFormState]);
+      // detect Other Job Work
+    });
 
+    setHdcRows(newHdcRows);
+    setJobworkRows(newJobworkRows);
+  }, [initialDefaultFormState]);
 
   const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
   const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
@@ -432,7 +426,7 @@ export default function EditPRForm({
         delivery_date: sku.delivery_date
           ? convertDBDateFormat(sku.delivery_date)
           : undefined,
-        rfqid: sku.rfqid ? Number(sku.rfqid) : null,
+        // rfqid: sku.rfqid ? Number(sku.rfqid) : null,
       })),
     };
 
@@ -525,8 +519,6 @@ export default function EditPRForm({
     }
   }
 
-  
-
   // PR Approve Function
   async function onPRApprove() {
     PRService.patchPRApprove(prData.id, remarksValue ? remarksValue : "")
@@ -592,46 +584,37 @@ export default function EditPRForm({
 
   const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
 
-
-
-
   useEffect(() => {
-  if (!fieldsSku.length) return;
+    if (!fieldsSku.length) return;
 
-  const newHdcRows: Record<number, boolean> = {};
+    const newHdcRows: Record<number, boolean> = {};
 
-  fieldsSku.forEach((f, index) => {
-    const sku = form.getValues(`sku_bifurcation.${index}.sku`);
-    newHdcRows[index] = sku?.toLowerCase() === "hdc";
-  });
+    fieldsSku.forEach((f, index) => {
+      const sku = form.getValues(`sku_bifurcation.${index}.sku`);
+      newHdcRows[index] = sku?.toLowerCase() === "hdc";
+    });
 
-  setHdcRows(newHdcRows);
-}, [fieldsSku]);
+    setHdcRows(newHdcRows);
+  }, [fieldsSku]);
 
+  const [hasHdcSku, setHasHdcSku] = useState(false);
+  const [hasJobWork, setHasJobWork] = useState(false);
 
-
-
-const [hasHdcSku, setHasHdcSku] = useState(false);
-const [hasJobWork, setHasJobWork] = useState(false);
-
-// Add new useEffect to track global HDC presence
-useEffect(() => {
-  const currentSkus = form.getValues('sku_bifurcation');
-  const hdcFound = currentSkus.some(
-    (sku) => sku.sku?.toLowerCase() === "hdc"
-  );
-  const currentExtraCharges = form.getValues('extra_charges_bifurcation');
-  const extraWorkFound = currentExtraCharges.some(
-    (item)=>item.extra_charges_remarks?.toLowerCase() ==="raw material processing charges"
-  )
-  console.log("HDC Found in SKU Bifurcation:", hdcFound);
-  console.log("Extra Work Found in Extra Charges:", extraWorkFound);
-  setHasHdcSku(hdcFound);
-  setHasJobWork(extraWorkFound);
-}, [form.watch('sku_bifurcation')]);
-
-
-
+  // Add new useEffect to track global HDC presence
+  useEffect(() => {
+    const currentSkus = form.getValues("sku_bifurcation");
+    const hdcFound = currentSkus.some((sku) => sku.sku?.toLowerCase() === "hdc");
+    const currentExtraCharges = form.getValues("extra_charges_bifurcation");
+    const extraWorkFound = currentExtraCharges.some(
+      (item) =>
+        item.extra_charges_remarks?.toLowerCase() ===
+        "raw material processing charges",
+    );
+    console.log("HDC Found in SKU Bifurcation:", hdcFound);
+    console.log("Extra Work Found in Extra Charges:", extraWorkFound);
+    setHasHdcSku(hdcFound);
+    setHasJobWork(extraWorkFound);
+  }, [form.watch("sku_bifurcation")]);
 
   // useEffect(() => {
   //   async function fetchAllMR() {
@@ -701,41 +684,56 @@ useEffect(() => {
   };
 
   const serviceOptions = [
-  { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
-                      { label: "Discount / Commission on Sales", value: "Discount / Commission on Sales" },
-                      { label: "Freight Charges-Inward", value: "Freight Charges-Inward" },
-                      { label: "Raw Material Processing Charges", value: "Raw Material Processing Charges" },
-                      { label: "Sample/ Raw Material Consumable", value: "Sample/ Raw Material Consumable" },
-                      { label: "Advertising Expenses", value: "Advertising Expenses" },
-                      { label: "Commision Expenss", value: "Commision Expeeness" },
-                      { label: "Courier Charges", value: "Courier Charges" },
-                      { label: "Data Entry Charges", value: "Data Entry Charges" },
-                      { label: "Freight Charges-Outward", value: "Freight Charges-Outward" },
-                      { label: "HR Recruitment and Training Expenses", value: "HR Recruitment and Training Expenses" },
-                      { label: "INTERNET EXPENSE", value: "INTERNET EXPENSE" },
-                      { label: "it maintenance", value: "it maintenance" },
-                      { label: "Marketing Expenses", value: "Marketing Expenses" },
-                      { label: "Office Expenses", value: "Office Expenses" },
-                      { label: "Packing & Forwarding Expenses", value: "Packing & Forwarding Expenses" },
-                      { label: "Printing & Stationary", value: "Printing & Stationary" },
-                      { label: "Professional Fee", value: "Professional Fee" },
-                      { label: "Rent", value: "Rent" },
-                      { label: "Rent for exhibition", value: "Rent for exhibition" },
-                      { label: "Repair & Maintenance", value: "Repair & Maintenance" },
-                      { label: "Retainership Charger", value: "Retainership Charger" },
-                      { label: "Staff Welfare", value: "Staff Welfare" },
-                      { label: "Traveling Expenses", value: "Traveling Expenses" },
-                      { label: "Web Maintenance", value: "Web Maintenance" },
-];
+    { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
+    {
+      label: "Discount / Commission on Sales",
+      value: "Discount / Commission on Sales",
+    },
+    { label: "Freight Charges-Inward", value: "Freight Charges-Inward" },
+    {
+      label: "Raw Material Processing Charges",
+      value: "Raw Material Processing Charges",
+    },
+    {
+      label: "Sample/ Raw Material Consumable",
+      value: "Sample/ Raw Material Consumable",
+    },
+    { label: "Advertising Expenses", value: "Advertising Expenses" },
+    { label: "Commision Expenss", value: "Commision Expeeness" },
+    { label: "Courier Charges", value: "Courier Charges" },
+    { label: "Data Entry Charges", value: "Data Entry Charges" },
+    { label: "Freight Charges-Outward", value: "Freight Charges-Outward" },
+    {
+      label: "HR Recruitment and Training Expenses",
+      value: "HR Recruitment and Training Expenses",
+    },
+    { label: "INTERNET EXPENSE", value: "INTERNET EXPENSE" },
+    { label: "it maintenance", value: "it maintenance" },
+    { label: "Marketing Expenses", value: "Marketing Expenses" },
+    { label: "Office Expenses", value: "Office Expenses" },
+    {
+      label: "Packing & Forwarding Expenses",
+      value: "Packing & Forwarding Expenses",
+    },
+    { label: "Printing & Stationary", value: "Printing & Stationary" },
+    { label: "Professional Fee", value: "Professional Fee" },
+    { label: "Rent", value: "Rent" },
+    { label: "Rent for exhibition", value: "Rent for exhibition" },
+    { label: "Repair & Maintenance", value: "Repair & Maintenance" },
+    { label: "Retainership Charger", value: "Retainership Charger" },
+    { label: "Staff Welfare", value: "Staff Welfare" },
+    { label: "Traveling Expenses", value: "Traveling Expenses" },
+    { label: "Web Maintenance", value: "Web Maintenance" },
+  ];
 
-// Example: Filter the options before rendering the JSX
-const filteredServiceOptions = serviceOptions.filter(option => {
-  // Check if hasHdcSku is true. If not, filter out the "Raw Material Processing Charges" option.
-  if (option.value === "Raw Material Processing Charges" && !hasHdcSku) {
-    return false;
-  }
-  return true;
-});
+  // Example: Filter the options before rendering the JSX
+  const filteredServiceOptions = serviceOptions.filter((option) => {
+    // Check if hasHdcSku is true. If not, filter out the "Raw Material Processing Charges" option.
+    if (option.value === "Raw Material Processing Charges" && !hasHdcSku) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <Form {...form}>
@@ -815,9 +813,7 @@ const filteredServiceOptions = serviceOptions.filter(option => {
             PR Created: {updatePrData?.date || "Unknown"}
           </div>
 
-          <div className="w-full">
-            PR Id: {updatePrData?.id || "Unknown"}
-          </div>
+          <div className="w-full">PR Id: {updatePrData?.id || "Unknown"}</div>
         </div>
 
         {/* SKU Bifurcation Section */}
@@ -839,28 +835,28 @@ const filteredServiceOptions = serviceOptions.filter(option => {
                       <FormItem>
                         <FormLabel className="required">SKU</FormLabel>
                         <OptimizedCombobox
-                    options={skuOption}
-                    value={field.value}
-                    placeholder="Type at least 3 characters to search SKU"
-                    disabled={true}   // ALWAYS disabled in edit mode
-                    minSearchChars={3}
-                    onChange={(val) => {
-                      field.onChange(val);
+                          options={skuOption}
+                          value={field.value}
+                          placeholder="Type at least 3 characters to search SKU"
+                          disabled={true} // ALWAYS disabled in edit mode
+                          minSearchChars={3}
+                          onChange={(val) => {
+                            field.onChange(val);
 
-                      const skuData = skuLookup[val];
-                      if (skuData) {
-                        form.setValue(
-                          `sku_bifurcation.${index}.uom`,
-                          skuData.unit_of_measure
-                        );
-                      }
+                            const skuData = skuLookup[val];
+                            if (skuData) {
+                              form.setValue(
+                                `sku_bifurcation.${index}.uom`,
+                                skuData.unit_of_measure,
+                              );
+                            }
 
-                      setHdcRows((prev) => ({
-                        ...prev,
-                        [index]: val.toLowerCase() === "hdc",
-                      }));
-                    }}
-                  />
+                            setHdcRows((prev) => ({
+                              ...prev,
+                              [index]: val.toLowerCase() === "hdc",
+                            }));
+                          }}
+                        />
 
                         {(() => {
                           const currentSkuValue = form.watch(
@@ -994,7 +990,7 @@ const filteredServiceOptions = serviceOptions.filter(option => {
                               onChange={(e) => {
                                 field.onChange(e);
                               }}
-                              disabled={!isEditable}
+                              disabled={true}
                             />
                           </FormControl>
                           <FormMessage />
@@ -1177,68 +1173,79 @@ const filteredServiceOptions = serviceOptions.filter(option => {
                                         Loading MR data...
                                       </p>
                                     ) : mrDataMap[currentSkuId]?.length > 0 ? (
-                                      mrDataMap[currentSkuId].map((mr, idx) => (
-                                        <div
-                                          key={idx}
-                                          className="flex justify-between items-center px-3 py-1 text-sm"
-                                        >
-                                          <div className="grid grid-cols-9 gap-20 w-full">
-                                            <span>
-                                              <b>POID:</b> {mr.id}
-                                            </span>
-                                            <span className="col-span-1">
-                                              <b>Vendor:</b>{" "}
-                                              {mr.vendor_name ??
-                                                `ID: ${mr.vendor_code}`}
-                                            </span>
+                                      mrDataMap[currentSkuId]
+                                        .sort((a, b) => b.is_lowest - a.is_lowest)
+                                        .map((mr, idx) => (
+                                          <div
+                                            key={idx}
+                                            className={`flex justify-between items-center px-3 py-1 text-sm ${
+                                              mr.is_lowest
+                                                ? "bg-green-50 dark:bg-green-900/20 border-l-4 border-green-500"
+                                                : ""
+                                            }`}
+                                          >
+                                            <div className="grid grid-cols-9 gap-20 w-full">
+                                              <span>
+                                                <b>POID:</b> {mr.id}
+                                                {mr.is_lowest && (
+                                                  <span className="px-1.5 py-[1px] text-[10px] font-medium rounded bg-green-200 text-green-800 dark:bg-green-800/30 dark:text-green-300">
+                                                    Lowest
+                                                  </span>
+                                                )}
+                                              </span>
+                                              <span className="col-span-1">
+                                                <b>Vendor:</b>{" "}
+                                                {mr.vendor_name ??
+                                                  `ID: ${mr.vendor_code}`}
+                                              </span>
 
-                                            <span>
-                                              <b>Rate:</b> {mr.rate}
-                                            </span>
-                                            <span>
-                                              <b>Order Qty:</b> {mr.qty}
-                                            </span>
-                                            <span>
-                                              <b>Date:</b> {mr.date}
-                                            </span>
-                                            <span>
-                                              <b>Status:</b>{" "}
-                                              {mr.is_open ? (
-                                                <span className="font-semibold text-green-600 dark:text-green-400">
-                                                  Open
-                                                </span>
-                                              ) : (
-                                                <span className="font-semibold text-red-600 dark:text-red-400">
-                                                  Closed
-                                                </span>
-                                              )}
-                                            </span>
-                                            <span>
-                                              <b>Balance Qty:</b>{" "}
-                                              {mr.balance_quantity ?? "N/A"}
-                                            </span>
-                                            <span>
-                                              <b>Due Date:</b>{" "}
-                                              {mr.due_date ?? "N/A"}
-                                            </span>
-                                            <span>
-                                              <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                type="button"
-                                                onClick={() =>
-                                                  window.open(
-                                                    `/procurement/mrs/${mr.id}`,
-                                                    "_blank",
-                                                  )
-                                                }
-                                              >
-                                                <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
-                                              </Button>
-                                            </span>
+                                              <span>
+                                                <b>Rate:</b> {mr.rate}
+                                              </span>
+                                              <span>
+                                                <b>Order Qty:</b> {mr.qty}
+                                              </span>
+                                              <span>
+                                                <b>Date:</b> {mr.date}
+                                              </span>
+                                              <span>
+                                                <b>Status:</b>{" "}
+                                                {mr.is_open ? (
+                                                  <span className="font-semibold text-green-600 dark:text-green-400">
+                                                    Open
+                                                  </span>
+                                                ) : (
+                                                  <span className="font-semibold text-red-600 dark:text-red-400">
+                                                    Closed
+                                                  </span>
+                                                )}
+                                              </span>
+                                              <span>
+                                                <b>Balance Qty:</b>{" "}
+                                                {mr.balance_quantity ?? "N/A"}
+                                              </span>
+                                              <span>
+                                                <b>Due Date:</b>{" "}
+                                                {mr.due_date ?? "N/A"}
+                                              </span>
+                                              <span>
+                                                <Button
+                                                  variant="ghost"
+                                                  size="icon"
+                                                  type="button"
+                                                  onClick={() =>
+                                                    window.open(
+                                                      `/procurement/mrs/${mr.id}`,
+                                                      "_blank",
+                                                    )
+                                                  }
+                                                >
+                                                  <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                                                </Button>
+                                              </span>
+                                            </div>
                                           </div>
-                                        </div>
-                                      ))
+                                        ))
                                     ) : (
                                       <p className="p-3 text-sm text-gray-400">
                                         No MR data available
@@ -1255,138 +1262,140 @@ const filteredServiceOptions = serviceOptions.filter(option => {
               </div>
 
               {hdcRows[index] && (
-  <div className="col-span-full mt-4">
-    <h3 className="text-lg font-medium">Service Details</h3>
+                <div className="col-span-full mt-4">
+                  <h3 className="text-lg font-medium">Service Details</h3>
 
-    {fieldsExtraCharges.map((field, extraIndex) => {
-      const selectedServiceCategory = form.watch(
-        `extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`
-      );
+                  {fieldsExtraCharges.map((field, extraIndex) => {
+                    const selectedServiceCategory = form.watch(
+                      `extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`,
+                    );
 
-      return (
-        <div
-          key={field.id}
-          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-        >
-          {/* Service Category */}
-          <div className="w-full">
-  <FormField
-    control={form.control}
-    name={`extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`}
-    render={({ field }) => (
-      <FormItem>
-        <FormLabel>Service Category</FormLabel>
-        <Combobox
-          // Use the pre-filtered array here. 
-          // If you cannot pre-filter, you can define and filter the array inline:
-          options={serviceOptions.filter(option => {
-            if (option.value === "Raw Material Processing Charges" && !hasHdcSku) {
-              return false;
-            }
-            return true;
-          })}
-          value={String(field.value)}
-          disabled={!isEditable}
-          onChange={(e) => field.onChange(e)}
-          placeholder="Select Service Category"
-        />
-        <FormMessage />
-      </FormItem>
-    )}
-  />
-</div>
+                    return (
+                      <div
+                        key={field.id}
+                        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+                      >
+                        {/* Service Category */}
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Service Category</FormLabel>
+                                <Combobox
+                                  // Use the pre-filtered array here.
+                                  // If you cannot pre-filter, you can define and filter the array inline:
+                                  options={serviceOptions.filter((option) => {
+                                    if (
+                                      option.value ===
+                                        "Raw Material Processing Charges" &&
+                                      !hasHdcSku
+                                    ) {
+                                      return false;
+                                    }
+                                    return true;
+                                  })}
+                                  value={String(field.value)}
+                                  disabled={!isEditable}
+                                  onChange={(e) => field.onChange(e)}
+                                  placeholder="Select Service Category"
+                                />
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
 
-          {/* Charges */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name={`extra_charges_bifurcation.${extraIndex}.extra_charges`}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Charges</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="Enter Extra Charges"
-                      type="number"
-                      {...field}
-                      disabled={!isEditable}
-                      onChange={(e) => {
-                        field.onChange(e);
-                        calculateExtraChargesAmount(extraIndex);
-                      }}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
+                        {/* Charges */}
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`extra_charges_bifurcation.${extraIndex}.extra_charges`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Charges</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    placeholder="Enter Extra Charges"
+                                    type="number"
+                                    {...field}
+                                    disabled={!isEditable}
+                                    onChange={(e) => {
+                                      field.onChange(e);
+                                      calculateExtraChargesAmount(extraIndex);
+                                    }}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+
+                        {/* Tax */}
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`extra_charges_bifurcation.${extraIndex}.tax`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Tax %</FormLabel>
+                                <Combobox
+                                  options={[
+                                    { label: "0%", value: "0" },
+                                    { label: "3%", value: "3" },
+                                    { label: "5%", value: "5" },
+                                    { label: "12%", value: "12" },
+                                    { label: "18%", value: "18" },
+                                    { label: "28%", value: "28" },
+                                  ]}
+                                  value={String(field.value)}
+                                  disabled={!isEditable}
+                                  onChange={(e) => {
+                                    field.onChange(e);
+                                    calculateExtraChargesAmount(extraIndex);
+                                  }}
+                                  placeholder="Select Tax"
+                                />
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+
+                        {/* Amount */}
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`extra_charges_bifurcation.${extraIndex}.extra_charges_amount`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Amount</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    readOnly
+                                    disabled={!isEditable}
+                                    {...field}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+
+                        {/* ✅ SHOW JOB WORK ONLY IF CATEGORY IS RAW MATERIAL */}
+                        {selectedServiceCategory ===
+                          "Raw Material Processing Charges" && (
+                          <div className="col-span-full mt-4"></div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-            />
-          </div>
-
-          {/* Tax */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name={`extra_charges_bifurcation.${extraIndex}.tax`}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Tax %</FormLabel>
-                  <Combobox
-                    options={[
-                      { label: "0%", value: "0" },
-                      { label: "3%", value: "3" },
-                      { label: "5%", value: "5" },
-                      { label: "12%", value: "12" },
-                      { label: "18%", value: "18" },
-                      { label: "28%", value: "28" },
-                    ]}
-                    value={String(field.value)}
-                    disabled={!isEditable}
-                    onChange={(e) => {
-                      field.onChange(e);
-                      calculateExtraChargesAmount(extraIndex);
-                    }}
-                    placeholder="Select Tax"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* Amount */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name={`extra_charges_bifurcation.${extraIndex}.extra_charges_amount`}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Amount</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      readOnly
-                      disabled={!isEditable}
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* ✅ SHOW JOB WORK ONLY IF CATEGORY IS RAW MATERIAL */}
-          {selectedServiceCategory === "Raw Material Processing Charges" && (
-            <div className="col-span-full mt-4">
-              
-              
-            </div>
-          )}
-        </div>
-      );
-    })}
-  </div>
-)}
 
               {hasJobWork && (
                 <div className="col-span-full mt-4">
@@ -1589,7 +1598,6 @@ const filteredServiceOptions = serviceOptions.filter(option => {
                         />
                       </div>
 
-                      
                       {fieldsOtherJobWork.map((field, index) => {
                         const bomForRow = field.bom_data || [];
 
@@ -1652,8 +1660,6 @@ const filteredServiceOptions = serviceOptions.filter(option => {
                           </div>
                         );
                       })}
-
-                    
                     </div>
                   ))}
                 </div>

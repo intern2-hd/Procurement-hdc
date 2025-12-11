@@ -39,8 +39,23 @@ def list_all(user_id, user_role):
             return APIResponse.respond(cached, 200)
 
         # Fetch paginated PRs and total count
-        prs, total = PR.get_all_paginated(limit=limit, offset=offset,search=search)
+        prs, total = PR.get_all_paginated(
+            limit=limit, offset=offset, search=search, is_new=False
+        )
         data = prs_schema.dump(prs)
+        pr_ids = [pr.id for pr in prs]
+
+        if pr_ids:
+            status_map = PR.get_rfqs_status_for_prs(pr_ids)
+            mr_status_map = PR.get_mr_status_for_prs(pr_ids)
+        else:
+            status_map = {}
+            mr_status_map = {}
+
+        # Inject into each PR row
+        for row in data:
+            row["rfq_raised"] = status_map.get(row["id"], False)
+            row["mr_raised"] = mr_status_map.get(row["id"], False)
 
         total_pages = (total + limit - 1) // limit
 
@@ -53,8 +68,6 @@ def list_all(user_id, user_role):
             "total_pages": total_pages,
         }
 
-        
-
         cache.set(cache_key, response, timeout=300)
 
         print("Caching all PRs with key:", cache_key)
@@ -64,7 +77,6 @@ def list_all(user_id, user_role):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-
 
 
 @pr_resources.route("/new", methods=["GET"], strict_slashes=False)
@@ -78,25 +90,40 @@ def list_new(user_id, user_role):
         print("Search Term:", search)
         offset = (page - 1) * limit
 
-        prs, total = PR.get_new_paginated(limit=limit, offset=offset,search=search)
+        prs, total = PR.get_new_paginated(limit=limit, offset=offset, search=search)
 
-        print("Fetched PRs:", prs)
+        data = prs_schema.dump(prs)
+
+        # ---- ADD RFQ STATUS ----
+        pr_ids = [pr.id for pr in prs]
+
+        if pr_ids:
+            status_map = PR.get_rfqs_status_for_prs(pr_ids)
+            mr_status_map = PR.get_mr_status_for_prs(pr_ids)
+        else:
+            status_map = {}
+            mr_status_map = {}
+
+        for row in data:
+            row["rfq_raised"] = status_map.get(row["id"], False)
+            row["mr_raised"] = mr_status_map.get(row["id"], False)
 
         total_pages = (total + limit - 1) // limit
 
-        return APIResponse.respond({
-            "prs": prs_schema.dump(prs),
-            "page": page,
-            "search": search,
-            "limit": limit,
-            "total": total,
-            "total_pages": total_pages
-        }, 200)
+        return APIResponse.respond(
+            {
+                "prs": data,
+                "page": page,
+                "search": search,
+                "limit": limit,
+                "total": total,
+                "total_pages": total_pages,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-
-
 
 
 @pr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
@@ -118,7 +145,7 @@ def get_pr(user_id, user_role, id):
             )
 
         pr_data = pr_schema.dump(pr)
-        print(pr_data,"pr dataa,,")
+        print(pr_data, "pr dataa,,")
         cache.set(cache_key, pr_data, timeout=900)  # Cache for 15 minutes
         return APIResponse.respond(pr_data, 200)
     except Exception as e:
@@ -261,15 +288,15 @@ def edit(user_id, user_role):
     for i in range(0, len(sku_bifurcation_data)):
         sku = sku_bifurcation_data[i]["sku"]
         skuid = sku_lookup_map.get(sku)
-        rfqid = sku_bifurcation_data[i]["rfqid"]
+        # rfqid = sku_bifurcation_data[i]["rfqid"]
 
-        if not rfqid:
-            is_new = True
-        else:
-            if not RFQ.get_by_id(rfqid):
-                return APIResponse.respond(
-                    {"message": f"RFQ with ID {rfqid} does not exist"}, 501
-                )
+        # if not rfqid:
+        #     is_new = True
+        # else:
+        #     if not RFQ.get_by_id(rfqid):
+        #         return APIResponse.respond(
+        #             {"message": f"RFQ with ID {rfqid} does not exist"}, 501
+        #         )
 
         pr_bifurcation_edit_query = (
             update(SkuPRBifurcation)
@@ -280,14 +307,14 @@ def edit(user_id, user_role):
                     "qty": sku_bifurcation_data[i]["qty"],
                     "delivery_date": sku_bifurcation_data[i]["delivery_date"],
                     "remarks": sku_bifurcation_data[i]["remarks"],
-                    "rfqid": rfqid,
+                    # "rfqid": rfqid,
                 }
             )
         )
         db.session.execute(pr_bifurcation_edit_query)
 
-    pr_edit_query = update(PR).where(PR.id == prid).values({"is_new": is_new})
-    db.session.execute(pr_edit_query)
+    # pr_edit_query = update(PR).where(PR.id == prid).values({"is_new": is_new})
+    # db.session.execute(pr_edit_query)
     db.session.commit()
     cache.delete(f"pr_{prid}")  # Invalidate specific PR cache
     cache.delete("all_prs")
@@ -356,6 +383,140 @@ HDC Team
         return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@pr_resources.route("/approved-pending-skus", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7])
+def get_prs_pending_skus(user_id, user_role):
+    """
+    Returns minimal PR data:
+    Only PR.id and its SKUs where rfqid is NULL.
+    Conditions:
+      - PR is approved
+      - PR.is_new=True
+      - At least one SKU has rfqid NULL
+    """
+    try:
+        # Join PR + SKU table + Product table to get SKU code also
+        rows = (
+            db.session.query(
+                PR.id.label("prid"),
+                SkuPRBifurcation.id.label("row_id"),
+                SkuPRBifurcation.skuid,
+                Product.sku.label("sku"),
+                SkuPRBifurcation.qty,
+            )
+            .join(SkuPRBifurcation, PR.id == SkuPRBifurcation.prid)
+            .join(Product, Product.id == SkuPRBifurcation.skuid)
+            .filter(PR.is_new == True)
+            .filter(PR.pr_approved_date.isnot(None))
+            .filter(SkuPRBifurcation.rfqid.is_(None))
+            .order_by(PR.id.asc())
+            .all()
+        )
+
+        if not rows:
+            return APIResponse.respond({"message": "No eligible PRs found"}, 204)
+
+        # Group by PR ID
+        result = {}
+        for row in rows:
+            if row.prid not in result:
+                result[row.prid] = []
+            result[row.prid].append(
+                {"id": row.row_id, "skuid": row.skuid, "sku": row.sku, "qty": row.qty}
+            )
+
+        # Convert dict → list format
+        final = [{"prid": prid, "skus": skus} for prid, skus in result.items()]
+
+        return APIResponse.respond(final, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@pr_resources.route(
+    "/approved-rfq-completed-pending-mrs", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 7])
+def get_prs_ready_for_mr(user_id, user_role):
+    """
+    Returns PRs that are:
+      - is_new = True
+      - approved (pr_approved_date NOT NULL)
+      - all SKUs have rfqid filled (RFQ raised completely)
+    And returns only SKUs where mrid is NULL (pending MR).
+    """
+    try:
+        # Step 1: Fetch all new + approved PR ids
+        pr_ids = (
+            db.session.query(PR.id)
+            .filter(PR.is_new == True)
+            .filter(PR.pr_approved_date.isnot(None))
+            .all()
+        )
+        pr_ids = [row.id for row in pr_ids]
+
+        if not pr_ids:
+            return APIResponse.respond({"message": "No eligible PRs"}, 204)
+
+        # Step 2: Check RFQ completion status for these PRs
+        # --- Corrected: calling classmethod from PR model ---
+        rfq_status_map = PR.get_rfqs_status_for_prs(pr_ids)
+
+        # Keep only PRs where RFQ is completely raised (all rfqid != NULL)
+        completed_pr_ids = [pid for pid, done in rfq_status_map.items() if done]
+
+        if not completed_pr_ids:
+            return APIResponse.respond({"message": "No PRs with fully raised RFQ"}, 204)
+
+        # Step 3: Fetch SKUs for these PRs where mrid is NULL (pending MR)
+        rows = (
+            db.session.query(
+                PR.id.label("prid"),
+                SkuPRBifurcation.id.label("row_id"),
+                SkuPRBifurcation.skuid,
+                Product.sku.label("sku"),
+                SkuPRBifurcation.qty,
+                SkuPRBifurcation.rfqid,
+            )
+            .join(SkuPRBifurcation, PR.id == SkuPRBifurcation.prid)
+            .join(Product, Product.id == SkuPRBifurcation.skuid)
+            .filter(PR.id.in_(completed_pr_ids))
+            .filter(SkuPRBifurcation.mrid.is_(None))
+            .order_by(PR.id.asc())
+            .all()
+        )
+
+        if not rows:
+            return APIResponse.respond(
+                {"message": "No pending MRs for completed RFQ PRs"}, 204
+            )
+
+        # Group by PR ID
+        result = {}
+        for row in rows:
+            if row.prid not in result:
+                result[row.prid] = []
+            result[row.prid].append(
+                {
+                    "id": row.row_id,
+                    "skuid": row.skuid,
+                    "sku": row.sku,
+                    "qty": row.qty,
+                    "rfqid": row.rfqid,
+                }
+            )
+
+        final = [{"prid": prid, "skus": skus} for prid, skus in result.items()]
+
+        return APIResponse.respond(final, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @pr_resources.route("/delete/<int:prid>", methods=["DELETE"], strict_slashes=False)

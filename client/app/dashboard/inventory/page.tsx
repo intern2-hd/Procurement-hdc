@@ -288,6 +288,22 @@ const InventoryDashboardPage = () => {
   const [globalSelectedSkus, setGlobalSelectedSkus] = useState<
     Record<string, { sku: string; product_id: number; qty: number }>
   >({});
+  const [lastStockUploadTime, setLastStockUploadTime] = useState<string | null>(
+    null,
+  );
+
+  const fetchLastStockUploadTime = async () => {
+    try {
+      const res = await OrderSkuService.getLastStockUploadTime();
+      setLastStockUploadTime(res.last_stock_upload_time);
+    } catch (err) {
+      console.error("Failed to load stock timestamp:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchLastStockUploadTime();
+  }, []);
 
   // Add or update a SKU selection
   const selectSku = (sku: string, product_id: number, qty: number) => {
@@ -1127,12 +1143,24 @@ const InventoryDashboardPage = () => {
         <DialogContent className="max-w-6xl max-h-[80vh] flex flex-col">
           <DialogHeader>
             <DialogTitle>{modalData.title} </DialogTitle>
-            {lastUploadTime && (
-              <div className="text-sm italic text-gray-500">
-                PO Data Updated{" "}
-                {formatDistanceToNow(new Date(lastUploadTime), { addSuffix: true })}
-              </div>
-            )}
+            <div className="flex gap-6">
+              {lastUploadTime && (
+                <div className="text-sm italic text-gray-600">
+                  PO Data Updated:{" "}
+                  {formatDistanceToNow(new Date(lastUploadTime), {
+                    addSuffix: true,
+                  })}
+                </div>
+              )}
+              {lastStockUploadTime && (
+                <div className="text-sm italic text-gray-600">
+                  Live Stock Updated:{" "}
+                  {formatDistanceToNow(new Date(lastStockUploadTime), {
+                    addSuffix: true,
+                  })}
+                </div>
+              )}
+            </div>
           </DialogHeader>
           <div className="overflow-y-auto flex-grow">
             {isModalLoading ? (
@@ -1141,7 +1169,7 @@ const InventoryDashboardPage = () => {
               </div>
             ) : modalData.items.length > 0 ? (
               <table className="w-full text-sm text-left">
-                <thead className="text-xs bg-muted uppercase text-muted-foreground sticky top-0">
+                <thead className="text-xs bg-muted uppercase text-muted-foreground sticky top-0 z-10">
                   <tr>
                     <th className="px-6 py-3 text-center">Select</th>
 
@@ -1227,16 +1255,17 @@ const InventoryDashboardPage = () => {
                         <td className="px-6 py-4 font-medium whitespace-nowrap">
                           <HoverCard>
                             <HoverCardTrigger asChild>
-                              <span className="cursor-pointer">
-                                {item.sku}
-                                <br />
-                                <span className="text-xs text-muted-foreground">
-                                  {item.name}
-                                </span>
-                              </span>
+                              <span className="cursor-pointer">{item.sku}</span>
                             </HoverCardTrigger>
 
-                            <HoverCardContent className="w-68">
+                            <HoverCardContent
+                              className="
+    w-68 z-[9999]
+    bg-white dark:bg-neutral-900
+    border border-neutral-200 dark:border-neutral-700
+    shadow-xl rounded-md
+  "
+                            >
                               {item.image_url ? (
                                 <img
                                   src={item.image_url}
@@ -1254,6 +1283,9 @@ const InventoryDashboardPage = () => {
                                   </p>
                                 </div>
                               )}
+                              <div className="mt-2 text-sm font-semibold">
+                                {item.name}
+                              </div>
                             </HoverCardContent>
                           </HoverCard>
                         </td>

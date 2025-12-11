@@ -37,6 +37,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { format } from "date-fns";
+import { formatDistanceToNow } from "date-fns";
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
 
 // Define the structure of the data we expect from the API
 interface DashboardData {
@@ -59,6 +61,7 @@ interface DashboardData {
   category_code: string;
   subcategory_code: string;
   procurement_types: string | string[];
+  live_available_stock: number;
 }
 
 interface InventoryDashboardTableProps {
@@ -178,6 +181,23 @@ export const InventoryDashboardTable = ({
     return <CheckCircle2 className="h-5 w-5 text-green-500" />;
   };
 
+  const [lastStockUploadTime, setLastStockUploadTime] = useState<string | null>(
+    null,
+  );
+
+  const fetchLastStockUploadTime = async () => {
+    try {
+      const res = await OrderSkuService.getLastStockUploadTime();
+      setLastStockUploadTime(res.last_stock_upload_time);
+    } catch (err) {
+      console.error("Failed to load stock timestamp:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchLastStockUploadTime();
+  }, []);
+
   // Define all possible columns
   const columnConfigs = [
     {
@@ -211,6 +231,16 @@ export const InventoryDashboardTable = ({
     },
     { key: "owner_name", label: "Owner" },
     { key: "collection_name", label: "Collection" },
+    {
+      key: "live_available_stock",
+      label: "Live Stock",
+      alignRight: true,
+      render: (product: DashboardData) => {
+        // The value is a number, format it as an integer and handle null/undefined
+        const stock = product.live_available_stock;
+        return typeof stock === "number" ? stock.toFixed(0) : "N/A";
+      },
+    },
     {
       key: "category_code",
       label: "Category",
@@ -345,6 +375,7 @@ export const InventoryDashboardTable = ({
     "sku",
     "owner_name",
     "collection_name",
+    "live_available_stock",
     "average_run_rate",
     "highest_daily_run_rate",
     "value",
@@ -359,7 +390,16 @@ export const InventoryDashboardTable = ({
 
   return (
     <div>
-      <div className="flex justify-end items-center gap-4 mb-4">
+      <div className="flex justify-end items-center gap-6 mb-4 mt-4">
+        {lastStockUploadTime && (
+          <div className="text-sm text-gray-600">
+            Live Stock:{" "}
+            {formatDistanceToNow(new Date(lastStockUploadTime), {
+              addSuffix: true,
+            })}
+          </div>
+        )}
+
         {/* This is the new Toggle Button */}
         <Tabs
           value={viewMode}
