@@ -55,6 +55,10 @@ export default function GateEntryPage() {
           data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
           break;
 
+        case "challan-uploaded":
+          data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
+          break;
+
         case "grn-uploaded":
           data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
           break;
