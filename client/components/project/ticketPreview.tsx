@@ -22,7 +22,8 @@ import { toast } from "sonner";
 import { set } from "date-fns";
 import StatusDialog from "./statusDialog";
 import { formatDateGlobal } from '../ui/GlobalDateFormat';
-import { Tiro_Kannada } from "next/font/google";
+
+import { OpenAPI } from "@/middleware/core/OpenAPI"
 
 
 interface SkuQty {
@@ -558,6 +559,43 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
   // ✅ Complete: openSkuModal to show SKUs in dialog
   // ✅ This replaces openSkuModal — it opens the existing SkuQtyEditor modal
 
+
+ const handleExportExcel = async () => {
+  try {
+    const token = localStorage.getItem("token"); // ⬅ your JWT
+
+    const response = await fetch(
+      `${OpenAPI.BASE}/project/ticket/generate-sku-excel?project_id=${viewTicketId}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Failed to download Excel");
+    }
+
+    // Convert to file blob
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+
+    // Trigger download
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ticket_${viewTicketId}_skus.xlsx`;
+    a.click();
+
+    // Cleanup
+    window.URL.revokeObjectURL(url);
+  } catch (error) {
+    console.error("Excel download failed:", error);
+  }
+};
+
+
   return (
     <div className="max-w-[1400px] mx-auto px-6 py-8 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800">
       {/* Header Section */}
@@ -1002,15 +1040,24 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
       })}
     </div>
 
-    <DialogFooter className="pt-4">
-      <Button
-        variant="secondary"
-        onClick={() => setSkuViewDialogOpen(false)}
-        className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-      >
-        Close
-      </Button>
-    </DialogFooter>
+    <DialogFooter className="pt-2 flex flex-col sm:flex-row justify-end gap-3">
+  <Button
+    onClick={handleExportExcel}
+    className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
+  >
+    Download Excel
+  </Button>
+
+  <Button
+    variant="secondary"
+    onClick={() => setSkuViewDialogOpen(false)}
+    className="flex-1 sm:flex-none bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+  >
+    Close
+  </Button>
+</DialogFooter>
+
+
   </DialogContent>
 </Dialog>
 

@@ -17,6 +17,7 @@ from core.models.procurement.payment import POAdvance, Payment
 from core.models.Project.Blinkit_file import BlinkitFile,BlinkitFileItem
 
 from core.models.Project.States import State
+from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 
 
 # Register all routes

@@ -13,6 +13,7 @@ from core.libs.one_drive import (
     get_token,
     delete_folder,
     upload_file_by_id,
+    ensure_multi_folder,
 )
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
@@ -178,6 +179,9 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             "original_filename": file_record.original_filename,
             "uploaded_at": file_record.uploaded_at,
             "uploaded_by": file_record.uploaded_by,
+            "uploaded_pdf_url": file_record.uploaded_pdf_url,
+            "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
+            "uploaded_pdf_onedrive_id": file_record.uploaded_pdf_onedrive_id,
             "items": [
                 {
                     "id": i.id,
@@ -203,6 +207,8 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             message="Unable to fetch Blinkit file details"
         )
     
+
+    
 @Blinkit_file_processing_resources.route("/upload-pdf/<int:file_id>", methods=["POST"])
 @check_jwt
 @role_required([1,2,3,4,5,6,7,8,9,10,11])
@@ -212,33 +218,68 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         if not pdf_file:
             return APIResponse.respond({"message": "PDF file not provided"}, 400)
 
-        # Validate file type
         if not pdf_file.filename.lower().endswith(".pdf"):
             return APIResponse.respond({"message": "Only PDF is allowed"}, 400)
 
-        # Fetch Blinkit file record
+        # ------------------------------
+        # Fetch Blinkit File Record
+        # ------------------------------
         file_record = BlinkitFile.query.get(file_id)
         if not file_record:
             return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
-        # Save temp PDF
+        ticket = file_record.ticket
+        ticket_id = ticket.project_id
+
+        # ------------------------------
+        # TEMP SAVE PDF LOCALLY
+        # ------------------------------
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
-        pdf_path = os.path.join(temp_dir, f"{uuid4().hex}.pdf")
-        pdf_file.save(pdf_path)
 
-        # Extract fields using NEW extractor
-        extracted = extract_blinkit_pdf_fields(pdf_path)
-        print("🔍 EXTRACTED PDF DATA:", extracted)
-
-
-        # Remove temp file
-        os.remove(pdf_path)
+        temp_name = f"{uuid4().hex}.pdf"
+        temp_path = os.path.join(temp_dir, temp_name)
+        pdf_file.save(temp_path)
 
         # ------------------------------
-        # Fetch Shipped State Code
+        # Extract PDF Fields
         # ------------------------------
-        ticket = file_record.ticket
+        extracted = extract_blinkit_pdf_fields(temp_path)
+        print("🔍 Extracted:", extracted)
+
+        # ------------------------------
+        # Upload PDF to OneDrive (same method as upload/<ticket_id>)
+        # ------------------------------
+        token = get_token()
+
+        pdf_folder_id = ensure_multi_folder(
+            token,
+    "demo_blinkit_file",
+    f"ticket_{ticket_id}",
+    "pdf_uploads"
+            
+        )
+
+        uploaded_item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=pdf_folder_id,
+            file_path=temp_path,
+            file_name=pdf_file.filename
+        )
+
+        public_link = get_public_link(token, uploaded_item_id)
+        view_url = public_link["link"]["webUrl"].split("?")[0]
+        download_url = view_url + "?download=1"
+
+        # delete temp local
+        try:
+            os.remove(temp_path)
+        except:
+            pass
+
+        # ------------------------------
+        # Fetch Ticket State
+        # ------------------------------
         state_code = None
         ship_state_name = None
 
@@ -246,21 +287,29 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
             state = State.query.get(ticket.shipped_to_state_id)
             if state:
                 state_code = state.blinkit_customer_code
-                ship_state_name = state.state_name  # Always override PDF state
+                ship_state_name = state.state_name
 
         # ------------------------------
-        # Update BlinkitFile Entry
+        # UPDATE BlinkitFile
         # ------------------------------
         file_record.ro_number = extracted.get("ro_number")
         file_record.ship_address = extracted.get("address_raw")
         file_record.ship_city = extracted.get("city")
         file_record.ship_pincode = extracted.get("pincode")
         file_record.ship_phone = extracted.get("phone")
-        file_record.ship_state = ship_state_name   # <<< correct state
+        file_record.ship_state = ship_state_name
         file_record.blinkit_customer_code = state_code
 
+        file_record.gst_no = extracted.get("gst_number")
+        file_record.net_amount = extracted.get("net_amount")
+
+        # New PDF Upload Info
+        file_record.uploaded_pdf_url = view_url
+        file_record.uploaded_pdf_filename = pdf_file.filename
+        file_record.uploaded_pdf_onedrive_id = uploaded_item_id
+
         # ------------------------------
-        # Update ALL BlinkitFile Items with same data
+        # UPDATE Items
         # ------------------------------
         items = BlinkitFileItem.query.filter_by(file_id=file_id).all()
 
@@ -273,25 +322,31 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
             item.ship_state = ship_state_name
             item.blinkit_customer_code = state_code
 
+            item.gst_no = extracted.get("gst_number")
+            item.net_amount = extracted.get("net_amount")
+
         db.session.commit()
 
         return APIResponse.respond(
             {
-                "message": "PDF extracted & saved successfully",
+                "message": "PDF uploaded, extracted & saved successfully",
                 "file_id": file_id,
                 "extracted": extracted,
-                "state_from_ticket": ship_state_name,
-                "customer_code": state_code,
+                "pdf": {
+                    "view_url": view_url,
+                    "download_url": download_url,
+                    "filename": pdf_file.filename,
+                    "onedrive_id": uploaded_item_id
+                }
             },
             200
         )
 
     except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e,
-            message="Failed to extract and save PDF information"
-        )
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
 
 
 
@@ -521,7 +576,10 @@ def get_generated_excel(user_id, user_role, file_id):
                 "ticket_id": file.ticket_id,
                 "generated_excel_url": file.generated_excel_url,
                 "generated_excel_onedrive_id": file.generated_excel_onedrive_id,
-                "generated_excel_filename": file.generated_excel_filename
+                "generated_excel_filename": file.generated_excel_filename,
+                "uploaded_pdf_url": file.uploaded_pdf_url,
+                "uploaded_pdf_filename": file.uploaded_pdf_filename,
+                "uploaded_pdf_onedrive_id": file.uploaded_pdf_onedrive_id,
             },
             200
         )
@@ -530,6 +588,98 @@ def get_generated_excel(user_id, user_role, file_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+@Blinkit_file_processing_resources.route(
+    "/vinculum/upload/<int:file_id>",
+    methods=["POST"]
+)
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def upload_vinculum_invoice(user_id, user_role, file_id):
+    try:
+        pdf_file = request.files.get("file")
+        if not pdf_file:
+            return APIResponse.respond({"message": "PDF not provided"}, 400)
+
+        if not pdf_file.filename.lower().endswith(".pdf"):
+            return APIResponse.respond({"message": "Only PDF allowed"}, 400)
+
+        blinkit_file = BlinkitFile.query.get(file_id)
+        if not blinkit_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        # ---------------- TEMP SAVE ----------------
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+
+        temp_name = f"{uuid4().hex}.pdf"
+        temp_path = os.path.join(temp_dir, temp_name)
+        pdf_file.save(temp_path)
+
+        # ---------------- EXTRACT DATA ----------------
+        extracted = extract_vinculum_invoice_fields(temp_path)
+        # expected keys:
+        # ro_number, ship_address, net_amount, gst_no
+
+        # ---------------- UPLOAD TO DRIVE ----------------
+        token = get_token()
+
+        folder_id = ensure_multi_folder(
+            token,
+            "demo_blinkit_file",
+            f"ticket_{blinkit_file.ticket_id}",
+            "vinculum_invoices"
+        )
+
+        onedrive_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=pdf_file.filename
+        )
+
+        public_link = get_public_link(token, onedrive_id)
+        view_url = public_link["link"]["webUrl"].split("?")[0]
+
+        try:
+            os.remove(temp_path)
+        except:
+            pass
+
+        # ---------------- SAVE DB ----------------
+        invoice = VinculumInvoice(
+            blinkit_file_id=file_id,
+            invoice_filename=pdf_file.filename,
+            invoice_url=view_url,
+            invoice_onedrive_id=onedrive_id,
+            uploaded_by=user_id
+        )
+        db.session.add(invoice)
+        db.session.flush()  # get invoice.id
+
+        invoice_data = VinculumInvoiceData(
+            vinculum_invoice_id=invoice.id,
+            ro_number=extracted.get("ro_number"),
+            ship_address=extracted.get("ship_address"),
+            net_amount=extracted.get("net_amount"),
+            gst_no=extracted.get("gst_no"),
+            raw_extracted=extracted
+        )
+        db.session.add(invoice_data)
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Vinculum invoice uploaded & extracted",
+            "invoice_id": invoice.id,
+            "extracted": invoice_data.raw_extracted,
+            "pdf": {
+                "view_url": view_url,
+                "filename": pdf_file.filename
+            }
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 

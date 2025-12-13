@@ -388,6 +388,36 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         if p2:
             phone = p2.group(1)
 
+
+    # ---------------------------------------------------------
+    # GST NUMBER  (NEW)
+    # ---------------------------------------------------------
+    gst_number = None
+    gst_match = re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
+    if gst_match:
+        gst_number = gst_match.group(0).strip()
+
+
+    # ---------------------------------------------------------
+    # NET AMOUNT / TOTAL AMOUNT (NEW)
+    # ---------------------------------------------------------
+    net_amount = None
+
+    amount_patterns = [
+        r"Net\s*Amount\s*[:\-]?\s*([\d,]+\.\d+)",
+        r"Net\s*Payable\s*[:\-]?\s*([\d,]+\.\d+)",
+        r"Total\s*Amount\s*[:\-]?\s*([\d,]+\.\d+)",
+        r"Total\s*[:\-]?\s*([\d,]+\.\d+)",
+    ]
+
+    for pat in amount_patterns:
+        m = re.search(pat, text, re.I)
+        if m:
+            amt = m.group(1)
+            amt = amt.replace(",", "")
+            net_amount = float(amt)
+            break            
+
     # ---------------------------------------------------------
     # ADDRESS BLOCK IDENTIFICATION
     # ---------------------------------------------------------
@@ -502,23 +532,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
             if not pincode:
                 pincode = m.group(2).strip()
 
-    # ---------------------------------------------------------
-    # CITY FALLBACK 1: "BCPL - CityName"
-    # ---------------------------------------------------------
-    if not city:
-        for ln in lines:
-            if "BCPL" in ln:
-                if "-" in ln:
-                    after_dash = ln.split("-", 1)[1].strip()
-                    city = after_dash.split()[0]
-                else:
-                    parts = ln.split()
-                    if "BCPL" in parts and parts.index("BCPL") + 1 < len(parts):
-                        city = parts[parts.index("BCPL") + 1]
-
-                if city:
-                    city = re.sub(r"[^A-Za-z\s]", "", city).strip()
-                    break
+    
 
     # ---------------------------------------------------------
     # CITY FALLBACK 2: previous pincode-based heuristic
@@ -541,6 +555,8 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         "pincode": pincode,
         "city": city,
         "phone": phone,
+        "gst_number": gst_number,
+        "net_amount": net_amount,
     }
 
 
