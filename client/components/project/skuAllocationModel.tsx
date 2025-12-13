@@ -252,164 +252,208 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
                     </p>
                 </DialogHeader>
 
-                <div className="flex-grow overflow-y-auto">
-                    <Table className="w-full">
-                        <TableHeader>
-    <TableRow className="bg-gray-100 dark:bg-gray-800 sticky top-0 z-10">
-        {/* Fixed Columns */}
-        <TableHead className="w-[200px] sticky left-0 z-20 bg-gray-100 dark:bg-gray-800">SKU / Image</TableHead>
-        <TableHead className="text-center">Global Inventory Stock</TableHead>
-        <TableHead className="text-center bg-blue-50 dark:bg-blue-950/50 border-l border-r border-blue-200 dark:border-blue-800">
-            <span className="font-bold text-blue-700 dark:text-blue-300">Parent Required Qty</span>
-        </TableHead>
-        <TableHead className="text-center">Total Allocated</TableHead>
+                <div className="flex-grow overflow-y-auto max-h-[70vh]">
+  <div className="relative w-full">
 
-        {/* NEW GLOBAL COMMITMENT COLUMNS - Using data from the hook's lookup */}
-        <TableHead className="text-center bg-yellow-50 dark:bg-yellow-950/50 border-l border-r border-yellow-200 dark:border-yellow-800 min-w-[120px]">
-            <span className="font-bold text-yellow-700 dark:text-yellow-300">WH-Inventory</span>
-            <div className="text-xs font-normal text-gray-500">(Comp / Req)</div>
-        </TableHead>
-        <TableHead className="text-center bg-red-50 dark:bg-red-950/50 border-l border-r border-red-200 dark:border-red-800 min-w-[120px]">
-            <span className="font-bold text-red-700 dark:text-red-300">Production</span>
-            <div className="text-xs font-normal text-gray-500">(Comp / Req)</div>
-        </TableHead>
-        <TableHead className="text-center bg-green-50 dark:bg-green-950/50 border-l border-r border-green-200 dark:border-green-800 min-w-[120px]">
-            <span className="font-bold text-green-700 dark:text-green-300">Procurement</span>
-            <div className="text-xs font-normal text-gray-500">(Comp / Req)</div>
-        </TableHead>
-        {/* END NEW GLOBAL COMMITMENT COLUMNS */}
+    <table className="w-full border-collapse text-sm">
 
-        {/* Dynamic Sub-Ticket Columns */}
-        {subTickets.map(subT => (
-            <TableHead key={subT.project_id} className="text-center border-l border-r min-w-[150px]">
-                <div className="flex flex-col text-sm font-semibold">
-                    <span>Sub-Ticket #{subT.project_id}</span>
-                    <span className="text-xs font-normal text-gray-500">{subT.project_name}</span>
-                    <span className="text-xs font-normal text-gray-500">Dept:{subT.assigned_department}</span>
-                    <span className="text-xs font-normal text-green-600 dark:text-green-400">Owner: {getUserName(subT.owner_id, allUsers)}</span>
-                </div>
-            </TableHead>
-        ))}
-    </TableRow>
-</TableHeader>
+      {/* HEADER */}
+      <thead>
+        <tr className="sticky top-0 z-50 bg-gray-100 dark:bg-gray-800 border-b">
 
-                        <TableBody>
-                            <TooltipProvider>
-    {data.map(sku => {
-        const totalAllocated = calculateTotalAllocated(sku.sku_id);
-        const isOverAllocated = totalAllocated > sku.parent_qty;
-        const imageUrl = getSkuImage(sku.sku_id);
-        const hasImage = !!imageUrl;
-        
-        // 👇 GET GLOBAL CAPACITY DATA
-        const globalSku = getSkuCapacity(sku.sku_id); 
-        
-        // 👇 CALCULATE DEPARTMENT COMMITMENTS from the GLOBAL data
-        // We use the global commitments array if available, otherwise fallback to the current ticket's commitments
-        const deptCommitments = calculateDeptCommitments(globalSku?.commitments_detail || sku.commitments_detail || []); 
-        
-        const inventoryStock = globalSku?.available_stock !== undefined ? globalSku.available_stock : sku.inventory;
+          {/* SKU / IMAGE — FREEZE LEFT + TOP */}
+          <th
+            className="w-[200px] sticky left-0 top-0 z-50 bg-gray-100 dark:bg-gray-800 border-r h-12 px-4 text-left align-middle font-medium"
+          >
+            SKU / Image
+          </th>
 
+          <th className="sticky top-0 z-40 bg-gray-100 dark:bg-gray-800 h-12 px-4 text-center font-medium">
+            Global Inventory Stock
+          </th>
 
-        return (
-            <TableRow key={sku.sku_id} className={isOverAllocated ? 'bg-red-50/50 dark:bg-red-950/50' : ''}>
-                
-                {/* SKU Name & Image */}
-                <TableCell className="sticky left-0 bg-white dark:bg-gray-900 border-r min-w-[200px]">
-                                                <div className="flex items-center space-x-2">
-                                                    
-                                                    {/* Tooltip implementation starts here */}
-                                                    {hasImage ? (
-                                                        <Tooltip>
-                                                            <TooltipTrigger asChild>
-                                                                {/* Wrapper for the small image */}
-                                                                <div className="relative"> 
-                                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                                    <img
-                                                                        src={imageUrl}
-                                                                        alt={sku.sku_name}
-                                                                        className="w-8 h-8 rounded object-cover cursor-zoom-in"
-                                                                    />
-                                                                </div>
-                                                            </TooltipTrigger>
-                                                            <TooltipPortal>
-                                                                <TooltipContent 
-                                                                    side="right" 
-                                                                    className="p-1 max-w-lg bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl"
-                                                                >
-                                                                    {/* Full-size image inside the tooltip */}
-                                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                                    <img
-                                                                        src={imageUrl}
-                                                                        alt={sku.sku_name}
-                                                                        className="w-[350px] h-auto rounded object-contain"
-                                                                    />
-                                                                </TooltipContent>
-                                                            </TooltipPortal>
-                                                        </Tooltip>
-                                                    ) : (
-                                                        // Fallback when no image URL exists
-                                                        <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 text-xs">
-                                                            <Package size={16} />
-                                                        </div>
-                                                    )}
-                                                    
-                                                    <span className="font-medium text-sm">{sku.sku_name}</span>
-                                                </div>
-                                            </TableCell>
+          <th className="sticky top-0 z-40 bg-blue-50 dark:bg-blue-950/50 border-l border-r h-12 px-4 text-center font-bold text-blue-700 dark:text-blue-300">
+            Parent Required Qty
+          </th>
 
-                {/* Inventory (Global) */}
-                <TableCell className="text-center text-green-600 font-bold">
-                    {inventoryStock} {/* 👈 USING GLOBAL STOCK */}
-                </TableCell>
+          <th className="sticky top-0 z-40 bg-gray-100 dark:bg-gray-800 h-12 px-4 text-center font-medium">
+            Total Allocated
+          </th>
+
+          <th className="sticky top-0 z-40 bg-yellow-50 dark:bg-yellow-950/50 border-l border-r text-center min-w-[120px] h-12 px-4 font-medium">
+            WH-Inventory
+            <div className="text-xs text-gray-500">(Comp / Req)</div>
+          </th>
+
+          <th className="sticky top-0 z-40 bg-red-50 dark:bg-red-950/50 border-l border-r text-center min-w-[120px] h-12 px-4 font-medium">
+            Production
+            <div className="text-xs text-gray-500">(Comp / Req)</div>
+          </th>
+
+          <th className="sticky top-0 z-40 bg-green-50 dark:bg-green-950/50 border-l border-r text-center min-w-[120px] h-12 px-4 font-medium">
+            Procurement
+            <div className="text-xs text-gray-500">(Comp / Req)</div>
+          </th>
+
+          {/* Dynamic Sub-Ticket Columns */}
+          {subTickets.map((subT) => (
+            <th
+              key={subT.project_id}
+              className="sticky top-0 z-40 bg-gray-100 dark:bg-gray-800 text-center border-l border-r min-w-[150px] h-12 px-4 font-semibold"
+            >
+              <div className="flex flex-col text-sm font-semibold">
+                <span>Sub-Ticket #{subT.project_id}</span>
+                <span className="text-xs text-gray-500">{subT.project_name}</span>
+                <span className="text-xs text-gray-500">Dept: {subT.assigned_department}</span>
+                <span className="text-xs text-green-600 dark:text-green-400">
+                  Owner: {getUserName(subT.owner_id, allUsers)}
+                </span>
+              </div>
+            </th>
+          ))}
+        </tr>
+      </thead>
+
+      {/* BODY */}
+      <tbody>
+        <TooltipProvider>
+          {data.map((sku) => {
+            const totalAllocated = calculateTotalAllocated(sku.sku_id);
+            const isOverAllocated = totalAllocated > sku.parent_qty;
+            const imageUrl = getSkuImage(sku.sku_id);
+            const hasImage = !!imageUrl;
+            const globalSku = getSkuCapacity(sku.sku_id);
+            const deptCommitments = calculateDeptCommitments(
+              globalSku?.commitments_detail || sku.commitments_detail || []
+            );
+            const inventoryStock =
+              globalSku?.available_stock !== undefined
+                ? globalSku.available_stock
+                : sku.inventory;
+
+            return (
+              <tr
+                key={sku.sku_id}
+                className={`border-b transition-colors ${
+                  isOverAllocated
+                    ? "bg-red-50/50 dark:bg-red-950/50"
+                    : "hover:bg-muted/50"
+                }`}
+              >
+                {/* LEFT FROZEN CELL */}
+                <td className="sticky left-0 z-20 bg-white dark:bg-gray-900 border-r min-w-[200px] p-4 align-middle">
+                  <div className="flex items-center space-x-2">
+
+                    {hasImage ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <div className="relative">
+                            <img
+                              src={imageUrl}
+                              alt={sku.sku_name}
+                              className="w-8 h-8 rounded object-cover cursor-zoom-in"
+                            />
+                          </div>
+                        </TooltipTrigger>
+                        <TooltipPortal>
+                          <TooltipContent
+                            side="right"
+                            className="p-1 max-w-lg bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-md shadow-xl"
+                          >
+                            <img
+                              src={imageUrl}
+                              alt={sku.sku_name}
+                              className="w-[350px] h-auto rounded object-contain"
+                            />
+                          </TooltipContent>
+                        </TooltipPortal>
+                      </Tooltip>
+                    ) : (
+                      <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 text-xs">
+                        <Package size={16} />
+                      </div>
+                    )}
+
+                    <span className="font-medium text-sm">{sku.sku_name}</span>
+                  </div>
+                </td>
+
+                {/* Global Inventory */}
+                <td className="text-center text-green-600 font-bold p-4">
+                  {inventoryStock}
+                </td>
 
                 {/* Parent Required */}
-                <TableCell className="text-center bg-blue-50 dark:bg-blue-950/50 font-bold text-blue-700 dark:text-blue-300 border-l border-r">
-                    {sku.parent_qty}
-                </TableCell>
+                <td className="text-center bg-blue-50 dark:bg-blue-950/50 font-bold text-blue-700 dark:text-blue-300 border-l border-r p-4">
+                  {sku.parent_qty}
+                </td>
 
                 {/* Total Allocated */}
-                <TableCell className={`text-center font-bold ${isOverAllocated ? 'text-red-600' : 'text-purple-600'}`}>
-                    {totalAllocated}
-                    {isOverAllocated && <X size={14} className="inline ml-1 text-red-600" title="Over-Allocated"/>}
-                </TableCell>
-                
-                {/* 👇 NEW GLOBAL DEPARTMENT COMMITMENT CELLS 👇 */}
-                <TableCell className="text-center bg-yellow-50 dark:bg-yellow-950/50 border-l border-r font-medium text-sm">
-                    {/* wh-inventory is at index 0 in DEPARTMENT_COLUMNS */}
-                    {deptCommitments['wh-inventory'].completed} / {deptCommitments['wh-inventory'].requested}
-                </TableCell>
-                <TableCell className="text-center bg-red-50 dark:bg-red-950/50 border-l border-r font-medium text-sm">
-                    {/* production is at index 1 */}
-                    {deptCommitments['production'].completed} / {deptCommitments['production'].requested}
-                </TableCell>
-                <TableCell className="text-center bg-green-50 dark:bg-green-950/50 border-l border-r font-medium text-sm">
-                    {/* procurement is at index 2 */}
-                    {deptCommitments['procurement'].completed} / {deptCommitments['procurement'].requested}
-                </TableCell>
-                {/* 👆 END NEW GLOBAL CELLS 👆 */}
+                <td
+                  className={`text-center font-bold p-4 ${
+                    isOverAllocated ? "text-red-600" : "text-purple-600"
+                  }`}
+                >
+                  {totalAllocated}
+                  {isOverAllocated && (
+                    <X
+                      size={14}
+                      className="inline ml-1 text-red-600"
+                      title="Over-Allocated"
+                    />
+                  )}
+                </td>
 
+                {/* GLOBAL COMMITMENT CELLS */}
+                <td className="text-center bg-yellow-50 dark:bg-yellow-950/50 border-l border-r font-medium text-sm p-4">
+                  {deptCommitments["wh-inventory"].completed} /{" "}
+                  {deptCommitments["wh-inventory"].requested}
+                </td>
 
-                {/* Sub-Ticket Allocation Fields */}
-                {subTickets.map(subT => (
-                    <TableCell key={subT.project_id} className="text-center border-l border-r">
-                        <Input
-                            type="number"
-                            min="0"
-                            value={allocations.get(sku.sku_id)?.get(subT.project_id) || ''}
-                            onChange={(e) => handleQtyChange(sku.sku_id, subT.project_id, e.target.value)}
-                            className="w-20 text-center text-sm mx-auto"
-                            placeholder="0"
-                        />
-                    </TableCell>
+                <td className="text-center bg-red-50 dark:bg-red-950/50 border-l border-r font-medium text-sm p-4">
+                  {deptCommitments["production"].completed} /{" "}
+                  {deptCommitments["production"].requested}
+                </td>
+
+                <td className="text-center bg-green-50 dark:bg-green-950/50 border-l border-r font-medium text-sm p-4">
+                  {deptCommitments["procurement"].completed} /{" "}
+                  {deptCommitments["procurement"].requested}
+                </td>
+
+                {/* Dynamic Sub-Ticket Inputs */}
+                {subTickets.map((subT) => (
+                  <td
+                    key={subT.project_id}
+                    className="text-center border-l border-r p-4"
+                  >
+                    <Input
+                      type="number"
+                      min="0"
+                      value={
+                        allocations.get(sku.sku_id)?.get(subT.project_id) || ""
+                      }
+                      onChange={(e) =>
+                        handleQtyChange(
+                          sku.sku_id,
+                          subT.project_id,
+                          e.target.value
+                        )
+                      }
+                      className="w-20 text-center text-sm mx-auto"
+                      placeholder="0"
+                    />
+                  </td>
                 ))}
-            </TableRow>
-        );
-    })}
-    </TooltipProvider>
-</TableBody>
-                    </Table>
-                </div>
+              </tr>
+            );
+          })}
+        </TooltipProvider>
+      </tbody>
+    </table>
+
+  </div>
+</div>
+
 
                 <DialogFooter className="p-4 border-t dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
                     <Button 

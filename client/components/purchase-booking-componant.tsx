@@ -59,7 +59,7 @@ export default function PurchaseBookingComponent({ invoiceData, onPBSubmitSucces
       toast.success("Purchase Booking submitted successfully!");
       setSubmitted(true);
       // Call the success callback to trigger a refresh of the invoice list in the parent component
-      onPBSubmitSuccess();
+      onPBSubmitSuccess(pbNumber);
 
     } catch (error) {
       toast.error("Failed to submit Purchase Booking");

@@ -9,19 +9,24 @@ import { toast } from 'sonner'
 import imageCompression from 'browser-image-compression'
 
 interface InvoiceUploadProps {
-  onUpload: (files: File) => void
+  onUpload: (files: File,isChallan:boolean,gateEntryId:number) => void
   open: boolean
   setOpen: (value: boolean) => void
+  gateEntryId: number
 }
 
 export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
   onUpload,
   open,
-  setOpen
+  setOpen,
+  gateEntryId,
 }) => {
   const [files, setFiles] = useState<File | null>(null)
   const [showCamera, setShowCamera] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  const [isChallan, setIsChallan] = useState(false);
+
 
   // Compression helper
   const compressFile = async (file: File): Promise<File> => {
@@ -59,14 +64,19 @@ export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
   }
 
   const handleUpload = () => {
+
+    console.log(">>> isChallan BEFORE UPLOAD =", isChallan);   // 👈 DEBUG HERE
+  console.log(">>> FILE =", files);
+
     if (!files) {
       toast.error('Please select a file first.')
       return
     }
 
-    onUpload(files)
+    onUpload(files,isChallan,gateEntryId)
     toast.success(`Invoice "${files.name}" uploaded successfully.`)
     setFiles(null)
+    setIsChallan(false);
     setOpen(false)
   }
 
@@ -127,6 +137,18 @@ export const InvoiceDialog: React.FC<InvoiceUploadProps> = ({
         {/* File Upload */}
         <div className="flex flex-col gap-4 py-4">
           <Label htmlFor="invoiceFile">Choose an invoice file</Label>
+          <label className="flex items-center space-x-2 mt-2">
+    <input
+        type="checkbox"
+        checked={isChallan}
+        
+        onChange={(e) => {
+    console.log("CHECKBOX changed:", e.target.checked); // 👈 DEBUG
+    setIsChallan(e.target.checked);
+  }}
+    />
+    <span>Is this a Challan?</span>
+</label>
           <Input
             id="invoiceFile"
             type="file"

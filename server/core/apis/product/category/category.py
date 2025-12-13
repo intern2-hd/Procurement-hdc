@@ -105,6 +105,7 @@ def list_category(user_id, user_role):
     """List add product categories."""
     try:
         categories = productCategory.get_all()
+        print("✅ Fetched categories:", categories)
 
         if not categories:
             return APIResponse.respond({"message": "no Categories in database"}, 204)

@@ -26,6 +26,7 @@ import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 import GrnUploadComponent from "./grn-upload-invoice";
 import PurchaseBookingComponent from "./purchase-booking-componant";
+import { set } from "date-fns";
 
 
 
@@ -261,6 +262,7 @@ const InvoiceManagementSection = ({
   setIsInvoiceDialogOpen,
   handleInvoiceUpload,
   isInvoiceDialogOpen,
+  gateEntryId,
 }) => {
   const hasInvoices = newlyUploaded.length > 0 || previouslyUploaded.length > 0;
 
@@ -282,6 +284,7 @@ const InvoiceManagementSection = ({
         open={isInvoiceDialogOpen}
         setOpen={setIsInvoiceDialogOpen}
         onUpload={handleInvoiceUpload}
+        gateEntryId={gateEntryId}
       />
 
       {/* --- Invoice Lists --- */}
@@ -350,6 +353,9 @@ export default function GateEntryBifurcation({ entry }) {
     document_remarks: entry?.document_remarks || "",
     po_number: entry?.po_number || "",
     remarks: entry?.remarks || "",
+    gateEntryId: entry?.id || null,
+    grn_number: entry?.grn_number || "",
+    purchase_booking_number: entry?.purchase_booking_number || "",
   });
 
   const updateField = (key, value) => {
@@ -393,7 +399,7 @@ export default function GateEntryBifurcation({ entry }) {
   }, []);
 
   // UPLOAD INVOICE (Unchanged)
-  const handleInvoiceUpload = async (file) => {
+  const handleInvoiceUpload = async (file,isChallan,gateEntryId) => {
     if (!file || !form.po_number) {
       toast.error("Please select PO first and upload a file.");
       return;
@@ -401,9 +407,12 @@ export default function GateEntryBifurcation({ entry }) {
 
     try {
       await ProcurementPoProcessingInvoiceService.uploadPoProcessingInvoice(
-        form.po_number,
-        file
-      );
+  form.po_number,
+  file,
+  isChallan,
+  gateEntryId
+);
+
 
       toast.success("Invoice uploaded!");
       await fetchInvoice(form.po_number);
@@ -467,61 +476,53 @@ export default function GateEntryBifurcation({ entry }) {
 
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
-    
-    // 1. Find the latest GRN number from the list of invoices
-    let grnNumber = null;
-    
-    if (form.po_number && (processType === "purchase_goods" || processType === "job_work")) {
-      // Assuming the latest invoice is the one we want the GRN from, or the first one with a GRN
-      const invoiceWithGrn = [...invoiceData].find(inv => inv.grn_number);
-      if (invoiceWithGrn) {
-        grnNumber = invoiceWithGrn.grn_number;
-      }
-    }
 
-let PurchaseBookingNo = null;
+  // ❌ REMOVE ANY AUTO-GRN / AUTO-PB LOGIC
+  // No scanning invoiceData at all.
+  // GRN and PB should only come from dedicated GRN/PB upload actions.
 
-    if(form.po_number && (processType === "purchase_goods" || processType === "job_work")) {
-      const invoiceWithPb = [...invoiceData].find(inv=> inv.purchase_booking_number);
-      if(invoiceWithPb) {
-        PurchaseBookingNo = invoiceWithPb.purchase_booking_number;
-      }
-    }
+  const payload: any = {
+    process_type: processType,
+    vendor_name: selectedVendor,
 
+    document_remarks: form.document_remarks,
 
+    po_number: form.po_number,
 
-   const payload = {
-      process_type: processType,
-      vendor_name: selectedVendor,
-      // If document/free_sample, use document_remarks. If PO/Job Work, use the new 'remarks' field.
-      document_remarks: form.document_remarks, 
-      po_number: form.po_number,
-      remarks: 
-        (processType === "purchase_goods" || processType === "job_work") 
-          ? form.remarks // Use the specific 'remarks' field for PO/Job Work
-          : form.document_remarks, // For document/free_sample, use document_remarks for backward compatibility
-      // 2. Add GRN Number to the payload if found and if applicable
-      ...(grnNumber && { grn_number: grnNumber }),
-      ...(PurchaseBookingNo && { purchase_booking_number: PurchaseBookingNo }),
-    };
+    grn_number: form.grn_number,
+    purchase_booking_number: form.purchase_booking_number,
 
-    try {
-      setSubmitLoading(true);
-      await GateEntryPointService.updateGateEntry(entry.id, payload);
-      toast.success(isLocked ? "Process updated" : "Process submitted");
+    remarks:
+      (processType === "purchase_goods" || processType === "job_work")
+        ? form.remarks
+        : form.document_remarks
+  };
 
-      // Set lock true after initial submit or update, and redirect
-      setIsLocked(true); 
-      setTimeout(() => {
-        window.location.replace("/procurement/process");
-      }, 1000);
-    } catch (err) {
-      console.error(err);
-      toast.error(isLocked ? "Update failed" : "Submit failed");
-    } finally {
-      setSubmitLoading(false);
-    }
-  };
+  // ❗ Only if user manually typed in GRN/PB fields (if you have them)
+  
+
+  try {
+    setSubmitLoading(true);
+    console.log("Submitting payload:", payload);
+    await GateEntryPointService.updateGateEntry(entry.id, payload);
+    console.log("Process submitted/updated successfully", payload);
+
+    toast.success(isLocked ? "Process updated" : "Process submitted");
+
+    setIsLocked(true);
+
+    setTimeout(() => {
+      window.location.replace("/procurement/process");
+    }, 1000);
+
+  } catch (err) {
+    console.error(err);
+    toast.error(isLocked ? "Update failed" : "Submit failed");
+  } finally {
+    setSubmitLoading(false);
+  }
+};
+
 
   const handlePoSelection = (orderNumber) => {
     updateField("po_number", orderNumber);
@@ -621,6 +622,62 @@ const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
         shouldShowPBUpload: showPBUpload,
     };
 }, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData,showPbUI]);
+
+const handleGrnSuccess = async (grnNumber) => {
+  try {
+    // 1. Update gate entry in backend
+    await GateEntryPointService.updateGateEntryExtra(entry.id, {
+      grn_number: grnNumber
+    });
+
+    // 2. Update LOCAL UI state so UI reflects the change instantly
+    
+
+    setForm(prev => ({
+      ...prev,
+      grn_number: grnNumber
+    }));
+
+    toast.success("GRN added to Gate Entry");
+
+    // 3. Hide the GRN component smoothly
+    setShowGrnUI(false);
+
+    // 4. Trigger next step:
+    // PB upload if required -> (existing logic will auto detect)
+    fetchInvoice(form.po_number); 
+
+  } catch (err) {
+    console.error(err);
+    toast.error("Failed to update GRN in Gate Entry");
+  }
+};
+
+
+const handlePbSucess = async (PbNumber:any)=>{
+  try{
+    await GateEntryPointService.updateGateEntryExtra(entry.id,{
+      purchase_booking_number:PbNumber
+    })
+
+    setForm(prev => ({
+      ...prev,
+      purchase_booking_number: PbNumber
+    }));
+
+    toast.success("GRN added to Gate Entry");
+
+    setShowPbUI(false);
+
+    fetchInvoice(form.po_number);
+
+  }
+  catch(err){
+    console.error(err);
+    toast.error("Failed to update GRN in Gate Entry");
+
+  }
+}
 // --- END NEW LOGIC ---
 
 
@@ -823,7 +880,7 @@ const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
                 <GrnUploadComponent
                     gateEntryData={entry}
                     invoiceData={targetInvoiceForGrn} 
-                    onGrnSubmitSuccess={() => fetchInvoice(form.po_number)}
+                    onGrnSubmitSuccess={handleGrnSuccess}
                     
                 />
             </div>
@@ -845,8 +902,8 @@ const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
                 </h4>
                 <PurchaseBookingComponent
                     invoiceData={targetInvoiceForPB} 
-                    onPBSubmitSuccess={() => fetchInvoice(form.po_number)}
-                    isLocked={isLocked}
+                    onPBSubmitSuccess={handlePbSucess}
+                    
                 />
             </div>
         ) : (
@@ -860,6 +917,9 @@ const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
                 setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
                 handleInvoiceUpload={handleInvoiceUpload} 
                 isInvoiceDialogOpen={isInvoiceDialogOpen} 
+                gateEntryId={entry?.id}
+
+
             />
         )}
     </section>
