@@ -65,6 +65,7 @@ class MR(db.Model):
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
     remarks = db.Column(db.String(500), nullable=True)
+    vendor_informed = db.Column(db.Boolean, nullable=False, default=False, index=True)
 
     po_drive_id = db.Column(db.String(100), nullable=True)
 

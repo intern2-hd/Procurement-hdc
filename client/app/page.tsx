@@ -2,16 +2,27 @@
 
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ChevronDown, Database, ArrowRight } from "lucide-react";
+import {
+  ChevronDown,
+  Database,
+  ArrowRight,
+  RefreshCw,
+  Loader2,
+} from "lucide-react";
 import useStore from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { formatDistanceToNow, differenceInMilliseconds } from "date-fns";
 
 // CHANGED: Import your card configurations from the central file
 import { mainActionCards, updateDataLinks } from "@/config/permissions";
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
+import { toast } from "sonner";
+
+const SYNC_COOLDOWN_MS = 15 * 60 * 1000;
 
 export default function HomePage() {
   const user = useStore((state) => state.user);
@@ -19,9 +30,8 @@ export default function HomePage() {
   const router = useRouter();
   const [showUpdateData, setShowUpdateData] = useState(true);
   const [mounted, setMounted] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const role = user?.role;
-
-  // The local definitions for 'mainActionCards' and 'updateDataLinks' have been removed.
 
   // This logic now uses the imported configurations
   const accessibleCards = mainActionCards.filter(
@@ -33,6 +43,78 @@ export default function HomePage() {
   );
 
   const canUpdateData = accessibleUpdateLinks.length > 0;
+  const [lastStockUploadTime, setLastStockUploadTime] = useState<string | null>(
+    null,
+  );
+  const [cooldownRemainingMs, setCooldownRemainingMs] = useState<number | null>(
+    null,
+  );
+
+  const canSeeSync = role !== 6;
+  const fetchLastStockUploadTime = async () => {
+    try {
+      const res = await OrderSkuService.getLastStockUploadTime();
+      setLastStockUploadTime(res.last_stock_upload_time);
+    } catch (err) {
+      console.error("Failed to load stock timestamp:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchLastStockUploadTime();
+  }, []);
+
+  useEffect(() => {
+    let interval: NodeJS.Timeout | null = null;
+
+    if (lastStockUploadTime) {
+      const lastSyncDate = new Date(lastStockUploadTime);
+      const timeDiffMs = differenceInMilliseconds(new Date(), lastSyncDate);
+      const initialRemainingMs = SYNC_COOLDOWN_MS - timeDiffMs;
+
+      if (initialRemainingMs > 0) {
+        setCooldownRemainingMs(initialRemainingMs);
+
+        // Set an interval to run either when the cooldown expires or every minute
+        interval = setInterval(
+          () => {
+            const newTimeDiffMs = differenceInMilliseconds(
+              new Date(),
+              lastSyncDate,
+            );
+            const newRemainingMs = SYNC_COOLDOWN_MS - newTimeDiffMs;
+
+            if (newRemainingMs <= 0) {
+              setCooldownRemainingMs(0);
+              // Refresh timestamp after cooldown ends to update 'Updated X min ago' text
+              fetchLastStockUploadTime();
+              if (interval) clearInterval(interval);
+            } else {
+              // Update state to force re-render, keeping the UI time accurate
+              setCooldownRemainingMs(newRemainingMs);
+            }
+          },
+          Math.min(initialRemainingMs, 60000),
+        ); // Update every minute or when time runs out
+      } else {
+        setCooldownRemainingMs(0);
+      }
+    } else {
+      setCooldownRemainingMs(0); // If no timestamp, assume no cooldown
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [lastStockUploadTime]); // Re-run whenever the last upload time changes
+
+  // Calculate Cooldown Status
+  const isCooldownActive = useMemo(() => {
+    if (lastStockUploadTime && cooldownRemainingMs !== null) {
+      return cooldownRemainingMs > 0;
+    }
+    return false;
+  }, [lastStockUploadTime, cooldownRemainingMs]);
 
   useEffect(() => {
     const checkValidation = async () => {
@@ -44,6 +126,27 @@ export default function HomePage() {
     checkValidation();
     setMounted(true);
   }, []);
+
+  const handleSyncStock = async () => {
+    if (isSyncing || isCooldownActive) return;
+
+    setIsSyncing(true);
+    toast.info("Stock Sync started. Please wait...");
+
+    try {
+      const res = await OrderSkuService.syncVinculumStock();
+      toast.success(res.message || "File uploaded successfully!", {
+        description: `reset: ${res.reset}, Skipped: ${res.skipped}, Uploaded: ${res.total_uploaded}, Updated: ${res.updated}`,
+      });
+      fetchLastStockUploadTime();
+    } catch (error: any) {
+      toast.error("Stock Sync Failed", {
+        description: error.message,
+      });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-background p-6">
@@ -62,6 +165,40 @@ export default function HomePage() {
                 {user?.email?.split("@")[0] || "User"}
               </h1>
             </div>
+            {canSeeSync && (
+              <div>
+                {/*Sync Stock Button */}
+                <Button
+                  onClick={handleSyncStock}
+                  disabled={isSyncing || isCooldownActive}
+                  className="space-x-2"
+                  variant="outline"
+                >
+                  {isSyncing ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                  )}
+                  <span>
+                    {isSyncing
+                      ? "Syncing..."
+                      : isCooldownActive
+                        ? `Sync Live Stock after ${Math.ceil(
+                            cooldownRemainingMs / 60000,
+                          )} min`
+                        : "Sync Live Stock"}
+                  </span>
+                </Button>
+                {lastStockUploadTime && (
+                  <div className="text-xs italic text-center text-gray-600 mt-1">
+                    Updated:{" "}
+                    {formatDistanceToNow(new Date(lastStockUploadTime), {
+                      addSuffix: true,
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

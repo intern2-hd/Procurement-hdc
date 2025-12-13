@@ -13,7 +13,8 @@ class PR(db.Model):
     date = db.Column(db.Date(), default=helpers.get_today_date, nullable=False)
     is_new = db.Column(db.Boolean, nullable=False, default=False, index=True)
     remarks = db.Column(db.String(200), nullable=True)
-
+    pr_reviewed_date = db.Column(db.Date(), nullable=True)
+    pr_reviewed_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     pr_approved_date = db.Column(db.Date(), nullable=True)
     pr_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 

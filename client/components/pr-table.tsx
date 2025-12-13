@@ -69,6 +69,16 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<PR>[] => [
     header: sortHeader("Date"),
   },
   {
+    // Note: The accessorKey should match the field name in your PR model/schema
+    accessorKey: "pr_reviewed",
+    header: "PR Reviewed",
+    cell: ({ row }) => {
+      // Use the new field: pr_reviewed_date
+      const date = row.original.pr_reviewed_date;
+      return dateToTick(date);
+    },
+  },
+  {
     accessorKey: "pr_approved",
     header: "PR Approved",
     cell: ({ row }) => {

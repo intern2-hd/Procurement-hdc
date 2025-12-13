@@ -518,6 +518,23 @@ export default function EditPRForm({
       console.error("PR Delete error: ", error);
     }
   }
+  async function onPRReview() {
+    setIsSubmitting(true);
+    PRService.patchPRReview(prData.id) // Call the new service method
+      .then((response) => {
+        console.log(response);
+        toast.success("PR Reviewed successfully!");
+        // We navigate away to reflect the status change on the listing page
+        router.push("/procurement/prs");
+      })
+      .catch((err) => {
+        console.error(`PR Review Error: ${err}`);
+        toast.error(
+          `Review failed: ${err.message || "Error communicating with server"}`,
+        );
+      })
+      .finally(() => setIsSubmitting(false));
+  }
 
   // PR Approve Function
   async function onPRApprove() {
@@ -1671,6 +1688,10 @@ export default function EditPRForm({
         {/* MR Actions Input */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">
           {/* PO is Approved */}
+          {/* PR Review Date */}
+          {prData?.pr_reviewed_date && (
+            <div className="w-full">PR Reviewed: {prData.pr_reviewed_date}</div>
+          )}
           {/* Remarks */}
           {!prData?.pr_approved_date && (
             <div className="w-full">
@@ -1693,7 +1714,7 @@ export default function EditPRForm({
           {/* PR Approve Date */}
           {prData?.pr_approved_date && (
             <div className="w-full">
-              PO Approved Date: {prData.pr_approved_date}
+              PR Approved Date: {prData.pr_approved_date}
             </div>
           )}
 
@@ -1705,15 +1726,39 @@ export default function EditPRForm({
 
         {/* MR Workflow Action Buttons */}
         <div className="flex justify-center gap-x-4">
-          {!prData?.pr_approved_date &&
+          {!prData?.pr_reviewed_date &&
+            !prData?.pr_approved_date && // Don't show if already approved (just in case)
+            typeof userRole === "number" &&
+            // Define roles that can review (e.g., role 2, 7)
+            (userRole <= 2 || userRole === 7) && (
+              <Button
+                type="button"
+                className="w-60 h-70 text-lg"
+                onClick={() => onPRReview()}
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? (
+                  <FaSpinner className="animate-spin mr-2" />
+                ) : (
+                  "Review PR"
+                )}
+              </Button>
+            )}
+          {prData?.pr_reviewed_date &&
+            !prData?.pr_approved_date &&
             typeof userRole === "number" &&
             (userRole <= 1 || userRole === 7) && (
               <Button
                 type="button"
                 className="w-60 h-70 text-lg"
                 onClick={() => onPRApprove()}
+                disabled={isSubmitting}
               >
-                Approve PR
+                {isSubmitting ? (
+                  <FaSpinner className="animate-spin mr-2" />
+                ) : (
+                  "Approve PR"
+                )}
               </Button>
             )}
         </div>

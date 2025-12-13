@@ -11,15 +11,23 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.user.user import User
 from sqlalchemy import text, tuple_, func, or_
 import pandas as pd
+from psycopg2.extras import execute_values
 import tempfile
 import psutil
 import os
 import gc
 import re
-from datetime import datetime
+import requests
+import json
+from datetime import datetime, timedelta
 import pytz
 from core.models.product.product import Product
 from core.models.product.product import ProcurementType, ProductProcurementType
+
+from dotenv import load_dotenv
+
+load_dotenv()
+VINCULUM_API_KEY = os.getenv("VINCULUM_API_KEY")
 
 
 pendency_resources = Blueprint("pendency_resources", __name__)
@@ -33,6 +41,12 @@ PENDENCY_LINE_STATUSES = [
     "PICK IN PROGRESS",
     "PARTIALLY SHIPPED",
 ]
+
+VINCULUM_API_URL = (
+    "https://hairdramaco.vineretail.com/RestWS/api/eretail/v4/stock/getWhInventory"
+)
+API_OWNER = "API"
+LOC_CODE = "W01"
 
 
 # --- Memory logger ---
@@ -120,6 +134,239 @@ def _save_last_stock_upload_time():
     except Exception as e:
         db.session.rollback()
         print(f"⚠️ Error saving stock upload time: {e}")
+
+
+def get_all_vinculum_inventory():
+    """Fetches all inventory from Vinculum using the pagination loop."""
+    current_page = 1
+    all_inventory = []
+    has_more = True
+
+    # Define Timezone and Date Range for 'Live' Data
+    kolkata_tz = pytz.timezone("Asia/Kolkata")
+    now_in_kolkata = datetime.now(kolkata_tz)
+
+    # toDate is the moment the API is hit
+    to_date_str = now_in_kolkata.strftime("%d/%m/%Y %H:%M:%S")
+
+    # fromDate is 2 months before now
+    from_date_str = (now_in_kolkata - timedelta(days=90)).strftime("%d/%m/%Y %H:%M:%S")
+
+    headers = {
+        "accept": "application/json",
+        "ApiOwner": API_OWNER,
+        "ApiKey": VINCULUM_API_KEY,
+        "Content-Type": "application/json",
+    }
+
+    try:
+        while has_more:
+            # Prepare the request body for the current page
+            payload = {
+                "skuCodes": [],
+                "buckets": ["good"],  # Filter for saleable stock
+                "fromDate": from_date_str,
+                "toDate": to_date_str,
+                "pageNumber": str(current_page),
+                "reqType": "",
+                "locCode": LOC_CODE,
+            }
+
+            # Use a timeout for safety, especially with the user-triggered button
+            response = requests.post(
+                VINCULUM_API_URL,
+                headers=headers,
+                data=json.dumps(payload),
+                timeout=60,  # Set a reasonable timeout
+            )
+            response.raise_for_status()  # Raises an exception for 4xx or 5xx status codes
+
+            data = response.json()
+
+            if data.get("responseCode") == 0:
+                # Extend the master list with the items from this page
+                all_inventory.extend(data.get("response", []))
+
+                # Check for the next page
+                has_more = data.get("hasMore", False)
+                current_page += 1
+            else:
+                # Handle Vinculum error response
+                error_msg = data.get(
+                    "responseMessage", "Unknown Vinculum Error (responseCode != 0)"
+                )
+                print(f"Vinculum API Error on page {current_page}: {error_msg}")
+                return [], error_msg
+
+        return all_inventory, None
+
+    except requests.exceptions.RequestException as e:
+        error_msg = f"Network/HTTP Error during sync: {e}"
+        print(error_msg)
+        return [], error_msg
+    except Exception as e:
+        error_msg = f"General Inventory Fetch Error: {e}"
+        print(error_msg)
+        return [], error_msg
+
+
+@pendency_resources.route(
+    "/sync_vinculum_stock", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def sync_vinculum_stock(user_id, user_role):
+    """
+    Triggers a full stock update by pulling data from Vinculum via API.
+    - Updates only existing SKUs from Vinculum.
+    - Missing SKUs (in DB but not in API response) will be reset to 0.
+    """
+    log_memory_usage("Start Vinculum Stock Sync")
+    skipped_skus_list = []
+
+    vinculum_inventory, error_message = get_all_vinculum_inventory()
+
+    if error_message:
+        print(f"[SYNC-FAILURE] Vinculum API fetch failed: {error_message}")
+        return APIResponse.respond(
+            {"message": f"Sync Failed. Error: {error_message}"}, 500
+        )
+
+    if not vinculum_inventory:
+        print("[SYNC-FAILURE] No inventory data returned from Vinculum, sync aborted.")
+        return APIResponse.respond(
+            {"message": "No inventory data returned from Vinculum, sync aborted."}, 200
+        )
+
+    # 2. DATA PROCESSING (Non-atomic preparation)
+    stock_map = {}
+    for item in vinculum_inventory:
+        try:
+            sku = item["skuCode"].strip().upper()
+            qty = int(float(item["qty"]))
+            stock_map[sku] = stock_map.get(sku, 0) + qty
+        except (ValueError, KeyError) as e:
+            # If any single record is invalid, we treat the whole sync as a failure.
+            error_msg = (
+                f"Data validation failed for SKU: {item.get('skuCode')}. Aborting sync."
+            )
+            print(f"[SYNC-FAILURE] {error_msg}")
+            return APIResponse.respond({"message": error_msg}, 500)
+
+    if not stock_map:
+        print(
+            "[SYNC-FAILURE] No valid SKU data to process from Vinculum. Sync aborted."
+        )
+        return APIResponse.respond(
+            {"message": "No valid SKU data to process from Vinculum. Sync aborted."},
+            200,
+        )
+
+    # Convert to lists for DB update
+    uploaded_skus_list = list(stock_map.keys())
+    total_uploaded = len(uploaded_skus_list)
+
+    # Validate against DB and filter for existing SKUs (Read-only query)
+    existing_skus = set(
+        r[0]
+        for r in db.session.query(Product.sku)
+        .filter(Product.sku.in_(uploaded_skus_list))
+        .all()
+    )
+
+    update_tuples = []
+    updated_count = 0
+    for sku in uploaded_skus_list:
+        if sku in existing_skus:
+            update_tuples.append((sku, stock_map[sku]))
+            updated_count += 1
+        else:
+            skipped_skus_list.append(sku)
+    skipped_count = total_uploaded - updated_count
+
+    if updated_count == 0:
+        return APIResponse.respond(
+            {
+                "message": "No matching SKUs found in products table. Nothing to update.",
+                "skipped_skus": skipped_skus_list,
+            },
+            200,
+        )
+
+    # Setup DB Operations
+    update_sql = """
+        UPDATE products AS p
+        SET available_stock = v.available_qty
+        FROM (VALUES %s) AS v(sku, available_qty)
+        WHERE p.sku = v.sku;
+    """
+
+    all_product_skus = set(r[0] for r in db.session.query(Product.sku).all())
+    skus_to_reset = list(all_product_skus - set(uploaded_skus_list))
+    reset_count = len(skus_to_reset)
+
+    # Use a single database connection and transaction block for atomicity
+    try:
+        with db.engine.connect() as conn:
+            with conn.begin():  # Starts the transaction
+                cur = conn.connection.cursor()
+
+                # 3a. BULK UPDATE
+                execute_values(cur, update_sql, update_tuples, template="(%s, %s)")
+
+                # 3b. BULK RESET
+                if reset_count > 0:
+                    sql_reset = text(
+                        "UPDATE products SET available_stock = 0 WHERE sku = ANY(:skus)"
+                    )
+                    conn.execute(sql_reset, {"skus": skus_to_reset})
+
+                # 3c. TIMESTAMP SAVE (Must be part of the same transaction)
+                # We move the logic from the helper function here
+                key = "last_stock_upload_time"
+                now = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+
+                # Use SQLAlchemy session for AppSettings update
+                setting = (
+                    db.session.query(AppSettings).filter_by(setting_key=key).first()
+                )
+                if setting:
+                    setting.setting_value = now
+                else:
+                    db.session.add(AppSettings(setting_key=key, setting_value=now))
+
+                # Commit the SQLAlchemy session changes (AppSettings)
+                db.session.commit()  # The conn.begin() context manager handles the core tables
+
+        # 4. CACHE INVALIDATION (Outside the DB transaction, since DB succeeded)
+        cache.delete(key)
+        cache.delete("pendency-summary")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+
+        final_message = f"Vinculum Stock Sync SUCCESS: Updated {updated_count}, Skipped {skipped_count}, Reset {reset_count}"
+        print(f"[SYNC-RESULT] {final_message}")
+
+        # 5. RETURN SUCCESS
+        return APIResponse.respond(
+            {
+                "message": "Vinculum Stock Sync successful (Atomic Commit)",
+                "updated": updated_count,
+                "skipped": skipped_count,
+                "reset": reset_count,
+                "total_uploaded": total_uploaded,
+                "skipped_skus": skipped_skus_list,
+            },
+            200,
+        )
+
+    except Exception as e:
+        # If anything in the transaction (3a, 3b, 3c) failed, the rollback is automatic
+        # due to conn.begin() context manager (for core tables) and db.session.rollback()
+        # for AppSettings, but we ensure the session is clean.
+        db.session.rollback()
+        print(f"CRITICAL ATOMIC FAILURE: Database transaction rolled back. Error: {e}")
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 # --- Bulk upload endpoint ---
