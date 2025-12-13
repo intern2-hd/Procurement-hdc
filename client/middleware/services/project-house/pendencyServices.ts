@@ -220,6 +220,25 @@ export class OrderSkuService {
       url: "/project/orders/summary", // Matches your new backend route
     });
   }
+
+  public static syncVinculumStock(): CancelablePromise<{
+    message: string;
+    updated: number;
+    skipped: number;
+    reset: number;
+    total_uploaded: number;
+  }> {
+    return __request(OpenAPI, {
+      method: "POST", // Matches the backend method
+      url: "/project/orders/sync_vinculum_stock", // Matches the new backend route
+      // The request body is empty for this call (since filters are set on the backend)
+      // We don't need body, mediaType, or formData.
+      errors: {
+        500: "Internal Server Error during Vinculum sync or database update",
+      },
+    });
+  }
+
   /**
    * @param requestBody The items to update and the new remark text
    * @returns any Success message
