@@ -477,6 +477,8 @@ class PRSchema(ma.SQLAlchemyAutoSchema):
     owner = ma.auto_field()
     is_new = ma.auto_field()
     remarks = ma.auto_field()
+    pr_reviewed_date = ma.auto_field()
+    pr_reviewed_by = ma.auto_field()
 
     # 👇 this must be inside the class
     extra_charges = ma.Nested("ExtraPrChargesBifurcationSchema", many=True)

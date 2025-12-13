@@ -104,6 +104,19 @@ export class PRService {
     });
   }
 
+  public static patchPRReview(id: number): CancelablePromise<PR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/pr/review/${id}`, // Matches the new backend endpoint
+      // No request body needed as date/user is handled by backend
+      errors: {
+        500: "Internal Server Error",
+        204: "PR ID does not exist",
+        400: "PR already reviewed or approved",
+      },
+    });
+  }
+
   // Approve PR
   public static patchPRApprove(id: number, remarks: string): CancelablePromise<PR> {
     return __request(OpenAPI, {
