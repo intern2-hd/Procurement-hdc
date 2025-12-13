@@ -246,7 +246,7 @@ def create(user_id, user_role):
         # -------------------------------
         subject = f"A new PR has been created by {prowner}-{prid}"
         body = f"""
-Hello {prowner},
+Hello Team,
 
 A new Purchase Requisition (PR) has been created.
 
@@ -258,8 +258,8 @@ Please review it.
 
 HDC Team
 """
-        # recipients = [premail, "vivek.pawar@hairdramacompany.com"]
-        # send_email(subject, recipients, body=body)
+        recipients = [premail, "bhavin.solanki@resolutecorp.in"]
+        send_email(subject, recipients, body=body)
 
         return APIResponse.respond(pr_schema.dump(pr), 200)
 
@@ -320,6 +320,105 @@ def edit(user_id, user_role):
     cache.delete("all_prs")
     cache.delete("new_prs")
     return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
+
+
+# Assuming this file already has imports like:
+# from sqlalchemy.sql import update
+# from core import db
+# from core.libs.helpers import get_today_date
+# from core.models.procurement.pr import PR
+# from core.models.user.user import User
+# from core.apis import APIResponse
+# from core.errors import HDCoError
+# from core.apis.decorators import check_jwt, role_required
+# from .schema import pr_schema # Assuming pr_resources is the Blueprint/Resource
+
+# --- You may need to add this import if it's not present ---
+from sqlalchemy import update
+
+# -----------------------------------------------------------
+
+
+@pr_resources.route("/review/<int:prid>", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required(
+    [1, 2, 3, 4, 5, 7]
+)  # Use the same roles as approval, or adjust if needed
+def review(user_id, user_role, prid):
+    """Review an existing PR and mark it as reviewed."""
+    pr_db = PR.get_by_id(prid)
+
+    if not pr_db:
+        return APIResponse.respond(
+            {"message": f"PR with ID {prid} does not exist"}, 204
+        )
+
+    # Optional Check: Prevent reviewing an already approved PR
+    if pr_db.pr_approved_date:
+        return APIResponse.respond(
+            {"message": f"PR {prid} is already approved and cannot be reviewed."}, 400
+        )
+
+    # Optional Check: Prevent multiple reviews
+    if pr_db.pr_reviewed_date:
+        return APIResponse.respond({"message": f"PR {prid} is already reviewed."}, 400)
+
+    try:
+        reviewer_user = User.get_by_id(user_id)
+        reviewer_email = reviewer_user.email
+        reviewer_name = reviewer_user.email.split("@")[0].split(".")[0]
+
+        # 1. Update the PR table with review details
+        pr_review_query = (
+            update(PR)
+            .where(PR.id == prid)
+            .values(
+                {
+                    "pr_reviewed_date": get_today_date(),
+                    "pr_reviewed_by": user_id,
+                    "updated_by": user_id,
+                }
+            )
+        )
+        db.session.execute(pr_review_query)
+        db.session.commit()
+
+        # 2. Invalidate caches
+        cache.delete(f"pr_{prid}")
+        cache.delete("all_prs")
+        cache.delete("new_prs")
+
+        # 3. Email Notification
+        owner_user = User.get_by_id(pr_db.owner)
+        owner_name = owner_user.email.split("@")[0].split(".")[0]
+
+        subject = f"PR {prid} has been reviewed and is ready for Approval"
+        body = f"""
+Hello Team,
+
+Purchase Request (PR) with ID {prid} has been successfully reviewed by {reviewer_name}.
+It is now awaiting final approval.
+
+PR Owner: {owner_name}
+Reviewed By: {reviewer_name}
+Date Reviewed: {get_today_date()}
+
+Please ensure the next step (Approval) is taken.
+
+HDC Team
+"""
+        recipients = [
+            reviewer_email,
+            owner_user.email,
+            "vivek.pawar@hairdramacompany.com",
+        ]
+        send_email(subject, recipients, body=body)
+
+        # 4. Return response
+        return APIResponse.respond(pr_schema.dump(PR.get_by_id(prid)), 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @pr_resources.route("/approve/<int:prid>", methods=["PATCH"], strict_slashes=False)

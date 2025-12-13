@@ -682,6 +682,77 @@ def upload_vinculum_invoice(user_id, user_role, file_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+@Blinkit_file_processing_resources.route(
+    "/vinculum/compare/<int:file_id>",
+    methods=["POST"]
+)
+@check_jwt
+def compare_vinculum_with_blinkit(user_id, user_role, file_id):
+    try:
+        # -------- Blinkit Data --------
+        blinkit_item = BlinkitFileItem.query.filter_by(
+            file_id=file_id
+        ).first()
+
+        if not blinkit_item:
+            return APIResponse.respond(
+                {"message": "Blinkit items not found"}, 404
+            )
+
+        # -------- Latest Vinculum Data --------
+        vinculum_data = (
+            VinculumInvoiceData.query
+            .join(VinculumInvoice)
+            .filter(VinculumInvoice.blinkit_file_id == file_id)
+            .order_by(VinculumInvoice.uploaded_at.desc())
+            .first()
+        )
+
+        if not vinculum_data:
+            return APIResponse.respond(
+                {"message": "Vinculum invoice not uploaded"}, 404
+            )
+
+        # -------- Compare --------
+        comparison = {
+            "ro_number": {
+                "blinkit": blinkit_item.ro_number,
+                "vinculum": vinculum_data.ro_number,
+                "match": blinkit_item.ro_number == vinculum_data.ro_number
+            },
+            "gst_no": {
+                "blinkit": blinkit_item.gst_no,
+                "vinculum": vinculum_data.gst_no,
+                "match": blinkit_item.gst_no == vinculum_data.gst_no
+            },
+            "net_amount": {
+                "blinkit": blinkit_item.net_amount,
+                "vinculum": vinculum_data.net_amount,
+                "match": abs(
+                    (blinkit_item.net_amount or 0) -
+                    (vinculum_data.net_amount or 0)
+                ) < 0.01
+            },
+            "ship_address": {
+                "blinkit": blinkit_item.ship_address,
+                "vinculum": vinculum_data.ship_address,
+                "match": normalize_address(
+                    blinkit_item.ship_address
+                ) == normalize_address(
+                    vinculum_data.ship_address
+                )
+            }
+        }
+
+        return APIResponse.respond({
+            "file_id": file_id,
+            "comparison": comparison
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
 
 
 
