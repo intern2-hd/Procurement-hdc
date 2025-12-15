@@ -204,4 +204,14 @@ export class TicketServices {
       },
     });
   }
+
+  public static GenrateSkuExcel():CancelablePromise<any>{
+    return __request(OpenAPI,{
+      method:"GET",
+      url:`/project/ticket/generate-sku-excel`,
+      errors:{
+        500:`Internal server error`
+      }
+    })
+  }
 }

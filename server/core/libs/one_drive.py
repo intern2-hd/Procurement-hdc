@@ -206,6 +206,58 @@ def ensure_nested_folder(access_token, base_folder_name, nested_folder_name=None
     return {"id": nested_folder_id}
 
 
+def ensure_multi_folder(access_token, *folders):
+    """
+    Ensure nested folder structure like:
+    base / ticket_23 / pdf_uploads
+    Returns final folder ID.
+    """
+
+    if len(folders) == 0:
+        raise Exception("No folder names provided")
+
+    # LEVEL 1 — root folder
+    resp = ensure_nested_folder(access_token, folders[0])
+    current_folder_id = resp["id"]
+
+    # LEVEL 2+ — nested inside previous
+    for folder in folders[1:]:
+        # We need a modified version of ensure_nested_folder for nested operations
+        headers = {"Authorization": f"Bearer {access_token}"}
+
+        # Search inside current folder
+        search_url = (
+            f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/"
+            f"{current_folder_id}/children?$filter=name%20eq%20'{urllib.parse.quote(folder)}'"
+        )
+        search_resp = make_http_request(search_url, headers=headers)
+
+        items = search_resp.get("value", [])
+
+        if items:
+            current_folder_id = items[0]["id"]
+        else:
+            create_url = (
+                f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/"
+                f"{current_folder_id}/children"
+            )
+            create_data = {
+                "name": folder,
+                "folder": {},
+                "@microsoft.graph.conflictBehavior": "fail",
+            }
+
+            create_resp = make_http_request(
+                create_url, method="POST", headers=headers, json_data=create_data
+            )
+
+            current_folder_id = create_resp["id"]
+
+    return current_folder_id
+
+
+
+
 def upload_file(access_token, sku_folder_id, folder_name, file_path, file_name):
     """Upload file to OneDrive by folder name."""
     url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/root:/{folder_name}/{file_name}:/content"
