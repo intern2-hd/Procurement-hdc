@@ -91,6 +91,51 @@ public static getGeneratedExcel(
     });
 }
 
+public static uploadVinculumInvoice(
+  file_id: number,
+  file: File
+): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: `/project/blinkit/vinculum/process/${file_id}`,
+    formData: {
+      file,
+    },
+    mediaType: "multipart/form-data",
+    errors: {
+      400: "Invalid PDF",
+      404: "Blinkit file not found",
+      500: "Internal Server Error",
+    },
+  });
+}
+
+
+public static compareVinculumWithBlinkit(
+  file_id: number
+): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: `/project/blinkit/vinculum/compare/${file_id}`,
+    errors: {
+      404: "Data not found",
+      500: "Internal Server Error",
+    },
+  });
+}
+
+public static getVinculumComparison(
+  file_id: number
+): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: `/project/blinkit/vinculum/compare/${file_id}`,
+    errors: {
+      404: "Comparison not found",
+      500: "Internal Server Error",
+    },
+  });
+}
 
 
 }    

@@ -22,6 +22,12 @@ class BlinkitFile(db.Model):
     generated_excel_filename = db.Column(db.String(200), nullable=True)
     generated_excel_onedrive_id = db.Column(db.String(200), nullable=True)
 
+    # blink it ro file
+    uploaded_pdf_url = db.Column(db.String(500), nullable=True)
+    uploaded_pdf_filename = db.Column(db.String(300), nullable=True)
+    uploaded_pdf_onedrive_id = db.Column(db.String(200), nullable=True)
+
+
     # relationship
     ticket = db.relationship("Ticket", backref="blinkit_files")
     user = db.relationship("User")  # optional: if you want uploader info
@@ -61,6 +67,9 @@ class BlinkitFileItem(db.Model):
     ship_phone = db.Column(db.String(20), nullable=True)
     ship_state = db.Column(db.String(100), nullable=True)
     blinkit_customer_code = db.Column(db.String(100), nullable=True)
+    net_amount = db.Column(db.Float, nullable=True)
+    gst_no = db.Column(db.String(50), nullable=True)
+    
 
 
 

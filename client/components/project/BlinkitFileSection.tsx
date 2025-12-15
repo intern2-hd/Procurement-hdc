@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import BlinkitPrintLabelDialog from "@/components/ui/blinkitPrintLabelDialog";
+import BlinkitCheckList from "./BlinkitCheckList";
 
 export default function BlinkitSection({
   ticketId,
@@ -36,6 +37,7 @@ export default function BlinkitSection({
       setLoading(true);
 
       const res = await BlinkitServices.getBlinkitFile(ticketId);
+      console.log("Blinkit file data:", res);
 
       setFileData(res);
 
@@ -110,6 +112,10 @@ export default function BlinkitSection({
   const hasRoNumber = fileData?.items?.some((i: any) => i.ro_number);
   const roNumber = fileData?.items?.find((i: any) => i.ro_number)?.ro_number;
 
+  const canCheckVinculum =
+  hasRoNumber && generatedExcel?.generated_excel_url;
+
+
   return (
     <div className="p-6 rounded-2xl border shadow bg-gray-50 dark:bg-gray-900 dark:border-gray-700 transition-colors">
       <h2 className="text-2xl font-semibold mb-4 text-gray-900 dark:text-gray-100">
@@ -156,62 +162,6 @@ export default function BlinkitSection({
             </a>
           </div>
 
-          {/* ---------------- PDF / GENERATE FINAL EXCEL / DOWNLOAD FINAL ---------------- */}
-          <div className="mt-4 p-4 rounded-lg bg-gray-100 dark:bg-gray-800 border dark:border-gray-700">
-
-            {/* No PDF extracted yet → upload PDF */}
-            {!hasRoNumber ? (
-              <>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                  Upload RO / Delivery PDF
-                </h3>
-
-                <input
-                  type="file"
-                  accept=".pdf"
-                  onChange={handlePdfUpload}
-                  disabled={uploadingPdf}
-                  className="w-full border rounded-lg p-2 bg-white dark:bg-gray-700"
-                />
-
-                {uploadingPdf && (
-                  <p className="text-sm text-blue-500 animate-pulse mt-1">
-                    Extracting data from PDF...
-                  </p>
-                )}
-              </>
-            ) : generatedExcel?.generated_excel_url ? (
-              <>
-                <p className="text-sm text-green-600">
-                  Final Excel generated successfully!
-                </p>
-
-                <a
-                  href={generatedExcel.generated_excel_url}
-                  target="_blank"
-                  className="mt-3 inline-block px-4 py-2 bg-blue-600 text-white rounded-lg shadow hover:bg-blue-700"
-                >
-                  Download Final Excel
-                </a>
-              </>
-            ) : (
-              <>
-                <p className="text-sm text-green-600">
-                  PDF extracted – RO Number: <b>{roNumber}</b>
-                </p>
-
-                <button
-                  onClick={handleGenerateExcel}
-                  disabled={generatingExcel}
-                  className="mt-3 px-4 py-2 bg-green-600 text-white rounded-lg shadow hover:bg-green-700"
-                >
-                  {generatingExcel ? "Generating Excel..." : "Generate Final Excel"}
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* PRINT LABEL BUTTON */}
           <button
             onClick={() => setShowPrintDialog(true)}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg shadow hover:bg-blue-700"
@@ -249,6 +199,96 @@ export default function BlinkitSection({
             </table>
           </div>
 
+          {/* ---------------- PDF / GENERATE FINAL EXCEL / DOWNLOAD FINAL ---------------- */}
+          <div className="mt-4 p-4 rounded-lg bg-gray-100 dark:bg-gray-800 border dark:border-gray-700 space-y-4">
+
+  {/* ---------------- UPLOADED PDF INFO ---------------- */}
+  {fileData?.uploaded_pdf_url && (
+    <div className="flex items-center justify-between p-3 rounded-lg bg-white dark:bg-gray-700 border">
+      <div>
+        <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+          Uploaded RO / Delivery PDF
+        </p>
+        <p className="text-xs text-gray-500 dark:text-gray-300">
+          {fileData.uploaded_pdf_filename}
+        </p>
+      </div>
+
+      <div className="flex gap-3">
+        <a
+          href={fileData.uploaded_pdf_url}
+          target="_blank"
+          className="text-sm text-blue-600 dark:text-blue-400 underline"
+        >
+          View PDF
+        </a>
+      </div>
+    </div>
+  )}
+
+  {/* ---------------- NO PDF → UPLOAD ---------------- */}
+  {!hasRoNumber && (
+    <>
+      <h3 className="font-semibold text-gray-900 dark:text-gray-100">
+        Upload RO / Delivery PDF
+      </h3>
+
+      <input
+        type="file"
+        accept=".pdf"
+        onChange={handlePdfUpload}
+        disabled={uploadingPdf}
+        className="w-full border rounded-lg p-2 bg-white dark:bg-gray-700"
+      />
+
+      {uploadingPdf && (
+        <p className="text-sm text-blue-500 animate-pulse">
+          Extracting data from PDF...
+        </p>
+      )}
+    </>
+  )}
+
+  {/* ---------------- FINAL EXCEL READY ---------------- */}
+  {hasRoNumber && generatedExcel?.generated_excel_url && (
+    <>
+      <p className="text-sm text-green-600 font-medium">
+        Final Excel generated successfully!
+      </p>
+
+      <a
+        href={generatedExcel.generated_excel_url}
+        target="_blank"
+        className="inline-block px-4 py-2 bg-blue-600 text-white rounded-lg shadow hover:bg-blue-700"
+      >
+        Download Final Excel
+      </a>
+    </>
+  )}
+
+  {/* ---------------- PDF EXTRACTED → GENERATE EXCEL ---------------- */}
+  {hasRoNumber && !generatedExcel?.generated_excel_url && (
+    <>
+      <p className="text-sm text-green-600">
+        PDF extracted – RO Number: <b>{roNumber}</b>
+      </p>
+
+      <button
+        onClick={handleGenerateExcel}
+        disabled={generatingExcel}
+        className="px-4 py-2 bg-green-600 text-white rounded-lg shadow hover:bg-green-700"
+      >
+        {generatingExcel ? "Generating Excel..." : "Generate Final Excel"}
+      </button>
+    </>
+  )}
+
+</div>
+
+
+          {/* PRINT LABEL BUTTON */}
+          
+
           <BlinkitPrintLabelDialog
             open={showPrintDialog}
             onClose={() => setShowPrintDialog(false)}
@@ -256,6 +296,15 @@ export default function BlinkitSection({
             ticketId={ticketId}
             allSkus={allSkus}
           />
+
+         {hasRoNumber && generatedExcel?.generated_excel_url && (
+  <BlinkitCheckList
+    fileId={fileData.file_id}
+    items={fileData.items}
+  />
+)}
+
+
         </div>
       )}
     </div>
