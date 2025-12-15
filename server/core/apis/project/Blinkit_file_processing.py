@@ -37,8 +37,9 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields
 from core.models.Project.States     import State
+from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 
 
 
@@ -588,13 +589,55 @@ def get_generated_excel(user_id, user_role, file_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+ADDRESS_PREFIXES = [
+    r"\bdelivered\s*to\b",
+    r"\bdeliver\s*to\b",
+    r"\bship\s*to\b",
+    r"\bbill\s*to\b",
+]
+
+def normalize_address(address: str) -> str:
+    if not address:
+        return ""
+
+    addr = address.lower()
+    addr = addr.replace(":", " ")
+    for prefix in ADDRESS_PREFIXES:
+        addr = re.sub(prefix, "", addr, flags=re.IGNORECASE)
+
+    # Remove country & contact noise
+    addr = re.sub(r"\bindia\b", "", addr)
+    addr = re.sub(r"\bcontact\b.*", "", addr)
+
+    # Remove non-alphanumeric characters
+    addr = re.sub(r"[^a-z0-9\s]", " ", addr)
+    addr = re.sub(r"\s+", " ", addr)
+
+    return addr.strip()
+
+
+def address_match(blinkit_addr: str, vinculum_addr: str) -> bool:
+    b = normalize_address(blinkit_addr)
+    v = normalize_address(vinculum_addr)
+
+    if not b or not v:
+        return False
+
+    # Core logic: containment match
+    return v in b or b in v
+
+
 @Blinkit_file_processing_resources.route(
-    "/vinculum/upload/<int:file_id>",
+    "/vinculum/process/<int:file_id>",  # NEW ROUTE
     methods=["POST"]
 )
 @check_jwt
 @role_required([1,2,3,4,5,6,7,8,9,10,11])
-def upload_vinculum_invoice(user_id, user_role, file_id):
+def process_vinculum_invoice(user_id, user_role, file_id):
+    """
+    Handles PDF upload, invoice extraction, DB saving, and comparison
+    in a single API call.
+    """
     try:
         pdf_file = request.files.get("file")
         if not pdf_file:
@@ -607,36 +650,31 @@ def upload_vinculum_invoice(user_id, user_role, file_id):
         if not blinkit_file:
             return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
-        # ---------------- TEMP SAVE ----------------
+        # ---------------- 1. TEMP SAVE & EXTRACT DATA ----------------
+        # (Same logic as original upload_vinculum_invoice)
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
-
         temp_name = f"{uuid4().hex}.pdf"
         temp_path = os.path.join(temp_dir, temp_name)
         pdf_file.save(temp_path)
 
-        # ---------------- EXTRACT DATA ----------------
         extracted = extract_vinculum_invoice_fields(temp_path)
-        # expected keys:
-        # ro_number, ship_address, net_amount, gst_no
-
-        # ---------------- UPLOAD TO DRIVE ----------------
+        
+        # ---------------- 2. UPLOAD TO DRIVE ----------------
+        # (Same logic as original upload_vinculum_invoice)
         token = get_token()
-
         folder_id = ensure_multi_folder(
             token,
             "demo_blinkit_file",
             f"ticket_{blinkit_file.ticket_id}",
             "vinculum_invoices"
         )
-
         onedrive_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
             file_path=temp_path,
             file_name=pdf_file.filename
         )
-
         public_link = get_public_link(token, onedrive_id)
         view_url = public_link["link"]["webUrl"].split("?")[0]
 
@@ -645,7 +683,8 @@ def upload_vinculum_invoice(user_id, user_role, file_id):
         except:
             pass
 
-        # ---------------- SAVE DB ----------------
+        # ---------------- 3. SAVE DB (Invoice & Data) ----------------
+        # (Same logic as original upload_vinculum_invoice)
         invoice = VinculumInvoice(
             blinkit_file_id=file_id,
             invoice_filename=pdf_file.filename,
@@ -654,7 +693,7 @@ def upload_vinculum_invoice(user_id, user_role, file_id):
             uploaded_by=user_id
         )
         db.session.add(invoice)
-        db.session.flush()  # get invoice.id
+        db.session.flush()
 
         invoice_data = VinculumInvoiceData(
             vinculum_invoice_id=invoice.id,
@@ -665,13 +704,58 @@ def upload_vinculum_invoice(user_id, user_role, file_id):
             raw_extracted=extracted
         )
         db.session.add(invoice_data)
+        db.session.flush() # Ensure invoice_data is available for comparison save
 
+        # ---------------- 4. PERFORM COMPARISON (New Merged Logic) ----------------
+        
+        # Fetch Blinkit data (Only need to query once now)
+        blinkit_item = BlinkitFileItem.query.filter_by(file_id=file_id).first()
+        if not blinkit_item:
+            # We uploaded the file, but can't compare. Still save DB and return.
+            db.session.commit()
+            return APIResponse.respond({
+                "message": "Upload successful, but Blinkit items not found for comparison.",
+                "invoice_id": invoice.id,
+                "extracted": invoice_data.raw_extracted,
+                "comparison": None,
+                "pdf": {"view_url": view_url, "filename": pdf_file.filename}
+            }, 200)
+
+        # The new invoice_data is already available, no need for VinculumInvoiceData.query
+
+        comparison = {
+            "ro_number": {
+                "blinkit": blinkit_item.ro_number,
+                "vinculum": invoice_data.ro_number,
+                "match": blinkit_item.ro_number == invoice_data.ro_number
+            },
+            "gst_no": {
+                "blinkit": blinkit_item.gst_no,
+                "vinculum": invoice_data.gst_no,
+                "match": blinkit_item.gst_no == invoice_data.gst_no
+            },
+            "net_amount": {
+                "blinkit": blinkit_item.net_amount,
+                "vinculum": invoice_data.net_amount,
+                "match": abs((blinkit_item.net_amount or 0) - (invoice_data.net_amount or 0)) < 0.01
+            },
+            "ship_address": {
+                "blinkit": blinkit_item.ship_address,
+                "vinculum": invoice_data.ship_address,
+                "match": address_match(blinkit_item.ship_address, invoice_data.ship_address)
+            }
+        }
+
+        # Save comparison result
+        invoice_data.comparison_result = comparison
         db.session.commit()
 
+        # ---------------- 5. FINAL RESPONSE ----------------
         return APIResponse.respond({
-            "message": "Vinculum invoice uploaded & extracted",
+            "message": "Vinculum invoice processed, uploaded & compared successfully",
             "invoice_id": invoice.id,
             "extracted": invoice_data.raw_extracted,
+            "comparison": comparison, # Return comparison data directly
             "pdf": {
                 "view_url": view_url,
                 "filename": pdf_file.filename
@@ -679,78 +763,54 @@ def upload_vinculum_invoice(user_id, user_role, file_id):
         }, 200)
 
     except Exception as e:
+        # Rollback in case of any error during the long process
         return HDCoError.server_error(rollback_db=True, error=e)
 
-
+        
 @Blinkit_file_processing_resources.route(
     "/vinculum/compare/<int:file_id>",
-    methods=["POST"]
+    methods=["GET"]
 )
 @check_jwt
-def compare_vinculum_with_blinkit(user_id, user_role, file_id):
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def get_vinculum_comparison(user_id, user_role, file_id):
     try:
-        # -------- Blinkit Data --------
-        blinkit_item = BlinkitFileItem.query.filter_by(
-            file_id=file_id
-        ).first()
-
-        if not blinkit_item:
-            return APIResponse.respond(
-                {"message": "Blinkit items not found"}, 404
-            )
-
-        # -------- Latest Vinculum Data --------
-        vinculum_data = (
-            VinculumInvoiceData.query
-            .join(VinculumInvoice)
+        record = (
+            db.session.query(VinculumInvoiceData, VinculumInvoice)
+            .join(VinculumInvoice, VinculumInvoice.id == VinculumInvoiceData.vinculum_invoice_id)
             .filter(VinculumInvoice.blinkit_file_id == file_id)
             .order_by(VinculumInvoice.uploaded_at.desc())
             .first()
         )
 
-        if not vinculum_data:
+        if not record:
             return APIResponse.respond(
-                {"message": "Vinculum invoice not uploaded"}, 404
+                {"message": "No Vinculum invoice found"}, 404
             )
 
-        # -------- Compare --------
-        comparison = {
-            "ro_number": {
-                "blinkit": blinkit_item.ro_number,
-                "vinculum": vinculum_data.ro_number,
-                "match": blinkit_item.ro_number == vinculum_data.ro_number
-            },
-            "gst_no": {
-                "blinkit": blinkit_item.gst_no,
-                "vinculum": vinculum_data.gst_no,
-                "match": blinkit_item.gst_no == vinculum_data.gst_no
-            },
-            "net_amount": {
-                "blinkit": blinkit_item.net_amount,
-                "vinculum": vinculum_data.net_amount,
-                "match": abs(
-                    (blinkit_item.net_amount or 0) -
-                    (vinculum_data.net_amount or 0)
-                ) < 0.01
-            },
-            "ship_address": {
-                "blinkit": blinkit_item.ship_address,
-                "vinculum": vinculum_data.ship_address,
-                "match": normalize_address(
-                    blinkit_item.ship_address
-                ) == normalize_address(
-                    vinculum_data.ship_address
-                )
-            }
-        }
+        invoice_data, invoice = record
+
+        if not invoice_data.comparison_result:
+            return APIResponse.respond(
+                {"message": "Comparison not available"}, 404
+            )
 
         return APIResponse.respond({
             "file_id": file_id,
-            "comparison": comparison
+            "comparison": invoice_data.comparison_result,
+            "uploaded_at": invoice.uploaded_at,
+            "pdf": {
+                "view_url": invoice.invoice_url,
+                "filename": invoice.invoice_filename
+            }
         }, 200)
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=True, error=e)
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
+
 
 
 

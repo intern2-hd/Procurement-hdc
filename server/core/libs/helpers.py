@@ -564,24 +564,82 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
 
 
 
+def _extract_amount(text: str) -> Optional[float]:
+    amount_patterns = [
+        r"Net\s*Amount\s*[:\-]?\s*₹?\s*([\d,]+\.\d+)",
+        r"Grand\s*Total\s*[:\-]?\s*₹?\s*([\d,]+\.\d+)",
+        r"Total\s*Invoice\s*Value\s*[:\-]?\s*₹?\s*([\d,]+\.\d+)",
+    ]
 
-def _extract_amount(text: str):
+    for pat in amount_patterns:
+        m = re.search(pat, text, re.I)
+        if m:
+            return float(m.group(1).replace(",", ""))
+
+    return None
+
+
+# ---------------------------------------------------------
+# Address Extraction (Vinculum-style)
+# ---------------------------------------------------------
+def _extract_address(lines) -> Optional[str]:
+    """
+    Vinculum invoices usually have:
+    Ship To / Bill To blocks
+    """
+
+    stop_keywords = re.compile(
+        r"\b(gst|gstin|invoice|total|amount|item|hsn|date)\b",
+        re.I
+    )
+
+    candidates = []
+
+    for i, ln in enumerate(lines):
+        if re.search(r"(Ship\s*To|Delivery\s*Address)", ln, re.I):
+            block = []
+
+            for j in range(i + 1, min(i + 15, len(lines))):
+                l = lines[j]
+                if not l:
+                    break
+                if stop_keywords.search(l):
+                    break
+                block.append(l)
+
+            if block:
+                candidates.append(block)
+
+    if not candidates:
+        return None
+
+    # Pick the longest block (most reliable)
+    chosen = max(candidates, key=len)
+    return " ".join(chosen).strip()
+
+
+def _extract_ro_number(text: str):
     match = re.search(
-        r"(Net\s*Amount|Grand\s*Total)[:\-]?\s*₹?\s*([\d,]+\.\d{2})",
+        r"Extern\s*Order\s*No\s*[:\-]?\s*([0-9A-Za-z\-\/]+)",
         text,
         re.IGNORECASE
     )
-    if not match:
+    return match.group(1).strip() if match else None
+
+
+def _extract_billing_address(text: str):
+    """
+    Extract multiline Billing Address block
+    Stops at GST / Total / Invoice keywords
+    """
+    if not text:
         return None
 
-    return float(match.group(2).replace(",", ""))
+    text = text.replace("\xa0", " ")
 
-def _extract_address(text: str):
-    """
-    Basic multiline address extraction
-    """
+    # 1️⃣ Find the Billing/Shipping Address block
     match = re.search(
-        r"Ship\s*To\s*Address[:\-]?\s*(.+?)GST",
+        r"(Billing Address\s*Shipping Address|Shipping Address\s*Billing Address|Shipping Address|Billing Address)(.*)",
         text,
         re.IGNORECASE | re.DOTALL
     )
@@ -589,97 +647,114 @@ def _extract_address(text: str):
     if not match:
         return None
 
-    address = match.group(1)
-    return " ".join(address.split())
+    address_block = match.group(2)
 
+    # 2️⃣ Stop at known terminating keywords
+    stop_keywords = [
+        r"\bGSTIN\b",
+        r"\bPAN\b",
+        r"\bPAN/IT\b",
+        r"\bIndia\b",
+        r"\bContact\b",
+    ]
 
-def normalize_address(address: str) -> str:
-    if not address:
-        return ""
+    for kw in stop_keywords:
+        split = re.split(kw, address_block, flags=re.IGNORECASE)
+        address_block = split[0]
 
-    address = address.lower()
-    address = re.sub(r"[^a-z0-9\s]", "", address)
+    # 3️⃣ Stop at STATE + PINCODE (authoritative end)
+    state_pin_match = re.search(
+        r"(.*?(Haryana|Delhi|UP|Uttar Pradesh|Maharashtra|Karnataka|Gujarat|Tamil Nadu)[\s,\-]*\d{6})",
+        address_block,
+        re.IGNORECASE | re.DOTALL
+    )
+
+    if state_pin_match:
+        address_block = state_pin_match.group(1)
+
+    # 4️⃣ Cleanup formatting
+    lines = address_block.splitlines()
+
+    cleaned_lines = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        cleaned_lines.append(line)
+
+    address = " ".join(cleaned_lines)
+
+    # Normalize spaces
     address = re.sub(r"\s+", " ", address)
 
     return address.strip()
-
-
-def compare_values(a, b):
-    if a is None or b is None:
-        return False
-    return str(a).strip().lower() == str(b).strip().lower()
-
-
-def compare_amount(a, b, tolerance=0.01):
-    if a is None or b is None:
-        return False
-    return abs(float(a) - float(b)) <= tolerance
-
-comparison = {
-    "ro_number": {
-        "blinkit": blinkit_item.ro_number,
-        "vinculum": vinculum_data.ro_number,
-        "match": compare_values(
-            blinkit_item.ro_number,
-            vinculum_data.ro_number
-        )
-    },
-    "gst_no": {
-        "blinkit": blinkit_item.gst_no,
-        "vinculum": vinculum_data.gst_no,
-        "match": compare_values(
-            blinkit_item.gst_no,
-            vinculum_data.gst_no
-        )
-    },
-    "net_amount": {
-        "blinkit": blinkit_item.net_amount,
-        "vinculum": vinculum_data.net_amount,
-        "match": compare_amount(
-            blinkit_item.net_amount,
-            vinculum_data.net_amount
-        )
-    },
-    "ship_address": {
-        "blinkit": blinkit_item.ship_address,
-        "vinculum": vinculum_data.ship_address,
-        "match": normalize_address(
-            blinkit_item.ship_address
-        ) == normalize_address(
-            vinculum_data.ship_address
-        )
-    }
-}
-
 
 
 
 def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     """
     Extract required fields from Vinculum invoice PDF
-    Fields to compare:
-    - ro_number
-    - ship_address
-    - net_amount
-    - gst_no
     """
 
-    # 👉 You already have a PDF text extractor
-    text = extract_text_from_pdf(pdf_path)  # your existing util
+    reader = PdfReader(pdf_path)
+    text = ""
+    for page in reader.pages:
+        text += (page.extract_text() or "") + "\n"
 
-    def find(pattern):
-        match = re.search(pattern, text, re.IGNORECASE)
-        return match.group(1).strip() if match else None
+    text = text.replace("\xa0", " ").strip()
 
     extracted = {
-        "ro_number": find(r"RO\s*No[:\-]?\s*([A-Z0-9\-\/]+)"),
-        "gst_no": find(r"GST(?:IN)?[:\-]?\s*([0-9A-Z]{15})"),
+        "ro_number": _extract_ro_number(text),
+        "gst_no": re.search(
+            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
+            text
+        ).group(0) if re.search(
+            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
+            text
+        ) else None,
         "net_amount": _extract_amount(text),
-        "ship_address": _extract_address(text),
+        "ship_address": _extract_billing_address(text),
         "raw_text": text[:5000]  # optional debug
     }
 
     return extracted
+
+
+
+
+
+# ---------------------------------------------------------
+# Main Vinculum Extractor
+# ---------------------------------------------------------
+def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
+    """
+    Extract required fields from Vinculum invoice PDF
+    """
+
+    reader = PdfReader(pdf_path)
+    text = ""
+    for page in reader.pages:
+        text += (page.extract_text() or "") + "\n"
+
+    text = text.replace("\xa0", " ").strip()
+    print("Extracting Vinculum invoice fields...",text)
+
+    extracted = {
+        "ro_number": _extract_ro_number(text),
+        "gst_no": re.search(
+            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
+            text
+        ).group(0) if re.search(
+            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
+            text
+        ) else None,
+        "net_amount": _extract_amount(text),
+        "ship_address": _extract_billing_address(text),
+        "raw_text": text[:5000]  # optional debug
+    }
+
+    return extracted
+
 
 
 # def _read_file_to_dataframe(file):

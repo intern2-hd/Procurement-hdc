@@ -55,6 +55,8 @@ class VinculumInvoiceData(db.Model):
     # -------- raw extracted data (optional but VERY useful) --------
     raw_extracted = db.Column(db.JSON, nullable=True)
 
+    comparison_result = db.Column(db.JSON, nullable=True)
+
     extracted_at = db.Column(
         db.DateTime(),
         default=helpers.get_ist_now,
@@ -65,4 +67,4 @@ class VinculumInvoiceData(db.Model):
     invoice = db.relationship(
         "VinculumInvoice",
         backref=db.backref("extracted_data", uselist=False)
-    )
+    )    
