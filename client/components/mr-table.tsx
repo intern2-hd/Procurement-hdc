@@ -1,10 +1,18 @@
 import { ColumnDef, HeaderContext } from "@tanstack/react-table";
-import { ArrowUpDown } from "lucide-react";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
-import { MR } from "@/middleware/models/procurement/MR";
-import { Eye } from "lucide-react";
+import { MR as BaseMR } from "@/middleware/models/procurement/MR";
+import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { PoReceivedDialog } from "./PoReceivedDialog";
+
+export type MR = BaseMR & {
+  vendor_informed: boolean; // The field received from the backend
+  po_drive_id: string | null; // Necessary for checking if PO is released
+  vendor_name?: string;
+  vendor_phone?: string;
+};
 
 // Function to sort columns by clicking on headers
 const sortHeader =
@@ -35,6 +43,52 @@ function dateToTick(date: string) {
   );
 }
 
+const renderVendorInformedCell = (
+  row: { original: MR },
+  setIsDialogOpen: (state: boolean) => void,
+  setSelectedMR: (mr: MR) => void,
+) => {
+  const isReleased = !!row.original.po_drive_id;
+  const isVendorInformed = row.original.vendor_informed;
+
+  // 1. Success State: Vendor has been informed
+  if (isVendorInformed) {
+    return (
+      <div className="flex justify-center text-green-600">
+        <CheckCircle2 className="h-5 w-5" />
+      </div>
+    );
+  }
+
+  // 2. Actionable State: PO is released, but vendor not informed yet
+  if (isReleased && !isVendorInformed) {
+    return (
+      <div className="flex justify-center">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 text-blue-600 hover:text-blue-700 hover:bg-blue-50 gap-2 font-medium border border-dashed border-blue-200"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedMR(row.original);
+            setIsDialogOpen(true);
+          }}
+        >
+          <MessageSquarePlus className="h-4 w-4" />
+          Inform
+        </Button>
+      </div>
+    );
+  }
+
+  // 3. Waiting State: PO not even released yet (Grayed out/Disabled look)
+  return (
+    <div className="flex justify-center text-gray-400 italic text-xs">
+      Waiting for PO
+    </div>
+  );
+};
+
 export type Payment = {
   mrid: string;
   owner: string;
@@ -56,9 +110,14 @@ export type Payment = {
 
 type MRTableProps = {
   data: MR[];
+  onVendorInformed: () => void;
 };
 
-const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
+const getColumns = (
+  router: ReturnType<typeof useRouter>,
+  setIsDialogOpen: (state: boolean) => void,
+  setSelectedMR: (mr: MR) => void,
+): ColumnDef<MR>[] => [
   {
     id: "view",
     header: "View",
@@ -155,6 +214,12 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
     },
   },
   {
+    accessorKey: "vendor_informed",
+    header: "Vendor Informed",
+    cell: ({ row }) =>
+      renderVendorInformedCell(row, setIsDialogOpen, setSelectedMR),
+  },
+  {
     accessorKey: "purchase_booking_ref_number",
     header: "Purchase Book Ref No",
   },
@@ -172,12 +237,26 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
   },
 ];
 
-export function MRTable({ data }: MRTableProps) {
+export function MRTable({ data, onVendorInformed }: MRTableProps) {
   const router = useRouter();
-  const columns = getColumns(router);
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [selectedMR, setSelectedMR] = useState<MR | null>(null);
+  const columns = getColumns(router, setIsDialogOpen, setSelectedMR);
   return (
     <div className="w-full pb-6">
       <DataTable columns={columns} data={data} />
+      {selectedMR && (
+        <PoReceivedDialog
+          mr={selectedMR}
+          isOpen={isDialogOpen}
+          onOpenChange={setIsDialogOpen}
+          onSuccess={() => {
+            setIsDialogOpen(false);
+            setSelectedMR(null);
+            onVendorInformed();
+          }}
+        />
+      )}
     </div>
   );
 }
