@@ -5,7 +5,6 @@ import time
 import threading
 import logging
 
-# import pdfplumber
 from pypdf import PdfReader
 import re
 import pytesseract
