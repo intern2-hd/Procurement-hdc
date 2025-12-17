@@ -107,3 +107,4 @@ bidict==0.23.1
 pypdf==4.2.0
 pdf2image==1.17.0
 pytesseract==0.3.13
+pdfplumber==0.11.4

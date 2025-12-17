@@ -4,12 +4,11 @@ from uuid import uuid4
 import time
 import threading
 import logging
-
-# import pdfplumber
 from pypdf import PdfReader
 import re
 import pytesseract
 from pdf2image import convert_from_path
+
 
 import pandas as pd
 from core import app, db, cache
