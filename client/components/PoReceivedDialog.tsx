@@ -86,8 +86,8 @@ export const PoReceivedDialog: React.FC<PoReceivedDialogProps> = ({
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader className="space-y-2">
-          <DialogTitle className="text-lg font-semibold">
-            Confirm Vendor Informed – PO #{mr.po_number || mr.id}
+          <DialogTitle className="text-lg font-semibold mb-2">
+            Confirm Vendor Informed – PO <br />#{mr.po_number || mr.id}
           </DialogTitle>
 
           <p className="text-sm text-muted-foreground">

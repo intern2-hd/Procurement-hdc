@@ -1,9 +1,8 @@
 import { ColumnDef, HeaderContext } from "@tanstack/react-table";
-import { ArrowUpDown } from "lucide-react";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
 import { MR as BaseMR } from "@/middleware/models/procurement/MR";
-import { Eye } from "lucide-react";
+import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { PoReceivedDialog } from "./PoReceivedDialog";
@@ -49,35 +48,45 @@ const renderVendorInformedCell = (
   setIsDialogOpen: (state: boolean) => void,
   setSelectedMR: (mr: MR) => void,
 ) => {
-  // Check if PO has been released (po_drive_id is the marker for PO Released)
   const isReleased = !!row.original.po_drive_id;
   const isVendorInformed = row.original.vendor_informed;
 
-  // Display based on current status
-  const content = isVendorInformed ? (
-    <span className="text-green-600 font-bold">✅</span>
-  ) : (
-    <span className="text-red-600 font-bold">❌</span>
-  );
-
-  // Only enable click if the PO has been released
-  if (isReleased && !isVendorInformed) {
+  // 1. Success State: Vendor has been informed
+  if (isVendorInformed) {
     return (
-      <div
-        className="cursor-pointer font-bold underline decoration-dotted hover:text-blue-600 transition-colors"
-        onClick={(e) => {
-          e.stopPropagation();
-          setSelectedMR(row.original);
-          setIsDialogOpen(true);
-        }}
-      >
-        {content}
+      <div className="flex justify-center text-green-600">
+        <CheckCircle2 className="h-5 w-5" />
       </div>
     );
   }
 
-  // Static content if PO is not released
-  return <div className="text-center">{content}</div>;
+  // 2. Actionable State: PO is released, but vendor not informed yet
+  if (isReleased && !isVendorInformed) {
+    return (
+      <div className="flex justify-center">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 text-blue-600 hover:text-blue-700 hover:bg-blue-50 gap-2 font-medium border border-dashed border-blue-200"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedMR(row.original);
+            setIsDialogOpen(true);
+          }}
+        >
+          <MessageSquarePlus className="h-4 w-4" />
+          Inform
+        </Button>
+      </div>
+    );
+  }
+
+  // 3. Waiting State: PO not even released yet (Grayed out/Disabled look)
+  return (
+    <div className="flex justify-center text-gray-400 italic text-xs">
+      Waiting for PO
+    </div>
+  );
 };
 
 export type Payment = {
