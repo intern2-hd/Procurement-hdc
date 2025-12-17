@@ -12,7 +12,7 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
-from flask import Blueprint, request
+from flask import Blueprint, request,send_file
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -23,6 +23,10 @@ from core.models.Project.Notification_ticket import TicketNotification
 from sqlalchemy import func, cast, Integer
 from collections import defaultdict
 from sqlalchemy.orm import selectinload, contains_eager, aliased
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, Alignment
+from io import BytesIO
 
 ticket_resources = Blueprint("ticket_resources", __name__)
 
@@ -103,7 +107,7 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
     return max(0, available_qty)  # Ensure it doesn't return negative
 
 
-BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code"]
+BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code","category"]
 
 
 def validate_product_for_blinkit(product: Product):
@@ -1333,3 +1337,66 @@ def get_sku_global_capacity_with_details(user_id, user_role):
     except Exception as e:
         print(f"Server Error in global capacity with details: {e}")
         return HDCoError.server_error(rollback_db=False, error=e)
+    
+@ticket_resources.route("/generate-sku-excel", methods=["GET"], strict_slashes=False)
+
+def generate_sku_excel():
+    try:
+        project_id = request.args.get("project_id", type=int)
+        if not project_id:
+            return APIResponse.respond({"error": "project_id is required"}, 400)
+
+        # Load ticket → load ticket.skus → load sku.product
+        ticket = (
+            db.session.query(Ticket)
+            .options(
+                selectinload(Ticket.skus).selectinload(TicketSku.sku)
+            )
+            .filter(Ticket.project_id == project_id)
+            .first()
+        )
+
+        if not ticket:
+            return APIResponse.respond({"error": "Ticket not found"}, 404)
+
+        # Create Excel
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "SKUs"
+
+        ws.append(["SKU ID", "SKU Code", "Qty","UOM"])
+
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+
+        # Populate rows
+        for s in ticket.skus:
+            product = s.sku  # Product object
+
+            sku_code = product.sku if product else f"SKU-{s.sku_id}"
+            sku_uom = product.unit_of_measure if product else "N/A"
+
+            ws.append([
+                s.sku_id,
+                sku_code,     # <-- HERE is the SKU code you want
+                s.qty,
+                sku_uom
+            ])
+
+        # Save to memory
+        output = BytesIO()
+        wb.save(output)
+        output.seek(0)
+
+        filename = f"ticket_{project_id}_skus.xlsx"
+
+        # Return file
+        return send_file(
+            output,
+            as_attachment=True,
+            download_name=filename,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
