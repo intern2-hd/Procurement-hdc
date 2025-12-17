@@ -4,7 +4,8 @@ from uuid import uuid4
 import time
 import threading
 import logging
-import pdfplumber
+
+# import pdfplumber
 from pypdf import PdfReader
 import re
 import pytesseract
