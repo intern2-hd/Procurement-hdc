@@ -72,10 +72,11 @@ const MrSkuBifurcationRowComponent = ({
   const currentPrId = form.watch(`sku_bifurcation.${index}.prid`);
   const currentRfqId = form.watch(`sku_bifurcation.${index}.rfqid`);
   const currentSkuCode = form.watch(`sku_bifurcation.${index}.sku`); // SKU code string for display/lookup
-  const formFields = form.watch("sku_bifurcation"); // Dependency for cross-row usage check
+  const formFields = form.getValues("sku_bifurcation");
 
   // 2. Memoize filtered SKU options (runs only when PR/RFQ changes)
   const filteredSkuOptions = useMemo(() => {
+    if (!currentPrId || !currentRfqId) return [];
     return getFilteredSkuOptions(
       currentPrId,
       currentRfqId,
@@ -84,7 +85,7 @@ const MrSkuBifurcationRowComponent = ({
       form.watch,
       formFields,
     );
-  }, [currentPrId, currentRfqId, index, pendingMRs, formFields, form.watch]);
+  }, [currentPrId, currentRfqId, index, pendingMRs, formFields]);
 
   // 3. Data lookups for Inventory/Images rely only on the SKU code
   const inventoryData = inventoryLookup[currentSkuCode];
@@ -93,7 +94,7 @@ const MrSkuBifurcationRowComponent = ({
 
   return (
     <div
-      key={form.getValues(`sku_bifurcation.${index}.pr_line_item_id`) ?? index} // Use unique ID in key if available
+      // key={form.getValues(`sku_bifurcation.${index}.pr_line_item_id`) ?? index} // Use unique ID in key if available
       className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 p-4 border border-gray-400 rounded-lg items-end"
     >
       {/* 1. PR ID */}

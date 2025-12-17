@@ -187,6 +187,8 @@ export default function EditMRForm({
   const [isRemoving, setIsRemoving] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [poUploadIssue, setPoUploadIssue] = useState<any | null>(null);
+  const [pendingPOFile, setPendingPOFile] = useState<File | null>(null);
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -405,17 +407,35 @@ export default function EditMRForm({
   }
 
   // PO Upload Function
-  async function onPOUpload(file: File) {
+  async function onPOUpload(file: File, force = false) {
+    if (!force) {
+      setPendingPOFile(file);
+    }
+
     setIsSubmitting(true);
-    console.log("File uploaded");
-    MRService.patchPOUpload(mrData.id, file)
-      .then((response) => {
-        console.log(response);
+
+    MRService.patchPOUpload(mrData.id, file, force)
+      .then(() => {
         toast.success("PO Uploaded Successfully!");
-        setIsSubmitting(false);
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error("Po Upload Error: ", err));
+      .catch((err) => {
+        const apiData =
+          err?.body?.data || err?.response?.data?.data || err?.response?.data;
+
+        if (err?.status === 409 && apiData?.status === "needs_confirmation") {
+          setPoUploadIssue(apiData);
+          return;
+        }
+
+        if (apiData?.status === "blocked") {
+          setPoUploadIssue(apiData);
+          return;
+        }
+
+        toast.error(apiData?.message || "Failed to upload PO");
+      })
+      .finally(() => setIsSubmitting(false));
   }
 
   // PO Download Function
@@ -1691,6 +1711,95 @@ export default function EditMRForm({
             <></>
           )}
         </div>
+        {poUploadIssue && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+            <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg shadow-lg w-full max-w-2xl p-6">
+              <h2 className="text-lg font-semibold mb-2">
+                {poUploadIssue.status === "blocked"
+                  ? "PO Validation Failed (Hard Block)"
+                  : "PO Validation Requires Confirmation"}
+              </h2>
+
+              <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+                {poUploadIssue.message}
+              </p>
+
+              <div className="border rounded-md overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-100 dark:bg-gray-800">
+                    <tr>
+                      <th className="p-2 text-left text-gray-700 dark:text-gray-200">
+                        Field
+                      </th>
+                      <th className="p-2 text-left text-gray-700 dark:text-gray-200">
+                        Expected
+                      </th>
+                      <th className="p-2 text-left text-gray-700 dark:text-gray-200">
+                        Found in PDF
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {poUploadIssue.status === "blocked" &&
+                      poUploadIssue.errors?.map((err: any, idx: number) => (
+                        <tr
+                          key={idx}
+                          className="border-t border-gray-200 dark:border-gray-700"
+                        >
+                          <td className="p-2 font-medium">{err.field}</td>
+                          <td className="p-2 text-green-700 dark:text-green-400">
+                            {err.expected}
+                          </td>
+                          <td className="p-2 text-red-700 dark:text-red-400">
+                            {err.found}
+                          </td>
+                        </tr>
+                      ))}
+
+                    {poUploadIssue.status !== "blocked" &&
+                      poUploadIssue.expected &&
+                      Object.keys(poUploadIssue.expected).map(
+                        (key: string, idx: number) => (
+                          <tr key={idx} className="border-t">
+                            <td className="p-2 font-medium">{key}</td>
+                            <td className="p-2 text-green-700">
+                              {poUploadIssue.expected[key]}
+                            </td>
+                            <td className="p-2 text-red-700">
+                              {poUploadIssue.extracted[key]}
+                            </td>
+                          </tr>
+                        ),
+                      )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end gap-3 mt-4">
+                <Button variant="outline" onClick={() => setPoUploadIssue(null)}>
+                  Cancel
+                </Button>
+
+                {poUploadIssue.can_force_submit && (
+                  <Button
+                    variant="destructive"
+                    onClick={() => {
+                      if (!pendingPOFile) {
+                        toast.error("No file available to force submit");
+                        return;
+                      }
+
+                      setPoUploadIssue(null);
+                      onPOUpload(pendingPOFile, true);
+                    }}
+                  >
+                    Force Submit
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </form>
     </Form>
   );
