@@ -2,9 +2,18 @@ import { ColumnDef, HeaderContext } from "@tanstack/react-table";
 import { ArrowUpDown } from "lucide-react";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
-import { MR } from "@/middleware/models/procurement/MR";
+import { MR as BaseMR } from "@/middleware/models/procurement/MR";
 import { Eye } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { PoReceivedDialog } from "./PoReceivedDialog";
+
+export type MR = BaseMR & {
+  vendor_informed: boolean; // The field received from the backend
+  po_drive_id: string | null; // Necessary for checking if PO is released
+  vendor_name?: string;
+  vendor_phone?: string;
+};
 
 // Function to sort columns by clicking on headers
 const sortHeader =
@@ -35,6 +44,42 @@ function dateToTick(date: string) {
   );
 }
 
+const renderVendorInformedCell = (
+  row: { original: MR },
+  setIsDialogOpen: (state: boolean) => void,
+  setSelectedMR: (mr: MR) => void,
+) => {
+  // Check if PO has been released (po_drive_id is the marker for PO Released)
+  const isReleased = !!row.original.po_drive_id;
+  const isVendorInformed = row.original.vendor_informed;
+
+  // Display based on current status
+  const content = isVendorInformed ? (
+    <span className="text-green-600 font-bold">✅</span>
+  ) : (
+    <span className="text-red-600 font-bold">❌</span>
+  );
+
+  // Only enable click if the PO has been released
+  if (isReleased && !isVendorInformed) {
+    return (
+      <div
+        className="cursor-pointer font-bold underline decoration-dotted hover:text-blue-600 transition-colors"
+        onClick={(e) => {
+          e.stopPropagation();
+          setSelectedMR(row.original);
+          setIsDialogOpen(true);
+        }}
+      >
+        {content}
+      </div>
+    );
+  }
+
+  // Static content if PO is not released
+  return <div className="text-center">{content}</div>;
+};
+
 export type Payment = {
   mrid: string;
   owner: string;
@@ -56,9 +101,14 @@ export type Payment = {
 
 type MRTableProps = {
   data: MR[];
+  onVendorInformed: () => void;
 };
 
-const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
+const getColumns = (
+  router: ReturnType<typeof useRouter>,
+  setIsDialogOpen: (state: boolean) => void,
+  setSelectedMR: (mr: MR) => void,
+): ColumnDef<MR>[] => [
   {
     id: "view",
     header: "View",
@@ -155,6 +205,12 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
     },
   },
   {
+    accessorKey: "vendor_informed",
+    header: "Vendor Informed",
+    cell: ({ row }) =>
+      renderVendorInformedCell(row, setIsDialogOpen, setSelectedMR),
+  },
+  {
     accessorKey: "purchase_booking_ref_number",
     header: "Purchase Book Ref No",
   },
@@ -172,12 +228,26 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<MR>[] => [
   },
 ];
 
-export function MRTable({ data }: MRTableProps) {
+export function MRTable({ data, onVendorInformed }: MRTableProps) {
   const router = useRouter();
-  const columns = getColumns(router);
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [selectedMR, setSelectedMR] = useState<MR | null>(null);
+  const columns = getColumns(router, setIsDialogOpen, setSelectedMR);
   return (
     <div className="w-full pb-6">
       <DataTable columns={columns} data={data} />
+      {selectedMR && (
+        <PoReceivedDialog
+          mr={selectedMR}
+          isOpen={isDialogOpen}
+          onOpenChange={setIsDialogOpen}
+          onSuccess={() => {
+            setIsDialogOpen(false);
+            setSelectedMR(null);
+            onVendorInformed();
+          }}
+        />
+      )}
     </div>
   );
 }

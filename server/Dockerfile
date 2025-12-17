@@ -15,7 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     libssl-dev \
     wget \
-    ca-certificates && \
+    ca-certificates \
+    tesseract-ocr \
+    poppler-utils && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

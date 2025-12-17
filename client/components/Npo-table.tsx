@@ -33,7 +33,6 @@ type OprTableProps = {
   detailsCache: Record<string, PoVendorDetails>;
   loadingPo: string | null;
   onFetchDetails: (orderNumber: string) => void;
-  
 };
 
 // Function to sort columns
@@ -127,48 +126,42 @@ const getColumns = (
     },
   },
   {
-  accessorKey: "order_number",
-  header: sortHeader("Order Number"),
-  cell: ({ row }) => {
-    const parentRow = row.getParentRow();
+    accessorKey: "order_number",
+    header: sortHeader("Order Number"),
+    cell: ({ row }) => {
+      const parentRow = row.getParentRow();
 
+      if (
+        parentRow &&
+        row.original.order_number === parentRow.original.order_number
+      ) {
+        return "";
+      }
 
-    if (
-      parentRow &&
-      row.original.order_number === parentRow.original.order_number
-    ) {
-      return "";
-    }
+      const displayOrderNumber =
+        row.depth === 1 ? (
+          <span className="font-semibold">{row.original.order_number}</span>
+        ) : (
+          row.original.order_number
+        );
 
-    const displayOrderNumber =
-      row.depth === 1 ? (
-        <span className="font-semibold">{row.original.order_number}</span>
-      ) : (
-        row.original.order_number
+      const orderNumber = row.original.order_number.replace(/,/g, "/");
+
+      // Make it a Link that goes to the detail page
+      return (
+        <Button
+          variant="link"
+          onClick={() => {
+            window.open(`/procurement/po-processing/${orderNumber}`, "_blank");
+          }}
+          className="text-primary hover:underline"
+        >
+          {displayOrderNumber}
+        </Button>
       );
-
-
-      const orderNumber = row.original.order_number.replace(/,/g, '/');
-
-      
-
-
-    // Make it a Link that goes to the detail page
-    return (
-      <Button
-  variant="link"
-  onClick={() => {
-    window.open(`/procurement/po-processing/${orderNumber}`, "_blank");
-  }}
-  className="text-primary hover:underline"
->
-  {displayOrderNumber}
-</Button>
-    );
+    },
   },
-},
 
-  
   { accessorKey: "item_name", header: sortHeader("Item Name") },
 
   {
@@ -198,26 +191,26 @@ const getColumns = (
       const [isPopoverOpen, setIsPopoverOpen] = useState(false);
 
       useEffect(() => {
-  if (details) {
-    setIsPopoverOpen(true);
-  }
-}, [details]);
+        if (details) {
+          setIsPopoverOpen(true);
+        }
+      }, [details]);
 
       return (
         <Popover
-  open={isPopoverOpen}
-  onOpenChange={(isOpen: boolean) => {
-    if (isOpen) {
-      if (details) {
-        setIsPopoverOpen(true);
-      } else if (!isLoading) {
-        onFetchDetails?.(po.order_number);
-      }
-    } else {
-      setIsPopoverOpen(false);
-    }
-  }}
->
+          open={isPopoverOpen}
+          onOpenChange={(isOpen: boolean) => {
+            if (isOpen) {
+              if (details) {
+                setIsPopoverOpen(true);
+              } else if (!isLoading) {
+                onFetchDetails?.(po.order_number);
+              }
+            } else {
+              setIsPopoverOpen(false);
+            }
+          }}
+        >
           <PopoverTrigger asChild>
             <Button variant="ghost" className="h-8 w-8 p-0" disabled={isLoading}>
               <span className="sr-only">Open details</span>
@@ -243,7 +236,10 @@ const getColumns = (
                   <div className="grid grid-cols-3 items-center gap-4">
                     <span className="font-semibold text-sm">Vendor</span>
                     <span className="col-span-2 text-sm">
-                      {details.vendor_name || "N/A"}
+                      {details.vendor_name || "N/A"}{" "}
+                      {details.vendor_name === row.original.party_name
+                        ? "✅"
+                        : "❌"}
                     </span>
                   </div>
                   <div className="grid grid-cols-3 items-center gap-4">
@@ -278,93 +274,88 @@ const getColumns = (
 
   { accessorKey: "overdue", header: "Overdue" },
 
-  
-
-
-
-
   {
-  accessorKey: "actionable_date",
+    accessorKey: "actionable_date",
 
-  header: "Next Follow Up Date",
+    header: "Next Follow Up Date",
 
-  cell: ({ row }) => {
-    const po = row.original;
+    cell: ({ row }) => {
+      const po = row.original;
 
-    // Use actionable_date if exists, otherwise fallback to due_on
-    const initialDate =
-      po.actionable_date
+      // Use actionable_date if exists, otherwise fallback to due_on
+      const initialDate = po.actionable_date
         ? new Date(po.actionable_date)
         : po.due_on
-        ? new Date(po.due_on)
-        : undefined;
+          ? new Date(po.due_on)
+          : undefined;
 
-    const [date, setDate] = React.useState<Date | undefined>(initialDate);
-    const [loading, setLoading] = React.useState(false);
+      const [date, setDate] = React.useState<Date | undefined>(initialDate);
+      const [loading, setLoading] = React.useState(false);
 
-    const handleDateChange = async (selectedDate: Date | undefined) => {
-      setDate(selectedDate);
-      if (!selectedDate) return;
+      const handleDateChange = async (selectedDate: Date | undefined) => {
+        setDate(selectedDate);
+        if (!selectedDate) return;
 
-      setLoading(true);
+        setLoading(true);
 
-      try {
-        const payload = {
+        try {
+          const payload = {
+            actionable_date: selectedDate.toLocaleDateString("en-CA"), // "YYYY-MM-DD"
 
-          actionable_date: selectedDate.toLocaleDateString("en-CA"), // "YYYY-MM-DD"
+            item_name: po.item_name, // required for composite PK
+          };
 
-          item_name: po.item_name, // required for composite PK
-        };
-
-        if (po.actionable_date) {
-          // Already has actionable_date → update
-          await OpenPurchaseOrderService.update_actionable_date(po.order_number, payload);
-          toast.success("Actionable Date updated successfully!");
-        } else {
-          // No actionable_date yet → create
-          await OpenPurchaseOrderService.post_actionable_date(po.order_number, payload);
-          toast.success("Actionable Date created successfully!");
+          if (po.actionable_date) {
+            // Already has actionable_date → update
+            await OpenPurchaseOrderService.update_actionable_date(
+              po.order_number,
+              payload,
+            );
+            toast.success("Actionable Date updated successfully!");
+          } else {
+            // No actionable_date yet → create
+            await OpenPurchaseOrderService.post_actionable_date(
+              po.order_number,
+              payload,
+            );
+            toast.success("Actionable Date created successfully!");
+          }
+        } catch (err) {
+          console.error(err);
+          toast.error("Error saving actionable date");
+        } finally {
+          setLoading(false);
         }
-      } catch (err) {
-        console.error(err);
-        toast.error("Error saving actionable date");
-      } finally {
-        setLoading(false);
-      }
-    };
+      };
 
-    return (
-      <div className="w-40">
-        <DatePicker
-          value={date}
-          onChange={handleDateChange}
-          placeholder="Select date"
-          disabled={loading}
-        />
-      </div>
-    );
+      return (
+        <div className="w-40">
+          <DatePicker
+            value={date}
+            onChange={handleDateChange}
+            placeholder="Select date"
+            disabled={loading}
+          />
+        </div>
+      );
+    },
   },
-},
-
-
 
   {
-  accessorKey: "Invoice_status",
-  header: "Invoice Status",
-  cell: ({ row }) => row.original.Invoice_status,
-},
-{
-  accessorKey: "Grn_status",
-  header: "GRN Status",
-  cell: ({ row }) => row.original.Grn_status,
-},
-{
-  accessorKey: "Purchase_booking_status",
-  header: "Purchase Booking Status",
-  cell: ({ row }) => row.original.Purchase_booking_status,
-},
-
-
+    accessorKey: "Invoice_status",
+    header: "Invoice Status",
+    cell: ({ row }) => row.original.Invoice_status,
+  },
+  {
+    accessorKey: "Grn_status",
+    header: "GRN Status",
+    cell: ({ row }) => row.original.Grn_status,
+  },
+  {
+    accessorKey: "Purchase_booking_status",
+    header: "Purchase Booking Status",
+    cell: ({ row }) => row.original.Purchase_booking_status,
+  },
 
   {
     accessorKey: "remarks",
@@ -377,7 +368,6 @@ const getColumns = (
     ),
   },
 ];
-
 
 export function OprTable({
   data,

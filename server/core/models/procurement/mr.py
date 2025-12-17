@@ -251,8 +251,12 @@ class MR(db.Model):
 
     @classmethod
     def get_new_mrs(cls):
-        """Retrives all MRs which are not yet approved and released."""
-        return cls.query.filter(cls.po_drive_id.is_(None)).order_by(cls.id.asc()).all()
+        """Retrieves all OPEN MRs (vendor not informed yet)."""
+        return (
+            cls.query.filter(cls.vendor_informed.is_(False))
+            .order_by(cls.id.asc())
+            .all()
+        )
 
         # MRs which are not yet approved
         # return (
@@ -272,4 +276,7 @@ class MR(db.Model):
 
     @classmethod
     def get_all(cls):
-        return cls.query.order_by(cls.id.asc()).all()
+        """Retrieves all CLOSED MRs (vendor informed)."""
+        return (
+            cls.query.filter(cls.vendor_informed.is_(True)).order_by(cls.id.asc()).all()
+        )
