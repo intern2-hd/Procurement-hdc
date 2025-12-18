@@ -108,8 +108,9 @@ function RFQsPage() {
     return allRFQs.filter((c) => {
       const ownermatch = c.owner.toLowerCase().includes(term);
       const vendormatch = c.vendor_code.toLowerCase().includes(term);
+      const rfqIdMatch = c.id !== undefined && String(c.id).includes(term);
 
-      return ownermatch || vendormatch;
+      return ownermatch || vendormatch || rfqIdMatch;
     });
   }, [allRFQs, searchTerm]);
 
