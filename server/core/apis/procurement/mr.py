@@ -9,7 +9,6 @@ import re
 import pytesseract
 from pdf2image import convert_from_path
 
-
 import pandas as pd
 from core import app, db, cache
 from core.libs.api import require_api_key
