@@ -109,7 +109,6 @@ function RFQsPage() {
       const ownermatch = c.owner.toLowerCase().includes(term);
       const vendormatch = c.vendor_code.toLowerCase().includes(term);
       const rfqIdMatch = c.id !== undefined && String(c.id).includes(term);
-      432;
 
       return ownermatch || vendormatch || rfqIdMatch;
     });
