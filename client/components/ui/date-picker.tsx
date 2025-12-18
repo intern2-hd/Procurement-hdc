@@ -53,6 +53,8 @@ if (value) {
             mode="single"
             selected={selectedDate}
             captionLayout="dropdown"
+            fromYear={1947} 
+            toYear={2035}
             onSelect={(date) => {
               onChange(date ?? undefined);
               setOpen(false);
