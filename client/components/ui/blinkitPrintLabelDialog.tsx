@@ -47,6 +47,9 @@ export default function BlinkitPrintLabelDialog({
   const [categoryMap, setCategoryMap] = useState<Record<number, string>>({});
   const [isPrinting, setIsPrinting] = useState(false);
 
+  const [showPrintDialog, setShowPrintDialog] = useState(false);
+
+
   // -------------------------------------------------------------
   // Load categories + products when dialog opens
   // -------------------------------------------------------------

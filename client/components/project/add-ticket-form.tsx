@@ -13,6 +13,9 @@ import { Combobox } from "@/components/ui/combobox";
 import { Value } from "@radix-ui/react-select";
 import MobileTicketCard from "./Mobile-Add-ticket-form";
 
+import { State, City } from "country-state-city";
+
+
 // Props
 export type TicketFormProps = {
   allUsers: User[];
@@ -45,6 +48,7 @@ const channelTypes = [
   { label: "Blinkit", value: "Blinkit" },
   { label: "Amazon-Fba", value: "Amazon-Fba" },
   { label: "Retails-Stores", value: "Retails-Stores" },
+  { label: "Other", value: "Other" },
 ];
 
 
@@ -91,6 +95,9 @@ export const stateOptions = [
 
 
 
+
+
+
 // Schema
 const ticketFormSchema = z.object({
   tickets: z
@@ -105,6 +112,7 @@ const ticketFormSchema = z.object({
         Assigned_department: z.string().optional(),
         channel: z.string().optional(), 
         shipped_to_state_id: z.string().optional(),
+        shipped_to_city: z.string().optional(),
 
 
 
@@ -129,6 +137,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
           Assigned_department:"",
           channel:"",
           shipped_to_state_id:"",
+          shipped_to_city:"",
 
 
         },
@@ -142,6 +151,70 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+
+  const indiaStates = State.getStatesOfCountry("IN").map((s) => ({
+  label: s.name,
+  value: s.isoCode, // important
+}));
+
+
+const [cityOptions,setCityOptions] = useState<
+  { label: string; value: string }[]
+>([]);
+
+const STATE_ID_TO_ISO: Record<string, string> = {
+  "1": "AP",
+  "2": "AR",
+  "3": "AS",
+  "4": "BR",
+  "5": "CT",
+  "6": "GA",
+  "7": "GJ",
+  "8": "HR",
+  "9": "HP",
+  "10": "JH",
+  "11": "KA",
+  "12": "KL",
+  "13": "MP",
+  "14": "MH",
+  "15": "MN",
+  "16": "ML",
+  "17": "MZ",
+  "18": "NL",
+  "19": "OR",
+  "20": "PB",
+  "21": "RJ",
+  "22": "SK",
+  "23": "TN",
+  "24": "TG",
+  "25": "TR",
+  "26": "UP",
+  "27": "UK",
+  "28": "WB",
+  "29": "AN",
+  "30": "CH",
+  "31": "DN",
+  "32": "DL",
+  "33": "JK",
+  "34": "LA",
+  "35": "LD",
+  "36": "PY",
+};
+
+
+const handleStateChange = (stateId: string) => {
+  const isoCode = STATE_ID_TO_ISO[stateId];
+  if (!isoCode) return;
+
+  const cities = City.getCitiesOfState("IN", isoCode).map((c) => ({
+    label: c.name,
+    value: c.name,
+  }));
+
+  setCityOptions(cities);
+};
+
 
   
   
@@ -202,6 +275,8 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
 
         // ✅ REQUIRED FIX — Now index is defined and usable
         const currentTicketType = form.watch(`tickets.${index}.ticket_type`);
+
+        const currentChannelType = form.watch(`tickets.${index}.channel`);
 
        
         return (
@@ -406,18 +481,22 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
     </label>
 
     <Controller
-      name={`tickets.${index}.shipped_to_state_id`}
-      control={form.control}
-      render={({ field }) => (
-        <Combobox
-          options={stateOptions}
-          value={field.value || ""}
-          onChange={(value: string) => field.onChange(value)}
-          placeholder="Select State"
-          className="w-full"
-        />
-      )}
+  name={`tickets.${index}.shipped_to_state_id`}
+  control={form.control}
+  render={({ field }) => (
+    <Combobox
+      options={stateOptions}
+      value={field.value || ""}
+      onChange={(value) => {
+        field.onChange(value); // ✅ numeric ID stored
+        handleStateChange(value); // ✅ ISO used internally
+      }}
+      placeholder="Select State"
+      className="w-full"
     />
+  )}
+/>
+
 
     {form.formState.errors.tickets?.[index]?.shipped_to_state_id && (
       <p className="text-red-500 text-xs mt-1">
@@ -426,6 +505,29 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
     )}
   </div>
 )}
+
+{currentChannelType === "Amazon-Fba" && cityOptions.length > 0 && (
+  <div>
+    <label className="block text-sm font-medium text-gray-900 dark:text-white">
+      Shipped To City *
+    </label>
+
+    <Controller
+      name={`tickets.${index}.shipped_to_city`}
+      control={form.control}
+      render={({ field }) => (
+        <Combobox
+          options={cityOptions}
+          value={field.value || ""}
+          onChange={field.onChange}
+          placeholder="Select City"
+          className="w-full"
+        />
+      )}
+    />
+  </div>
+)}
+
 
             </div>
 

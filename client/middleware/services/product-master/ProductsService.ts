@@ -393,6 +393,28 @@ export class ProductsService {
       },
     });
   }
+
+
+  public static uploadTechFile(
+              product_id:string,
+              pdf:File
+          ): CancelablePromise<any> {
+              return __request(OpenAPI, {
+                  method: "POST",
+                  url: `/product/upload-techfile/${product_id}`,
+                  formData: {
+                      file: pdf, // ✅ MUST match backend "file"  
+                  },
+                  mediaType: "multipart/form-data",
+                  errors: {
+                      500: "Internal Server Error",
+                      404: "Details not found for this order number",
+                      400: "Bad Request",
+                  },
+              });
+          }
+
+          
   public static convertBlob(response: any): any {
     // Create blob from response data
     const blob = new Blob([response], {

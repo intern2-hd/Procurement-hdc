@@ -22,6 +22,19 @@ from core.models.product.product import ProductPreferredVendor
 
 from .schemas import product_schema, products_schema, sku_products_schema
 
+from core.libs.one_drive import (
+    ensure_nested_folder,
+    get_public_link,
+    get_token,
+    delete_folder,
+    upload_file_by_id,
+    ensure_multi_folder,
+)
+from core.libs.helpers import safe_filename
+import os
+
+from uuid import uuid4
+
 product_resources = Blueprint("product_resources", __name__)
 
 
@@ -116,6 +129,7 @@ def create(user_id, user_role):
 def edit(user_id, user_role):
     """Edit an existing product, using id."""
     payload = request.get_json()
+    print("Product payload",payload)
     product_id = payload.get("id")
     if not product_id:
         return APIResponse.respond({"message": "Product ID is required"}, 400)
@@ -445,6 +459,7 @@ def get_products_by_ids(user_id, user_role):
     """Get products by a list of IDs provided by query params."""
     try:
         ids_all = request.args.get("ids")
+        print("IDs received:", ids_all)
         if not ids_all:
             return APIResponse.respond({"message": "Missing IDs query parameter"}, 400)
 
@@ -479,3 +494,116 @@ def get_product_types(user_id, user_role):
         return APIResponse.respond(type_list, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
+
+
+
+@product_resources.route(
+    "/upload-techfile/<int:product_id>",
+    methods=["POST"],
+    strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def upload_product_file(user_id, user_role, product_id):
+    try:
+        # -------------------------------------------------
+        # 1️⃣ Validate File
+        # -------------------------------------------------
+        file = request.files.get("file")
+
+        print("DEBUG file:", file)
+        print("DEBUG filename:", file.filename if file else None)
+        if not file:
+            return APIResponse.respond(
+                {"message": "File not provided"}, 400
+            )
+
+        allowed_extensions = ("jpg", "jpeg", "png", "pdf", "webp")
+        if not file.filename.lower().endswith(allowed_extensions):
+            return APIResponse.respond(
+                {"message": "Invalid file type"}, 400
+            )
+
+        # -------------------------------------------------
+        # 2️⃣ Fetch Product
+        # -------------------------------------------------
+        product = Product.query.get(product_id)
+        if not product:
+            return APIResponse.respond(
+                {"message": "Invalid product_id"}, 404
+            )
+
+        # -------------------------------------------------
+        # 3️⃣ TEMP SAVE FILE
+        # -------------------------------------------------
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+
+        temp_filename = f"{uuid4().hex}_{safe_filename(file.filename)}"
+        temp_path = os.path.join(temp_dir, temp_filename)
+        file.save(temp_path)
+
+        # -------------------------------------------------
+        # 4️⃣ Upload to OneDrive
+        # -------------------------------------------------
+        token = get_token()
+
+        folder_id = ensure_multi_folder(
+            token,
+            "products",
+            f"product_{product_id}"
+        )
+
+        uploaded_item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=safe_filename(file.filename),
+        )
+
+        public_link = get_public_link(token, uploaded_item_id)
+        view_url = public_link["link"]["webUrl"].split("?")[0]
+        download_url = view_url + "?download=1"
+
+        # -------------------------------------------------
+        # 5️⃣ Cleanup Temp File
+        # -------------------------------------------------
+        try:
+            os.remove(temp_path)
+        except Exception:
+            pass
+
+        # -------------------------------------------------
+        # 6️⃣ Update Product
+        # -------------------------------------------------
+        product.techpack_pdf_url = view_url
+        product.techpack_pdf_filename= file.filename
+        product.techpack_pdf_onedrive_id = uploaded_item_id
+        product.updated_by = user_id
+
+        db.session.commit()
+
+        # -------------------------------------------------
+        # 7️⃣ Response
+        # -------------------------------------------------
+        return APIResponse.respond(
+            {
+                "message": "Product file uploaded successfully",
+                "product_id": product_id,
+                "file": {
+                    "view_url": view_url,
+                    "download_url": download_url,
+                    "filename": file.filename,
+                    "onedrive_id": uploaded_item_id,
+                },
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
+
+

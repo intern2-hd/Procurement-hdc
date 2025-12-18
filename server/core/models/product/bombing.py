@@ -10,7 +10,7 @@ class ProductBombing(db.Model):
     product_id = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False)
     sku = db.Column(db.String(50), nullable=False)
     unit_of_measure = db.Column(db.String(100), nullable=True)
-    quantity = db.Column(db.Integer, nullable=False)
+    quantity = db.Column(db.Float, nullable=False)
 
     image_url = db.Column(db.Text, nullable=True)
 

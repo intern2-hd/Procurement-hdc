@@ -50,6 +50,9 @@ class ProductSchema(ma.SQLAlchemySchema):
     nykaa_style_id = ma.auto_field()
     nykaa_fashion_style_id = ma.auto_field()
     image_url = ma.auto_field()
+    techpack_pdf_url = ma.auto_field()
+    techpack_pdf_filename = ma.auto_field()
+    techpack_pdf_onedrive_id = ma.auto_field()
 
     fabrics = ma.auto_field()
     tags = ma.auto_field()
@@ -109,6 +112,7 @@ class SkuProductSchema(ma.SQLAlchemyAutoSchema):
     is_bundle = ma.auto_field()
     blinkit_item_code = ma.auto_field()
     category = ma.auto_field()
+    barcode = ma.auto_field()
     
 
 
