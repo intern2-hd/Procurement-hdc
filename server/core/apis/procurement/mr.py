@@ -4,6 +4,10 @@ from uuid import uuid4
 import time
 import threading
 import logging
+from pypdf import PdfReader
+import re
+import pytesseract
+from pdf2image import convert_from_path
 
 import pandas as pd
 from core import app, db, cache
@@ -39,6 +43,10 @@ from core.models.procurement.mr_type import MRType
 from core.models.procurement.sku_bifurcation import SkuBifurcation
 from core.models.product.product import Product
 from core.models.user.user import User
+from core.models.procurement.open_purchase_order import (
+    OpenPurchaseOrder,
+    PurchaseOrderRemarks,
+)
 from flask import Blueprint, make_response, request, send_file, session, current_app
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from sqlalchemy import update
@@ -49,6 +57,96 @@ from sqlalchemy.sql import text
 from .schemas import mr_schema, mrs_schema, mr_light_schema
 
 mr_resources = Blueprint("mr_resources", __name__)
+
+
+def extract_supplier_name(text):
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+
+    for i, line in enumerate(lines):
+        if "Supplier" in line and "Bill" in line:
+            # Take ONLY the very next non-empty line
+            if i + 1 < len(lines):
+                return lines[i + 1]
+            return None
+
+    return None
+
+
+def extract_po_number(text):
+    # First try full PO
+    match = re.search(r"PO\/[A-Z0-9\-\/]+", text)
+    if match:
+        return match.group(0)
+
+    # Fallback: missing PO/
+    match = re.search(r"G\/\d{2}-\d{2}\/[A-Z]{3}\/\d+", text)
+    if match:
+        return "PO/" + match.group(0)
+
+    return None
+
+
+def is_extraction_confident(po, vendor):
+    if not po or not vendor:
+        return False
+    if len(po) < 8:
+        return False
+    if len(vendor) < 4:
+        return False
+    return True
+
+
+def is_partial_vendor_match(pdf_vendor, db_vendor):
+    pdf_parts = pdf_vendor.split()
+    db_parts = db_vendor.split()
+
+    if not pdf_parts or not db_parts:
+        return False
+
+    # Check if last word matches (LLP, PVT, MSME cases)
+    if pdf_parts[-1] == db_parts[-1]:
+        return True
+
+    # Check first word match (brand name)
+    if pdf_parts[0] == db_parts[0]:
+        return True
+
+    return False
+
+
+def extract_po_and_vendor_from_pdf(filepath):
+    images = convert_from_path(filepath, dpi=300, first_page=1, last_page=1)
+    img = images[0]
+    width, height = img.size
+
+    voucher_crop = img.crop(
+        (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
+    )
+
+    supplier_crop = img.crop(
+        (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
+    )
+
+    voucher_text = pytesseract.image_to_string(
+        voucher_crop, lang="eng", config="--psm 6"
+    )
+
+    supplier_text = pytesseract.image_to_string(
+        supplier_crop, lang="eng", config="--psm 6"
+    )
+
+    po = extract_po_number(voucher_text)
+    vendor = extract_supplier_name(supplier_text)
+
+    return po, vendor
+
+
+def normalize(val):
+    return re.sub(r"\s+", " ", val).strip().upper()
+
+
+def strict(val):
+    return val.strip()
 
 
 def send_mr_email_in_background(**kwargs):
@@ -846,6 +944,7 @@ def serve_pdf(filename):
 @role_required([1, 2, 7])
 def po_upload(user_id, user_role, mrid):
     """Upload PO of an Existing MR and send the PDF directly to the vendor."""
+    force_submit = request.args.get("force", "false").lower() == "true"
     files = request.files
     if "file" not in files:
         return APIResponse.respond({"message": "No file was uploaded"}, 400)
@@ -877,7 +976,105 @@ def po_upload(user_id, user_role, mrid):
         # Save the uploaded file to the temporary path
         file.save(filepath)
         backend_public_url = f"{request.url_root}upload/{descriptive_filename}"
+        pdf_po, pdf_vendor = extract_po_and_vendor_from_pdf(filepath)
 
+        missing = []
+        if not pdf_po:
+            missing.append("po_number")
+        if not pdf_vendor:
+            missing.append("vendor_name")
+
+        if missing:
+            return APIResponse.respond(
+                {
+                    "status": "needs_confirmation",
+                    "message": "Unable to confidently extract PO details from PDF.",
+                    "missing_fields": missing,
+                    "extracted": {
+                        "po_number": pdf_po,
+                        "vendor_name": pdf_vendor,
+                    },
+                    "expected": {
+                        "po_number": mr.po_number,
+                        "vendor_name": vendor_name,
+                    },
+                    "can_force_submit": user_role in [1, 7],
+                },
+                409,
+            )
+
+        # -------------------------
+        # 2. Match checks
+        # -------------------------
+        confidence = is_extraction_confident(pdf_po, pdf_vendor)
+
+        po_match = strict(pdf_po) == strict(mr.po_number)
+        vendor_match = strict(pdf_vendor) == strict(vendor_name)
+
+        partial_vendor_match = is_partial_vendor_match(pdf_vendor, vendor_name)
+
+        # 3. Exact match → AUTO ACCEPT (confidence irrelevant)
+        # -------------------------
+        if po_match and vendor_match:
+            pass  # continue to upload immediately
+
+        # -------------------------
+        # 4. Confident + complete mismatch → HARD BLOCK
+        # -------------------------
+        if (
+            confidence
+            and (not po_match or not vendor_match)
+            and not partial_vendor_match
+        ):
+            return APIResponse.respond(
+                {
+                    "status": "blocked",
+                    "message": "PO validation failed. Uploaded PO does not match MR.",
+                    "errors": [
+                        {
+                            "field": "po_number",
+                            "expected": mr.po_number,
+                            "found": pdf_po,
+                            "source": "Voucher No in PDF",
+                        },
+                        {
+                            "field": "vendor_name",
+                            "expected": vendor_name,
+                            "found": pdf_vendor,
+                            "source": "Supplier (Bill from) in PDF",
+                        },
+                    ],
+                },
+                400,
+            )
+
+        # -------------------------
+        # 5. Needs confirmation (ONLY if not exact match)
+        # -------------------------
+        if not po_match or not vendor_match:
+            if not force_submit:
+                return APIResponse.respond(
+                    {
+                        "status": "needs_confirmation",
+                        "message": "PO could not be confidently validated. Manual confirmation required.",
+                        "extracted": {
+                            "po_number": pdf_po,
+                            "vendor_name": pdf_vendor,
+                        },
+                        "expected": {
+                            "po_number": mr.po_number,
+                            "vendor_name": vendor_name,
+                        },
+                        "can_force_submit": user_role in [1, 7],
+                    },
+                    409,
+                )
+
+            if user_role not in [1, 7]:
+                return APIResponse.respond(
+                    {"message": "You are not authorized to force submit this PO."},
+                    403,
+                )
         # 1. Upload File to OneDrive
         token = get_token()
         purchase_orders_folder_id = os.getenv("ONEDRIVE_PURCHASE_ORDERS_FOLDER_ID")
@@ -944,6 +1141,125 @@ def po_upload(user_id, user_role, mrid):
         # if os.path.exists(filepath):
         #     os.remove(filepath)
         delete_file_later(filepath, delay=120)
+
+
+@mr_resources.route(
+    "/mr-vendor-informed/<int:mrid>", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 7])
+def update_vendor_informed(user_id, user_role, mrid):
+    """
+    Marks MR as vendor informed (TRUE) and UPSERTs OpenPurchaseOrder
+    records for ALL SKUs atomically.
+    """
+
+    data = request.get_json() or {}
+    remarks = data.get("remarks")
+    actionable_date_str = data.get("actionable_date")
+
+    try:
+        # 1. Fetch MR
+        mr = MR.get_by_id(mrid)
+        if not mr:
+            return APIResponse.respond(
+                {"message": f"PO with ID {mrid} does not exist."}, 404
+            )
+
+        # 2. Mandatory validations (FAIL FAST)
+        if not mr.po_number:
+            return APIResponse.respond(
+                {"message": "PO Number is missing on this PO."}, 400
+            )
+
+        sku_bifurcations = SkuBifurcation.get_by_mrid(mrid)
+        if not sku_bifurcations:
+            return APIResponse.respond({"message": "No SKUs found for this PO."}, 400)
+
+        vendor = User.get_by_id(mr.vendor_code)
+        if not vendor:
+            return APIResponse.respond(
+                {"message": "Vendor not found for this PO."}, 400
+            )
+
+        party_name = vendor.name
+
+        # 3. Fetch all Products (NO SKIPS ALLOWED)
+        skuid_list = [sku.skuid for sku in sku_bifurcations]
+        product_records = Product.query.filter(Product.id.in_(skuid_list)).all()
+
+        if len(product_records) != len(skuid_list):
+            return APIResponse.respond(
+                {"message": "Product mapping missing for one or more SKUs."}, 400
+            )
+
+        product_lookup = {p.id: p.sku for p in product_records}
+
+        # 4. Update MR vendor_informed = TRUE
+        db.session.execute(
+            update(MR)
+            .where(MR.id == mrid)
+            .values(
+                vendor_informed=True,
+                updated_by=user_id,
+            )
+        )
+
+        # 5. UPSERT OpenPurchaseOrder for ALL SKUs
+        for sku in sku_bifurcations:
+            item_name = product_lookup[sku.skuid]
+            order_number = mr.po_number
+
+            open_po = OpenPurchaseOrder.get_by_order_number_and_item_name(
+                order_number, item_name
+            )
+
+            if open_po:
+                # Update only actionable_date
+                if actionable_date_str:
+                    open_po.actionable_date = actionable_date_str
+                    db.session.add(open_po)
+            else:
+                ordered_qty = sku.qty
+                rate = sku.rate
+
+                db.session.add(
+                    OpenPurchaseOrder(
+                        order_number=order_number,
+                        item_name=item_name,
+                        date=mr.po_created_date,
+                        party_name=party_name,
+                        ordered_quantity=ordered_qty,
+                        balance_quantity=ordered_qty,
+                        rate=rate,
+                        value=rate * ordered_qty,
+                        due_on=mr.po_due_date,
+                        is_open=True,
+                        actionable_date=actionable_date_str,
+                    )
+                )
+
+            # 6. Remarks (append-only history)
+            if remarks:
+                PurchaseOrderRemarks.create(order_number, item_name, remarks)
+
+        # 7. Commit ONCE (atomic)
+        db.session.commit()
+
+        # 8. Cache invalidation
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
+        return APIResponse.respond(
+            {"message": "Vendor informed and PO tracking updated successfully."},
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error updating vendor informed for MR ID {mrid}: {e}")
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @mr_resources.route("/delete/<int:mrid>", methods=["DELETE"], strict_slashes=False)

@@ -3,6 +3,12 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
+export interface UpdateVendorInformedBody {
+  remarks?: string;
+  /** Optional actionable date (format YYYY-MM-DD, sent only if po_received is true) */
+  actionable_date?: string;
+}
+
 export class MRService {
   // List All MRs
   public static getAllMRs(): CancelablePromise<Array<MR>> {
@@ -177,17 +183,23 @@ export class MRService {
   }
 
   // PO Upload of an existing MR
-  public static patchPOUpload(id: number, file: File): CancelablePromise<any> {
+  public static patchPOUpload(
+    id: number,
+    file: File,
+    force: boolean = false,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PATCH",
       url: `/procurement/mr/po-upload/${id}`,
+      query: force ? { force: true } : undefined,
       formData: {
         file: file,
       },
       errors: {
+        400: "PO validation failed",
+        403: "Not authorized to force submit",
+        409: "PO validation requires confirmation",
         500: "Internal Server Error",
-        400: "Unsupported File Format",
-        204: "MR ID not Found",
       },
     });
   }
@@ -211,6 +223,32 @@ export class MRService {
       errors: {
         500: "Internal Server Error",
         204: "MR ID not Found",
+      },
+    });
+  }
+
+  /**
+   * Updates the vendor_informed status for an MR and handles the PO tracking upsert logic.
+   * @param mrid The ID of the MR to update.
+   * @param body The data containing the PO received status, remarks, and actionable date.
+   * @returns The updated MR object upon successful completion.
+   */
+  public static patchVendorInformedStatus(
+    mrid: number,
+    body: UpdateVendorInformedBody,
+  ): CancelablePromise<MR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      // NOTE: Using the new backend path we designed. Ensure your Flask router matches.
+      url: `/procurement/mr/mr-vendor-informed/${mrid}`,
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      errors: {
+        500: "Internal Server Error during update.",
+        404: `MR with ID ${mrid} does not exist.`,
+        400: "Missing PO number or other invalid tracking data.",
       },
     });
   }

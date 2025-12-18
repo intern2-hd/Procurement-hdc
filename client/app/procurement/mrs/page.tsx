@@ -76,7 +76,15 @@ function MRsPage() {
       });
 
       // Create lookup maps
-      const vendorMap = Object.fromEntries(vendors.map((v) => [v.id, v.name]));
+      const vendorMap = Object.fromEntries(
+        vendors.map((v) => [
+          v.id,
+          {
+            name: v.name,
+            phone: v.phone_number || "",
+          },
+        ]),
+      );
       const typeMap = Object.fromEntries(mrtypes.map((t) => [t.id, t.name]));
       const ownerMap = Object.fromEntries(
         owners.map((u: { id: any; email: string }) => [
@@ -88,7 +96,9 @@ function MRsPage() {
       // Replace foreign keys in MRs and change date format
       const updatedMRs = mrRes.map((mr) => ({
         ...mr,
-        vendor_code: vendorMap[mr.vendor_code] || "",
+        vendor_code: vendorMap[mr.vendor_code]?.name || "",
+        vendor_name: vendorMap[mr.vendor_code]?.name || "",
+        vendor_phone: vendorMap[mr.vendor_code]?.phone || "",
         owner: ownerMap[mr.owner] || "",
         type: typeMap[mr.type] || "",
         date: convertDateFormat(mr.date),
@@ -195,7 +205,7 @@ function MRsPage() {
             <h2 className="text-3xl font-semibold">Po-Reqs</h2>
             <TabsList className="p-1">
               <TabsTrigger value="new">New PO-REQs</TabsTrigger>
-              <TabsTrigger value="all">All PO-REQS</TabsTrigger>
+              <TabsTrigger value="all">Completed PO-REQS</TabsTrigger>
             </TabsList>
           </div>
 
@@ -216,7 +226,7 @@ function MRsPage() {
 
         <TabsContent value={showAll ? "all" : "new"} className="mt-0">
           {/* MR Table */}
-          <MRTable data={filteredMRs} />
+          <MRTable data={filteredMRs} onVendorInformed={loadAllData} />
         </TabsContent>
       </Tabs>
     </>
