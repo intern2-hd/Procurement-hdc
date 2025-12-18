@@ -138,10 +138,6 @@ def _save_last_stock_upload_time():
 
 def get_all_vinculum_inventory():
     """Fetches all inventory from Vinculum using the pagination loop."""
-
-
-    
-
     current_page = 1
     all_inventory = []
     has_more = True
@@ -187,13 +183,6 @@ def get_all_vinculum_inventory():
 
             data = response.json()
 
-            print(
-    
-    f"responseCode={data.get('responseCode')} | "
-    f"hasMore={data.get('hasMore')} | "
-    f"records={len(data.get('response', []))}"
-)
-
             if data.get("responseCode") == 0:
                 # Extend the master list with the items from this page
                 all_inventory.extend(data.get("response", []))
@@ -201,10 +190,6 @@ def get_all_vinculum_inventory():
                 # Check for the next page
                 has_more = data.get("hasMore", False)
                 current_page += 1
-                
-                sample = data.get("response", [])[:3]
-                print(f"[VINCULUM] Sample records: {json.dumps(sample, indent=2)}")
-
             else:
                 # Handle Vinculum error response
                 error_msg = data.get(
