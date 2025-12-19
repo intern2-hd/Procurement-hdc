@@ -12,7 +12,12 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+  TooltipProvider,
+} from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import SkuQtyEditor from "./SkuQtyEditor";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
@@ -21,10 +26,9 @@ import { TicketServices } from "@/middleware/services/project-house/ticketServic
 import { toast } from "sonner";
 import { set } from "date-fns";
 import StatusDialog from "./statusDialog";
-import { formatDateGlobal } from '../ui/GlobalDateFormat';
+import { formatDateGlobal } from "../ui/GlobalDateFormat";
 
-import { OpenAPI } from "@/middleware/core/OpenAPI"
-
+import { OpenAPI } from "@/middleware/core/OpenAPI";
 
 interface SkuQty {
   sku_id: number;
@@ -35,6 +39,7 @@ interface SkuCompletionQty {
   assigned_qty: number;
   sku_id: number;
   qty: number; // This represents the completion_qty
+  bin?: string;
 }
 
 interface TicketPreviewProps {
@@ -96,18 +101,15 @@ export default function TicketPreview({
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
 
-  
+  const [activeFilter, setActiveFilter] = useState<
+    "bulk" | "closed" | "inventory" | "All" | "marketing"
+  >("bulk");
 
-  const [activeFilter, setActiveFilter] = useState<"bulk" | "closed" | "inventory"|"All"|"marketing">(
-    "bulk",
-  );
-
-  const openStatuses = ["Accepted","Raised"];
+  const openStatuses = ["Accepted", "Raised"];
   const closedStatuses = ["Completed", "Cancelled"];
 
   const [editingStartId, setEditingStartId] = useState<number | null>(null);
   const [manualDate, setManualDate] = useState("");
-
 
   const [sortConfig, setSortConfig] = useState<{
     field: SortField;
@@ -137,53 +139,49 @@ export default function TicketPreview({
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [viewRemarks, setViewRemarks] = useState<string | null>(null);
 
-  const [openStatusDialog,setOpenStatusDialog] = useState(false);
+  const [openStatusDialog, setOpenStatusDialog] = useState(false);
   const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
   const [activeTicket, setActiveTicket] = useState<TicketBifurcation | null>(null);
   const [statusTickets, setStatusTickets] = useState<TicketBifurcation[]>(tickets);
 
-const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
-
-
-  
-  
+  const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
 
   const openStatusDialogForTicket = (ticket: TicketBifurcation) => {
-  setActiveTicketId(ticket.project_id);
-  setActiveTicket(ticket);
-  setOpenStatusDialog(true);
-};
-const statusSave = async (ticketId: number, status: string, remarks?: string) => {
-  // API body includes remarks when status = Completed/Cancelled
-  const body: any = { status };
+    setActiveTicketId(ticket.project_id);
+    setActiveTicket(ticket);
+    setOpenStatusDialog(true);
+  };
+  const statusSave = async (ticketId: number, status: string, remarks?: string) => {
+    // API body includes remarks when status = Completed/Cancelled
+    const body: any = { status };
 
-  if (remarks) {
-    body.status_remarks = remarks;
-    console.log(body.status_remarks);
-  }
+    if (remarks) {
+      body.status_remarks = remarks;
+      console.log(body.status_remarks);
+    }
 
-  const res = await TicketServices.updateTicketStatus(ticketId, body);
+    const res = await TicketServices.updateTicketStatus(ticketId, body);
 
-  // update local state here directly (no refresh)
-  setStatusTickets((prev) =>
-    prev.map((t) =>
-      t.project_id === ticketId
-        ? {
-            ...t,
-            status,
-            remarks: remarks ?? t.remarks,
-           
-            ...(status === "Accepted" && !t.start_date
-              ? { start_date: new Date().toISOString() }
-              : {}),
-            ...(["Completed", "Cancelled"].includes(status) && !t.completion_date
-              ? { completion_date: new Date().toISOString() }
-              : {}),
-          }
-        : t
-    )
-  );
-};
+    // update local state here directly (no refresh)
+    setStatusTickets((prev) =>
+      prev.map((t) =>
+        t.project_id === ticketId
+          ? {
+              ...t,
+              status,
+              remarks: remarks ?? t.remarks,
+
+              ...(status === "Accepted" && !t.start_date
+                ? { start_date: new Date().toISOString() }
+                : {}),
+              ...(["Completed", "Cancelled"].includes(status) && !t.completion_date
+                ? { completion_date: new Date().toISOString() }
+                : {}),
+            }
+          : t,
+      ),
+    );
+  };
 
   const skuLookup = (id: number) => {
     const sku = allSkus.find((s) => s.id === id);
@@ -245,6 +243,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
           sku_id: s.sku_id,
           assigned_qty: s.qty || 0,
           qty: s.completion_qty || 0,
+          bin: s.bin ?? "",
         }),
       );
 
@@ -267,37 +266,38 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
 
     try {
       // 1. Filter out SKUs with zero completion quantity if necessary (Optional optimization)
-      const skusToSave = values.filter((s) => s.qty > 0);
+      const skusToSave = values;
 
       // 2. Call the new service method
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
         skusToSave,
       );
-      setStatusTickets(prev => 
-  prev.map(t => 
-    t.project_id === selectedCompletionTicketId
-      ? {
-          ...t,
-          skus: t.skus.map(sku => {
-            const updatedItem = skusToSave.find(x => x.sku_id === sku.sku_id);
-            if (updatedItem) {
-              return {
-                ...sku,
-                completion_qty: updatedItem.qty
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedCompletionTicketId
+            ? {
+                ...t,
+                skus: t.skus.map((sku) => {
+                  const updatedItem = skusToSave.find(
+                    (x) => x.sku_id === sku.sku_id,
+                  );
+                  if (updatedItem) {
+                    return {
+                      ...sku,
+                      completion_qty: updatedItem.qty,
+                      bin: updatedItem.bin ?? sku.bin,
+                    };
+                  }
+                  return sku;
+                }),
               }
-            }
-            return sku;
-          })
-        }
-      : t
-  )
-)
+            : t,
+        ),
+      );
 
       toast.success(`✅ SKUs updated for ticket #${selectedTicketId}`);
       setCompletionDialogOpen(false);
-      
-      
     } catch (error) {
       console.error("❌ Error saving completion SKUs:", error);
       alert(
@@ -307,133 +307,127 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
       );
     }
   };
-  
-
-
-  
 
   const saveStartDate = async (ticketId: number, date: string) => {
-  if (!date) {
-    toast.error("Please select a valid date.");
-    return;
-  }
+    if (!date) {
+      toast.error("Please select a valid date.");
+      return;
+    }
 
-  try {
-    const res = await TicketServices.updateTicketStartDate(ticketId, { start_date: date });
+    try {
+      const res = await TicketServices.updateTicketStartDate(ticketId, {
+        start_date: date,
+      });
 
-    // response must have updated start_date return from backend
-    const updatedStartDate = res.data?.data?.start_date || date;
+      // response must have updated start_date return from backend
+      const updatedStartDate = res.data?.data?.start_date || date;
 
-    setStatusTickets(prev =>
-      prev.map(t =>
-        t.project_id === ticketId ? { ...t, start_date: updatedStartDate } : t
-      )
-    );
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === ticketId ? { ...t, start_date: updatedStartDate } : t,
+        ),
+      );
 
-    toast.success(`✅ Start date updated successfully for Ticket #${ticketId}`);
-    setEditingStartId(null); // only here on success
+      toast.success(`✅ Start date updated successfully for Ticket #${ticketId}`);
+      setEditingStartId(null); // only here on success
+    } catch (err: any) {
+      console.error("Failed to update start date", err);
 
-  } catch (err: any) {
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        "Failed to update start date. Try again.";
 
-    console.error("Failed to update start date", err);
+      toast.error(msg);
 
-    const msg =
-      err?.response?.data?.message ||
-      err?.message ||
-      "Failed to update start date. Try again.";
-
-    toast.error(msg);
-
-    // DO NOT reset editingStartId
-    // stay in edit mode so user can fix
-  }
-};
-
-
-
+      // DO NOT reset editingStartId
+      // stay in edit mode so user can fix
+    }
+  };
 
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
   const filteredTickets = React.useMemo(() => {
-  const normalizedSearch = searchTerm.toLowerCase();
+    const normalizedSearch = searchTerm.toLowerCase();
 
-  let workingTickets = statusTickets.filter((ticket) => {
-    if (!normalizedSearch) return true;
+    let workingTickets = statusTickets.filter((ticket) => {
+      if (!normalizedSearch) return true;
 
-    const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
-    const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+      const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
+      const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
 
-    return (
-      ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
-      ticket.project_id.toString().includes(normalizedSearch) ||
-      requester.includes(normalizedSearch) ||
-      owner.includes(normalizedSearch)
-    );
-  });
+      return (
+        ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
+        ticket.project_id.toString().includes(normalizedSearch) ||
+        requester.includes(normalizedSearch) ||
+        owner.includes(normalizedSearch)
+      );
+    });
 
-  const getStatus = (ticket: any) => ticket.status || ticket.state;
+    const getStatus = (ticket: any) => ticket.status || ticket.state;
 
-  // ✅ BULK TAB
-  if (activeFilter === "bulk") {
-    workingTickets = workingTickets.filter((ticket) =>
-      openStatuses.includes(getStatus(ticket)) &&
-      ticket.ticket_type === "Bulk"
-    );
-  }
-
-  // ✅ INVENTORY TAB
-  else if (activeFilter === "inventory") {
-    const inventoryTypes = ["Inventory", "Pendency"];
-
-    workingTickets = workingTickets.filter((ticket) =>
-      openStatuses.includes(getStatus(ticket)) &&
-      inventoryTypes.includes(ticket.ticket_type)
-    );
-  }
-
-  // ✅ MARKETING TAB
-  else if (activeFilter === "marketing") {
-    const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
-
-    workingTickets = workingTickets.filter((ticket) =>
-      openStatuses.includes(getStatus(ticket)) &&
-      marketingTypes.includes(ticket.ticket_type)
-    );
-  }
-
-  // ✅ CLOSED TAB
-  else if (activeFilter === "closed") {
-    workingTickets = workingTickets.filter((ticket) =>
-      closedStatuses.includes(getStatus(ticket))
-    );
-  }
-
-  // ✅ SORTING
-  workingTickets.sort((a, b) => {
-    const { field, order } = sortConfig;
-
-    let comparison = 0;
-
-    if (field === "project_id") {
-      comparison = a.project_id - b.project_id;
-    } 
-    else if (field === "deadline_date") {
-      const deadlineA = a.deadline_date
-        ? new Date(a.deadline_date).getTime()
-        : Infinity;
-
-      const deadlineB = b.deadline_date
-        ? new Date(b.deadline_date).getTime()
-        : Infinity;
-
-      comparison = deadlineA - deadlineB;
+    // ✅ BULK TAB
+    if (activeFilter === "bulk") {
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) && ticket.ticket_type === "Bulk",
+      );
     }
 
-    return order === "asc" ? comparison : -comparison;
-  });
+    // ✅ INVENTORY TAB
+    else if (activeFilter === "inventory") {
+      const inventoryTypes = ["Inventory", "Pendency"];
 
-  return workingTickets;
-}, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) &&
+          inventoryTypes.includes(ticket.ticket_type),
+      );
+    }
+
+    // ✅ MARKETING TAB
+    else if (activeFilter === "marketing") {
+      const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
+
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) &&
+          marketingTypes.includes(ticket.ticket_type),
+      );
+    }
+
+    // ✅ CLOSED TAB
+    else if (activeFilter === "closed") {
+      workingTickets = workingTickets.filter((ticket) =>
+        closedStatuses.includes(getStatus(ticket)),
+      );
+    }
+
+    // ✅ SORTING
+    workingTickets.sort((a, b) => {
+      const { field, order } = sortConfig;
+
+      let comparison = 0;
+
+      if (field === "project_id") {
+        comparison = a.project_id - b.project_id;
+      } else if (field === "deadline_date") {
+        const deadlineA = a.deadline_date
+          ? new Date(a.deadline_date).getTime()
+          : Infinity;
+
+        const deadlineB = b.deadline_date
+          ? new Date(b.deadline_date).getTime()
+          : Infinity;
+
+        comparison = deadlineA - deadlineB;
+      }
+
+      return order === "asc" ? comparison : -comparison;
+    });
+
+    return workingTickets;
+  }, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
 
   const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
@@ -469,7 +463,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
       // 1. Fetch the LATEST detailed data for the ticket
       // This mirrors the logic in handleEditCompletionSkus
       const response = await TicketServices.getTicketById(ticket.project_id);
-      const detailedTicket = response; 
+      const detailedTicket = response;
 
       console.log("✅ Fetched detailed ticket for requested SKUs:", detailedTicket);
 
@@ -503,53 +497,41 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
     }
   };
 
- const handleSaveSkus = async (values: SkuQty[]) => {
-  if (!selectedTicketId) return;
+  const handleSaveSkus = async (values: SkuQty[]) => {
+    if (!selectedTicketId) return;
 
-  try {
-    const res = await TicketServices.updateTicketSkus(selectedTicketId, values);
+    try {
+      const res = await TicketServices.updateTicketSkus(selectedTicketId, values);
 
-    const updatedSkus = res.data?.data?.skus ?? values;
+      const updatedSkus = res.data?.data?.skus ?? values;
 
-    // update UI
-    setStatusTickets(prev =>
-      prev.map(t =>
-        t.project_id === selectedTicketId
-          ? { ...t, skus: updatedSkus }
-          : t
-      )
-    );
+      // update UI
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedTicketId ? { ...t, skus: updatedSkus } : t,
+        ),
+      );
 
-    toast.success(`SKUs updated`);
-    setSkuDialogOpen(false);
-    return true;
+      toast.success(`SKUs updated`);
+      setSkuDialogOpen(false);
+      return true;
+    } catch (error: any) {
+      console.log("sku error ", error);
 
-  } catch (error: any) {
-  console.log("sku error ", error);
+      // 1. Get the actual data object from the backend
+      const backendData = error?.response?.data || error?.body || null;
 
-  const backend = 
-    error?.response?.data?.data || 
-    error?.response?.data || 
-    error?.body?.data || 
-    error?.body || 
-    null;
-
-  let errorMsg = backend?.message || backend?.error || "Error saving SKUs";
-
-  if (backend?.invalid_skus?.length) {
-    const details = backend.invalid_skus
-      .map((i: any) => `${i.sku}: ${i["missing fields"].join(", ")}`)
-      .join("; ");
-    errorMsg += ` — ${details}`;
-  }
-
-  setSkuDialogError(errorMsg);
-  return false;
-}
-
-};
-
-
+      // 2. If it has our special 'invalid_skus' list, pass the whole object as a string
+      if (backendData?.data?.invalid_skus) {
+        setSkuDialogError(JSON.stringify(backendData.data));
+      }
+      // 3. Otherwise, fall back to the standard message
+      else {
+        setSkuDialogError(backendData?.message || "Error saving SKUs");
+      }
+      return false;
+    }
+  };
 
   const currentUserId = 1; // 👈 REPLACE THIS with the actual current user ID
 
@@ -559,42 +541,40 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
   // ✅ Complete: openSkuModal to show SKUs in dialog
   // ✅ This replaces openSkuModal — it opens the existing SkuQtyEditor modal
 
+  const handleExportExcel = async () => {
+    try {
+      const token = localStorage.getItem("token"); // ⬅ your JWT
 
- const handleExportExcel = async () => {
-  try {
-    const token = localStorage.getItem("token"); // ⬅ your JWT
-
-    const response = await fetch(
-      `${OpenAPI.BASE}/project/ticket/generate-sku-excel?project_id=${viewTicketId}`,
-      {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
+      const response = await fetch(
+        `${OpenAPI.BASE}/project/ticket/generate-sku-excel?project_id=${viewTicketId}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         },
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to download Excel");
       }
-    );
 
-    if (!response.ok) {
-      throw new Error("Failed to download Excel");
+      // Convert to file blob
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+
+      // Trigger download
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ticket_${viewTicketId}_skus.xlsx`;
+      a.click();
+
+      // Cleanup
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Excel download failed:", error);
     }
-
-    // Convert to file blob
-    const blob = await response.blob();
-    const url = window.URL.createObjectURL(blob);
-
-    // Trigger download
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `ticket_${viewTicketId}_skus.xlsx`;
-    a.click();
-
-    // Cleanup
-    window.URL.revokeObjectURL(url);
-  } catch (error) {
-    console.error("Excel download failed:", error);
-  }
-};
-
+  };
 
   return (
     <div className="max-w-[1400px] mx-auto px-6 py-8 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800">
@@ -623,11 +603,17 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(["Bulk", "Inventory","Marketing","Closed"] as const).map((filter) => (
+        {(["Bulk", "Inventory", "Marketing", "Closed"] as const).map((filter) => (
           <button
             key={filter} // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
             onClick={() =>
-              setActiveFilter(filter.toLowerCase() as "bulk" |"inventory" |"closed" |"marketing")
+              setActiveFilter(
+                filter.toLowerCase() as
+                  | "bulk"
+                  | "inventory"
+                  | "closed"
+                  | "marketing",
+              )
             }
             className={`
               py-2 px-4 text-sm font-medium transition-colors duration-200
@@ -650,7 +636,6 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
       {/* Table Section */}
       <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
         <div className="relative max-w-full overflow-x-auto overflow-y-auto h-[80vh] scrollbar-thin dark:scrollbar-thumb-gray-700 scrollbar-thumb-gray-300 ">
-
           <table className="min-w-max border-collapse text-sm">
             <thead className="sticky top-0 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 uppercase text-xs font-semibold tracking-wide">
               <tr>
@@ -681,7 +666,7 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                   Completion Qty
                 </th>
                 <th className="px-6 py-3 text-left">Remarks</th>
-                <th className= "px-6 py-3 text-left">Start_date</th>
+                <th className="px-6 py-3 text-left">Start_date</th>
                 <th className="px-6 py-3 text-left">Completion_date</th>
               </tr>
             </thead>
@@ -692,17 +677,17 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                   <tr
                     key={ticket.project_id}
                     className="hover:bg-blue-50 dark:hover:bg-gray-800 transition-all duration-200"
-
                   >
-                    <td className="sticky left-0
+                    <td
+                      className="sticky left-0
     bg-white dark:bg-gray-800
     border-r border-gray-200 dark:border-gray-700
     z-10
     backdrop-blur-md
     shadow-[6px_0_10px_-4px_rgba(0,0,0,0.25)]
     dark:shadow-[6px_0_10px_-4px_rgba(0,0,0,0.55)]
-    px-4 py-4">
-
+    px-4 py-4"
+                    >
                       <Link
                         href={`/project-house/sub_project/${ticket.project_id}`}
                         className=" dark:text-black-400 hover:text-blue-400  dark:hover:text-blue-400"
@@ -710,28 +695,34 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                         <Eye size={18} />
                       </Link>
                     </td>
-                    <td className="sticky left-[80px]
+                    <td
+                      className="sticky left-[80px]
     bg-white dark:bg-gray-800
     border-r border-gray-200 dark:border-gray-700
     z-10
     shadow-[4px_0_6px_-2px_rgba(0,0,0,0.20)]
     dark:shadow-[4px_0_6px_-2px_rgba(0,0,0,0.55)]
-    px-4 py-4">
+    px-4 py-4"
+                    >
                       #{ticket.project_id}
                     </td>
-                    <td className="sticky left-[140px]
+                    <td
+                      className="sticky left-[140px]
     bg-white dark:bg-gray-800
     border-r border-gray-200 dark:border-gray-700
     z-10
     shadow-[2px_0_6px_-2px_rgba(0,0,0,0.20)]
     dark:shadow-[4px_0_6px_-2px_rgba(0,0,0,0.55)]
-    px-4 py-4 dark:text-blue-400">{ticket.sub_ticket_count || "0"}</td>
+    px-4 py-4 dark:text-blue-400"
+                    >
+                      {ticket.sub_ticket_count || "0"}
+                    </td>
                     <td className="px-4 py-4 dark:text-purple-500">
                       {ticket.ticket_type || "General"}{" "}
                     </td>
                     <td className="px-4 py-4 dark-text-purple-500">
                       {ticket.assigned_department || "N/A"}{" "}
-                      </td>
+                    </td>
 
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">
                       {ticket.project_name || "N/A"}
@@ -742,11 +733,13 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                     <td className="px-4 py-4">
                       {ownerLookup(ticket.owner_id, allUsers)}
                     </td>
-                    <td className="px-4 py-4 ">{formatDateGlobal(ticket.created_at)}</td>
+                    <td className="px-4 py-4 ">
+                      {formatDateGlobal(ticket.created_at)}
+                    </td>
 
                     <td className="px-4 py-4 text-center">
-  <div
-    className={`
+                      <div
+                        className={`
       inline-flex items-center justify-center w-[150px] text-xs font-semibold rounded-full px-3 py-1.5 cursor-pointer border shadow-sm
       ${
         ticket.status === "Completed"
@@ -758,12 +751,11 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
               : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
       }
     `}
-    onClick={() => openStatusDialogForTicket(ticket)}
-  >
-    {ticket.status}
-  </div>
-</td>
-
+                        onClick={() => openStatusDialogForTicket(ticket)}
+                      >
+                        {ticket.status}
+                      </div>
+                    </td>
 
                     <td
                       className={`px-4 py-4 ${
@@ -934,37 +926,45 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
                       )}
                     </td>
                     <td
-  className="px-4 py-4 cursor-pointer group"
-  onClick={() => setEditingStartId(ticket.project_id)}
->
-  {editingStartId === ticket.project_id ? (
-    <input
-      type="date"
-      value={manualDate}
-      onChange={(e) => setManualDate(e.target.value)}
-      onBlur={() => saveStartDate(ticket.project_id, manualDate)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          saveStartDate(ticket.project_id, manualDate);
-        }
-        if (e.key === "Escape") {
-          setEditingStartId(null);
-        }
-      }}
-      className="border px-2 py-1 rounded text-sm bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 focus:ring-2 focus:ring-blue-500 outline-none"
-      autoFocus
-    />
-  ) : (
-    <div className="flex items-center gap-1 text-sm text-gray-800 dark:text-gray-200">
-      <span>{ticket.start_date ? formatDate(ticket.start_date) : "—"}</span>
-      <span className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-blue-500">
-        ✏️
-      </span>
-    </div>
-  )}
-</td>
+                      className="px-4 py-4 cursor-pointer group"
+                      onClick={() => setEditingStartId(ticket.project_id)}
+                    >
+                      {editingStartId === ticket.project_id ? (
+                        <input
+                          type="date"
+                          value={manualDate}
+                          onChange={(e) => setManualDate(e.target.value)}
+                          onBlur={() =>
+                            saveStartDate(ticket.project_id, manualDate)
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              saveStartDate(ticket.project_id, manualDate);
+                            }
+                            if (e.key === "Escape") {
+                              setEditingStartId(null);
+                            }
+                          }}
+                          className="border px-2 py-1 rounded text-sm bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 focus:ring-2 focus:ring-blue-500 outline-none"
+                          autoFocus
+                        />
+                      ) : (
+                        <div className="flex items-center gap-1 text-sm text-gray-800 dark:text-gray-200">
+                          <span>
+                            {ticket.start_date
+                              ? formatDate(ticket.start_date)
+                              : "—"}
+                          </span>
+                          <span className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-blue-500">
+                            ✏️
+                          </span>
+                        </div>
+                      )}
+                    </td>
 
-                    <td className="px-4- py-4" >{formatDate(ticket.completion_date)}</td>
+                    <td className="px-4- py-4">
+                      {formatDate(ticket.completion_date)}
+                    </td>
                   </tr>
                 ))
               ) : (
@@ -983,160 +983,194 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
 
         {/* ✳️ View All SKUs Modal */}
         <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-    <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
-      All SKUs for Ticket #{viewTicketId}
-      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-        (Total: {viewSkus.length})
-      </span>
-    </DialogTitle>
-
-    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-      {viewSkus.map((s, i) => {
-        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-        const imageUrl = productDetails?.image_url;
-        const hasImage = !!imageUrl;
-
-        return (
-          <div
-            key={i}
-            className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
-          >
-            <div className="flex items-center gap-3">
-              {hasImage ? (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <img
-                        src={imageUrl}
-                        alt={skuLookup(s.sku_id)}
-                        className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0 cursor-zoom-in"
-                      />
-                    </TooltipTrigger>
-                    <TooltipContent side="right" className="p-2 bg-white dark:bg-gray-900 border dark:border-gray-700 rounded-xl shadow-xl">
-                      <img
-                        src={imageUrl}
-                        alt={skuLookup(s.sku_id)}
-                        className="w-[450px] h-auto rounded object-contain"
-                      />
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              ) : (
-                <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
-                </div>
-              )}
-
-              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-                {skuLookup(s.sku_id)}
+          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+            <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
+              All SKUs for Ticket #{viewTicketId}
+              <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+                (Total: {viewSkus.length})
               </span>
+            </DialogTitle>
+
+            <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+              {viewSkus.map((s, i) => {
+                const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+                const imageUrl = productDetails?.image_url;
+                const hasImage = !!imageUrl;
+
+                return (
+                  <div
+                    key={i}
+                    className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+                  >
+                    <div className="flex items-center gap-3">
+                      {hasImage ? (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <img
+                                src={imageUrl}
+                                alt={skuLookup(s.sku_id)}
+                                className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0 cursor-zoom-in"
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side="right"
+                              className="p-2 bg-white dark:bg-gray-900 border dark:border-gray-700 rounded-xl shadow-xl"
+                            >
+                              <img
+                                src={imageUrl}
+                                alt={skuLookup(s.sku_id)}
+                                className="w-[450px] h-auto rounded object-contain"
+                              />
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      ) : (
+                        <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="16"
+                            height="16"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="lucide lucide-package"
+                          >
+                            <path d="m7.5 4.27 9 5.15" />
+                            <path d="m21 16-9 5.14L3 16" />
+                            <path d="m3 7.73 9 5.15 9-5.15" />
+                            <path d="M12 22V13.33" />
+                          </svg>
+                        </div>
+                      )}
+
+                      <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                        {skuLookup(s.sku_id)}
+                      </span>
+                    </div>
+                    <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
+                      Qty: {s.qty}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
-            <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
-              Qty: {s.qty}
-            </span>
-          </div>
-        );
-      })}
-    </div>
 
-    <DialogFooter className="pt-2 flex flex-col sm:flex-row justify-end gap-3">
-  <Button
-    onClick={handleExportExcel}
-    className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
-  >
-    Download Excel
-  </Button>
+            <DialogFooter className="pt-2 flex flex-col sm:flex-row justify-end gap-3">
+              <Button
+                onClick={handleExportExcel}
+                className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                Download Excel
+              </Button>
 
-  <Button
-    variant="secondary"
-    onClick={() => setSkuViewDialogOpen(false)}
-    className="flex-1 sm:flex-none bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-  >
-    Close
-  </Button>
-</DialogFooter>
-
-
-  </DialogContent>
-</Dialog>
-
+              <Button
+                variant="secondary"
+                onClick={() => setSkuViewDialogOpen(false)}
+                className="flex-1 sm:flex-none bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+              >
+                Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <Dialog
-  open={completionViewDialogOpen}
-  onOpenChange={setCompletionViewDialogOpen}
->
-  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-    <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
-      Completed SKUs for Ticket #{viewCompletionTicketId}
-      <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-        (Total: {viewCompletionSkus.length})
-      </span>
-    </DialogTitle>
-
-    <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-      {viewCompletionSkus.map((s, i) => {
-        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-        const imageUrl = productDetails?.image_url;
-        const hasImage = !!imageUrl;
-
-        return (
-          <div
-            key={i}
-            className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
-          >
-            <div className="flex items-center gap-3">
-              {hasImage ? (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <img
-                        src={imageUrl}
-                        alt={skuLookup(s.sku_id)}
-                        className="w-7 h-7 rounded object-cover border border-purple-400/60 dark:border-purple-500/60 flex-shrink-0 cursor-zoom-in"
-                      />
-                    </TooltipTrigger>
-
-                    <TooltipContent side="right" className="p-2 bg-gray-900 border border-gray-700 rounded-xl shadow-xl">
-                      <img
-                        src={imageUrl}
-                        alt={skuLookup(s.sku_id)}
-                        className="w-[450px] h-auto rounded object-contain"
-                      />
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              ) : (
-                <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
-                </div>
-              )}
-
-              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-                {skuLookup(s.sku_id)}
+          open={completionViewDialogOpen}
+          onOpenChange={setCompletionViewDialogOpen}
+        >
+          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+            <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
+              Completed SKUs for Ticket #{viewCompletionTicketId}
+              <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+                (Total: {viewCompletionSkus.length})
               </span>
+            </DialogTitle>
+
+            <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+              {viewCompletionSkus.map((s, i) => {
+                const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+                const imageUrl = productDetails?.image_url;
+                const hasImage = !!imageUrl;
+
+                return (
+                  <div
+                    key={i}
+                    className="flex justify-between items-center bg-purple-50/10 dark:bg-purple-900/20 px-3 py-1.5 rounded-md text-xs border border-purple-200 dark:border-purple-800"
+                  >
+                    <div className="flex items-center gap-3">
+                      {hasImage ? (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <img
+                                src={imageUrl}
+                                alt={skuLookup(s.sku_id)}
+                                className="w-7 h-7 rounded object-cover border border-purple-400/60 dark:border-purple-500/60 flex-shrink-0 cursor-zoom-in"
+                              />
+                            </TooltipTrigger>
+
+                            <TooltipContent
+                              side="right"
+                              className="p-2 bg-gray-900 border border-gray-700 rounded-xl shadow-xl"
+                            >
+                              <img
+                                src={imageUrl}
+                                alt={skuLookup(s.sku_id)}
+                                className="w-[450px] h-auto rounded object-contain"
+                              />
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      ) : (
+                        <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="15"
+                            height="15"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="lucide lucide-package"
+                          >
+                            <path d="m7.5 4.27 9 5.15" />
+                            <path d="m21 16-9 5.14L3 16" />
+                            <path d="m3 7.73 9 5.15 9-5.15" />
+                            <path d="M12 22V13.33" />
+                          </svg>
+                        </div>
+                      )}
+
+                      <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                        {skuLookup(s.sku_id)}
+                      </span>
+                    </div>
+
+                    <span className="text-purple-700 dark:text-purple-300 font-semibold">
+                      Qty: {s.qty}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
-            <span className="text-purple-700 dark:text-purple-300 font-semibold">
-              Qty: {s.qty}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-
-    <DialogFooter className="pt-4">
-      <Button
-        variant="secondary"
-        onClick={() => setCompletionViewDialogOpen(false)}
-        className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-      >
-        Close
-      </Button>
-    </DialogFooter>
-  </DialogContent>
-</Dialog>
-
+            <DialogFooter className="pt-4">
+              <Button
+                variant="secondary"
+                onClick={() => setCompletionViewDialogOpen(false)}
+                className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
+              >
+                Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Full Remarks Modal */}
         <Dialog open={remarksDialogOpen} onOpenChange={setRemarksDialogOpen}>
@@ -1170,38 +1204,46 @@ const statusSave = async (ticketId: number, status: string, remarks?: string) =>
         </Dialog>
 
         {/* Existing SKU editor */}
-       <SkuQtyEditor
-  open={skuDialogOpen}
-  onClose={() => {
-    setSkuDialogError(null);  // clear error on close
-    setSkuDialogOpen(false);
-  }}
-  allSkus={allSkus}
-  initialValues={editingSkus}
-  onSave={handleSaveSkus}
-  errorMessage={skuDialogError}   // ⬅ NEW PROP
-/>
-
-
-        <SKUCompletionQtyEditor
-          open={completionDialogOpen} // Controlled by the state you already created
-          onClose={() => setCompletionDialogOpen(false)}
+        <SkuQtyEditor
+          open={skuDialogOpen}
+          onClose={() => {
+            setSkuDialogError(null); // clear error on close
+            setSkuDialogOpen(false);
+          }}
           allSkus={allSkus}
-          initialValues={editingCompletionSkus} // Populated in handleEditCompletionSkus
-          onSave={handleSaveCompletionSkus} // Your handler to call the API
-          dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
+          initialValues={editingSkus}
+          onSave={handleSaveSkus}
+          errorMessage={skuDialogError} // ⬅ NEW PROP
         />
-      <StatusDialog
-  open={openStatusDialog}
-  onOpenChange={setOpenStatusDialog}
-  ticketId={activeTicketId!}
-  currentStatus={activeTicket?.status as any}
-  deadline_date={activeTicket?.deadline_date}
-  completion_date={activeTicket?.completion_date}
-  status_remarks={activeTicket?.status_remarks}
-  onSave={statusSave}
-/>
 
+        {(() => {
+          const selectedTicket = statusTickets.find(
+            (t) => t.project_id === selectedCompletionTicketId,
+          );
+
+          return (
+            <SKUCompletionQtyEditor
+              open={completionDialogOpen}
+              onClose={() => setCompletionDialogOpen(false)}
+              allSkus={allSkus}
+              initialValues={editingCompletionSkus}
+              onSave={handleSaveCompletionSkus}
+              isInventoryTicket={selectedTicket?.ticket_type === "Inventory"}
+              department={selectedTicket?.assigned_department} // Using your variable name
+              dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
+            />
+          );
+        })()}
+        <StatusDialog
+          open={openStatusDialog}
+          onOpenChange={setOpenStatusDialog}
+          ticketId={activeTicketId!}
+          currentStatus={activeTicket?.status as any}
+          deadline_date={activeTicket?.deadline_date}
+          completion_date={activeTicket?.completion_date}
+          status_remarks={activeTicket?.status_remarks}
+          onSave={statusSave}
+        />
       </div>
     </div>
   );
