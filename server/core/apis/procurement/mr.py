@@ -1185,7 +1185,7 @@ def update_vendor_informed(user_id, user_role, mrid):
         party_name = vendor.name
 
         # 3. Fetch all Products (NO SKIPS ALLOWED)
-        skuid_list = [sku.skuid for sku in sku_bifurcations]
+        skuid_list = list(dict.fromkeys(sku.skuid for sku in sku_bifurcations))
         product_records = Product.query.filter(Product.id.in_(skuid_list)).all()
 
         if len(product_records) != len(skuid_list):

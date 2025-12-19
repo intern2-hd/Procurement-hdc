@@ -82,6 +82,7 @@ export default function GapTicketCreatorModal({
 }: GapTicketCreatorModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [skuLineItems, setSkuLineItems] = useState<SkuQty[]>([]);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   // NOTE: We extend the HeaderFormValues interface locally for form management,
   // but the schema only validates the required fields.
@@ -102,6 +103,7 @@ export default function GapTicketCreatorModal({
   useEffect(() => {
     if (open) {
       setSkuLineItems(initialSkus.map((s) => ({ ...s })));
+      setServerError(null);
       form.reset({
         owner_id: 0,
         project_name: "",
@@ -154,41 +156,44 @@ export default function GapTicketCreatorModal({
   const handleAtomicSubmit = async (
     data: HeaderFormValues & { ticket_type: string },
   ) => {
-    // We use the already filtered validSkus array
     if (validSkus.length === 0) {
       toast.error("No valid SKUs remaining to submit a ticket.");
       return;
     }
 
     setIsSubmitting(true);
+    setServerError(null); // Clear previous errors
 
-    // Destructure the fixed ticket_type field before sending the header data
     const { ticket_type, ...headerData } = data;
 
     try {
       const payload = {
-        ticketHeader: {
-          ...headerData,
-          // Use the fixed value from the form data (which is "Pendency")
-          ticket_type: ticket_type,
-        },
+        ticketHeader: { ...headerData, ticket_type: ticket_type },
         skuLineItems: validSkus,
       };
 
       await TicketServices.createAtomicPendencyTicket(payload);
 
-      toast.success(
-        `✅ Batch Pendency Ticket Created with ${validSkus.length} SKUs!`,
-      );
-
+      toast.success(`✅ Batch ${ticketType} Ticket Created!`);
       form.reset();
       onClose();
       onSuccess();
     } catch (err: any) {
       console.error("Atomic Ticket Creation Failed:", err);
-      toast.error("❌ Failed to create ticket. Server error occurred.", {
-        description: err.message || "Please check console for details.",
-      });
+
+      // ⭐ NEW: Extract structured error data
+      const backendData = err?.response?.data || err?.body || null;
+
+      if (backendData?.data?.invalid_skus) {
+        // Pass the data object as a string so our renderer can parse it
+        setServerError(JSON.stringify(backendData.data));
+      } else {
+        const msg =
+          backendData?.message ||
+          "❌ Failed to create ticket. Server error occurred.";
+        setServerError(msg);
+        toast.error(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -207,6 +212,40 @@ export default function GapTicketCreatorModal({
             Raise Batch {ticketType} Ticket (Gap Qty)
           </DialogTitle>
         </DialogHeader>
+        {/* ⭐ NEW: Error Feedback Block */}
+        {serverError && (
+          <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-md">
+            {(() => {
+              try {
+                const parsed = JSON.parse(serverError);
+                if (parsed.invalid_skus) {
+                  return (
+                    <div className="text-sm">
+                      <p className="font-bold mb-2">{parsed.message}</p>
+                      <ul className="space-y-1 max-h-40 overflow-y-auto">
+                        {parsed.invalid_skus.map((err: any, idx: number) => (
+                          <li
+                            key={idx}
+                            className="bg-white p-2 rounded border border-red-100 flex flex-col"
+                          >
+                            <span className="font-semibold text-red-800">
+                              {err.sku}
+                            </span>
+                            <span className="text-xs text-red-600">
+                              {(err.reasons || err["missing fields"])?.join(", ")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                }
+              } catch (e) {
+                return <p className="text-sm font-medium">{serverError}</p>;
+              }
+            })()}
+          </div>
+        )}
 
         <form
           onSubmit={form.handleSubmit(handleAtomicSubmit)}
