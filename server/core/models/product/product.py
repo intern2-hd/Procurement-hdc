@@ -170,10 +170,13 @@ class Product(db.Model):
     barcode = db.Column(db.String(20), unique=True, nullable=True, index=True)
     fnsku = db.Column(db.String(50), unique=True, nullable=True)
     asin = db.Column(db.String(50), unique=True, nullable=True)
-    blinkit_item_code = db.Column(db.String(100), nullable=True, unique=True, index=True)
+    blinkit_item_code = db.Column(
+        db.String(100), nullable=True, unique=True, index=True
+    )
     myntra_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_fashion_style_id = db.Column(db.String(50), unique=True, nullable=True)
+    bin = db.Column(db.String(100), nullable=True, index=True)
 
     # Many2many relationships remain unchanged
     fabric_links = db.relationship(
@@ -279,7 +282,14 @@ class Product(db.Model):
     def get_all_sku_uom(cls):
         "Retrieves id, sku and unit_of_measure of all products."
         return db.session.query(
-            cls.id, cls.sku, cls.unit_of_measure, cls.image_url, cls.available_stock,cls.blinkit_item_code,cls.category
+            cls.id,
+            cls.sku,
+            cls.unit_of_measure,
+            cls.image_url,
+            cls.available_stock,
+            cls.blinkit_item_code,
+            cls.category,
+            cls.bin,
         ).all()
 
     @classmethod

@@ -5,14 +5,18 @@ from core.models.Project.Ticket import Ticket
 from core.__init__ import socketio
 import logging
 
-from core.libs.helpers import datetime
+from core.libs.helpers import (
+    datetime,
+    send_inventory_update_email,
+    send_status_update_email,
+)
 
 
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
-from flask import Blueprint, request,send_file
+from flask import Blueprint, request, send_file
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -23,6 +27,7 @@ from core.models.Project.Notification_ticket import TicketNotification
 from sqlalchemy import func, cast, Integer
 from collections import defaultdict
 from sqlalchemy.orm import selectinload, contains_eager, aliased
+from core.models.product.bombing import ProductBombing
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
@@ -107,7 +112,7 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
     return max(0, available_qty)  # Ensure it doesn't return negative
 
 
-BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code","category"]
+BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code", "category"]
 
 
 def validate_product_for_blinkit(product: Product):
@@ -259,7 +264,7 @@ def list_all(user_id, user_role):
 
         query = (
             db.select(Ticket)
-            .options(selectinload(Ticket.skus))  # Eager load skus relationship
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(Ticket.parent_id == None)
             .order_by(Ticket.created_at.desc())
         )
@@ -306,6 +311,7 @@ def list_all(user_id, user_role):
                         "qty": s.qty,
                         "uom": s.uom,
                         "completion_qty": s.completion_qty or 0,
+                        "bin": s.sku.bin if s.sku else None,
                     }
                     for s in t.skus
                 ],
@@ -346,35 +352,58 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                 {"message": f"Ticket {ticket_id} not found"}, 404
             )
 
-        # ⭐ NEW — Blinkit validation BEFORE processing SKUs
-        if ticket.channel == "Blinkit":
+        # ⭐ NEW — Combined Validation Logic
+        is_blinkit = ticket.channel == "Blinkit"
+        is_production = (
+            ticket.ticket_type == "Inventory"
+            and ticket.assigned_department == "Production"
+        )
+
+        if is_blinkit or is_production:
             invalid_skus = []
+
             for s in skus_data:
                 sku_id = s.get("sku_id")
-                print(f"Validating SKU: {sku_id}")
                 if not sku_id:
                     continue
 
                 product = db.session.get(Product, sku_id)
-                sku_name = product.sku or product.name or f"SKU {sku_id}"
-
                 if not product:
                     return APIResponse.respond(
-                        {"message": f"Product (SKU: {sku_id}) not found"}, 400
+                        {"message": f"Product (ID: {sku_id}) not found"}, 400
                     )
 
-                missing = validate_product_for_blinkit(product)
-                if missing:
-                    invalid_skus.append({"sku": sku_name, "missing fields": missing})
+                sku_label = product.sku or product.name or f"SKU {sku_id}"
+                errors = []
+
+                # Check Blinkit Requirements
+                if is_blinkit:
+                    missing_fields = validate_product_for_blinkit(product)
+                    if missing_fields:
+                        errors.append(
+                            f"Missing Blinkit fields: {', '.join(missing_fields)}"
+                        )
+
+                # Check Production/BOM Requirements
+                if is_production:
+                    # Using the classmethod from your ProductBombing model
+                    has_bom = ProductBombing.has_components(product.id)
+                    if not has_bom:
+                        errors.append(
+                            "BOM (Bill of Materials) data missing for Production"
+                        )
+
+                if errors:
+                    invalid_skus.append({"sku": sku_label, "reasons": errors})
+
             if invalid_skus:
                 return APIResponse.respond(
                     {
-                        "message": "Some SKUs are missing required Blinkit fields",
+                        "message": "Some SKUs failed validation for this ticket type/channel",
                         "invalid_skus": invalid_skus,
                     },
                     400,
                 )
-
         # 2. Get current SKUs
         current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
         current_sku_map = {ts.sku_id: ts for ts in current_skus}
@@ -454,6 +483,42 @@ def create_pendency_ticket_batch(user_id, user_role):
         # -----------------------
         # BEGIN ATOMIC TRANSACTION
         # -----------------------
+        dept = header.get("Assigned_department")
+        t_type = header.get("ticket_type")
+        invalid_skus = []
+
+        # Check 1: Inventory + Production = BOM Required
+        is_production_inv = t_type == "Inventory" and dept == "Production"
+
+        if is_production_inv:
+            for i in items:
+                sku_id = i.get("sku_id")
+                if not sku_id:
+                    continue
+
+                product = db.session.get(Product, sku_id)
+                if not product:
+                    continue
+
+                sku_name = product.sku or product.name or f"ID: {sku_id}"
+                reasons = []
+
+                if is_production_inv and not ProductBombing.has_components(sku_id):
+                    reasons.append(
+                        "BOM (Bill of Materials) data missing for Production"
+                    )
+
+                if reasons:
+                    invalid_skus.append({"sku": sku_name, "reasons": reasons})
+
+        if invalid_skus:
+            return APIResponse.respond(
+                {
+                    "message": "Some SKUs failed validation for this department",
+                    "invalid_skus": invalid_skus,
+                },
+                400,
+            )
 
         # 1. Create ticket header (NOT committed yet)
         ticket = Ticket(
@@ -498,8 +563,6 @@ def create_pendency_ticket_batch(user_id, user_role):
 
         # 5. COMMIT EVERYTHING TOGETHER (atomic)
         db.session.commit()
-
-        
 
         recipient_email = get_user_email_by_id(ticket.owner_id)
         if recipient_email:
@@ -577,6 +640,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
                 "qty": ts.qty,
                 "uom": ts.uom,
                 "completion_qty": ts.completion_qty or 0,
+                "bin": ts.sku.bin if ts.sku else None,
             }
             skus_list.append(sku_data)
 
@@ -757,6 +821,45 @@ def update_ticket_status(user_id, user_role, ticket_id):
 
         # 5. Commit the changes to the database
         db.session.commit()
+        try:
+            # 1. Prepare Recipient List
+            recipient_emails = []
+
+            # Fetch User objects to get emails
+            updater_user = db.session.get(User, user_id)
+            owner_user = db.session.get(User, ticket.owner_id)
+
+            if updater_user and updater_user.email:
+                recipient_emails.append(updater_user.email)
+            if owner_user and owner_user.email:
+                recipient_emails.append(owner_user.email)
+
+            # # 2. Add Placeholder if Inventory + Production
+            # if (
+            #     ticket.ticket_type == "Inventory"
+            #     and ticket.assigned_department == "Production"
+            # ):
+            #     placeholder_email = ""  # Replace with actual
+            #     recipient_emails.append(placeholder_email)
+
+            # 3. Remove duplicates and send
+            final_list = list(set(recipient_emails))
+
+            if final_list:
+                # We use the generic status update function
+                send_status_update_email(
+                    recipients=final_list,
+                    ticket_id=ticket_id,
+                    old_status=previous_status,
+                    new_status=new_status,
+                    project_name=ticket.project_name or "N/A",
+                    remarks=remarks,
+                )
+
+        except Exception as mail_err:
+            # We wrap this in a try-except so a mail failure doesn't
+            # break the successful DB update response
+            print(f"Email trigger failed: {mail_err}")
 
         print(
             f"Previous Status: {previous_status}, New Status: {new_status}",
@@ -804,8 +907,17 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             return APIResponse.respond(
                 {"message": "Invalid 'completion_skus' format. Expected a list."}, 400
             )
+        ticket = db.session.query(Ticket).filter(Ticket.project_id == ticket_id).first()
 
-        ticket_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket {ticket_id} not found"}, 404
+            )
+
+        ticket_skus = (
+            db.session.query(TicketSku).filter(TicketSku.ticket_id == ticket_id).all()
+        )
+
         if not ticket_skus:
             return APIResponse.respond(
                 {"message": f"No SKUs found for Ticket {ticket_id}"}, 404
@@ -813,30 +925,80 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
         existing_sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
+        email_sku_list = []
 
         # 2. Iterate through input data and update records
         for item in completion_data:
             sku_id = item.get("sku_id")
-            # Frontend typically sends 'qty' which we map to 'completion_qty'
             new_completion_qty = item.get("qty")
+            new_bin = item.get("bin")
 
-            if sku_id and new_completion_qty is not None and sku_id in existing_sku_map:
-                ticket_sku_item = existing_sku_map[sku_id]
+            if not sku_id or sku_id not in existing_sku_map:
+                continue
 
-                # Update the specific column
-                # Ensure conversion to integer, handle potential errors/floats if necessary
+            ticket_sku_item = existing_sku_map[sku_id]
+
+            # ---- Update completion qty ----
+            if new_completion_qty is not None:
                 ticket_sku_item.completion_qty = int(new_completion_qty)
                 db.session.add(ticket_sku_item)
                 updated_count += 1
 
-        # 3. Update audit fields (optional, but good practice)
-        # Assuming Ticket model is available
-        # ticket = db.session.get(Ticket, ticket_id)
-        # if ticket:
-        #     ticket.updated_by = user_id
-        #     db.session.add(ticket)
+                # Collect for email only if qty > 0
+                if int(new_completion_qty) > 0:
+                    product = db.session.get(Product, sku_id)
+                    email_sku_list.append(
+                        {
+                            "sku": product.sku if product else f"ID: {sku_id}",
+                            "qty": new_completion_qty,
+                            "bin": new_bin or (product.bin if product else "N/A"),
+                        }
+                    )
+
+            # ---- Update BIN (Inventory tickets ONLY) ----
+            if (
+                ticket.ticket_type == "Inventory"
+                and ticket.assigned_department == "Production"
+                and isinstance(new_bin, str)
+                and new_bin.strip()
+            ):
+                product = db.session.get(Product, sku_id)
+                if product:
+                    product.bin = new_bin.strip()
+                    db.session.add(product)
 
         db.session.commit()
+        should_send_mail = (
+            ticket.ticket_type == "Inventory"
+            and ticket.assigned_department == "Production"
+            and ticket.status not in ["Completed", "Cancelled"]
+            and len(email_sku_list) > 0
+        )
+        if should_send_mail:
+            main_admin_email = "bhaskar@hairdramacompany.com"
+
+            # 2. Build CC list (Owner and Updater)
+            cc_list = []
+            updater = db.session.get(User, user_id)
+            owner = db.session.get(User, ticket.owner_id)
+
+            if updater and updater.email:
+                cc_list.append(updater.email)
+            if owner and owner.email:
+                cc_list.append(owner.email)
+
+            # Remove duplicates and ensure the main admin isn't in CC
+            cc_list = list(set(cc_list))
+            if main_admin_email in cc_list:
+                cc_list.remove(main_admin_email)
+
+            # Trigger the email
+            send_inventory_update_email(
+                main_recipient=main_admin_email,
+                cc_recipients=cc_list,
+                ticket_id=ticket_id,
+                sku_list=email_sku_list,
+            )
 
         return APIResponse.respond(
             {
@@ -1337,9 +1499,9 @@ def get_sku_global_capacity_with_details(user_id, user_role):
     except Exception as e:
         print(f"Server Error in global capacity with details: {e}")
         return HDCoError.server_error(rollback_db=False, error=e)
-    
-@ticket_resources.route("/generate-sku-excel", methods=["GET"], strict_slashes=False)
 
+
+@ticket_resources.route("/generate-sku-excel", methods=["GET"], strict_slashes=False)
 def generate_sku_excel():
     try:
         project_id = request.args.get("project_id", type=int)
@@ -1349,9 +1511,7 @@ def generate_sku_excel():
         # Load ticket → load ticket.skus → load sku.product
         ticket = (
             db.session.query(Ticket)
-            .options(
-                selectinload(Ticket.skus).selectinload(TicketSku.sku)
-            )
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(Ticket.project_id == project_id)
             .first()
         )
@@ -1364,7 +1524,7 @@ def generate_sku_excel():
         ws = wb.active
         ws.title = "SKUs"
 
-        ws.append(["SKU ID", "SKU Code", "Qty","UOM"])
+        ws.append(["SKU ID", "SKU Code", "Qty", "UOM"])
 
         for cell in ws[1]:
             cell.font = Font(bold=True)
@@ -1376,12 +1536,14 @@ def generate_sku_excel():
             sku_code = product.sku if product else f"SKU-{s.sku_id}"
             sku_uom = product.unit_of_measure if product else "N/A"
 
-            ws.append([
-                s.sku_id,
-                sku_code,     # <-- HERE is the SKU code you want
-                s.qty,
-                sku_uom
-            ])
+            ws.append(
+                [
+                    s.sku_id,
+                    sku_code,  # <-- HERE is the SKU code you want
+                    s.qty,
+                    sku_uom,
+                ]
+            )
 
         # Save to memory
         output = BytesIO()
@@ -1395,7 +1557,7 @@ def generate_sku_excel():
             output,
             as_attachment=True,
             download_name=filename,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
     except Exception as e:

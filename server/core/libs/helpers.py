@@ -124,12 +124,9 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
         return False
 
 
-
 def send_email_ticket(subject, recipients, body=None, html=None, sender=None):
     try:
         mail = setup_mail()  # ✅ get configured Mail instance
-
-        
 
         msg = Message(subject=subject, recipients=recipients, sender=sender or None)
 
@@ -208,8 +205,9 @@ def send_email_on_Grn_creation(subject, recipients, invoice_data):
     except Exception as e:
         print(f"Email sending failed on invoice creation: {e}")
         return False
-    
+
     # in ticket section use for reminder main to owner_id to email
+
 
 def build_reminder_html(tickets_list):
     """Generates the HTML table body for the reminder email."""
@@ -223,21 +221,23 @@ def build_reminder_html(tickets_list):
                 <th style="padding: 8px;">Project Name</th>
                 <th style="padding: 8px;">Current Status</th>
                 <th style="padding: 8px; color: red;">Deadline Date</th>
-                
+
             </tr>
         </thead>
         <tbody>
     """
     for ticket in tickets_list:
         # Highlight overdue rows
-        row_style = 'background-color: #ffe6e6;' if ticket.get("urgency") == "OVERDUE" else ''
+        row_style = (
+            "background-color: #ffe6e6;" if ticket.get("urgency") == "OVERDUE" else ""
+        )
         html += f"""
             <tr style="{row_style}">
                 <td style="padding: 8px; text-align: center;">{ticket.get('project_id')}</td>
                 <td style="padding: 8px;">{ticket.get('project_name')}</td>
                 <td style="padding: 8px; text-align: center;">{ticket.get('status')}</td>
                 <td style="padding: 8px; text-align: center;">{ticket.get('deadline_date')}</td>
-                
+
             </tr>
         """
     html += """
@@ -246,37 +246,130 @@ def build_reminder_html(tickets_list):
     <br>
     <p>Thanks for your prompt attention. Tech Team - HDC.</p>
     """
-    return html    
+    return html
 
+
+def send_inventory_update_email(main_recipient, cc_recipients, ticket_id, sku_list):
+    """
+    Sends an email with a primary recipient and CCs.
+    """
+    try:
+        mail = setup_mail()
+
+        table_rows = "".join(
+            [
+                f"<tr><td style='padding:8px; border:1px solid #ddd;'>{item['sku']}</td>"
+                f"<td style='padding:8px; border:1px solid #ddd; text-align:center;'>{item['qty']}</td>"
+                f"<td style='padding:8px; border:1px solid #ddd; text-align:center;'>{item['bin']}</td></tr>"
+                for item in sku_list
+            ]
+        )
+
+        subject = f"📦 Action Required: Ticket #{ticket_id} Inventory Submission"
+        ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
+
+        html_body = f"""
+        <p>Hello,</p>
+        <p>A completion update has been submitted for Inventory Production ticket <strong>#{ticket_id}</strong>.</p>
+
+        <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #007bff;">
+            <strong>Next Steps :</strong>
+            <ol>
+                <li>Update the SKU quantities and Bin locations in <strong>Vinculum</strong>.</li>
+                <li>Change the ticket status to <span style="color: #28a745; font-weight: bold;">Completed</span> on the portal.</li>
+            </ol>
+            <p><a href="{ticket_url}" style="display: inline-block; padding: 10px 18px; background-color: #007bff; color: white; text-decoration: none; border-radius: 4px;">Open Tickets Portal</a></p>
+        </div>
+        <br>
+        <table style="width: 100%; border-collapse: collapse; font-family: sans-serif;">
+            <tr style="background-color: #f2f2f2;">
+                <th style="padding: 8px; border: 1px solid #ddd;">SKU / Item Code</th>
+                <th style="padding: 8px; border: 1px solid #ddd;">Completion Qty</th>
+                <th style="padding: 8px; border: 1px solid #ddd;">Bin Location</th>
+            </tr>
+            {table_rows}
+        </table>
+        <p>Thanks,<br>Tech Team - HDC</p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=[main_recipient],
+            cc=cc_recipients,  # Added CC here
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+        return True
+    except Exception as e:
+        print(f"❌ Email FAILED: {e}")
+        return False
+
+
+def send_status_update_email(
+    recipients, ticket_id, old_status, new_status, project_name, remarks=None
+):
+    """Sends an email notification when a ticket status changes."""
+    try:
+        mail = setup_mail()
+        subject = f"🔔 Status Updated: Ticket #{ticket_id} [{new_status}]"
+
+        remarks_html = f"<p><strong>Remarks:</strong> {remarks}</p>" if remarks else ""
+
+        html_body = f"""
+        <p>Hello,</p>
+        <p>The status of ticket <strong>#{ticket_id} ({project_name})</strong> has been updated.</p>
+        <div style="padding: 10px; border: 1px solid #eee; background-color: #f9f9f9;">
+            <p><strong>Previous Status:</strong> {old_status}</p>
+            <p><strong>New Status:</strong> <span style="color: #007bff; font-weight: bold;">{new_status}</span></p>
+            {remarks_html}
+        </div>
+        <p>You can view the details here: <a href="https://procure.hairdrama.in/project-house/Tickets">Tickets Portal</a></p>
+        <p>Thanks,<br>Tech Team - HDC</p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+        return True
+    except Exception as e:
+        print(f"❌ Status email failed: {e}")
+        return False
 
 
 def send_ticket_reminder_email(owner_email, tickets_list):
     """
     Constructs and sends an urgent ticket reminder email in a background thread.
-    
+
     :param owner_email: The email address of the ticket owner (string).
     :param tickets_list: List of urgent ticket dictionaries.
     """
     try:
         subject = f"🚨 Urgent Action Required: {len(tickets_list)} Tickets Are OVERDUE or Approaching Deadline"
-        
+
         # Construct the email body
         html_body = build_reminder_html(tickets_list)
 
         # Use the existing 'send_email' function
         success = send_email_ticket(
-            subject=subject,
-            recipients=[owner_email],
-            html=html_body
+            subject=subject, recipients=[owner_email], html=html_body
         )
-        
+
         if success:
             print(f"✅ Background reminder email sent to {owner_email}")
         else:
             print(f"❌ Background reminder email FAILED for {owner_email}")
-            
+
         return success
-    
+
     except Exception as e:
         print(f"Error in async email task for {owner_email}: {e}")
         return False
@@ -331,22 +424,25 @@ def extract_blinkit_rows(file_url):
         if pd.notna(upc_raw):
             barcode = str(upc_raw).replace(".0", "").strip()
 
-        rows.append({
-            "item_code": item_code,
-            "qty": qty,
-            "mrp": mrp,
-            "barcode": barcode,
-            "product_description": str(desc_raw).strip() if pd.notna(desc_raw) else None,
-            "unit_cost": float(unit_cost_raw) if pd.notna(unit_cost_raw) else None,
-        })
+        rows.append(
+            {
+                "item_code": item_code,
+                "qty": qty,
+                "mrp": mrp,
+                "barcode": barcode,
+                "product_description": (
+                    str(desc_raw).strip() if pd.notna(desc_raw) else None
+                ),
+                "unit_cost": float(unit_cost_raw) if pd.notna(unit_cost_raw) else None,
+            }
+        )
 
     return rows
 
 
-
-
 def _norm(s: str) -> str:
     return s.replace("\xa0", " ").strip()
+
 
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     """
@@ -377,7 +473,9 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     phone = None
 
     # Prefer Blinkit SPOC Phone No
-    spoct = re.search(r"Blinkit\s+SPOC\s+Phone\s+No[:\-]?\s*([\+\d\s\-()]+)", text, re.I)
+    spoct = re.search(
+        r"Blinkit\s+SPOC\s+Phone\s+No[:\-]?\s*([\+\d\s\-()]+)", text, re.I
+    )
     if spoct:
         phone_raw = spoct.group(1)
         phone = re.sub(r"\D", "", phone_raw)[-10:]
@@ -388,7 +486,6 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         if p2:
             phone = p2.group(1)
 
-
     # ---------------------------------------------------------
     # GST NUMBER  (NEW)
     # ---------------------------------------------------------
@@ -396,7 +493,6 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     gst_match = re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
     if gst_match:
         gst_number = gst_match.group(0).strip()
-
 
     # ---------------------------------------------------------
     # NET AMOUNT / TOTAL AMOUNT (NEW)
@@ -416,7 +512,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
             amt = m.group(1)
             amt = amt.replace(",", "")
             net_amount = float(amt)
-            break            
+            break
 
     # ---------------------------------------------------------
     # ADDRESS BLOCK IDENTIFICATION
@@ -424,7 +520,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     def collect_address_block(start_idx: int, max_lines: int = 20) -> List[str]:
         stop_keywords = re.compile(
             r"\b(invoice|gst|gstin|items|item|description|total|#|HSN|Seller|Date|R\.O\.)\b",
-            re.I
+            re.I,
         )
         block = []
         for j in range(start_idx, min(len(lines), start_idx + max_lines)):
@@ -440,9 +536,11 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     candidates = []
 
     for i, ln in enumerate(lines):
-        if (re.fullmatch(r"Delivered", ln, re.I)
+        if (
+            re.fullmatch(r"Delivered", ln, re.I)
             or re.search(r"Delivered\s*To", ln, re.I)
-            or re.search(r"Delivered\s*By", ln, re.I)):
+            or re.search(r"Delivered\s*By", ln, re.I)
+        ):
 
             # Same line content "Delivered To: XYZ"
             same_line_after = re.sub(r"(?i).*Delivered\s*To[:\-]?\s*", "", ln).strip()
@@ -460,7 +558,9 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
 
             start_line_idx = next_nonempty
 
-            if start_line_idx is not None and re.fullmatch(r"To", lines[start_line_idx], re.I):
+            if start_line_idx is not None and re.fullmatch(
+                r"To", lines[start_line_idx], re.I
+            ):
                 next_after_to = None
                 for k in range(start_line_idx + 1, min(start_line_idx + 6, len(lines))):
                     if lines[k]:
@@ -477,7 +577,11 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         for i, ln in enumerate(lines):
             if re.search(r"Delivered\s*To", ln, re.I):
                 after = re.sub(r"(?i).*Delivered\s*To[:\-]?\s*", "", ln).strip()
-                block = [after] + collect_address_block(i + 1) if after else collect_address_block(i + 1)
+                block = (
+                    [after] + collect_address_block(i + 1)
+                    if after
+                    else collect_address_block(i + 1)
+                )
                 candidates.append({"start_idx": i, "block": block})
 
     # Pick best block
@@ -532,8 +636,6 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
             if not pincode:
                 pincode = m.group(2).strip()
 
-    
-
     # ---------------------------------------------------------
     # CITY FALLBACK 2: previous pincode-based heuristic
     # ---------------------------------------------------------
@@ -558,10 +660,6 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         "gst_number": gst_number,
         "net_amount": net_amount,
     }
-
-
-
-
 
 
 def _extract_amount(text: str) -> Optional[float]:
@@ -589,8 +687,7 @@ def _extract_address(lines) -> Optional[str]:
     """
 
     stop_keywords = re.compile(
-        r"\b(gst|gstin|invoice|total|amount|item|hsn|date)\b",
-        re.I
+        r"\b(gst|gstin|invoice|total|amount|item|hsn|date)\b", re.I
     )
 
     candidates = []
@@ -620,9 +717,7 @@ def _extract_address(lines) -> Optional[str]:
 
 def _extract_ro_number(text: str):
     match = re.search(
-        r"Extern\s*Order\s*No\s*[:\-]?\s*([0-9A-Za-z\-\/]+)",
-        text,
-        re.IGNORECASE
+        r"Extern\s*Order\s*No\s*[:\-]?\s*([0-9A-Za-z\-\/]+)", text, re.IGNORECASE
     )
     return match.group(1).strip() if match else None
 
@@ -641,7 +736,7 @@ def _extract_billing_address(text: str):
     match = re.search(
         r"(Billing Address\s*Shipping Address|Shipping Address\s*Billing Address|Shipping Address|Billing Address)(.*)",
         text,
-        re.IGNORECASE | re.DOTALL
+        re.IGNORECASE | re.DOTALL,
     )
 
     if not match:
@@ -666,7 +761,7 @@ def _extract_billing_address(text: str):
     state_pin_match = re.search(
         r"(.*?(Haryana|Delhi|UP|Uttar Pradesh|Maharashtra|Karnataka|Gujarat|Tamil Nadu)[\s,\-]*\d{6})",
         address_block,
-        re.IGNORECASE | re.DOTALL
+        re.IGNORECASE | re.DOTALL,
     )
 
     if state_pin_match:
@@ -690,7 +785,6 @@ def _extract_billing_address(text: str):
     return address.strip()
 
 
-
 def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     """
     Extract required fields from Vinculum invoice PDF
@@ -705,22 +799,17 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
 
     extracted = {
         "ro_number": _extract_ro_number(text),
-        "gst_no": re.search(
-            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
-            text
-        ).group(0) if re.search(
-            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
-            text
-        ) else None,
+        "gst_no": (
+            re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text).group(0)
+            if re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
+            else None
+        ),
         "net_amount": _extract_amount(text),
         "ship_address": _extract_billing_address(text),
-        "raw_text": text[:5000]  # optional debug
+        "raw_text": text[:5000],  # optional debug
     }
 
     return extracted
-
-
-
 
 
 # ---------------------------------------------------------
@@ -737,24 +826,21 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
         text += (page.extract_text() or "") + "\n"
 
     text = text.replace("\xa0", " ").strip()
-    print("Extracting Vinculum invoice fields...",text)
+    print("Extracting Vinculum invoice fields...", text)
 
     extracted = {
         "ro_number": _extract_ro_number(text),
-        "gst_no": re.search(
-            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
-            text
-        ).group(0) if re.search(
-            r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b",
-            text
-        ) else None,
+        "gst_no": (
+            re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text).group(0)
+            if re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
+            else None
+        ),
         "net_amount": _extract_amount(text),
         "ship_address": _extract_billing_address(text),
-        "raw_text": text[:5000]  # optional debug
+        "raw_text": text[:5000],  # optional debug
     }
 
     return extracted
-
 
 
 # def _read_file_to_dataframe(file):
