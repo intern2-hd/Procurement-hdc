@@ -722,6 +722,7 @@ export default function AddPRForm({
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select Delivery Date"
+                        
                       />
                       <FormMessage />
                     </FormItem>

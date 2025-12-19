@@ -42,6 +42,14 @@ const BlinkitSection = dynamic(
   }
 );
 
+const AmazonFBASection = dynamic(
+  ()=> import("@/components/project/AmazonFbaFileSection"),
+  {
+    loading: ()=><p className="text-gray-400">Loading Amazon FBA module...</p>,
+    ssr: false,
+  }
+)
+
 
 // --- Interfaces ---
 interface TicketAndSubTickets {
@@ -349,6 +357,15 @@ export default function SubProjectDetails({
 
   const [skuAllocationDialogOpen,setSkuAllocationDialogOpen] = useState(false);
   const [skuAllocationData, setSkuAllocationData] = useState<AllocationSku[]>([]);
+
+  const hasBlinkit =
+  mainTicket.channel?.toLowerCase() === "blinkit" ||
+  children.some(t => t.channel?.toLowerCase() === "blinkit");
+
+const hasAmazonFBA =
+  mainTicket.channel?.toLowerCase() === "amazon-fba" ||
+  children.some(t => t.channel?.toLowerCase() === "amazon-fba");
+
 
   // helper method to give data
 
@@ -923,15 +940,24 @@ const getInventoryQty = (skuName: string): number => {
             skuLookup={skuLookup}
             allUsers={allUsers}
         />
-        {(
-  mainTicket.channel?.toLowerCase() === "blinkit" ||
-  children.some(t => t.channel?.toLowerCase() === "blinkit")
-) && (
+        {hasBlinkit && (
   <div className="mt-10">
-    <BlinkitSection ticketId={mainTicket.project_id}
-    allSkus={allSkus} />
+    <BlinkitSection
+      ticketId={mainTicket.project_id}
+      allSkus={allSkus}
+    />
   </div>
 )}
+
+{hasAmazonFBA && (
+  <div className="mt-10">
+    <AmazonFBASection
+      ticketId={mainTicket.project_id}
+      allSkus={allSkus}
+    />
+  </div>
+)}
+
 
     </div>
     

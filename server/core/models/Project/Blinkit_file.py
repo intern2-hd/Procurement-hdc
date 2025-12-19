@@ -5,6 +5,7 @@ from core.models.product import Product
 
 
 
+
 class BlinkitFile(db.Model):
     __tablename__ = "blinkit_files"
 

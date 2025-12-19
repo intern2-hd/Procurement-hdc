@@ -153,6 +153,11 @@ def ticket_creation(user_id, user_role):
                 if data.get("ticket_type") == "Bulk"
                 else None
             )
+            shipped_to_city = (
+                data.get("shipped_to_city")
+                if data.get("channel") == "Amazon-Fba"
+                else None
+            )
 
             # No SKU/Qty fields from the Ticket model are used/needed here
 
@@ -179,6 +184,7 @@ def ticket_creation(user_id, user_role):
                 assigned_department=assigned_department,
                 channel=channel,
                 shipped_to_state_id=shipped_to_state_id,
+                shipped_to_city=shipped_to_city,
                 # Fields like sku_id, qty, uom are ignored here (as per your model structure)
             )
 

@@ -843,6 +843,234 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     return extracted
 
 
+# amazon file section
+def find_header_row(df):
+    for i, row in df.iterrows():
+        for cell in row:
+            if str(cell).strip().lower() == "merchant sku":
+                return i
+    return None
+
+
+def extract_amazon_metadata(raw_df):
+    metadata = {}
+
+    for _, row in raw_df.iterrows():
+        key = str(row[0]).strip().lower()
+        value = row[1] if len(row) > 1 else None
+
+        if key == "shipment id":
+            metadata["shipment_id"] = value
+        elif key == "total skus":
+            metadata["total_skus"] = int(value)
+        elif key == "total units":
+            metadata["total_units"] = int(value)
+
+    return metadata
+
+
+def extract_amazon_fba_rows(file_url):
+    response = requests.get(file_url)
+    raw_df = pd.read_excel(BytesIO(response.content), header=None)
+
+    # ✅ Extract metadata
+    metadata = extract_amazon_metadata(raw_df)
+    shipment_id = metadata.get("shipment_id")
+
+    header_row = find_header_row(raw_df)
+    if header_row is None:
+        raise ValueError("Merchant SKU header not found")
+
+    # ✅ Read actual table
+    df = pd.read_excel(BytesIO(response.content), header=header_row)
+
+    # Normalize columns
+    df.columns = (
+        df.columns.astype(str)
+        .str.strip()
+        .str.lower()
+        .str.replace(" ", "_")
+        .str.replace("?", "", regex=False)
+    )
+
+    print("AMAZON COLUMNS:", df.columns.tolist())
+
+    rows = []
+    sku_set = set()
+    total_units = 0
+
+    for _, r in df.iterrows():
+        sku_raw = r.get("merchant_sku")
+        if pd.isna(sku_raw):
+            continue
+
+        sku = str(sku_raw).strip()
+        if sku.lower() in ["", "nan", "total"]:
+            continue
+
+        title_sku = r.get("title")
+        if pd.isna(title_sku):
+            continue
+
+        product_description = str(title_sku).strip()
+        if product_description.lower() in ["", "nan", "total"]:
+            continue
+
+        shipped_qty = int(float(r["shipped"])) if pd.notna(r.get("shipped")) else None
+
+        unit_cost = float(r["mrp"]) if pd.notna(r.get("mrp")) else None
+
+        cogs = float(r["cogs"]) if pd.notna(r.get("cogs")) else None
+
+        rows.append(
+            {
+                # ✅ Shipment ID as external order number
+                "external_order_number": shipment_id,
+                "sku": sku,
+                "product_description": product_description,
+                "asin": str(r.get("asin")).strip() if pd.notna(r.get("asin")) else None,
+                "fnsku": (
+                    str(r.get("fnsku")).strip() if pd.notna(r.get("fnsku")) else None
+                ),
+                "shipped_qty": shipped_qty,
+                "unit_cost": unit_cost,
+                "cogs": cogs,
+            }
+        )
+
+        sku_set.add(sku)
+        if shipped_qty:
+            total_units += shipped_qty
+
+    return {
+        "rows": rows,
+        "total_skus": metadata.get("total_skus", len(sku_set)),
+        "total_units": metadata.get("total_units", total_units),
+        "shipment_id": shipment_id,
+    }
+
+
+def extract_amazon_pdf_fields(pdf_path: str) -> dict:
+    """
+    Amazon Delivery Challan PDF extractor
+    """
+
+    reader = PdfReader(pdf_path)
+    text = ""
+    for page in reader.pages:
+        text += (page.extract_text() or "") + "\n"
+
+    text = text.replace("\xa0", " ").strip()
+    raw_lines = text.splitlines()
+    lines = [_norm(l) for l in raw_lines if _norm(l)]
+
+    # -------------------------------------------------
+    # DEBUG: PRINT FULL TEXT
+    # -------------------------------------------------
+    print("========== AMAZON PDF TEXT ==========")
+    print(text)
+    print("=====================================")
+
+    # -------------------------------------------------
+    # GST NUMBER
+    # -------------------------------------------------
+    gst_no = None
+    gst_match = re.search(r"GSTIN\s*[:\-]?\s*([0-9A-Z]{15})", text, re.I)
+    if gst_match:
+        gst_no = gst_match.group(1)
+
+    # -------------------------------------------------
+    # PLACE OF SUPPLY → STATE
+    # -------------------------------------------------
+    ship_state = None
+    state_match = re.search(r"Place\s+of\s+Supply\s*[:\-]?\s*([A-Za-z ]+)", text, re.I)
+    if state_match:
+        ship_state = state_match.group(1).strip()
+
+    # -------------------------------------------------
+    # ADDRESS BLOCK (Care of)
+    # -------------------------------------------------
+    address_lines = []
+
+    for i, ln in enumerate(lines):
+        if re.fullmatch(r"Care\s+of\s*[:\-]?", ln, re.I):
+            for j in range(i + 1, len(lines)):
+                l = lines[j]
+                if re.search(
+                    r"(GSTIN|Place\s+of\s+Supply|Invoice|Total\s+Value|Declaration)",
+                    l,
+                    re.I,
+                ):
+                    break
+                address_lines.append(l)
+            break
+
+    address_raw = "\n".join(address_lines).strip() if address_lines else None
+
+    # -------------------------------------------------
+    # PINCODE
+    # -------------------------------------------------
+    ship_pincode = None
+    if address_raw:
+        pins = re.findall(r"\b(\d{6})\b", address_raw)
+        if pins:
+            ship_pincode = pins[-1]
+
+    # -------------------------------------------------
+    # CITY (Best effort)
+    # -------------------------------------------------
+    ship_city = None
+
+    for l in address_lines:
+        m = re.search(r"Village\s*-\s*([A-Za-z ]+)", l, re.I)
+        if m:
+            ship_city = m.group(1).strip()
+            break
+
+    if not ship_city and ship_state:
+        for idx, l in enumerate(address_lines):
+            if ship_state.lower() in l.lower() and idx > 0:
+                ship_city = address_lines[idx - 1].strip()
+                break
+
+    # -------------------------------------------------
+    # NET AMOUNT (NEW)
+    # -------------------------------------------------
+    net_amount = None
+
+    amount_patterns = [
+        r"Total\s+Value\s+of\s+Goods\s+Incl\.?\s+Tax\s*[:\-]?\s*([\d,]+\.\d+)",
+        r"Total\s+Value\s+of\s+Goods\s*[:\-]?\s*([\d,]+\.\d+)",
+        r"Grand\s+Total\s*[:\-]?\s*([\d,]+\.\d+)",
+        r"Total\s*[:\-]?\s*([\d,]+\.\d+)",
+    ]
+
+    for pat in amount_patterns:
+        m = re.search(pat, text, re.I)
+        if m:
+            net_amount = float(m.group(1).replace(",", ""))
+            break
+
+    return {
+        "address_raw": address_raw,
+        "ship_pincode": ship_pincode,
+        "ship_state": ship_state,
+        "ship_city": ship_city,
+        "gst_no": gst_no,
+        "net_amount": net_amount,
+        "raw_text": text,  # keep for debugging
+    }
+
+
+def safe_filename(name: str) -> str:
+    """
+    Remove spaces & unsafe chars for OneDrive URLs
+    """
+    name = name.strip()
+    name = re.sub(r"[^\w\-.]", "_", name)  # replace spaces & ()
+    return name
+
+
 # def _read_file_to_dataframe(file):
 #     """Read uploaded file and return pandas DataFrame."""
 #     filename = file.filename.lower()

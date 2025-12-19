@@ -34,7 +34,7 @@ class Ticket(db.Model):
     qty = db.Column(db.Integer, nullable=True)
     uom = db.Column(db.String(50), nullable=True)
     deadline_date = db.Column(db.Date(), nullable=True)
-    remarks = db.Column(db.String(500), nullable=True)
+    remarks = db.Column(db.String(1000), nullable=True)
 
     # Ticket type
     ticket_type = db.Column(db.String(200), nullable=True, default="General")
@@ -76,6 +76,8 @@ class Ticket(db.Model):
 
     shipped_to_state_id = db.Column(db.Integer, db.ForeignKey('states.id'), nullable=True)
 
+    shipped_to_city = db.Column(db.String(200), nullable=True)
+
     shipped_to_state = db.relationship("State")
 
 
@@ -112,6 +114,8 @@ class Ticket(db.Model):
             db.session.commit()
             return True
         return False
+    
+    
     
 
 

@@ -151,6 +151,11 @@ class Product(db.Model):
     name = db.Column(db.String(300), nullable=True)
     image_url = db.Column(db.String(5000), nullable=True)  # not null
 
+    # ---------------- TECHPACK PDF ----------------
+    techpack_pdf_url = db.Column(db.String(500), nullable=True)
+    techpack_pdf_filename = db.Column(db.String(300), nullable=True)
+    techpack_pdf_onedrive_id = db.Column(db.String(200), nullable=True)
+
     description = db.Column(db.String(1000), nullable=True)
     remark = db.Column(db.String(1000), nullable=True)
 
@@ -290,6 +295,7 @@ class Product(db.Model):
             cls.blinkit_item_code,
             cls.category,
             cls.bin,
+            cls.barcode,
         ).all()
 
     @classmethod
