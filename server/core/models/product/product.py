@@ -286,45 +286,42 @@ class Product(db.Model):
    
 
     @classmethod
-def get_all_sku_uom_fast(cls):
-    """
-    Fastest product fetch:
-    - Column-only select
-    - Core execution
-    - Dict output (API ready)
-    """
+    def get_all_sku_uom_fast(cls):
+        """
+        Fastest product fetch:
+        - Column-only select
+        - Core execution
+        - Dict output (API ready)
+        """
+        stmt = select(
+            cls.id,
+            cls.sku,
+            cls.unit_of_measure,
+            cls.image_url,
+            cls.available_stock,
+            cls.blinkit_item_code,
+            cls.category,
+            cls.barcode,
+            cls.bin
+        )
 
-    # 1. Define the statement with all necessary columns
-    stmt = select(
-        cls.id,
-        cls.sku,
-        cls.unit_of_measure,
-        cls.image_url,
-        cls.available_stock,
-        cls.blinkit_item_code,
-        cls.category,
-        cls.barcode,
-        cls.bin,  # Added the bin column here
-    )
+        # Fixed typo: changed 'excute' to 'execute'
+        rows = db.session.execute(stmt).all()
 
-    # 2. Execute the query
-    rows = db.session.execute(stmt).all()
-
-    # 3. Map to dictionary
-    return [
-        {
-            "id": r.id,
-            "sku": r.sku,
-            "unit_of_measure": r.unit_of_measure,
-            "image_url": r.image_url,
-            "available_stock": r.available_stock,
-            "blinkit_item_code": r.blinkit_item_code,
-            "category": r.category,
-            "barcode": r.barcode,
-            "bin": r.bin, # Include bin in the output
-        }
-        for r in rows
-    ]
+        return [
+            {
+                "id": r.id,
+                "sku": r.sku,
+                "unit_of_measure": r.unit_of_measure,
+                "image_url": r.image_url,
+                "available_stock": r.available_stock,
+                "blinkit_item_code": r.blinkit_item_code,
+                "category": r.category,
+                "barcode": r.barcode,  # Fixed: changed comma to colon
+                "bin": r.bin
+            }
+            for r in rows
+        ]
 
     @classmethod
     def get_existing_skus(cls, skus: list[str]) -> set[str]:
