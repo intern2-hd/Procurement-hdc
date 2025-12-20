@@ -373,6 +373,67 @@ def send_ticket_reminder_email(owner_email, tickets_list):
     except Exception as e:
         print(f"Error in async email task for {owner_email}: {e}")
         return False
+    
+# Ticket-created email system
+
+def send_ticket_email_async(subject, recipients, body=None, html=None, sender=None):
+    """
+    Run email sending in background thread
+    """
+
+    app = current_app._get_current_object()
+
+    def task():
+        with app.app_context():
+            send_email_ticket(
+                subject=subject,
+                recipients=recipients,
+                body=body,
+                html=html,
+                sender=sender,
+            )
+
+    thread = threading.Thread(target=task)
+    thread.daemon = True
+    thread.start()
+
+def ticket_created_email(ticket, created_by_name):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px;">
+          
+          <h2 style="color:#2563eb;">📌 New Ticket Assigned</h2>
+
+          <p><strong>Ticket ID:</strong> {ticket.project_id}</p>
+          <p><strong>Project:</strong> {ticket.project_name}</p>
+          <p><strong>Ticket Type:</strong> {ticket.ticket_type}</p>
+          <p><strong>Department:</strong> {ticket.assigned_department or "N/A"}</p>
+          <p><strong>Deadline:</strong> {ticket.deadline_date or "N/A"}</p>
+          <p><strong>Created By:</strong> {created_by_name}</p>
+
+          <hr />
+
+          <p><strong>Remarks:</strong></p>
+          <p style="background:#f3f4f6; padding:10px; border-radius:4px;">
+            {ticket.remarks or "No remarks provided"}
+          </p>
+
+          <br />
+          <p>Please log in to the system to take action.</p>
+
+          <p style="color:#6b7280; font-size:12px;">
+            HairDrama Internal Ticketing System
+          </p>
+
+          <p style="color:#6b7280; font-size:12px;">
+            Tech Team - HDC.
+          </p>
+        </div>
+      </body>
+    </html>
+    """
+
 
 
 def extract_blinkit_rows(file_url):

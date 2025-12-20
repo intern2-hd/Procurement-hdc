@@ -809,9 +809,13 @@ const handlePbSucess = async (PbNumber:any)=>{
             {/* Selected PO Display */}
             {form.po_number ? (
               <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex justify-between items-center border border-green-200 dark:border-green-800">
-                <p className="font-semibold text-green-700 dark:text-green-300 truncate">
-                  PO: {form.po_number}
-                </p>
+                <p className="text-xs text-green-600 dark:text-green-400 font-medium">Selected PO:</p>
+                <a
+                href={`/procurement/po-processing/${form.po_number}`}
+                target="_blank"
+                className="font-semibold text-green-800 dark:text-green-300 underline hover:text-green-900 dark:hover:text-green-100 truncate"
+                >{form.po_number}
+                </a>
                 {isLocked ? (
                     <Button variant="outline" size="sm" disabled>Locked</Button>
                   ) : (

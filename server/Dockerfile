@@ -44,8 +44,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy project files
 COPY . /app/
 
+# Make sure the start script is copied and has execution permissions
+RUN chmod +x /app/start.sh
+
 # Expose port
 EXPOSE 8000
 
-# Start the Flask app with Gunicorn
-CMD ["gunicorn", "--config", "gunicorn_config.py", "core.server:app"]
+# Use the shell script as the entry point
+CMD ["/app/start.sh"]

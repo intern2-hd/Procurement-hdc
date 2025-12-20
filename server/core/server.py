@@ -19,7 +19,7 @@ from core.models.Project.Blinkit_file import BlinkitFile,BlinkitFileItem
 from core.models.Project.States import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Amazon_file import AmazonFBAFile,AmazonFBAFileItem
-
+from core.models.Project.Eway_bill import EWayBill,EWayBillData
 
 
 # Register all routes
