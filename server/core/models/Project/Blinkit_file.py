@@ -70,6 +70,7 @@ class BlinkitFileItem(db.Model):
     blinkit_customer_code = db.Column(db.String(100), nullable=True)
     net_amount = db.Column(db.Float, nullable=True)
     gst_no = db.Column(db.String(50), nullable=True)
+    delivered_to_gst_no = db.Column(db.String(50), nullable=True)
     
 
 

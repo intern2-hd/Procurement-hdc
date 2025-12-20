@@ -4,7 +4,7 @@ from core.libs import helpers
 from core.models.product.hsn import hsnCode
 from core.models.user.user import User
 from sqlalchemy.ext.associationproxy import association_proxy
-from sqlalchemy import text
+from sqlalchemy import text,select
 
 from .brand import Brand
 from .category.category import productCategory
@@ -281,12 +281,43 @@ class Product(db.Model):
         db_query = db.session.query(cls)
         return db_query.filter(*criterion)
 
+   
+
     @classmethod
-    def get_all_sku_uom(cls):
-        "Retrieves id, sku and unit_of_measure of all products."
-        return db.session.query(
-            cls.id, cls.sku, cls.unit_of_measure, cls.image_url, cls.available_stock,cls.blinkit_item_code,cls.category,cls.barcode
-        ).all()
+    def get_all_sku_uom_fast(cls):
+        """
+        Fastest product fetch:
+        - Column-only select
+        - Core execution
+        - Dict output (API ready)
+        """
+
+        stmt = select(
+            cls.id,
+            cls.sku,
+            cls.unit_of_measure,
+            cls.image_url,
+            cls.available_stock,
+            cls.blinkit_item_code,
+            cls.category,
+            cls.barcode,
+        )
+
+        rows = db.session.execute(stmt).all()
+
+        return [
+            {
+                "id": r.id,
+                "sku": r.sku,
+                "unit_of_measure": r.unit_of_measure,
+                "image_url": r.image_url,
+                "available_stock": r.available_stock,
+                "blinkit_item_code": r.blinkit_item_code,
+                "category": r.category,
+                "barcode": r.barcode,
+            }
+            for r in rows
+        ]
 
     @classmethod
     def get_existing_skus(cls, skus: list[str]) -> set[str]:
