@@ -156,7 +156,6 @@ class Product(db.Model):
     techpack_pdf_filename = db.Column(db.String(300), nullable=True)
     techpack_pdf_onedrive_id = db.Column(db.String(200), nullable=True)
 
-
     description = db.Column(db.String(1000), nullable=True)
     remark = db.Column(db.String(1000), nullable=True)
 
@@ -176,10 +175,13 @@ class Product(db.Model):
     barcode = db.Column(db.String(20), unique=True, nullable=True, index=True)
     fnsku = db.Column(db.String(50), unique=True, nullable=True)
     asin = db.Column(db.String(50), unique=True, nullable=True)
-    blinkit_item_code = db.Column(db.String(100), nullable=True, unique=True, index=True)
+    blinkit_item_code = db.Column(
+        db.String(100), nullable=True, unique=True, index=True
+    )
     myntra_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_fashion_style_id = db.Column(db.String(50), unique=True, nullable=True)
+    bin = db.Column(db.String(100), nullable=True, index=True)
 
     # Many2many relationships remain unchanged
     fabric_links = db.relationship(
@@ -284,40 +286,45 @@ class Product(db.Model):
    
 
     @classmethod
-    def get_all_sku_uom_fast(cls):
-        """
-        Fastest product fetch:
-        - Column-only select
-        - Core execution
-        - Dict output (API ready)
-        """
+def get_all_sku_uom_fast(cls):
+    """
+    Fastest product fetch:
+    - Column-only select
+    - Core execution
+    - Dict output (API ready)
+    """
 
-        stmt = select(
-            cls.id,
-            cls.sku,
-            cls.unit_of_measure,
-            cls.image_url,
-            cls.available_stock,
-            cls.blinkit_item_code,
-            cls.category,
-            cls.barcode,
-        )
+    # 1. Define the statement with all necessary columns
+    stmt = select(
+        cls.id,
+        cls.sku,
+        cls.unit_of_measure,
+        cls.image_url,
+        cls.available_stock,
+        cls.blinkit_item_code,
+        cls.category,
+        cls.barcode,
+        cls.bin,  # Added the bin column here
+    )
 
-        rows = db.session.execute(stmt).all()
+    # 2. Execute the query
+    rows = db.session.execute(stmt).all()
 
-        return [
-            {
-                "id": r.id,
-                "sku": r.sku,
-                "unit_of_measure": r.unit_of_measure,
-                "image_url": r.image_url,
-                "available_stock": r.available_stock,
-                "blinkit_item_code": r.blinkit_item_code,
-                "category": r.category,
-                "barcode": r.barcode,
-            }
-            for r in rows
-        ]
+    # 3. Map to dictionary
+    return [
+        {
+            "id": r.id,
+            "sku": r.sku,
+            "unit_of_measure": r.unit_of_measure,
+            "image_url": r.image_url,
+            "available_stock": r.available_stock,
+            "blinkit_item_code": r.blinkit_item_code,
+            "category": r.category,
+            "barcode": r.barcode,
+            "bin": r.bin, # Include bin in the output
+        }
+        for r in rows
+    ]
 
     @classmethod
     def get_existing_skus(cls, skus: list[str]) -> set[str]:

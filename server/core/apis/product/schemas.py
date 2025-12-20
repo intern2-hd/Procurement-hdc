@@ -90,6 +90,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     available_stock = ma.auto_field()
     daily_run_rate = ma.auto_field()
     stock_updated_at = ma.auto_field()
+    bin = ma.auto_field()
 
     created_by = ma.auto_field()
     updated_by = ma.auto_field()
@@ -112,8 +113,8 @@ class SkuProductSchema(ma.SQLAlchemyAutoSchema):
     is_bundle = ma.auto_field()
     blinkit_item_code = ma.auto_field()
     category = ma.auto_field()
+    bin = ma.auto_field()
     barcode = ma.auto_field()
-    
 
 
 # import these for creating dump dbs
