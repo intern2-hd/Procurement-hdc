@@ -191,8 +191,8 @@ def create(user_id, user_role):
         if not sku_bifurcation_data:
             raise ValueError("At least one SKU bifurcation is required")
 
-        sku_data = Product.get_all_sku_uom()
-        sku_lookup_map = {item.sku: item.id for item in sku_data}
+        sku_data = Product.get_all_sku_uom_fast()
+        sku_lookup_map = {item["sku"]: item["id"] for item in sku_data}
 
         # -------------------------------
         # Insert SKU bifurcations
@@ -282,8 +282,8 @@ def edit(user_id, user_role):
         )
 
     sku_bifurcation_data = data["sku_bifurcation"]
-    sku_data = Product.get_all_sku_uom()
-    sku_lookup_map = {item.sku: item.id for item in sku_data}
+    sku_data = Product.get_all_sku_uom_fast()
+    sku_lookup_map = {item["sku"]: item["id"] for item in sku_data}
     is_new = False
     for i in range(0, len(sku_bifurcation_data)):
         sku = sku_bifurcation_data[i]["sku"]

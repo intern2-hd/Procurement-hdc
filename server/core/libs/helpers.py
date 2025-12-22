@@ -1132,6 +1132,125 @@ def safe_filename(name: str) -> str:
     return name
 
 
+
+def extract_eway_bill_fields(pdf_path: str) -> Dict[str, Optional[str]]:
+    """
+    Extracts:
+    - eway_bill_no
+    - gstin_of_suppliar
+    - gstin_of_recipient
+    - place_of_delivery
+    - pincode_of_delivery
+    - net_amount
+    """
+
+    reader = PdfReader(pdf_path)
+    text = ""
+    for page in reader.pages:
+        text += (page.extract_text() or "") + "\n"
+
+    text = text.replace("\xa0", " ").strip()
+    print("Extracting E-Way Bill fields...", text)
+    raw_lines = text.splitlines()
+    lines = [_norm(l) for l in raw_lines if l.strip()]
+
+    extracted = {}
+
+    # ---------------------------------------------------------
+    # 1. E-WAY BILL / UNIQUE NUMBER
+    # ---------------------------------------------------------
+    eway_bill_no = None
+    m = re.search(
+        r"(E[- ]?Way\s*Bill\s*No|Unique\s*No)[\s:]*([0-9]{10,20})",
+        text,
+        re.I,
+    )
+    if m:
+        eway_bill_no = m.group(2).strip()
+
+    extracted["eway_bill_no"] = eway_bill_no
+
+    # ---------------------------------------------------------
+    # 2. GSTIN EXTRACTION (SUPPLIER & RECIPIENT)
+    # ---------------------------------------------------------
+    gst_pattern = r"\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b"
+    gstins = re.findall(gst_pattern, text)
+
+    extracted["gstin_of_suppliar"] = gstins[0] if len(gstins) >= 1 else None
+    extracted["gstin_of_recipient"] = gstins[1] if len(gstins) >= 2 else None
+
+    # ---------------------------------------------------------
+    # 3. PLACE OF DELIVERY BLOCK
+    # ---------------------------------------------------------
+    place_of_delivery = None
+
+    for i, ln in enumerate(lines):
+        if re.search(r"Place\s*of\s*Delivery", ln, re.I):
+            # Same-line value
+            same_line = re.sub(
+                r"(?i).*Place\s*of\s*Delivery[:\-]?\s*", "", ln
+            ).strip()
+
+            block = []
+            if same_line:
+                block.append(same_line)
+
+            # Collect next lines
+            for j in range(i + 1, min(i + 6, len(lines))):
+                stop = re.search(
+                    r"\b(GSTIN|Value|Vehicle|Mode|Distance|Document)\b",
+                    lines[j],
+                    re.I,
+                )
+                if stop:
+                    break
+                block.append(lines[j])
+
+            place_of_delivery = " ".join(block).strip()
+            break
+
+    extracted["place_of_delivery"] = place_of_delivery
+
+    # ---------------------------------------------------------
+    # 4. PINCODE FROM PLACE OF DELIVERY
+    # ---------------------------------------------------------
+    pincode = None
+    if place_of_delivery:
+        pins = re.findall(r"\b\d{6}\b", place_of_delivery)
+        if pins:
+            pincode = pins[-1]
+
+    extracted["pincode_of_delivery"] = pincode
+
+    # ---------------------------------------------------------
+    # 5. NET AMOUNT / VALUE OF GOODS
+    # ---------------------------------------------------------
+    net_amount = None
+
+    amount_patterns = [
+        r"Value\s*of\s*Goods\s*[:₹]?\s*([\d,]+\.\d{2}|\d+)",
+        r"Total\s*Invoice\s*Value\s*[:₹]?\s*([\d,]+\.\d{2}|\d+)",
+        r"Total\s*Value\s*[:₹]?\s*([\d,]+\.\d{2}|\d+)",
+    ]
+
+    for pat in amount_patterns:
+        m = re.search(pat, text, re.I)
+        if m:
+            amt = m.group(1).replace(",", "")
+            net_amount = float(amt)
+            break
+
+    extracted["net_amount"] = net_amount
+
+    # ---------------------------------------------------------
+    # RAW EXTRACTED (for debugging & audit)
+    # ---------------------------------------------------------
+    extracted["raw_extracted"] = {
+        "text_sample": text[:2000]
+    }
+
+    return extracted
+
 # def _read_file_to_dataframe(file):
 #     """Read uploaded file and return pandas DataFrame."""
 #     filename = file.filename.lower()

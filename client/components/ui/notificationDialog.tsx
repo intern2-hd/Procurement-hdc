@@ -101,77 +101,77 @@ export function NotificationDialog() {
 };
 
   // 🧠 Setup socket connection with error handling
-  useEffect(() => {
-    const uniqueUserId = user?.email;
-    if (!token || !uniqueUserId) return;
+  // useEffect(() => {
+  //   const uniqueUserId = user?.email;
+  //   if (!token || !uniqueUserId) return;
 
     
 
-    const socket: Socket = io(SOCKET_SERVER_URL, {
-      transports: ["websocket"],
-      auth: { token },
-      reconnectionAttempts: 5, // Retry 5 times before failing
-      reconnectionDelay: 2000,
-    });
+  //   const socket: Socket = io(SOCKET_SERVER_URL, {
+  //     transports: ["websocket"],
+  //     auth: { token },
+  //     reconnectionAttempts: 5, // Retry 5 times before failing
+  //     reconnectionDelay: 2000,
+  //   });
 
-    socketRef.current = socket;
+  //   socketRef.current = socket;
 
-    socket.on("connect", () => {
-      console.log("✅ Socket connected:", socket.id);
-      setSocketConnected(true);
-      setSocketError(null);
-      socket.emit("join", { userId: uniqueUserId });
-    });
+  //   socket.on("connect", () => {
+  //     console.log("✅ Socket connected:", socket.id);
+  //     setSocketConnected(true);
+  //     setSocketError(null);
+  //     socket.emit("join", { userId: uniqueUserId });
+  //   });
 
-    socket.on("disconnect", (reason) => {
-      console.warn("⚠️ Socket disconnected:", reason);
-      setSocketConnected(false);
-      if (reason === "io server disconnect") {
-        setSocketError("Disconnected from server. Reconnecting...");
-        socket.connect(); // try reconnect
-      } else if (reason === "io client disconnect") {
-        setSocketError("You have been disconnected.");
-      } else {
-        setSocketError("Connection lost. Trying to reconnect...");
-      }
-    });
+  //   socket.on("disconnect", (reason) => {
+  //     console.warn("⚠️ Socket disconnected:", reason);
+  //     setSocketConnected(false);
+  //     if (reason === "io server disconnect") {
+  //       setSocketError("Disconnected from server. Reconnecting...");
+  //       socket.connect(); // try reconnect
+  //     } else if (reason === "io client disconnect") {
+  //       setSocketError("You have been disconnected.");
+  //     } else {
+  //       setSocketError("Connection lost. Trying to reconnect...");
+  //     }
+  //   });
 
-    socket.on("connect_error", (err) => {
-      console.error("❌ Socket connection error:", err);
-      setSocketError("Failed to connect to live updates. Retrying...");
-      setSocketConnected(false);
-    });
+  //   socket.on("connect_error", (err) => {
+  //     console.error("❌ Socket connection error:", err);
+  //     setSocketError("Failed to connect to live updates. Retrying...");
+  //     setSocketConnected(false);
+  //   });
 
-    socket.on("reconnect_attempt", (attempt) => {
-      console.log(`🔁 Reconnect attempt #${attempt}`);
-    });
+  //   socket.on("reconnect_attempt", (attempt) => {
+  //     console.log(`🔁 Reconnect attempt #${attempt}`);
+  //   });
 
-    socket.on("reconnect_failed", () => {
-      console.error("❌ Socket reconnection failed.");
-      setSocketError("Could not reconnect to live notifications.");
-    });
+  //   socket.on("reconnect_failed", () => {
+  //     console.error("❌ Socket reconnection failed.");
+  //     setSocketError("Could not reconnect to live notifications.");
+  //   });
 
-    socket.on(
-      "new_notification",
-      (data: Omit<NotificationItem, "read" | "timestamp"> & { timestamp: string }) => {
-        console.log("📩 Live notification received:", data);
-        const newNotification: NotificationItem = {
-          id: data.id,
-          title: data.title || "Notification",
-          message: data.message || "",
-          read: false,
-          timestamp: new Date(data.timestamp || Date.now()),
-        };
-        setNotifications((prev) => [newNotification, ...prev]);
-      }
-    );
+  //   socket.on(
+  //     "new_notification",
+  //     (data: Omit<NotificationItem, "read" | "timestamp"> & { timestamp: string }) => {
+  //       console.log("📩 Live notification received:", data);
+  //       const newNotification: NotificationItem = {
+  //         id: data.id,
+  //         title: data.title || "Notification",
+  //         message: data.message || "",
+  //         read: false,
+  //         timestamp: new Date(data.timestamp || Date.now()),
+  //       };
+  //       setNotifications((prev) => [newNotification, ...prev]);
+  //     }
+  //   );
 
-    return () => {
-      console.log("🧹 Cleaning up socket connection...");
-      socket.disconnect();
-      setSocketConnected(false);
-    };
-  }, [token, user]);
+  //   return () => {
+  //     console.log("🧹 Cleaning up socket connection...");
+  //     socket.disconnect();
+  //     setSocketConnected(false);
+  //   };
+  // }, [token, user]);
 
 
   useEffect(() => {

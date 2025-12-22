@@ -2,7 +2,7 @@ from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket
 
-from core.__init__ import socketio
+# from core.__init__ import socketio
 import logging
 
 
@@ -56,20 +56,20 @@ def get_user_email_by_id(user_id):
         return None
 
 
-@socketio.on("join")
-def on_join(data):
-    """
-    Handles the 'join' event from the client and adds them to an email-based room.
+# @socketio.on("join")
+# def on_join(data):
+#     """
+#     Handles the 'join' event from the client and adds them to an email-based room.
 
-    The client sends: { userId: 'utsavmodi281@gmail.com' }
-    """
-    # 🌟 CRITICAL FIX: Use the 'userId' (email) directly as the room name
-    room = data.get("userId")
+#     The client sends: { userId: 'utsavmodi281@gmail.com' }
+#     """
+#     # 🌟 CRITICAL FIX: Use the 'userId' (email) directly as the room name
+#     room = data.get("userId")
 
-    if room:
-        on_join(room)
-        # This log confirms the client is now in the room named by their email
-        logging.info(f"Socket: Client {request.sid} joined email room: {room}")
+#     if room:
+#         on_join(room)
+#         # This log confirms the client is now in the room named by their email
+#         logging.info(f"Socket: Client {request.sid} joined email room: {room}")
 
 
 def get_available_sku_qty(parent_ticket_id, sku_id):

@@ -37,9 +37,10 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
+from core.models.Project.Eway_bill import EWayBill,EWayBillData
 
 
 
@@ -810,6 +811,123 @@ def get_vinculum_comparison(user_id, user_role, file_id):
             rollback_db=True,
             error=e
         )
+    
+@Blinkit_file_processing_resources.route("/upload-ewaybill/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def upload_ewaybill_pdf(user_id, user_role, file_id):
+    try:
+        pdf_file = request.files.get("file")
+        if not pdf_file:
+            return APIResponse.respond({"message": "PDF file not provided"}, 400)
+
+        if not pdf_file.filename.lower().endswith(".pdf"):
+            return APIResponse.respond({"message": "Only PDF is allowed"}, 400)
+
+        # ------------------------------
+        # Validate Blinkit File
+        # ------------------------------
+        blinkit_file = BlinkitFile.query.get(file_id)
+        if not blinkit_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        ticket_id = blinkit_file.ticket.project_id
+
+        # ------------------------------
+        # TEMP SAVE PDF LOCALLY
+        # ------------------------------
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+
+        temp_name = f"{uuid4().hex}.pdf"
+        temp_path = os.path.join(temp_dir, temp_name)
+        pdf_file.save(temp_path)
+
+        # ------------------------------
+        # Extract PDF Fields
+        # ------------------------------
+       
+        extracted = extract_eway_bill_fields(temp_path)
+
+        # ------------------------------
+        # Upload PDF to OneDrive
+        # ------------------------------
+        token = get_token()
+
+        pdf_folder_id = ensure_multi_folder(
+            token,
+            "demo_blinkit_file",
+            f"ticket_{ticket_id}",
+            "eway_bills"
+        )
+
+        uploaded_item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=pdf_folder_id,
+            file_path=temp_path,
+            file_name=pdf_file.filename
+        )
+
+        public_link = get_public_link(token, uploaded_item_id)
+        view_url = public_link["link"]["webUrl"].split("?")[0]
+
+        # cleanup local
+        try:
+            os.remove(temp_path)
+        except:
+            pass
+
+        # ------------------------------
+        # INSERT INTO eway_bills
+        # ------------------------------
+        eway_bill = EWayBill(
+            blinkit_file_id=file_id,
+            eway_bill_no=extracted.get("eway_bill_no"),
+            bill_filename=pdf_file.filename,
+            bill_url=view_url,
+            bill_onedrive_id=uploaded_item_id,
+            uploaded_by=user_id
+        )
+
+        db.session.add(eway_bill)
+        db.session.flush()  # get ID
+
+        # ------------------------------
+        # INSERT INTO eway_bill_data
+        # ------------------------------
+        eway_data = EWayBillData(
+            eway_bill_id=eway_bill.id,
+            place_of_delivery=extracted.get("place_of_delivery"),
+            pincode_of_delivery=extracted.get("pincode_of_delivery"),
+            gstin_of_suppliar=extracted.get("gstin_of_suppliar"),
+            gstin_of_recipient=extracted.get("gstin_of_recipient"),
+            net_amount=extracted.get("net_amount"),
+            raw_extracted=extracted
+        )
+
+        db.session.add(eway_data)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "E-Way Bill uploaded & extracted successfully",
+                "eway_bill_id": eway_bill.id,
+                "eway_bill_no": eway_bill.eway_bill_no,
+                "extracted": extracted,
+                "pdf": {
+                    "view_url": view_url,
+                    "filename": pdf_file.filename,
+                    "onedrive_id": uploaded_item_id
+                }
+            },
+            200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
 
 
 

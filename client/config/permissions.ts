@@ -105,7 +105,7 @@ export const projectNavLinks: NavLink[] = [
 
 export const dashboardNavLinks: NavLink[] = [
   { name: "Overview", url: "/dashboard", roles: [1, 2, 3, 5, 7, 10] },
-  { name: "Availability", url: "/dashboard/inventory", roles: [1, 2, 3, 7, 10] },
+  { name: "Availability", url: "/dashboard/inventory", roles: [1, 2, 3, 7, 10,5] },
   {
     name: "Profitability",
     url: "/dashboard/profitability",

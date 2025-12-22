@@ -138,4 +138,25 @@ public static getVinculumComparison(
 }
 
 
+
+public static uploadEwayBill(
+        file_id:string,
+        pdf:File
+    ): CancelablePromise<BlinkitFileItemExportType> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/blinkit/upload-ewaybill/${file_id}`,
+            formData: {
+                file: pdf, // ✅ MUST match backend "file"  
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                500: "Internal Server Error",
+                404: "Details not found for this order number",
+                400: "Bad Request",
+            },
+        });
+    }
+
+
 }    
