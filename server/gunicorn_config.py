@@ -4,15 +4,17 @@
 workers = 2
 
 # Async worker for WebSocket support (Socket.IO)
-worker_class = "gevent"
+worker_class = "gthread"
+
+threads = 4
 
 # Each worker can handle many concurrent socket clients
-worker_connections = 1000
+# worker_connections = 1000
 
 # Timeout: keep slightly higher to tolerate DB or network lag
 timeout = 120
 graceful_timeout = 90
-keepalive = 10
+keepalive = 2
 
 # Bind to all interfaces on port 8000 (Render default)
 bind = "0.0.0.0:8000"
