@@ -161,6 +161,11 @@ def ticket_creation(user_id, user_role):
                 if channel == "Amazon-Fba"
                 else None
             )
+            shipped_to_city = (
+                data.get("shipped_to_city")
+                if data.get("channel") == "Amazon-Fba"
+                else None
+            )
 
             if not owner_id:
                 return APIResponse.respond(
