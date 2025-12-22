@@ -1,4 +1,4 @@
-from core import app, db, socketio
+from core import app, db
 from core.apis import ALL_API_ROUTES
 from core.libs import helpers
 from flask import jsonify, request

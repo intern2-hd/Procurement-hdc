@@ -91,8 +91,8 @@ def create(user_id, user_role):
         rfqid = rfq.id
 
         # Preload SKU → skuid map
-        sku_data = Product.get_all_sku_uom()
-        sku_lookup_map = {item.sku: item.id for item in sku_data}
+        sku_data = Product.get_all_sku_uom_fast()
+        sku_lookup_map = {item["sku"]: item["id"] for item in sku_data}
 
         vendor_ids = [int(v) for v in vendor_code.split(",")]
 
@@ -208,8 +208,8 @@ def edit(user_id, user_role):
                 missing_id = sku_vendor_bifurcation_missing[i]["id"]
                 db.session.delete(SkuVendorRFQBifurcation.get_by_id(missing_id))
 
-    sku_data = Product.get_all_sku_uom()
-    sku_lookup_map = {item.sku: item.id for item in sku_data}
+    sku_data = Product.get_all_sku_uom_fast()
+    sku_lookup_map = {item["sku"]: item["id"] for item in sku_data}
 
     try:
         # Update SKU Bifurcation

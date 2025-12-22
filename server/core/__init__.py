@@ -16,7 +16,7 @@ import redis as redis_lib
 from rq import Queue
 
 
-from flask_socketio import SocketIO, join_room, disconnect
+# from flask_socketio import SocketIO, join_room, disconnect
 
 
 # Load environment variables from .env file
@@ -34,12 +34,12 @@ cache = Cache(
 app = Flask(__name__)
 
 
-socketio = SocketIO(
-    app,
-    cors_allowed_origins="*",
-    message_queue=os.getenv("REDIS_URL"),
+# socketio = SocketIO(
+#     app,
+#     cors_allowed_origins="*",
+#     message_queue=os.getenv("REDIS_URL"),
     
-)
+# )
 
 
 
@@ -145,20 +145,20 @@ def serve_upload(filename):
     return send_from_directory(upload_folder, filename)
 
 
-@socketio.on("join")
-def on_join(data):
-    # The client sends the email address as 'userId'
-    email_address = data.get("userId")
+# @socketio.on("join")
+# def on_join(data):
+#     # The client sends the email address as 'userId'
+#     email_address = data.get("userId")
 
-    if email_address:
-        # 🌟 CRITICAL FIX: The room name IS the email address.
-        room = email_address
-        join_room(room)
-        logging.info(f"Socket: Client {request.sid} joined email room: {room}")
-    else:
-        logging.warning("Socket: 'join' event received without a userId (email).")
+#     if email_address:
+#         # 🌟 CRITICAL FIX: The room name IS the email address.
+#         room = email_address
+#         join_room(room)
+#         logging.info(f"Socket: Client {request.sid} joined email room: {room}")
+#     else:
+#         logging.warning("Socket: 'join' event received without a userId (email).")
 
 
-@socketio.on("disconnect")
-def test_disconnect():
-    logging.info("Client disconnected")
+# @socketio.on("disconnect")
+# def test_disconnect():
+#     logging.info("Client disconnected")
