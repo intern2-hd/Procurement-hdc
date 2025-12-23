@@ -1478,7 +1478,7 @@ def generate_sku_excel():
             ws.append(
                 [
                     s.sku_id,
-                    sku_code,  # <-- HERE is the SKU code you want
+                    sku_code,  
                     s.qty,
                     sku_uom,
                 ]

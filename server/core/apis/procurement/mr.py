@@ -429,13 +429,32 @@ def create(user_id, user_role):
         db.session.flush()
 
         # --- CHECK PR COMPLETION ---
-        pr_ids = list(
-            {
-                item.get("prid")
-                for item in sku_bifurcation_data
-                if item.get("prid") is not None
-            }
+        pr_rows = []
+
+        if pr_update_list:
+            pr_rows = (
+            db.session.query(
+            SkuPRBifurcation.id,
+            SkuPRBifurcation.prid,
+            SkuPRBifurcation.remarks
         )
+        .filter(SkuPRBifurcation.id.in_(pr_update_list))
+        .all()
+           )
+
+        pr_remarks_map = {
+           row.id: {
+           "prid": row.prid,
+            "remarks": row.remarks or "-"
+            }
+            for row in pr_rows
+}        
+
+            
+        pr_ids = list({row.prid for row in pr_rows})
+
+
+ 
 
         if pr_ids:
             status_map = PR.get_mr_status_for_prs(pr_ids)
@@ -567,6 +586,22 @@ def create(user_id, user_role):
 
         db.session.commit()
 
+
+        email_pr_remarks = []
+
+        for item in sku_bifurcation_data:
+            line_item_id = item.get("pr_line_item_id")
+
+            if line_item_id and line_item_id in pr_remarks_map:
+                email_pr_remarks.append(pr_remarks_map[line_item_id])
+            else:
+                email_pr_remarks.append({
+                "prid": item.get("prid"),
+                "remarks": "-"
+                 })
+
+        print(email_pr_remarks,"get the pr remarks")        
+
         # --- THREADING FOR EMAIL ---
         # Consolidate all email arguments into a dictionary
         email_args = {
@@ -591,6 +626,7 @@ def create(user_id, user_role):
             "reason": reason_fk,
             "location": location_fk,
             "paymentTerms": payment_terms,
+            "prRemarks": email_pr_remarks,
         }
 
         # Start the email sending in a background thread
