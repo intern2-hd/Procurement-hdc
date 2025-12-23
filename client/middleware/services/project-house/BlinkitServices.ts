@@ -172,7 +172,4 @@ public static getEwayBillComparison(
   });
 }
 
-
-
-
 }    
