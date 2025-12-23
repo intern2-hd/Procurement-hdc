@@ -158,6 +158,7 @@ public static uploadEwayBill(
         });
     }
 
+
 public static getEwayBillComparison(
   file_id: number
 ): CancelablePromise<any> {
@@ -170,6 +171,7 @@ public static getEwayBillComparison(
     },
   });
 }
+
 
 
 
