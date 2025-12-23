@@ -10,11 +10,13 @@ import os
 
 import pytz
 
+
 try:
     import fitz
 except ImportError:
     fitz = None
- # PyMuPDF
+ 
+
 import easyocr
 
 from PIL import Image
