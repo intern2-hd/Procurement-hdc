@@ -11,11 +11,7 @@ import os
 import pytz
 
 
-try:
-    import fitz
-except ImportError:
-    fitz = None
- 
+
 
 import easyocr
 
@@ -32,6 +28,8 @@ import requests
 from io import BytesIO
 import re
 from pypdf import PdfReader
+import pdfplumber
+from pdf2image import convert_from_path
 from typing import Dict, List, Optional
 
 
@@ -1191,16 +1189,8 @@ def get_easyocr_reader():
 
 
 def extract_text_from_pdf_or_image(file_path: str) -> str:
-    """
-    Handles:
-    - Text-based PDF
-    - Scanned PDF
-    - Image files (jpg/png)
-    """
-
     ext = os.path.splitext(file_path)[1].lower()
     reader = get_easyocr_reader()
-
     full_text = ""
 
     # -----------------------------
@@ -1211,29 +1201,29 @@ def extract_text_from_pdf_or_image(file_path: str) -> str:
         return "\n".join(results)
 
     # -----------------------------
-    # PDF FILE
+    # TEXT-BASED PDF
     # -----------------------------
-    doc = fitz.open(file_path)
+    with pdfplumber.open(file_path) as pdf:
+        for page in pdf.pages:
+            page_text = page.extract_text() or ""
+            if page_text.strip():
+                full_text += page_text + "\n"
 
-    for page in doc:
-        # 1️⃣ Try normal text extraction
-        page_text = page.get_text().strip()
+    if full_text.strip():
+        return full_text.strip()
 
-        if page_text:
-            full_text += page_text + "\n"
-            continue
+    # -----------------------------
+    # SCANNED PDF (OCR FALLBACK)
+    # -----------------------------
+    images = convert_from_path(file_path, dpi=300)
 
-        # 2️⃣ OCR fallback for scanned page
-        pix = page.get_pixmap(dpi=300)
-        img_bytes = pix.tobytes("png")
-
-        img = Image.open(io.BytesIO(img_bytes))
+    for img in images:
         img_np = np.array(img)
-
         ocr_lines = reader.readtext(img_np, detail=0)
         full_text += "\n".join(ocr_lines) + "\n"
 
     return full_text.strip()
+
 
 
 
@@ -1256,7 +1246,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     eway_bill_no = None
     m = re.search(
         r"Unique\s*No\s*([\d\s]{10,25})",
-        joined_text,
+        text,
         re.I
     )
     if m:

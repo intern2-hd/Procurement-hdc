@@ -349,6 +349,8 @@ export default function GateEntryBifurcation({ entry }) {
   // Lock status (based on if it was already processed)
   const [isLocked, setIsLocked] = useState(Boolean(entry?.process_type));
 
+  const [isVerified, setIsVerified] = useState(false);
+
   const [form, setForm] = useState({
     document_remarks: entry?.document_remarks || "",
     po_number: entry?.po_number || "",
@@ -474,12 +476,42 @@ export default function GateEntryBifurcation({ entry }) {
   }, [form.po_number, fetchInvoice, poList]);
 
 
+  useEffect(() => {
+    // 1. Only sync if we have invoices and a PO is selected
+    if (invoiceData && invoiceData.length > 0 && form.po_number) {
+        
+        // 2. Find the specific invoice linked to THIS gate entry
+        const linkedInvoice = invoiceData.find(inv => inv.gate_entry_id === entry.id);
+
+        if (linkedInvoice) {
+            setForm(prev => {
+                // Check if values are actually different to avoid infinite re-renders
+                const hasGrnChanged = linkedInvoice.grn_number && prev.grn_number !== linkedInvoice.grn_number;
+                const hasPbChanged = linkedInvoice.purchase_booking_number && prev.purchase_booking_number !== linkedInvoice.purchase_booking_number;
+
+                if (hasGrnChanged || hasPbChanged) {
+                    return {
+                        ...prev,
+                        grn_number: linkedInvoice.grn_number || prev.grn_number,
+                        purchase_booking_number: linkedInvoice.purchase_booking_number || prev.purchase_booking_number
+                    };
+                }
+                return prev;
+            });
+        }
+    }
+}, [invoiceData, entry.id, form.po_number]); // Runs whenever invoices are fetched or PO changes
+
+
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
 
   // ❌ REMOVE ANY AUTO-GRN / AUTO-PB LOGIC
   // No scanning invoiceData at all.
   // GRN and PB should only come from dedicated GRN/PB upload actions.
+
+  const finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
+  const finalPb = form.purchase_booking_number || targetInvoiceForPB?.purchase_booking_number || "";
 
   const payload: any = {
     process_type: processType,
@@ -489,8 +521,8 @@ export default function GateEntryBifurcation({ entry }) {
 
     po_number: form.po_number,
 
-    grn_number: form.grn_number,
-    purchase_booking_number: form.purchase_booking_number,
+    grn_number: finalGrn,
+    purchase_booking_number: finalPb,
 
     remarks:
       (processType === "purchase_goods" || processType === "job_work")
@@ -499,7 +531,8 @@ export default function GateEntryBifurcation({ entry }) {
   };
 
   // ❗ Only if user manually typed in GRN/PB fields (if you have them)
-  
+  if (!payload.grn_number) delete payload.grn_number;
+  if (!payload.purchase_booking_number) delete payload.purchase_booking_number;
 
   try {
     setSubmitLoading(true);
@@ -565,32 +598,38 @@ export default function GateEntryBifurcation({ entry }) {
   }, [invoiceData]);
   // --- END NEW LOGIC ---
 
-  const {targetInvoiceForGrn,shouldShowGrnUpload} = useMemo(()=>{
-    const isInPoFlow = processType ==="purchase_goods" || processType === "job_work";
+  const { targetInvoiceForGrn, shouldShowGrnUpload } = useMemo(() => {
+    const isInPoFlow = processType === "purchase_goods" || processType === "job_work";
     const poSelected = Boolean(form.po_number);
 
     if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
         return { targetInvoiceForGrn: null, shouldShowGrnUpload: false };
     }
-    
-    const isInitialSubmission = !entry?.process_type;
 
+    const isInitialSubmission = !entry?.process_type;
     const allInvoices = [...newlyUploaded, ...previouslyUploaded];
 
-    const invoiceToProcess = allInvoices.find(inv => 
+    // 1. Try to find an invoice already explicitly linked to this Gate Entry 
+    // that still needs a GRN.
+    const linkedInvoiceNeedingGrn = allInvoices.find(inv => 
+        inv.gate_entry_id === entry.id && !inv.grn_number
+    );
+
+    // 2. Fallback: Find the first available invoice that has no GRN at all
+    const firstAvailableInvoice = allInvoices.find(inv => 
         !inv.grn_number && !inv.grn_date 
     );
 
-    const showGrnUpload = invoiceToProcess && !isLocked && !isInitialSubmission && showGrnUI;
+    // Prioritize the linked one, otherwise take the first available
+    const invoiceToProcess = linkedInvoiceNeedingGrn || firstAvailableInvoice;
+
+    const showGrnUpload = Boolean(invoiceToProcess) && !isLocked && !isInitialSubmission && showGrnUI;
 
     return {
         targetInvoiceForGrn: invoiceToProcess,
         shouldShowGrnUpload: showGrnUpload,
-      };
-
-
-
-  },[processType,form.po_number,newlyUploaded,previouslyUploaded,isLocked,invoiceData,showGrnUI])
+    };
+}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData, showGrnUI, entry.id]);
 
   
 const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
@@ -605,8 +644,14 @@ const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
 
     const isInitialSubmission = !entry?.process_type;
 
+
+    const currentInvoice = allInvoices.find(inv => 
+        inv.gate_entry_id === entry.id || // Exact match to this entry
+        (inv.grn_number === form.grn_number && form.grn_number !== "") // Or match by current GRN
+    );
+
     // Find the first invoice that has a GRN but is missing the PB number/date
-    const invoiceToProcess = allInvoices.find(inv =>
+    const invoiceToProcess = currentInvoice || allInvoices.find(inv =>
         // Must have GRN completed
         Boolean(inv.grn_number) && 
         // Must NOT have Purchase Booking completed
@@ -621,7 +666,7 @@ const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
         targetInvoiceForPB: invoiceToProcess,
         shouldShowPBUpload: showPBUpload,
     };
-}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData,showPbUI]);
+}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData,showPbUI,entry.id]);
 
 const handleGrnSuccess = async (grnNumber) => {
   try {
@@ -637,6 +682,8 @@ const handleGrnSuccess = async (grnNumber) => {
       ...prev,
       grn_number: grnNumber
     }));
+
+    setIsVerified(false);
 
     toast.success("GRN added to Gate Entry");
 
@@ -665,7 +712,7 @@ const handlePbSucess = async (PbNumber:any)=>{
       purchase_booking_number: PbNumber
     }));
 
-    toast.success("GRN added to Gate Entry");
+    toast.success("PB number added to Gate Entry");
 
     setShowPbUI(false);
 
@@ -865,30 +912,58 @@ const handlePbSucess = async (PbNumber:any)=>{
 {form.po_number && (
     <section className="space-y-4">
         {shouldShowGrnUpload ? (
-            // 🚨 CASE 1: GRN Upload is the next required step
-            <div className="bg-yellow-50 dark:bg-yellow-950/50 p-4 rounded-lg border border-yellow-200 dark:border-yellow-800">
-                <h4 className="font-bold text-yellow-800 dark:text-yellow-300 mb-3 flex items-center">
-                    <span>
-    Grn  Required for GateEntry: {targetInvoiceForGrn.file_name}
-  </span>
+    // 🚨 CASE 1: GRN Upload is the next required step
+    <div className="bg-yellow-50 dark:bg-yellow-950/50 p-4 rounded-lg border border-yellow-200 dark:border-yellow-800">
+        <div className="flex justify-between items-center mb-3">
+            <h4 className="font-bold text-yellow-800 dark:text-yellow-300">
+                Grn Required for Invoice: {targetInvoiceForGrn.file_name}
+            </h4>
+            <button
+                onClick={() => setShowGrnUI(false)}
+                className="text-red-600 hover:text-red-800 transition"
+            >
+                <X className="w-5 h-5" />
+            </button>
+        </div>
 
-  <button
-    onClick={() => setShowGrnUI(false)}
-    className="text-red-600 hover:text-red-800 transition"
-  >
-    <X className="w-5 h-5" />
-  </button>
-                </h4>
+        {/* --- PHYSICAL VERIFICATION CHECKBOX --- */}
+        <div className="flex items-start space-x-3 p-4 mb-4 bg-white dark:bg-gray-800 rounded-lg border border-yellow-300 shadow-sm">
+            <input
+                type="checkbox"
+                id="physical-verify"
+                className="mt-1 w-5 h-5 accent-yellow-600 cursor-pointer"
+                checked={isVerified}
+                onChange={(e) => setIsVerified(e.target.checked)}
+            />
+            <label 
+                htmlFor="physical-verify" 
+                className="text-sm font-semibold text-gray-700 dark:text-gray-200 cursor-pointer select-none"
+            >
+                Received and verified physical invoice
+                <p className="text-xs font-normal text-gray-500 mt-1">
+                    Please confirm you have checked the physical paper invoice before submitting the GRN.
+                </p>
+            </label>
+        </div>
 
-
-                <GrnUploadComponent
-                    gateEntryData={entry}
-                    invoiceData={targetInvoiceForGrn} 
-                    onGrnSubmitSuccess={handleGrnSuccess}
-                    
-                />
+        {/* GRN Component is only visible/interactable after verification.
+           Using a ternary to show a prompt or the component.
+        */}
+        {isVerified ? (
+            <GrnUploadComponent
+                gateEntryData={entry}
+                invoiceData={targetInvoiceForGrn}
+                onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
+            />
+        ) : (
+            <div className="text-center py-4 border-2 border-dashed border-yellow-300 rounded-lg bg-yellow-100/30">
+                <p className="text-sm text-yellow-700 font-medium">
+                    Check the box above to enable GRN submission
+                </p>
             </div>
-        ) :
+        )}
+    </div>
+):
         shouldShowPBUpload ? (
             // 🚨 CASE 2: PURCHASE BOOKING is the next required step (Next Priority)
             <div className="bg-blue-50 dark:bg-blue-950/50 p-4 rounded-lg border border-blue-200 dark:border-blue-800">

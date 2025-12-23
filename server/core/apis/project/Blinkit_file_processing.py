@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
@@ -904,7 +904,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
         if not uploaded_file:
             return APIResponse.respond({"message": "File not provided"}, 400)
 
-        filename = uploaded_file.filename.lower()
+        filename = safe_filename(uploaded_file.filename)
         allowed_ext = (".pdf", ".png", ".jpg", ".jpeg")
 
         if not filename.endswith(allowed_ext):
@@ -954,7 +954,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             access_token=token,
             folder_id=pdf_folder_id,
             file_path=temp_path,
-            file_name=uploaded_file.filename
+            file_name=filename
         )
 
         public_link = get_public_link(token, uploaded_item_id)
