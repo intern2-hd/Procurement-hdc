@@ -1,5 +1,5 @@
 # Use official Python base image
-FROM python:3.13-slim-bookworm
+FROM python:3.12-slim-bookworm
 
 # Environment variables
 ENV FLASK_APP=core/server.py
