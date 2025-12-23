@@ -99,9 +99,36 @@ def mail_structure(
     reason,
     location,
     paymentTerms,
-):
+    PrRemarks,
+):  
+    
+    pr_remarks_html = ""
+
+    if PrRemarks:
+        pr_remarks_html += """
+    <tr style="background-color:#fff3cd;">
+        <td colspan="8" style="padding:10px; border:1px solid #000; font-weight:bold;">
+            Purchase Request Remarks
+        </td>
+    </tr>
+    <tr style="background-color:#ffeeba; font-weight:bold;">
+        <td style="padding:8px; border:1px solid #000;">PR ID</td>
+        <td colspan="7" style="padding:8px; border:1px solid #000;">Remarks</td>
+    </tr>
+    """ 
+        for pr in PrRemarks:
+            pr_remarks_html += f"""
+        <tr>
+            <td style="padding:8px; border:1px solid #000;">{pr.get("prid")}</td>
+            <td colspan="7" style="padding:8px; border:1px solid #000;">
+                {pr.get("remarks") or "-"}
+            </td>
+        </tr>
+        """
+
     table_rows = f"""
     <table style="width: 100%; border-collapse: collapse; font-family: Arial, sans-serif; margin-top: 20px;">
+        {pr_remarks_html}
         <!-- Metadata Row 1 -->
         <tr style="background-color: #d6f5d6;">
             <td style="padding: 10px; border: 1px solid #000; font-weight: bold;">MR ID</td>
@@ -146,13 +173,21 @@ def mail_structure(
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Unit</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Quantity</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Rate</td>
+            
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Amount Before Tax</td>
+            <td style="padding: 12px; text-align: left; border: 1px solid #000;">Pr-Remarks</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Tax</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Amount</td>
         </tr>
 """
 
     for i in range(0, len(skuData)):
+        pr_remark = (
+    PrRemarks[i].get("remarks", "-")
+    if PrRemarks and i < len(PrRemarks)
+    else "-"
+)
+
         if igstData[i] == "":
             table_rows += f"""
                 <tr style="background-color: {'#f2f2f2' if i % 2 == 0 else 'white'};">
@@ -162,6 +197,7 @@ def mail_structure(
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{qtyData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{rateData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountBeforeTaxData[i]}</td>
+                    <td style="padding: 12px; border: 1px solid #000;">{pr_remark}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">SGST - {sgstData[i]}% + CGST - {cgstData[i]}%</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountData[i]}</td>
                 </tr>
@@ -175,6 +211,7 @@ def mail_structure(
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{qtyData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{rateData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountBeforeTaxData[i]}</td>
+                     <td style="padding: 12px; border: 1px solid #000;">{pr_remark}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">IGST - {igstData[i]}%</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountData[i]}</td>
                 </tr>
@@ -259,6 +296,7 @@ def excelStructure(
     reason,
     location,
     paymentTerms,
+    prRemarks,
 ):
     data = [
         ["MRID", mrid, "MR Created By", mrowner, "Date", mrdate, "", ""],
@@ -291,12 +329,16 @@ def excelStructure(
             "Quantity",
             "Rate",
             "Amount Before Tax",
+            "PR Remarks",
             "Tax",
             "Amount",
         ],
     ]
 
+    
+
     for i in range(0, len(skuData)):
+        pr_remark = prRemarks[i] if prRemarks and i < len(prRemarks) else "-"
         if igstData[i] == "":
             new_row = [
                 i + 1,
@@ -305,6 +347,7 @@ def excelStructure(
                 qtyData[i],
                 rateData[i],
                 amountBeforeTaxData[i],
+                pr_remark,
                 f"SGST - {sgstData[i]}% + CGST - {cgstData[i]}%",
                 amountData[i],
             ]
@@ -316,6 +359,7 @@ def excelStructure(
                 qtyData[i],
                 rateData[i],
                 amountBeforeTaxData[i],
+                pr_remark,
                 f"IGST - {igstData[i]}%",
                 amountData[i],
             ]
@@ -327,6 +371,7 @@ def excelStructure(
                 if igstExtraCharges[i] == "":
                     data.append(
                         [
+                            "",
                             "",
                             "",
                             "",
@@ -344,6 +389,7 @@ def excelStructure(
                             "",
                             "",
                             "",
+                            "",
                             extraChargesRemarks[i],
                             extraCharges[i],
                             f"IGST - {igstExtraCharges[i]}%",
@@ -351,7 +397,7 @@ def excelStructure(
                         ]
                     )
 
-    data.append(["", "", "", "", "", "", "Total Amount", grossTotal])
+    data.append(["","", "", "", "", "", "", "Total Amount", grossTotal])
 
     df = pd.DataFrame(data)
     return df
@@ -387,6 +433,7 @@ def mrsendMail(
     reason,
     location,
     paymentTerms,
+    prRemarks,
 ):
     # Getting mail configs
     mail = setup_mail()
@@ -421,6 +468,7 @@ def mrsendMail(
         reason,
         location,
         paymentTerms,
+        prRemarks,
     )
 
     # Getting Dataframe
@@ -453,6 +501,8 @@ def mrsendMail(
         reason,
         location,
         paymentTerms,
+        prRemarks
+        
     )
 
     # Create excel in memory
