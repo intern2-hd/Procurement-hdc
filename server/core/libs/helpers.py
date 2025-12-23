@@ -10,6 +10,14 @@ import os
 
 import pytz
 
+import fitz  # PyMuPDF
+import easyocr
+
+from PIL import Image
+
+import io
+import numpy as np
+
 
 import threading
 
@@ -505,6 +513,33 @@ def _norm(s: str) -> str:
     return s.replace("\xa0", " ").strip()
 
 
+GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
+
+
+
+def extract_delivered_to_gstin(text):
+    """
+    Extract GSTIN specifically from Delivered To / Ship To block
+    """
+    text = text.upper()
+
+    # Capture Delivered To block
+    block_match = re.search(
+        r"(DELIVERED\s+TO|SHIP\s+TO)(.*?)(GST\s*NO\.?|GSTIN)",
+        text,
+        re.DOTALL
+    )
+
+    if not block_match:
+        return None
+
+    delivered_block = block_match.group(0)
+
+    gst_match = re.search(GST_REGEX, delivered_block)
+    return gst_match.group(0) if gst_match else None
+
+
+
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     """
     Extracts: ro_number, address_raw, address_lines, pincode, city, phone
@@ -554,6 +589,9 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     gst_match = re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
     if gst_match:
         gst_number = gst_match.group(0).strip()
+
+
+    delivered_to_gst_no = extract_delivered_to_gstin(text)   
 
     # ---------------------------------------------------------
     # NET AMOUNT / TOTAL AMOUNT (NEW)
@@ -719,6 +757,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         "city": city,
         "phone": phone,
         "gst_number": gst_number,
+        "delivered_to_gst_no": delivered_to_gst_no,
         "net_amount": net_amount,
     }
 
@@ -1133,76 +1172,135 @@ def safe_filename(name: str) -> str:
 
 
 
-def extract_eway_bill_fields(pdf_path: str) -> Dict[str, Optional[str]]:
+
+
+_reader = None
+
+
+def get_easyocr_reader():
+    global _reader
+    if not _reader:
+        _reader = easyocr.Reader(["en"], gpu=False)
+    return _reader
+
+
+def extract_text_from_pdf_or_image(file_path: str) -> str:
     """
-    Extracts:
-    - eway_bill_no
-    - gstin_of_suppliar
-    - gstin_of_recipient
-    - place_of_delivery
-    - pincode_of_delivery
-    - net_amount
+    Handles:
+    - Text-based PDF
+    - Scanned PDF
+    - Image files (jpg/png)
     """
 
-    reader = PdfReader(pdf_path)
-    text = ""
-    for page in reader.pages:
-        text += (page.extract_text() or "") + "\n"
+    ext = os.path.splitext(file_path)[1].lower()
+    reader = get_easyocr_reader()
 
+    full_text = ""
+
+    # -----------------------------
+    # IMAGE FILE
+    # -----------------------------
+    if ext in [".jpg", ".jpeg", ".png"]:
+        results = reader.readtext(file_path, detail=0)
+        return "\n".join(results)
+
+    # -----------------------------
+    # PDF FILE
+    # -----------------------------
+    doc = fitz.open(file_path)
+
+    for page in doc:
+        # 1️⃣ Try normal text extraction
+        page_text = page.get_text().strip()
+
+        if page_text:
+            full_text += page_text + "\n"
+            continue
+
+        # 2️⃣ OCR fallback for scanned page
+        pix = page.get_pixmap(dpi=300)
+        img_bytes = pix.tobytes("png")
+
+        img = Image.open(io.BytesIO(img_bytes))
+        img_np = np.array(img)
+
+        ocr_lines = reader.readtext(img_np, detail=0)
+        full_text += "\n".join(ocr_lines) + "\n"
+
+    return full_text.strip()
+
+
+
+def _clean_gstin(s: str) -> str:
+    return re.sub(r"\s+", "", s)
+
+
+def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
+    text = extract_text_from_pdf_or_image(file_path)
     text = text.replace("\xa0", " ").strip()
-    print("Extracting E-Way Bill fields...", text)
-    raw_lines = text.splitlines()
-    lines = [_norm(l) for l in raw_lines if l.strip()]
+
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    joined_text = " ".join(lines)
 
     extracted = {}
 
-    # ---------------------------------------------------------
-    # 1. E-WAY BILL / UNIQUE NUMBER
-    # ---------------------------------------------------------
+    # --------------------------------------------------
+    # 1. E-WAY BILL NUMBER (handles split numbers)
+    # --------------------------------------------------
     eway_bill_no = None
     m = re.search(
-        r"(E[- ]?Way\s*Bill\s*No|Unique\s*No)[\s:]*([0-9]{10,20})",
-        text,
-        re.I,
+        r"Unique\s*No\s*([\d\s]{10,25})",
+        joined_text,
+        re.I
     )
     if m:
-        eway_bill_no = m.group(2).strip()
+        eway_bill_no = re.sub(r"\s+", "", m.group(1))
 
     extracted["eway_bill_no"] = eway_bill_no
 
-    # ---------------------------------------------------------
-    # 2. GSTIN EXTRACTION (SUPPLIER & RECIPIENT)
-    # ---------------------------------------------------------
-    gst_pattern = r"\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b"
-    gstins = re.findall(gst_pattern, text)
+    # --------------------------------------------------
+    # 2. GSTIN OF SUPPLIER
+    # --------------------------------------------------
+    supplier_gstin = None
+    m = re.search(
+        r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15})",
+        joined_text,
+        re.I
+    )
+    if m:
+        supplier_gstin = _clean_gstin(m.group(1))
 
-    extracted["gstin_of_suppliar"] = gstins[0] if len(gstins) >= 1 else None
-    extracted["gstin_of_recipient"] = gstins[1] if len(gstins) >= 2 else None
+    extracted["gstin_of_suppliar"] = supplier_gstin
 
-    # ---------------------------------------------------------
-    # 3. PLACE OF DELIVERY BLOCK
-    # ---------------------------------------------------------
+    # --------------------------------------------------
+    # 3. GSTIN OF RECIPIENT
+    # --------------------------------------------------
+    recipient_gstin = None
+    m = re.search(
+        r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15})",
+        joined_text,
+        re.I
+    )
+    if m:
+        recipient_gstin = _clean_gstin(m.group(1))
+
+    extracted["gstin_of_recipient"] = recipient_gstin
+
+    # --------------------------------------------------
+    # 4. PLACE OF DELIVERY (STRICT BLOCK)
+    # --------------------------------------------------
     place_of_delivery = None
 
     for i, ln in enumerate(lines):
         if re.search(r"Place\s*of\s*Delivery", ln, re.I):
-            # Same-line value
-            same_line = re.sub(
-                r"(?i).*Place\s*of\s*Delivery[:\-]?\s*", "", ln
-            ).strip()
-
             block = []
-            if same_line:
-                block.append(same_line)
 
-            # Collect next lines
-            for j in range(i + 1, min(i + 6, len(lines))):
-                stop = re.search(
-                    r"\b(GSTIN|Value|Vehicle|Mode|Distance|Document)\b",
+            for j in range(i + 1, min(i + 4, len(lines))):
+                if re.search(
+                    r"\b(Document|Transaction|Value|HSN|Reason|Transporter)\b",
                     lines[j],
                     re.I,
-                )
-                if stop:
+                ):
                     break
                 block.append(lines[j])
 
@@ -1211,42 +1309,36 @@ def extract_eway_bill_fields(pdf_path: str) -> Dict[str, Optional[str]]:
 
     extracted["place_of_delivery"] = place_of_delivery
 
-    # ---------------------------------------------------------
-    # 4. PINCODE FROM PLACE OF DELIVERY
-    # ---------------------------------------------------------
+    # --------------------------------------------------
+    # 5. PINCODE
+    # --------------------------------------------------
     pincode = None
     if place_of_delivery:
-        pins = re.findall(r"\b\d{6}\b", place_of_delivery)
-        if pins:
-            pincode = pins[-1]
+        m = re.search(r"\b(\d{6})\b", place_of_delivery)
+        if m:
+            pincode = m.group(1)
 
     extracted["pincode_of_delivery"] = pincode
 
-    # ---------------------------------------------------------
-    # 5. NET AMOUNT / VALUE OF GOODS
-    # ---------------------------------------------------------
+    # --------------------------------------------------
+    # 6. VALUE OF GOODS
+    # --------------------------------------------------
     net_amount = None
-
-    amount_patterns = [
-        r"Value\s*of\s*Goods\s*[:₹]?\s*([\d,]+\.\d{2}|\d+)",
-        r"Total\s*Invoice\s*Value\s*[:₹]?\s*([\d,]+\.\d{2}|\d+)",
-        r"Total\s*Value\s*[:₹]?\s*([\d,]+\.\d{2}|\d+)",
-    ]
-
-    for pat in amount_patterns:
-        m = re.search(pat, text, re.I)
-        if m:
-            amt = m.group(1).replace(",", "")
-            net_amount = float(amt)
-            break
+    m = re.search(
+        r"Value\s*of\s*Goods\s*([\d,]+)",
+        joined_text,
+        re.I
+    )
+    if m:
+        net_amount = float(m.group(1).replace(",", ""))
 
     extracted["net_amount"] = net_amount
 
-    # ---------------------------------------------------------
-    # RAW EXTRACTED (for debugging & audit)
-    # ---------------------------------------------------------
+    # --------------------------------------------------
+    # RAW DEBUG
+    # --------------------------------------------------
     extracted["raw_extracted"] = {
-        "text_sample": text[:2000]
+        "text_sample": text[:3000]
     }
 
     return extracted

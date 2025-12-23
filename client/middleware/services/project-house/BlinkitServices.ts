@@ -159,4 +159,17 @@ public static uploadEwayBill(
     }
 
 
+public static getEwayBillComparison(
+  file_id: number
+): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: `/project/blinkit/ewaybill/compare/${file_id}`,
+    errors: {
+      404: `Not found ${file_id}`,
+      500: "Internal server error",
+    },
+  });
+}
+
 }    
