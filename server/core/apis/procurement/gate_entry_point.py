@@ -105,33 +105,35 @@ def create_gate_entry(user_id,user_role):
 
 @gate_entry_resource.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def list_po_pending_entries(user_id, user_role):
     try:
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
-        base_filter = or_(
-            GateEntry.po_number == None,
-            GateEntry.po_number == "",
-        )
+        # NEW LOGIC: Must have no PO AND NOT be a Document or Free Sample
+        base_filter = and_(
+    or_(GateEntry.po_number == None, GateEntry.po_number == ""),
+    or_(
+        GateEntry.process_type == None,
+        GateEntry.process_type.notin_(["document", "free_sample"])
+    )
+)
 
-        total_count = db.session.query(func.count(GateEntry.id)) \
-            .filter(base_filter).scalar()
 
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.asc())
+            .order_by(GateEntry.created_at.desc()) # Usually better to see newest first
             .limit(limit)
             .offset(offset)
         )
 
         gate_entries = db.session.execute(query).scalars().all()
-
         serialized = [serialize_gate_entry(g) for g in gate_entries]
 
         return APIResponse.respond({
@@ -149,24 +151,36 @@ def list_po_pending_entries(user_id, user_role):
 
 @gate_entry_resource.route("/list/po-uploaded", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def list_po_uploaded_entries(user_id, user_role):
     try:
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
+        # 1️⃣ Get all IDs that are Challans to EXCLUDE them
+        challan_ids_subquery = (
+            db.session.query(PoInvoice.gate_entry_id)
+            .filter(
+                PoInvoice.is_challan == True,
+                PoInvoice.gate_entry_id.isnot(None) # CRITICAL FIX
+            )
+            .scalar_subquery()
+        )
+
+        # 2️⃣ Build Filter: Has PO, No GRN, NOT a special type, NOT a Challan
         base_filter = and_(
-        GateEntry.po_number.isnot(None),
-        GateEntry.po_number != "",
+            GateEntry.po_number.isnot(None),
+            GateEntry.po_number != "",
+            or_(GateEntry.grn_number == None, GateEntry.grn_number == ""),
+            or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == ""),
+            
+            # Exclusion logic
+            GateEntry.process_type.notin_(["document", "free_sample"]),
+            GateEntry.id.notin_(challan_ids_subquery) 
+        )
 
-        or_(GateEntry.grn_number == None, GateEntry.grn_number == ""),
-        or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
-    )
-
-        total_count = db.session.query(func.count(GateEntry.id)) \
-            .filter(base_filter).scalar()
-
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
@@ -178,7 +192,6 @@ def list_po_uploaded_entries(user_id, user_role):
         )
 
         gate_entries = db.session.execute(query).scalars().all()
-
         serialized = [serialize_gate_entry(g) for g in gate_entries]
 
         return APIResponse.respond({
@@ -203,54 +216,40 @@ def list_challan_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
-        # -----------------------------------------
-        # 1️⃣ Get GateEntry IDs for challan invoices
-        # -----------------------------------------
-        challan_rows = (
+        # 1️⃣ Get ALL GateEntry IDs marked as Challan
+        challan_ids_query = (
             db.session.query(PoInvoice.gate_entry_id)
             .filter(PoInvoice.is_challan == True)
             .all()
         )
-
-        gate_entry_ids = {row[0] for row in challan_rows if row[0] is not None}
+        gate_entry_ids = {row[0] for row in challan_ids_query if row[0] is not None}
 
         if not gate_entry_ids:
             return APIResponse.respond({
-                "entries": [],
-                "page": page,
-                "limit": limit,
-                "total_count": 0,
-                "total_pages": 1
+                "entries": [], "page": page, "limit": limit,
+                "total_count": 0, "total_pages": 1
             }, 200)
 
-        # -----------------------------------------
-        # 2️⃣ Apply additional GateEntry filters
-        # -----------------------------------------
+        # 2️⃣ Build Filter: 
+        # - Must be in the Challan ID set
+        # - Must NOT have a Purchase Booking number (otherwise it should be in 'Closed')
+        # - (We removed the GRN requirement so both Null and Not-Null show up)
         base_filter = and_(
             GateEntry.id.in_(gate_entry_ids),
-
-            # Must have GRN uploaded
-            GateEntry.grn_number.isnot(None),
-            GateEntry.grn_number != "",
-
-            # Optional: Only show those where PB not uploaded yet
-            or_(GateEntry.purchase_booking_number == None,
-                GateEntry.purchase_booking_number == "")
+            or_(
+                GateEntry.purchase_booking_number == None,
+                GateEntry.purchase_booking_number == ""
+            )
         )
 
-        # -----------------------------------------
-        # 3️⃣ Count entries
-        # -----------------------------------------
+        # 3️⃣ Count and Fetch
         total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
-        # -----------------------------------------
-        # 4️⃣ Fetch paginated entries
-        # -----------------------------------------
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.asc())
+            .order_by(GateEntry.created_at.desc()) # Newest challans first
             .limit(limit)
             .offset(offset)
         )
@@ -271,40 +270,54 @@ def list_challan_entries(user_id, user_role):
    
     
 
-@gate_entry_resource.route("/list/pb-uploaded",methods=["GET"],strict_slashes=False)
+@gate_entry_resource.route("/list/pb-uploaded", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
-def list_pb_uploaded_entries(user_id,user_role):
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def list_pb_uploaded_entries(user_id, user_role):
     try:
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
+        # 1️⃣ Subquery to find all Gate Entries that are Challans (Filtering out NULLs)
+        challan_ids_subquery = (
+            db.session.query(PoInvoice.gate_entry_id)
+            .filter(
+                PoInvoice.is_challan == True,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
+            .scalar_subquery()
+        )
+
+        # 2️⃣ Build Filter: 
+        # Standard PO and GRN exist, but no PB number yet.
+        # MUST EXCLUDE special process types and Challan IDs.
         base_filter = and_(
-        GateEntry.po_number.isnot(None),
-        GateEntry.po_number != "",
+            GateEntry.po_number.isnot(None),
+            GateEntry.po_number != "",
 
-        GateEntry.grn_number.isnot(None),
-        GateEntry.grn_number != "",
+            GateEntry.grn_number.isnot(None),
+            GateEntry.grn_number != "",
 
-        or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
-    )
+            or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == ""),
+            
+            # --- EXCLUSIONS ---
+            GateEntry.process_type.notin_(["document", "free_sample"]), # Skip auto-closed types
+            GateEntry.id.notin_(challan_ids_subquery)                  # Skip Challans
+        )
 
-        total_count = db.session.query(func.count(GateEntry.id)) \
-            .filter(base_filter).scalar()
-        
-        total_pages =  max((total_count + limit - 1) // limit, 1)
-        
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
+        total_pages = max((total_count + limit - 1) // limit, 1)
+
         query = (
             db.select(GateEntry)
             .where(base_filter)
             .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
-            )
-        
-        gate_entries = db.session.execute(query).scalars().all()
+        )
 
+        gate_entries = db.session.execute(query).scalars().all()
         serialized = [serialize_gate_entry(g) for g in gate_entries]
 
         return APIResponse.respond({
@@ -314,12 +327,10 @@ def list_pb_uploaded_entries(user_id,user_role):
             "total_count": total_count,
             "total_pages": total_pages
         }, 200)
+
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
     
-
-
-
 
 
 
@@ -333,28 +344,30 @@ def list_process_closed_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
-        base_filter = and_(
-           GateEntry.po_number.isnot(None),
-    GateEntry.po_number != "",
-
-    GateEntry.grn_number.isnot(None),
-    GateEntry.grn_number != "",
-
-    GateEntry.purchase_booking_number.isnot(None),
-    GateEntry.purchase_booking_number != ""
+        # NEW LOGIC:
+        # Standard workflow is finished (PO+GRN+PB)
+        standard_closed = and_(
+            GateEntry.po_number.isnot(None), GateEntry.po_number != "",
+            GateEntry.grn_number.isnot(None), GateEntry.grn_number != "",
+            GateEntry.purchase_booking_number.isnot(None), GateEntry.purchase_booking_number != ""
         )
 
-        total_count = db.session.query(func.count(GateEntry.id)) \
-            .filter(base_filter).scalar()
+        # Special workflow is finished (Document or Free Sample)
+        auto_closed = GateEntry.process_type.in_(["document", "free_sample"])
 
+        base_filter = or_(standard_closed, auto_closed)
+
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
+
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.asc())
+            .order_by(GateEntry.created_at.desc())
             .limit(limit)
             .offset(offset)
+            
         )
 
         gate_entries = db.session.execute(query).scalars().all()
@@ -391,6 +404,8 @@ def gate_entry_detail(user_id, user_role, id):
             "no_of_packets": gate_entry.no_of_packets,
             "bill_no": gate_entry.bill_no,
             "po_number": gate_entry.po_number,
+            "grn_number": gate_entry.grn_number,
+            "purchase_booking_number": gate_entry.purchase_booking_number,
             "status": gate_entry.status,
             "in_time": gate_entry.in_time.isoformat() if gate_entry.in_time else None,
             "created_at": gate_entry.created_at,
@@ -455,6 +470,8 @@ def update_gate_entry_status(user_id, user_role, id):
         grn_number = gate_data.get("grn_number")
         purchase_booking_number = gate_data.get("purchase_booking_number")
 
+        print("Process Type:", process_type)
+
         # -------------------------
         # Fetch Gate Entry record
         # -------------------------
@@ -473,7 +490,7 @@ def update_gate_entry_status(user_id, user_role, id):
             if not document_remarks:
                 return {"message": "document_remarks is required"}, 400
 
-            entry.process_type = "document"
+            entry.process_type = process_type 
             entry.document_remarks = document_remarks
 
         elif process_type in ["purchase_goods", "job_work"]:
