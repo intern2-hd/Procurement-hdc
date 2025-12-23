@@ -10,7 +10,7 @@ import os
 
 import pytz
 
-import fitz  # PyMuPDF
+
 import easyocr
 
 from PIL import Image
