@@ -10,7 +10,11 @@ import os
 
 import pytz
 
-import fitz  # PyMuPDF
+try:
+    import fitz
+except ImportError:
+    fitz = None
+ # PyMuPDF
 import easyocr
 
 from PIL import Image
@@ -1342,6 +1346,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     }
 
     return extracted
+
 
 # def _read_file_to_dataframe(file):
 #     """Read uploaded file and return pandas DataFrame."""
