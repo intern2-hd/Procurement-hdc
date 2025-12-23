@@ -38,9 +38,10 @@ RUN apt-get install -y postgresql-client-17 && \
 WORKDIR /app
 
 # Copy and install Python dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
+RUN pip install --no-cache-dir \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    -r requirements.txt
+    
 # Copy project files
 COPY . /app/
 

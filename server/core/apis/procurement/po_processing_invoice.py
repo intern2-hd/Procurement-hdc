@@ -198,6 +198,7 @@ def get_po_invoice(order_number):
                 "purchase_booking_date": inv.PoInvoice.purchase_booking_date,
                 "remarks": inv.PoInvoice.remarks,
                 "is_challan": inv.PoInvoice.is_challan,
+                "gate_entry_id": inv.PoInvoice.gate_entry_id,
                 # Get the name from the aliased User objects
                 "invoice_uploaded_by_name": (
                     inv.InvoiceUser.name if inv.InvoiceUser else None
