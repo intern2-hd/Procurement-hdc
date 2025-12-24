@@ -37,9 +37,10 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
+from core.models.Project.Eway_bill import EWayBill,EWayBillData
 
 
 
@@ -128,11 +129,14 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         for row in rows:
             product = Product.query.filter_by(blinkit_item_code=row["item_code"]).first()
 
+            original_qty = row.get("qty")
+            incremented_qty = int(original_qty) + 5
+
             item = BlinkitFileItem(
                 file_id=file_record.id,
                 item_code=row["item_code"],
                 sku_id=product.id if product else None,
-                qty=row.get("qty"),
+                qty=incremented_qty,
                 mrp=row.get("mrp"),
                 barcode=row.get("barcode"),
                 product_description=row.get("product_description"),
@@ -302,6 +306,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         file_record.blinkit_customer_code = state_code
 
         file_record.gst_no = extracted.get("gst_number")
+        file_record.delivered_to_gst_no = extracted.get("delivered_to_gst_no")
         file_record.net_amount = extracted.get("net_amount")
 
         # New PDF Upload Info
@@ -810,6 +815,267 @@ def get_vinculum_comparison(user_id, user_role, file_id):
             rollback_db=True,
             error=e
         )
+    
+
+
+
+
+
+
+def normalize_gstin(gstin: str | None) -> str | None:
+    if not gstin:
+        return None
+
+    gstin = gstin.upper().replace(" ", "")
+
+    # OCR normalizations
+    gstin = gstin.replace("Z", "7")  # common OCR error
+    gstin = gstin.replace("O", "0")
+    gstin = gstin.replace("I", "1")
+
+    return gstin
+
+
+def compare_eway_with_blinkit(blinkit_item, eway_data):
+    blinkit_supplier_gstin = normalize_gstin(blinkit_item.gst_no)
+    eway_supplier_gstin = normalize_gstin(eway_data.gstin_of_suppliar)
+
+    blinkit_recipient_gstin = normalize_gstin(
+        blinkit_item.delivered_to_gst_no
+    )
+    eway_recipient_gstin = normalize_gstin(
+        eway_data.gstin_of_recipient
+    )
+    return {
+        "gstin_of_suppliar": {
+            "blinkit": blinkit_supplier_gstin,
+            "eway": eway_supplier_gstin,
+            "match": (
+                blinkit_supplier_gstin
+                and eway_supplier_gstin
+                and blinkit_supplier_gstin == eway_supplier_gstin
+            )
+        },
+
+        "gstin_of_recipient": {
+            "blinkit": blinkit_recipient_gstin,
+            "eway": eway_recipient_gstin,
+            "match": (
+                blinkit_recipient_gstin
+                and eway_recipient_gstin
+                and blinkit_recipient_gstin == eway_recipient_gstin
+            )
+        },
+
+        "net_amount": {
+            "blinkit": blinkit_item.net_amount,
+            "eway": eway_data.net_amount,
+            "match": abs(
+                (blinkit_item.net_amount or 0) -
+                (eway_data.net_amount or 0)
+            ) < 1
+        },
+
+        "pincode_of_delivery": {
+            "blinkit": blinkit_item.ship_pincode,
+            "eway": eway_data.pincode_of_delivery,
+            "match": (
+                blinkit_item.ship_pincode
+                and eway_data.pincode_of_delivery
+                and blinkit_item.ship_pincode == eway_data.pincode_of_delivery
+            )
+        },
+
+        "place_of_delivery": {
+            "blinkit": blinkit_item.ship_address,
+            "eway": eway_data.place_of_delivery,
+            "match": address_match(
+                blinkit_item.ship_address,
+                eway_data.place_of_delivery
+            )
+        }
+    }
+
+
+
+@Blinkit_file_processing_resources.route("/upload-ewaybill/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def upload_ewaybill_pdf(user_id, user_role, file_id):
+    try:
+        uploaded_file = request.files.get("file")
+        if not uploaded_file:
+            return APIResponse.respond({"message": "File not provided"}, 400)
+
+        filename = safe_filename(uploaded_file.filename)
+        allowed_ext = (".pdf", ".png", ".jpg", ".jpeg")
+
+        if not filename.endswith(allowed_ext):
+            return APIResponse.respond(
+                {"message": "Only PDF or Image files are allowed"}, 400
+            )
+
+        # ------------------------------
+        # Validate Blinkit File
+        # ------------------------------
+        blinkit_file = BlinkitFile.query.get(file_id)
+        if not blinkit_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        ticket_id = blinkit_file.ticket.project_id
+
+        # ------------------------------
+        # TEMP SAVE FILE LOCALLY
+        # ------------------------------
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+
+        ext = os.path.splitext(filename)[1]
+        temp_name = f"{uuid4().hex}{ext}"
+        temp_path = os.path.join(temp_dir, temp_name)
+        uploaded_file.save(temp_path)
+
+        # ------------------------------
+        # AUTO OCR / PDF EXTRACTION
+        # ------------------------------
+        extracted = extract_eway_bill_fields(temp_path)
+        print("extrcated words",extracted)
+
+        # ------------------------------
+        # Upload file to OneDrive
+        # ------------------------------
+        token = get_token()
+
+        pdf_folder_id = ensure_multi_folder(
+            token,
+            "demo_blinkit_file",
+            f"ticket_{ticket_id}",
+            "eway_bills"
+        )
+
+        uploaded_item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=pdf_folder_id,
+            file_path=temp_path,
+            file_name=filename
+        )
+
+        public_link = get_public_link(token, uploaded_item_id)
+        view_url = public_link["link"]["webUrl"].split("?")[0]
+
+        # cleanup local
+        try:
+            os.remove(temp_path)
+        except:
+            pass
+
+        # ------------------------------
+        # INSERT INTO eway_bills
+        # ------------------------------
+        eway_bill = EWayBill(
+            blinkit_file_id=file_id,
+            eway_bill_no=extracted.get("eway_bill_no"),
+            bill_filename=uploaded_file.filename,
+            bill_url=view_url,
+            bill_onedrive_id=uploaded_item_id,
+            uploaded_by=user_id
+        )
+
+        db.session.add(eway_bill)
+        db.session.flush()
+
+        # ------------------------------
+        # INSERT INTO eway_bill_data
+        # ------------------------------
+        eway_data = EWayBillData(
+            eway_bill_id=eway_bill.id,
+            place_of_delivery=extracted.get("place_of_delivery"),
+            pincode_of_delivery=extracted.get("pincode_of_delivery"),
+            gstin_of_suppliar=extracted.get("gstin_of_suppliar"),
+            gstin_of_recipient=extracted.get("gstin_of_recipient"),
+            net_amount=extracted.get("net_amount"),
+            raw_extracted=extracted
+        )
+
+        db.session.add(eway_data)
+
+        blinkit_item = BlinkitFileItem.query.filter_by(file_id=file_id).first()
+
+        comparison = None
+        if blinkit_item:
+            comparison = compare_eway_with_blinkit(blinkit_item, eway_data)
+            eway_data.comparison_result = comparison
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "E-Way Bill uploaded & extracted successfully",
+                "eway_bill_id": eway_bill.id,
+                "eway_bill_no": eway_bill.eway_bill_no,
+                "extracted": extracted,
+                "file": {
+                    "view_url": view_url,
+                    "filename": uploaded_file.filename,
+                    "onedrive_id": uploaded_item_id
+                }
+            },
+            200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@Blinkit_file_processing_resources.route(
+    "/ewaybill/compare/<int:file_id>",
+    methods=["GET"]
+)
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def get_ewaybill_comparison(user_id, user_role, file_id):
+    try:
+        record = (
+            db.session.query(EWayBillData, EWayBill)
+            .join(EWayBill, EWayBill.id == EWayBillData.eway_bill_id)
+            .filter(EWayBill.blinkit_file_id == file_id)
+            .order_by(EWayBill.uploaded_at.desc())
+            .first()
+        )
+
+        if not record:
+            return APIResponse.respond(
+                {"message": "No E-Way Bill found"}, 404
+            )
+
+        eway_data, eway_bill = record
+
+        if not eway_data.comparison_result:
+            return APIResponse.respond(
+                {"message": "Comparison not available"}, 404
+            )
+
+        return APIResponse.respond({
+            "file_id": file_id,
+            "eway_bill_no": eway_bill.eway_bill_no,
+            "comparison": eway_data.comparison_result,
+            "uploaded_at": eway_bill.uploaded_at,
+            "file": {
+                "view_url": eway_bill.bill_url,
+                "filename": eway_bill.bill_filename
+            }
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
+
+
+
+
 
 
 

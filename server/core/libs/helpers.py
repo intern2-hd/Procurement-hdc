@@ -11,6 +11,12 @@ import os
 import pytz
 
 
+from PIL import Image
+
+import io
+import numpy as np
+
+
 import threading
 
 import pandas as pd
@@ -18,6 +24,8 @@ import requests
 from io import BytesIO
 import re
 from pypdf import PdfReader
+import pdfplumber
+from pdf2image import convert_from_path
 from typing import Dict, List, Optional
 
 
@@ -433,6 +441,69 @@ def send_ticket_reminder_email(owner_email, tickets_list):
         return False
 
 
+# Ticket-created email system
+
+
+def send_ticket_email_async(subject, recipients, body=None, html=None, sender=None):
+    """
+    Run email sending in background thread
+    """
+
+    app = current_app._get_current_object()
+
+    def task():
+        with app.app_context():
+            send_email_ticket(
+                subject=subject,
+                recipients=recipients,
+                body=body,
+                html=html,
+                sender=sender,
+            )
+
+    thread = threading.Thread(target=task)
+    thread.daemon = True
+    thread.start()
+
+
+def ticket_created_email(ticket, created_by_name):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px;">
+
+          <h2 style="color:#2563eb;">📌 New Ticket Assigned</h2>
+
+          <p><strong>Ticket ID:</strong> {ticket.project_id}</p>
+          <p><strong>Project:</strong> {ticket.project_name}</p>
+          <p><strong>Ticket Type:</strong> {ticket.ticket_type}</p>
+          <p><strong>Department:</strong> {ticket.assigned_department or "N/A"}</p>
+          <p><strong>Deadline:</strong> {ticket.deadline_date or "N/A"}</p>
+          <p><strong>Created By:</strong> {created_by_name}</p>
+
+          <hr />
+
+          <p><strong>Remarks:</strong></p>
+          <p style="background:#f3f4f6; padding:10px; border-radius:4px;">
+            {ticket.remarks or "No remarks provided"}
+          </p>
+
+          <br />
+          <p>Please log in to the system to take action.</p>
+
+          <p style="color:#6b7280; font-size:12px;">
+            HairDrama Internal Ticketing System
+          </p>
+
+          <p style="color:#6b7280; font-size:12px;">
+            Tech Team - HDC.
+          </p>
+        </div>
+      </body>
+    </html>
+    """
+
+
 def extract_blinkit_rows(file_url):
     response = requests.get(file_url)
     df = pd.read_excel(BytesIO(response.content))
@@ -502,6 +573,29 @@ def _norm(s: str) -> str:
     return s.replace("\xa0", " ").strip()
 
 
+GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
+
+
+def extract_delivered_to_gstin(text):
+    """
+    Extract GSTIN specifically from Delivered To / Ship To block
+    """
+    text = text.upper()
+
+    # Capture Delivered To block
+    block_match = re.search(
+        r"(DELIVERED\s+TO|SHIP\s+TO)(.*?)(GST\s*NO\.?|GSTIN)", text, re.DOTALL
+    )
+
+    if not block_match:
+        return None
+
+    delivered_block = block_match.group(0)
+
+    gst_match = re.search(GST_REGEX, delivered_block)
+    return gst_match.group(0) if gst_match else None
+
+
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     """
     Extracts: ro_number, address_raw, address_lines, pincode, city, phone
@@ -551,6 +645,8 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     gst_match = re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
     if gst_match:
         gst_number = gst_match.group(0).strip()
+
+    delivered_to_gst_no = extract_delivered_to_gstin(text)
 
     # ---------------------------------------------------------
     # NET AMOUNT / TOTAL AMOUNT (NEW)
@@ -716,6 +812,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         "city": city,
         "phone": phone,
         "gst_number": gst_number,
+        "delivered_to_gst_no": delivered_to_gst_no,
         "net_amount": net_amount,
     }
 
@@ -1127,6 +1224,164 @@ def safe_filename(name: str) -> str:
     name = name.strip()
     name = re.sub(r"[^\w\-.]", "_", name)  # replace spaces & ()
     return name
+
+
+_reader = None
+_reader_lock = threading.Lock()
+
+
+def get_easyocr_reader():
+    global _reader
+
+    if _reader is not None:
+        return _reader
+
+    with _reader_lock:
+        if _reader is None:
+            try:
+                import easyocr
+
+                _reader = easyocr.Reader(["en"], gpu=False, verbose=False)
+            except Exception as e:
+                current_app.logger.exception("EasyOCR init failed")
+                return None
+
+    return _reader
+
+
+def extract_text_from_pdf_or_image(file_path: str) -> str:
+    try:
+        ext = os.path.splitext(file_path)[1].lower()
+        reader = get_easyocr_reader()
+
+        # ---------- IMAGE ----------
+        if ext in [".jpg", ".jpeg", ".png"]:
+            if not reader:
+                return ""
+            results = reader.readtext(file_path, detail=0)
+            return "\n".join(results)
+
+        # ---------- TEXT PDF ----------
+        full_text = ""
+        with pdfplumber.open(file_path) as pdf:
+            for page in pdf.pages:
+                page_text = page.extract_text() or ""
+                if page_text.strip():
+                    full_text += page_text + "\n"
+
+        if full_text.strip():
+            return full_text.strip()
+
+        # ---------- SCANNED PDF OCR ----------
+        if not reader:
+            return ""
+
+        images = convert_from_path(file_path, dpi=300)
+        for img in images:
+            img_np = np.array(img)
+            ocr_lines = reader.readtext(img_np, detail=0)
+            full_text += "\n".join(ocr_lines) + "\n"
+
+        return full_text.strip()
+
+    except Exception:
+        current_app.logger.exception("OCR extraction failed")
+        return ""
+
+
+def _clean_gstin(s: str) -> str:
+    return re.sub(r"\s+", "", s)
+
+
+def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
+    text = extract_text_from_pdf_or_image(file_path)
+    text = text.replace("\xa0", " ").strip()
+
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    joined_text = " ".join(lines)
+
+    extracted = {}
+
+    # --------------------------------------------------
+    # 1. E-WAY BILL NUMBER (handles split numbers)
+    # --------------------------------------------------
+    eway_bill_no = None
+    m = re.search(r"Unique\s*No\s*([\d\s]{10,25})", text, re.I)
+    if m:
+        eway_bill_no = re.sub(r"\s+", "", m.group(1))
+
+    extracted["eway_bill_no"] = eway_bill_no
+
+    # --------------------------------------------------
+    # 2. GSTIN OF SUPPLIER
+    # --------------------------------------------------
+    supplier_gstin = None
+    m = re.search(r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15})", joined_text, re.I)
+    if m:
+        supplier_gstin = _clean_gstin(m.group(1))
+
+    extracted["gstin_of_suppliar"] = supplier_gstin
+
+    # --------------------------------------------------
+    # 3. GSTIN OF RECIPIENT
+    # --------------------------------------------------
+    recipient_gstin = None
+    m = re.search(r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15})", joined_text, re.I)
+    if m:
+        recipient_gstin = _clean_gstin(m.group(1))
+
+    extracted["gstin_of_recipient"] = recipient_gstin
+
+    # --------------------------------------------------
+    # 4. PLACE OF DELIVERY (STRICT BLOCK)
+    # --------------------------------------------------
+    place_of_delivery = None
+
+    for i, ln in enumerate(lines):
+        if re.search(r"Place\s*of\s*Delivery", ln, re.I):
+            block = []
+
+            for j in range(i + 1, min(i + 4, len(lines))):
+                if re.search(
+                    r"\b(Document|Transaction|Value|HSN|Reason|Transporter)\b",
+                    lines[j],
+                    re.I,
+                ):
+                    break
+                block.append(lines[j])
+
+            place_of_delivery = " ".join(block).strip()
+            break
+
+    extracted["place_of_delivery"] = place_of_delivery
+
+    # --------------------------------------------------
+    # 5. PINCODE
+    # --------------------------------------------------
+    pincode = None
+    if place_of_delivery:
+        m = re.search(r"\b(\d{6})\b", place_of_delivery)
+        if m:
+            pincode = m.group(1)
+
+    extracted["pincode_of_delivery"] = pincode
+
+    # --------------------------------------------------
+    # 6. VALUE OF GOODS
+    # --------------------------------------------------
+    net_amount = None
+    m = re.search(r"Value\s*of\s*Goods\s*([\d,]+)", joined_text, re.I)
+    if m:
+        net_amount = float(m.group(1).replace(",", ""))
+
+    extracted["net_amount"] = net_amount
+
+    # --------------------------------------------------
+    # RAW DEBUG
+    # --------------------------------------------------
+    extracted["raw_extracted"] = {"text_sample": text[:3000]}
+
+    return extracted
 
 
 # def _read_file_to_dataframe(file):

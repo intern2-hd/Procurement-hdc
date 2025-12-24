@@ -307,16 +307,26 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
-# @cache.cached(timeout=900, key_prefix="all_products")
+# @cache.cached(timeout=900, key_prefix="all_products_v2")  # 🔥 Enable later
 def list_all_products(user_id, user_role):
-    """List all products."""
+    
     try:
-        product = Product.get_all_sku_uom()
-        if not product:
-            return APIResponse.respond({"message": "No Products in Database"}, 204)
-        return APIResponse.respond(sku_products_schema.dump(product), 200)
+        products = Product.get_all_sku_uom_fast()
+
+        if not products:
+            return APIResponse.respond(
+                {"message": "No Products in Database"},
+                204
+            )
+
+        return APIResponse.respond(products, 200)
+
     except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=e)
+        return HDCoError.server_error(
+            rollback_db=False,
+            error=e
+        )
+
 
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
