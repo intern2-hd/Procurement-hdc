@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import useSearchStore from "@/stores/searchStore";
 import Link from "next/link";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
+import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { User } from "@/middleware/models/User";
 import { Pencil, Eye } from "lucide-react";
 import {
@@ -297,7 +298,46 @@ export default function TicketPreview({
       );
 
       toast.success(`✅ SKUs updated for ticket #${selectedTicketId}`);
+      const selectedTicket = statusTickets.find(
+        (t) => t.project_id === selectedCompletionTicketId,
+      );
+
+      // Check if it's a Production/Inventory type ticket
+      const printableTypes = ["Inventory", "Pendency", "Bulk"];
+      const isPrintable =
+        printableTypes.includes(selectedTicket?.ticket_type || "") ||
+        selectedTicket?.assigned_department === "Production";
+
+      if (isPrintable) {
+        const itemsToPrint = values.filter((v) => (v.qty || 0) > 0);
+
+        if (itemsToPrint.length > 0) {
+          const payload = {
+            sku: itemsToPrint.map((item) => {
+              const product = allSkus.find((p) => p.id === item.sku_id);
+              return product?.sku || `SKU-${item.sku_id}`;
+            }),
+            price: itemsToPrint.map(() => 0),
+            productName: itemsToPrint.map((item) => {
+              const product = allSkus.find((p) => p.id === item.sku_id);
+              // Return the Name if available, otherwise fallback to SKU code
+              return product?.name || product?.sku || "N/A";
+            }),
+            barcode: itemsToPrint.map((item) => {
+              const product = allSkus.find((p) => p.id === item.sku_id);
+              return product?.sku || `SKU-${item.sku_id}`;
+            }),
+            category: itemsToPrint.map(() => "Inventory"),
+            barcodetype: itemsToPrint.map(() => "inventory"),
+            quantity: itemsToPrint.map((item) => item.qty),
+          };
+
+          const printResponse = await PrintLabelService.generateLabel(payload);
+          PrintLabelService.openPdf(printResponse);
+        }
+      }
       setCompletionDialogOpen(false);
+      return true;
     } catch (error) {
       console.error("❌ Error saving completion SKUs:", error);
       alert(
@@ -305,6 +345,8 @@ export default function TicketPreview({
           error instanceof Error ? error.message : "Unknown error"
         }`,
       );
+      toast.error("Failed to save or print labels");
+      return false;
     }
   };
 
@@ -564,16 +606,25 @@ export default function TicketPreview({
       const url = window.URL.createObjectURL(blob);
 
       // Trigger download
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `ticket_${viewTicketId}_skus.xlsx`;
-      a.click();
+      // const a = document.createElement("a");
+      // a.href = url;
+      // a.download = `ticket_${viewTicketId}_skus.xlsx`;
+      // a.click();
 
-      // Cleanup
-      window.URL.revokeObjectURL(url);
+      // // Cleanup
+      // window.URL.revokeObjectURL(url);
+      window.open(url, "_blank");
     } catch (error) {
       console.error("Excel download failed:", error);
     }
+  };
+
+  const handlePrintSkus = () => {
+    const token = localStorage.getItem("token");
+
+    const url = `${OpenAPI.BASE}/project/ticket/print-skus?project_id=${viewTicketId}`;
+
+    window.open(url, "_blank");
   };
 
   return (
@@ -1061,10 +1112,10 @@ export default function TicketPreview({
 
             <DialogFooter className="pt-2 flex flex-col sm:flex-row justify-end gap-3">
               <Button
-                onClick={handleExportExcel}
+                onClick={handlePrintSkus}
                 className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
               >
-                Download Excel
+                Print SKUs
               </Button>
 
               <Button
@@ -1220,6 +1271,9 @@ export default function TicketPreview({
           const selectedTicket = statusTickets.find(
             (t) => t.project_id === selectedCompletionTicketId,
           );
+          const isCompletionTicket =
+            selectedTicket?.ticket_type === "Inventory" ||
+            selectedTicket?.ticket_type === "Pendency";
 
           return (
             <SKUCompletionQtyEditor
@@ -1228,9 +1282,11 @@ export default function TicketPreview({
               allSkus={allSkus}
               initialValues={editingCompletionSkus}
               onSave={handleSaveCompletionSkus}
-              isInventoryTicket={selectedTicket?.ticket_type === "Inventory"}
+              isCompletionTicket={isCompletionTicket}
               department={selectedTicket?.assigned_department} // Using your variable name
+              ticketStatus={selectedTicket?.status}
               dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
+              ticketType={selectedTicket?.ticket_type}
             />
           );
         })()}

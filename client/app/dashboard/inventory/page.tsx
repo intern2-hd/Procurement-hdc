@@ -261,6 +261,8 @@ const InventoryDashboardPage = () => {
     items: any[];
   }>({ isOpen: false, title: "", items: [] });
   const [isModalLoading, setIsModalLoading] = useState(false);
+  const [modalSearchInput, setModalSearchInput] = useState("");
+  const [modalSearchApplied, setModalSearchApplied] = useState("");
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"icons" | "numbers">("icons");
   const [isViewChanging, setIsViewChanging] = useState(false);
@@ -354,6 +356,13 @@ const InventoryDashboardPage = () => {
       setIsTicketModalLoading(false);
     }
   };
+
+  const filteredModalItems = React.useMemo(() => {
+    if (!modalSearchApplied) return modalData.items;
+    return modalData.items.filter((item) =>
+      item.sku.toLowerCase().includes(modalSearchApplied.toLowerCase()),
+    );
+  }, [modalSearchApplied, modalData.items]);
 
   const handleExport = async () => {
     setIsExporting(true);
@@ -1138,11 +1147,40 @@ const InventoryDashboardPage = () => {
       )}
       <Dialog
         open={modalData.isOpen}
-        onOpenChange={(isOpen) => setModalData((prev) => ({ ...prev, isOpen }))}
+        onOpenChange={(isOpen) => {
+          setModalData((prev) => ({ ...prev, isOpen }));
+          if (!isOpen) {
+            setModalSearchInput("");
+            setModalSearchApplied("");
+          }
+        }}
       >
         <DialogContent className="max-w-6xl max-h-[80vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>{modalData.title} </DialogTitle>
+            <div className="flex items-center justify-between pr-8">
+              <DialogTitle>{modalData.title} </DialogTitle>
+              <div className="w-64">
+                <Input
+                  placeholder="Search SKU in this list..."
+                  value={modalSearchInput}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setModalSearchInput(value);
+
+                    if (value.trim() === "") {
+                      setModalSearchApplied("");
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      setModalSearchApplied(modalSearchInput.trim());
+                    }
+                  }}
+                  className="h-8"
+                />
+              </div>
+            </div>
             <div className="flex gap-6">
               {lastUploadTime && (
                 <div className="text-sm italic text-gray-600">
@@ -1167,7 +1205,7 @@ const InventoryDashboardPage = () => {
               <div className="flex justify-center items-center h-full">
                 <p>Loading items...</p>
               </div>
-            ) : modalData.items.length > 0 ? (
+            ) : filteredModalItems.length > 0 ? (
               <table className="w-full text-sm text-left">
                 <thead className="text-xs bg-muted uppercase text-muted-foreground sticky top-0 z-10">
                   <tr>
@@ -1191,7 +1229,7 @@ const InventoryDashboardPage = () => {
                 </thead>
 
                 <tbody>
-                  {modalData.items.map((item) => {
+                  {filteredModalItems.map((item) => {
                     const gapQty =
                       item.max_stock -
                       (item.total_inventory_ticket_qty ?? 0) -
@@ -1362,8 +1400,24 @@ const InventoryDashboardPage = () => {
                 </tbody>
               </table>
             ) : (
-              <div className="flex justify-center items-center h-full">
-                <p>No items found for this status with the current filters.</p>
+              <div className="flex flex-col justify-center items-center h-full space-y-2">
+                <p className="text-muted-foreground">
+                  {modalSearchApplied
+                    ? `No results found for "${modalSearchApplied}"`
+                    : "No items found for this status."}
+                </p>
+
+                {modalSearchApplied && (
+                  <Button
+                    variant="link"
+                    onClick={() => {
+                      setModalSearchInput("");
+                      setModalSearchApplied("");
+                    }}
+                  >
+                    Clear Search
+                  </Button>
+                )}
               </div>
             )}
           </div>

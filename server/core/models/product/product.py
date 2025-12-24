@@ -4,7 +4,7 @@ from core.libs import helpers
 from core.models.product.hsn import hsnCode
 from core.models.user.user import User
 from sqlalchemy.ext.associationproxy import association_proxy
-from sqlalchemy import text,select
+from sqlalchemy import text, select
 
 from .brand import Brand
 from .category.category import productCategory
@@ -302,7 +302,7 @@ class Product(db.Model):
             cls.blinkit_item_code,
             cls.category,
             cls.barcode,
-            cls.bin
+            cls.bin,
         )
 
         # Fixed typo: changed 'excute' to 'execute'
@@ -318,7 +318,7 @@ class Product(db.Model):
                 "blinkit_item_code": r.blinkit_item_code,
                 "category": r.category,
                 "barcode": r.barcode,  # Fixed: changed comma to colon
-                "bin": r.bin
+                "bin": r.bin,
             }
             for r in rows
         ]

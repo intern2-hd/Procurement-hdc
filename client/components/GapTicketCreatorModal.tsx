@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useRef } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -16,7 +16,18 @@ import {
 import { Combobox } from "@/components/ui/combobox";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { Minus, Plus, X } from "lucide-react";
+import { Minus, Plus, Search, PlusCircle, X } from "lucide-react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  Command,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandEmpty,
+} from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Check, ChevronsUpDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 // Assuming these imports are correct based on your file structure
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
@@ -83,9 +94,11 @@ export default function GapTicketCreatorModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [skuLineItems, setSkuLineItems] = useState<SkuQty[]>([]);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [selectedNewSkuId, setSelectedNewSkuId] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const parentRef = useRef<HTMLDivElement>(null);
 
-  // NOTE: We extend the HeaderFormValues interface locally for form management,
-  // but the schema only validates the required fields.
   const form = useForm<HeaderFormValues & { ticket_type: string }>({
     resolver: zodResolver(HeaderSchema),
     defaultValues: {
@@ -104,6 +117,7 @@ export default function GapTicketCreatorModal({
     if (open) {
       setSkuLineItems(initialSkus.map((s) => ({ ...s })));
       setServerError(null);
+      setSelectedNewSkuId("");
       form.reset({
         owner_id: 0,
         project_name: "",
@@ -127,6 +141,31 @@ export default function GapTicketCreatorModal({
     [allUsers],
   );
 
+  const productOptions = useMemo(() => {
+    const existingIds = new Set(skuLineItems.map((item) => item.sku_id));
+    return allProducts
+      .filter((p) => !existingIds.has(p.id))
+      .map((p) => ({
+        label: `${p.sku} - ${p.name || ""}`,
+        value: String(p.id),
+      }));
+  }, [allProducts, skuLineItems]);
+
+  const filteredOptions = useMemo(() => {
+    if (!search) return productOptions;
+    return productOptions.filter((opt) =>
+      opt.label.toLowerCase().includes(search.toLowerCase()),
+    );
+  }, [search, productOptions]);
+
+  // 2. Setup the virtualizer for the dropdown
+  const rowVirtualizer = useVirtualizer({
+    count: filteredOptions.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 35, // average height of a list item
+    overscan: 5,
+  });
+
   const getSkuLabel = (id: number) => {
     const sku = allProducts.find((s) => s.id === id);
     return sku
@@ -138,6 +177,20 @@ export default function GapTicketCreatorModal({
     return skuLineItems.filter((s) => s.sku_id > 0 && s.qty > 0);
   }, [skuLineItems]);
 
+  const addNewSku = () => {
+    if (!selectedNewSkuId) return;
+    const productId = Number(selectedNewSkuId);
+
+    // Check if already exists (secondary safety)
+    if (skuLineItems.find((item) => item.sku_id === productId)) {
+      toast.error("SKU already added to list");
+      return;
+    }
+
+    setSkuLineItems((prev) => [...prev, { sku_id: productId, qty: 1 }]);
+    setSelectedNewSkuId(""); // Clear selection after adding
+    toast.success("SKU added to list");
+  };
   // --- SKU QUANTITY HANDLERS (Simple) ---
   const updateSkuQty = (index: number, newQty: number) => {
     const updated = [...skuLineItems];
@@ -367,12 +420,105 @@ export default function GapTicketCreatorModal({
 
             {/* --- SECTION B: SIMPLIFIED SKU LIST --- */}
             <div className="pt-4">
-              <h3 className="text-lg font-medium mb-2">SKUs to Request</h3>
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-lg font-medium">SKUs to Request</h3>
+                  <p className="text-sm text-gray-500">
+                    {skuLineItems.length} SKU(s) included.
+                  </p>
+                </div>
 
-              <p className="text-sm text-gray-500 mb-4">
-                {skuLineItems.length} SKU(s) included. Adjust quantities or remove
-                entire SKUs as needed.
-              </p>
+                {/* --- ADD NEW SKU UI --- */}
+                <div className="flex items-end gap-2 p-3 bg-blue-50/50 rounded-lg border border-blue-100">
+                  <div className="flex flex-col gap-1">
+                    <Label className="text-xs font-bold text-blue-700">
+                      Add Additional SKU
+                    </Label>
+
+                    <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="outline"
+                          role="combobox"
+                          className="w-[250px] justify-between bg-white"
+                        >
+                          {selectedNewSkuId
+                            ? productOptions.find(
+                                (p) => p.value === selectedNewSkuId,
+                              )?.label
+                            : "Search SKU..."}
+                          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-[300px] p-0">
+                        <Command shouldFilter={false}>
+                          {" "}
+                          {/* Disable internal filtering to use our virtualized list */}
+                          <CommandInput
+                            placeholder="Search SKU code..."
+                            value={search}
+                            onValueChange={setSearch}
+                          />
+                          <CommandEmpty>No SKU found.</CommandEmpty>
+                          <div
+                            ref={parentRef}
+                            className="max-h-[300px] overflow-auto p-1"
+                          >
+                            <div
+                              style={{
+                                height: `${rowVirtualizer.getTotalSize()}px`,
+                                width: "100%",
+                                position: "relative",
+                              }}
+                            >
+                              {rowVirtualizer
+                                .getVirtualItems()
+                                .map((virtualRow) => {
+                                  const opt = filteredOptions[virtualRow.index];
+                                  return (
+                                    <CommandItem
+                                      key={opt.value}
+                                      style={{
+                                        position: "absolute",
+                                        top: 0,
+                                        left: 0,
+                                        width: "100%",
+                                        height: `${virtualRow.size}px`,
+                                        transform: `translateY(${virtualRow.start}px)`,
+                                      }}
+                                      onSelect={() => {
+                                        setSelectedNewSkuId(opt.value);
+                                        setPopoverOpen(false);
+                                      }}
+                                    >
+                                      <Check
+                                        className={cn(
+                                          "mr-2 h-4 w-4",
+                                          selectedNewSkuId === opt.value
+                                            ? "opacity-100"
+                                            : "opacity-0",
+                                        )}
+                                      />
+                                      {opt.label}
+                                    </CommandItem>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        </Command>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={addNewSku}
+                    disabled={!selectedNewSkuId}
+                    className="bg-blue-600 hover:bg-blue-700 h-10"
+                  >
+                    <PlusCircle className="h-4 w-4 mr-2" /> Add
+                  </Button>
+                </div>
+              </div>
 
               <div className="space-y-3">
                 {skuLineItems.length === 0 ? (
@@ -380,12 +526,11 @@ export default function GapTicketCreatorModal({
                     No SKUs selected for this batch ticket.
                   </p>
                 ) : (
-                  validSkus.map((item, index) => {
+                  skuLineItems.map((item, index) => {
                     // Use findIndex only for update/remove operations based on key
-                    const originalIndex = skuLineItems.findIndex(
+                    const initialItem = initialSkus.find(
                       (s) => s.sku_id === item.sku_id,
                     );
-
                     return (
                       <div
                         key={item.sku_id}
@@ -395,12 +540,10 @@ export default function GapTicketCreatorModal({
                           <Label className="font-semibold truncate text-base">
                             {getSkuLabel(item.sku_id)}
                           </Label>
-                          <p className="text-xs text-red-600">
-                            Initial Gap Qty:{" "}
-                            {Math.floor(
-                              initialSkus.find((s) => s.sku_id === item.sku_id)
-                                ?.qty || 0,
-                            )}
+                          <p className="text-xs text-muted-foreground">
+                            {initialItem
+                              ? `Initial Gap Qty: ${Math.floor(initialItem.qty)}`
+                              : "Manually Added SKU"}
                           </p>
                         </div>
 
@@ -411,7 +554,7 @@ export default function GapTicketCreatorModal({
                             variant="outline"
                             className="h-8 w-8"
                             onClick={() =>
-                              updateSkuQty(originalIndex, Math.max(1, item.qty - 1))
+                              updateSkuQty(index, Math.max(1, item.qty - 1))
                             }
                             type="button"
                           >
@@ -424,15 +567,12 @@ export default function GapTicketCreatorModal({
                             value={item.qty === 0 ? "" : item.qty}
                             onChange={(e) => {
                               const num = Number(e.target.value);
-                              updateSkuQty(
-                                originalIndex,
-                                Number.isNaN(num) ? 0 : num,
-                              );
+                              updateSkuQty(index, Number.isNaN(num) ? 0 : num);
                             }}
                             onBlur={(e) => {
                               const num = Number(e.target.value);
                               updateSkuQty(
-                                originalIndex,
+                                index,
                                 num < 1 || Number.isNaN(num) ? 1 : num,
                               );
                             }}
@@ -443,9 +583,7 @@ export default function GapTicketCreatorModal({
                             size="icon"
                             variant="outline"
                             className="h-8 w-8"
-                            onClick={() =>
-                              updateSkuQty(originalIndex, item.qty + 1)
-                            }
+                            onClick={() => updateSkuQty(index, item.qty + 1)}
                             type="button"
                           >
                             <Plus className="h-4 w-4" />
@@ -456,7 +594,7 @@ export default function GapTicketCreatorModal({
                         <Button
                           variant="destructive"
                           size="sm"
-                          onClick={() => removeSku(originalIndex)}
+                          onClick={() => removeSku(index)}
                           type="button"
                         >
                           <X className="h-4 w-4 mr-1" /> Remove

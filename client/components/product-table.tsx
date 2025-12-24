@@ -22,7 +22,8 @@ import { HsnCode } from "@/middleware/models/product-master/HsnCode";
 import { Product } from "@/middleware/models/product-master/Product";
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { ProductSubCategory } from "@/middleware/models/product-master/ProductSubCategory";
-
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
+import { formatDistanceToNow, differenceInMilliseconds } from "date-fns";
 interface ProductTableProps {
   products: Product[];
   categories: ProductCategory[];
@@ -63,6 +64,9 @@ export const ProductTable = ({
 }: ProductTableProps) => {
   const tableEndRef = useRef<HTMLDivElement>(null);
   const role = useStore((state) => state.user?.role);
+  const [lastStockUploadTime, setLastStockUploadTime] = useState<string | null>(
+    null,
+  );
 
   const getCategoryName = (categoryId: number | undefined) => {
     if (!categoryId) return "N/A";
@@ -107,6 +111,13 @@ export const ProductTable = ({
       label: "Category",
       render: (product) => getCategoryName(product.category),
     },
+    {
+      key: "available_stock",
+      label: "Available Stock",
+      render: (product) =>
+        product.available_stock !== undefined ? product.available_stock : "N/A",
+    },
+
     // {
     //   key: "sub_category",
     //   label: "Sub Category",
@@ -175,6 +186,7 @@ export const ProductTable = ({
     "sku",
     "name",
     "category",
+    "available_stock",
     "brand",
     "mrp",
     "asp",
@@ -205,6 +217,19 @@ export const ProductTable = ({
     }
   }, [visibleColumns]);
 
+  const fetchLastStockUploadTime = async () => {
+    try {
+      const res = await OrderSkuService.getLastStockUploadTime();
+      setLastStockUploadTime(res.last_stock_upload_time);
+    } catch (err) {
+      console.error("Failed to load stock timestamp:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchLastStockUploadTime();
+  }, []);
+
   useEffect(() => {
     if (!tableEndRef.current) return;
     const observer = new IntersectionObserver(
@@ -223,7 +248,7 @@ export const ProductTable = ({
 
   return (
     <div>
-      <div className="mb-4">
+      <div className="mb-4 flex items-center justify-between">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline">Select Columns</Button>
@@ -251,6 +276,14 @@ export const ProductTable = ({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        {lastStockUploadTime && (
+          <div className="text-xs italic text-center text-gray-600">
+            Stock Updated:{" "}
+            {formatDistanceToNow(new Date(lastStockUploadTime), {
+              addSuffix: true,
+            })}
+          </div>
+        )}
       </div>
 
       <div className="rounded-md border overflow-hidden">
