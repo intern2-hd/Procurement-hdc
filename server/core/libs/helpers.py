@@ -11,14 +11,6 @@ import os
 import pytz
 
 
-
-
-
-
-
-
-
-
 from PIL import Image
 
 import io
@@ -265,60 +257,118 @@ def build_reminder_html(tickets_list):
     return html
 
 
-def send_inventory_update_email(main_recipient, cc_recipients, ticket_id, sku_list):
+def send_inventory_update_email(
+    main_recipient,
+    cc_recipients,
+    ticket_id,
+    sku_list,
+):
     """
     Sends an email with a primary recipient and CCs.
     """
     try:
         mail = setup_mail()
 
+        # # -------- Bulk Godown Block (ONLY for Bulk tickets) --------
+        # bulk_godown_html = (
+        #     f"""
+        #     <p style="margin: 10px 0;">
+        #         <strong>Bulk Godown:</strong>
+        #         <span style="color:#0d6efd; font-weight:bold;">
+        #             {bulk_godown}
+        #         </span>
+        #     </p>
+        #     """
+        #     if bulk_godown
+        #     else ""
+        # )
+
+        # -------- SKU Table Rows --------
         table_rows = "".join(
             [
-                f"<tr><td style='padding:8px; border:1px solid #ddd;'>{item['sku']}</td>"
-                f"<td style='padding:8px; border:1px solid #ddd; text-align:center;'>{item['qty']}</td>"
-                f"<td style='padding:8px; border:1px solid #ddd; text-align:center;'>{item['bin']}</td></tr>"
+                f"""
+                <tr>
+                    <td style="padding:8px; border:1px solid #ddd;">
+                        {item['sku']}
+                    </td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        {item['qty']}
+                    </td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        {item['bin']}
+                    </td>
+                </tr>
+                """
                 for item in sku_list
             ]
         )
 
-        subject = f"📦 Action Required: Ticket #{ticket_id} Inventory Submission"
+        subject = f"Action Required: Ticket #{ticket_id} Production Submission"
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
+        # -------- HTML BODY --------
         html_body = f"""
         <p>Hello,</p>
-        <p>A completion update has been submitted for Inventory Production ticket <strong>#{ticket_id}</strong>.</p>
 
-        <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #007bff;">
-            <strong>Next Steps :</strong>
+        <p>
+            A completion update has been submitted for
+            <strong>Production Ticket #{ticket_id}</strong>.
+        </p>
+
+
+        <div style="background-color:#f8f9fa; padding:15px; border-left:4px solid #007bff;">
+            <strong>Next Steps:</strong>
             <ol>
-                <li>Update the SKU quantities and Bin locations in <strong>Vinculum</strong>.</li>
-                <li>Change the ticket status to <span style="color: #28a745; font-weight: bold;">Completed</span> on the portal.</li>
+                <li>
+                    Update the SKU quantities and BIN locations in
+                    <strong>Vinculum</strong>.
+                </li>
+                <li>
+                    Change the ticket status to
+                    <span style="color:#28a745; font-weight:bold;">Completed</span>
+                    on the portal.
+                </li>
             </ol>
-            <p><a href="{ticket_url}" style="display: inline-block; padding: 10px 18px; background-color: #007bff; color: white; text-decoration: none; border-radius: 4px;">Open Tickets Portal</a></p>
+            <p>
+                <a href="{ticket_url}"
+                   style="display:inline-block; padding:10px 18px;
+                          background-color:#007bff; color:white;
+                          text-decoration:none; border-radius:4px;">
+                    Open Tickets Portal
+                </a>
+            </p>
         </div>
+
         <br>
-        <table style="width: 100%; border-collapse: collapse; font-family: sans-serif;">
-            <tr style="background-color: #f2f2f2;">
-                <th style="padding: 8px; border: 1px solid #ddd;">SKU / Item Code</th>
-                <th style="padding: 8px; border: 1px solid #ddd;">Completion Qty</th>
-                <th style="padding: 8px; border: 1px solid #ddd;">Bin Location</th>
+
+        <table style="width:100%; border-collapse:collapse; font-family:sans-serif;">
+            <tr style="background-color:#f2f2f2;">
+                <th style="padding:8px; border:1px solid #ddd;">SKU / Item Code</th>
+                <th style="padding:8px; border:1px solid #ddd;">Completion Qty</th>
+                <th style="padding:8px; border:1px solid #ddd;">Bin Location</th>
             </tr>
             {table_rows}
         </table>
-        <p>Thanks,<br>Tech Team - HDC</p>
+
+        <p style="margin-top:20px;">
+            Thanks,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
         """
 
         msg = Message(
             subject=subject,
             recipients=[main_recipient],
-            cc=cc_recipients,  # Added CC here
+            cc=cc_recipients,
             html=html_body,
             sender=os.getenv("MAIL_DEFAULT_SENDER"),
         )
 
         with mail.connect() as conn:
             conn.send(msg)
+
         return True
+
     except Exception as e:
         print(f"❌ Email FAILED: {e}")
         return False
@@ -452,6 +502,69 @@ def ticket_created_email(ticket, created_by_name):
 
 
 
+# Ticket-created email system
+
+
+def send_ticket_email_async(subject, recipients, body=None, html=None, sender=None):
+    """
+    Run email sending in background thread
+    """
+
+    app = current_app._get_current_object()
+
+    def task():
+        with app.app_context():
+            send_email_ticket(
+                subject=subject,
+                recipients=recipients,
+                body=body,
+                html=html,
+                sender=sender,
+            )
+
+    thread = threading.Thread(target=task)
+    thread.daemon = True
+    thread.start()
+
+
+def ticket_created_email(ticket, created_by_name):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px;">
+
+          <h2 style="color:#2563eb;">📌 New Ticket Assigned</h2>
+
+          <p><strong>Ticket ID:</strong> {ticket.project_id}</p>
+          <p><strong>Project:</strong> {ticket.project_name}</p>
+          <p><strong>Ticket Type:</strong> {ticket.ticket_type}</p>
+          <p><strong>Department:</strong> {ticket.assigned_department or "N/A"}</p>
+          <p><strong>Deadline:</strong> {ticket.deadline_date or "N/A"}</p>
+          <p><strong>Created By:</strong> {created_by_name}</p>
+
+          <hr />
+
+          <p><strong>Remarks:</strong></p>
+          <p style="background:#f3f4f6; padding:10px; border-radius:4px;">
+            {ticket.remarks or "No remarks provided"}
+          </p>
+
+          <br />
+          <p>Please log in to the system to take action.</p>
+
+          <p style="color:#6b7280; font-size:12px;">
+            HairDrama Internal Ticketing System
+          </p>
+
+          <p style="color:#6b7280; font-size:12px;">
+            Tech Team - HDC.
+          </p>
+        </div>
+      </body>
+    </html>
+    """
+
+
 def extract_blinkit_rows(file_url):
     response = requests.get(file_url)
     df = pd.read_excel(BytesIO(response.content))
@@ -524,7 +637,6 @@ def _norm(s: str) -> str:
 GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
 
 
-
 def extract_delivered_to_gstin(text):
     """
     Extract GSTIN specifically from Delivered To / Ship To block
@@ -533,9 +645,7 @@ def extract_delivered_to_gstin(text):
 
     # Capture Delivered To block
     block_match = re.search(
-        r"(DELIVERED\s+TO|SHIP\s+TO)(.*?)(GST\s*NO\.?|GSTIN)",
-        text,
-        re.DOTALL
+        r"(DELIVERED\s+TO|SHIP\s+TO)(.*?)(GST\s*NO\.?|GSTIN)", text, re.DOTALL
     )
 
     if not block_match:
@@ -545,7 +655,6 @@ def extract_delivered_to_gstin(text):
 
     gst_match = re.search(GST_REGEX, delivered_block)
     return gst_match.group(0) if gst_match else None
-
 
 
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
@@ -598,8 +707,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     if gst_match:
         gst_number = gst_match.group(0).strip()
 
-
-    delivered_to_gst_no = extract_delivered_to_gstin(text)   
+    delivered_to_gst_no = extract_delivered_to_gstin(text)
 
     # ---------------------------------------------------------
     # NET AMOUNT / TOTAL AMOUNT (NEW)
@@ -1179,11 +1287,9 @@ def safe_filename(name: str) -> str:
     return name
 
 
-
-
-
 _reader = None
 _reader_lock = threading.Lock()
+
 
 def get_easyocr_reader():
     global _reader
@@ -1195,17 +1301,13 @@ def get_easyocr_reader():
         if _reader is None:
             try:
                 import easyocr
-                _reader = easyocr.Reader(
-                    ["en"],
-                    gpu=False,
-                    verbose=False
-                )
+
+                _reader = easyocr.Reader(["en"], gpu=False, verbose=False)
             except Exception as e:
                 current_app.logger.exception("EasyOCR init failed")
                 return None
 
     return _reader
-
 
 
 def extract_text_from_pdf_or_image(file_path: str) -> str:
@@ -1248,10 +1350,6 @@ def extract_text_from_pdf_or_image(file_path: str) -> str:
         return ""
 
 
-
-
-
-
 def _clean_gstin(s: str) -> str:
     return re.sub(r"\s+", "", s)
 
@@ -1269,11 +1367,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # 1. E-WAY BILL NUMBER (handles split numbers)
     # --------------------------------------------------
     eway_bill_no = None
-    m = re.search(
-        r"Unique\s*No\s*([\d\s]{10,25})",
-        text,
-        re.I
-    )
+    m = re.search(r"Unique\s*No\s*([\d\s]{10,25})", text, re.I)
     if m:
         eway_bill_no = re.sub(r"\s+", "", m.group(1))
 
@@ -1283,11 +1377,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # 2. GSTIN OF SUPPLIER
     # --------------------------------------------------
     supplier_gstin = None
-    m = re.search(
-        r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15})",
-        joined_text,
-        re.I
-    )
+    m = re.search(r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15})", joined_text, re.I)
     if m:
         supplier_gstin = _clean_gstin(m.group(1))
 
@@ -1297,11 +1387,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # 3. GSTIN OF RECIPIENT
     # --------------------------------------------------
     recipient_gstin = None
-    m = re.search(
-        r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15})",
-        joined_text,
-        re.I
-    )
+    m = re.search(r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15})", joined_text, re.I)
     if m:
         recipient_gstin = _clean_gstin(m.group(1))
 
@@ -1345,11 +1431,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # 6. VALUE OF GOODS
     # --------------------------------------------------
     net_amount = None
-    m = re.search(
-        r"Value\s*of\s*Goods\s*([\d,]+)",
-        joined_text,
-        re.I
-    )
+    m = re.search(r"Value\s*of\s*Goods\s*([\d,]+)", joined_text, re.I)
     if m:
         net_amount = float(m.group(1).replace(",", ""))
 
@@ -1358,9 +1440,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # --------------------------------------------------
     # RAW DEBUG
     # --------------------------------------------------
-    extracted["raw_extracted"] = {
-        "text_sample": text[:3000]
-    }
+    extracted["raw_extracted"] = {"text_sample": text[:3000]}
 
     return extracted
 
