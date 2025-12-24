@@ -11,17 +11,13 @@ import os
 import pytz
 
 
-import easyocr
-
-from PIL import Image
-
-import io
-import numpy as np
 
 
 
 
-import easyocr
+
+
+
 
 from PIL import Image
 
@@ -1187,50 +1183,71 @@ def safe_filename(name: str) -> str:
 
 
 _reader = None
-
+_reader_lock = threading.Lock()
 
 def get_easyocr_reader():
     global _reader
-    if not _reader:
-        _reader = easyocr.Reader(["en"], gpu=False)
+
+    if _reader is not None:
+        return _reader
+
+    with _reader_lock:
+        if _reader is None:
+            try:
+                import easyocr
+                _reader = easyocr.Reader(
+                    ["en"],
+                    gpu=False,
+                    verbose=False
+                )
+            except Exception as e:
+                current_app.logger.exception("EasyOCR init failed")
+                return None
+
     return _reader
 
 
+
 def extract_text_from_pdf_or_image(file_path: str) -> str:
-    ext = os.path.splitext(file_path)[1].lower()
-    reader = get_easyocr_reader()
-    full_text = ""
+    try:
+        ext = os.path.splitext(file_path)[1].lower()
+        reader = get_easyocr_reader()
 
-    # -----------------------------
-    # IMAGE FILE
-    # -----------------------------
-    if ext in [".jpg", ".jpeg", ".png"]:
-        results = reader.readtext(file_path, detail=0)
-        return "\n".join(results)
+        # ---------- IMAGE ----------
+        if ext in [".jpg", ".jpeg", ".png"]:
+            if not reader:
+                return ""
+            results = reader.readtext(file_path, detail=0)
+            return "\n".join(results)
 
-    # -----------------------------
-    # TEXT-BASED PDF
-    # -----------------------------
-    with pdfplumber.open(file_path) as pdf:
-        for page in pdf.pages:
-            page_text = page.extract_text() or ""
-            if page_text.strip():
-                full_text += page_text + "\n"
+        # ---------- TEXT PDF ----------
+        full_text = ""
+        with pdfplumber.open(file_path) as pdf:
+            for page in pdf.pages:
+                page_text = page.extract_text() or ""
+                if page_text.strip():
+                    full_text += page_text + "\n"
 
-    if full_text.strip():
+        if full_text.strip():
+            return full_text.strip()
+
+        # ---------- SCANNED PDF OCR ----------
+        if not reader:
+            return ""
+
+        images = convert_from_path(file_path, dpi=300)
+        for img in images:
+            img_np = np.array(img)
+            ocr_lines = reader.readtext(img_np, detail=0)
+            full_text += "\n".join(ocr_lines) + "\n"
+
         return full_text.strip()
 
-    # -----------------------------
-    # SCANNED PDF (OCR FALLBACK)
-    # -----------------------------
-    images = convert_from_path(file_path, dpi=300)
+    except Exception:
+        current_app.logger.exception("OCR extraction failed")
+        return ""
 
-    for img in images:
-        img_np = np.array(img)
-        ocr_lines = reader.readtext(img_np, detail=0)
-        full_text += "\n".join(ocr_lines) + "\n"
 
-    return full_text.strip()
 
 
 

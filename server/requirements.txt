@@ -52,12 +52,10 @@ marshmallow==4.0.0
 marshmallow-sqlalchemy==1.4.2
 mistune==3.1.4
 nodeenv==1.9.1
-numpy==2.2.5
 oauthlib==3.3.1
 openpyxl==3.1.5
 packaging==25.0
 pandas==2.2.3
-pillow==11.2.1
 platformdirs==4.3.7
 pre_commit==4.2.0
 proto-plus==1.26.1
@@ -100,21 +98,13 @@ xlsxwriter==3.2.5
 zope.event==5.0
 zope.interface==7.2
 
-
-python-engineio==4.12.3
-simple-websocket==1.1.0
-
-# ===== OCR STACK (STABLE) =====
+# ===== OCR STACK (RENDER SAFE) =====
 numpy<2
 torch==2.2.2
 torchvision==0.17.2
 easyocr==1.7.2
-pillow
+pillow==11.2.1
 pdf2image==1.17.0
 pdfplumber==0.11.4
 pytesseract==0.3.13
 pypdf==4.2.0
-
-
-
-
