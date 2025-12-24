@@ -1,6 +1,7 @@
 from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket
+from flask import Response
 
 from core.__init__ import socketio
 import logging
@@ -361,7 +362,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         # ⭐ NEW — Combined Validation Logic
         is_blinkit = ticket.channel == "Blinkit"
         is_production = (
-            ticket.ticket_type == "Inventory"
+            ticket.ticket_type in ["Inventory", "Bulk"]
             and ticket.assigned_department == "Production"
         )
 
@@ -840,17 +841,17 @@ def update_ticket_status(user_id, user_role, ticket_id):
             if owner_user and owner_user.email:
                 recipient_emails.append(owner_user.email)
 
-            # # 2. Add Placeholder if Inventory + Production
-            # if (
-            #     ticket.ticket_type == "Inventory"
-            #     and ticket.assigned_department == "Production"
-            # ):
-            #     placeholder_email = ""  # Replace with actual
-            #     recipient_emails.append(placeholder_email)
+            # 2. Add Placeholder if Inventory + Production
+            if (
+                ticket.ticket_type in ["Inventory", "Bulk"]
+                and ticket.assigned_department == "Production"
+                and new_status in ["Completed", "Cancelled"]
+            ):
+                placeholder_email = "nagji@hairdramacompany.com"
+                recipient_emails.append(placeholder_email)
 
             # 3. Remove duplicates and send
             final_list = list(set(recipient_emails))
-
             if final_list:
                 # We use the generic status update function
                 send_status_update_email(
@@ -932,6 +933,14 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         existing_sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
         email_sku_list = []
+        is_completion_production = (
+            ticket.ticket_type in ["Inventory", "Pendency"]
+            and ticket.assigned_department == "Production"
+        )
+
+        is_bulk_production = (
+            ticket.ticket_type == "Bulk" and ticket.assigned_department == "Production"
+        )
 
         # 2. Iterate through input data and update records
         for item in completion_data:
@@ -953,18 +962,25 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 # Collect for email only if qty > 0
                 if int(new_completion_qty) > 0:
                     product = db.session.get(Product, sku_id)
+
+                    if is_completion_production:
+                        bin_value = new_bin or (product.bin if product else "N/A")
+                    elif is_bulk_production:
+                        bin_value = "Gujarat-Bulk Saleable"
+                    else:
+                        bin_value = "N/A"
+
                     email_sku_list.append(
                         {
                             "sku": product.sku if product else f"ID: {sku_id}",
-                            "qty": new_completion_qty,
-                            "bin": new_bin or (product.bin if product else "N/A"),
+                            "qty": int(new_completion_qty),
+                            "bin": bin_value,
                         }
                     )
 
             # ---- Update BIN (Inventory tickets ONLY) ----
             if (
-                ticket.ticket_type == "Inventory"
-                and ticket.assigned_department == "Production"
+                is_completion_production
                 and isinstance(new_bin, str)
                 and new_bin.strip()
             ):
@@ -975,13 +991,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
         db.session.commit()
         should_send_mail = (
-            ticket.ticket_type == "Inventory"
-            and ticket.assigned_department == "Production"
+            ticket.assigned_department == "Production"
+            and ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
             and ticket.status not in ["Completed", "Cancelled"]
             and len(email_sku_list) > 0
         )
+
         if should_send_mail:
-            main_admin_email = "bhaskar@hairdramacompany.com"
+            # main_admin_email = "bhaskar@hairdramacompany.com"
+            main_admin_email = "shiva@hairdramacompany.com"
 
             # 2. Build CC list (Owner and Updater)
             cc_list = []
@@ -1565,6 +1583,129 @@ def generate_sku_excel():
             download_name=filename,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@ticket_resources.route("/print-skus", methods=["GET"], strict_slashes=False)
+def print_ticket_skus():
+    try:
+        project_id = request.args.get("project_id", type=int)
+        if not project_id:
+            return APIResponse.respond({"error": "project_id is required"}, 400)
+
+        ticket = (
+            db.session.query(Ticket)
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
+            .filter(Ticket.project_id == project_id)
+            .first()
+        )
+
+        if not ticket:
+            return APIResponse.respond({"error": "Ticket not found"}, 404)
+
+        rows_html = ""
+        for idx, s in enumerate(ticket.skus, start=1):
+            product = s.sku
+            sku_val = product.sku if product else s.sku_id
+            rows_html += f"""
+              <tr>
+                <td>{idx}</td>
+                <td class="sku-cell">{sku_val}</td>
+                <td>{s.qty}</td>
+                <td class="empty-cell"></td>
+                <td class="empty-cell"></td>
+              </tr>
+            """
+
+        html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Ticket {project_id} - Receiving Sheet</title>
+          <style>
+            body {{
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+              padding: 30px;
+              color: #222;
+            }}
+            .header {{
+              margin-bottom: 25px;
+              border-bottom: 3px solid #333;
+              padding-bottom: 10px;
+            }}
+            table {{
+              width: 100%;
+              border-collapse: collapse;
+              table-layout: fixed; /* Ensures column widths stay consistent */
+            }}
+            th, td {{
+              border: 1px solid #999;
+              padding: 10px 8px;
+              text-align: left;
+              word-wrap: break-word;
+            }}
+            th {{
+              background: #f0f0f0;
+              font-size: 12px;
+              text-transform: uppercase;
+            }}
+            /* Specific column widths for printing utility */
+            .col-idx {{ width: 35px; }}
+            .col-sku {{ width: auto; }}
+            .col-qty {{ width: 100px; }}
+            .col-received {{ width: 110px; }}
+            .col-bin {{ width: 110px; }}
+
+            .sku-cell {{ font-weight: bold; font-family: monospace; font-size: 1.1em; }}
+            .empty-cell {{ background-color: #fff; }}
+
+            .btn-print {{
+              background: #007bff;
+              color: white;
+              padding: 10px 20px;
+              border: none;
+              border-radius: 4px;
+              cursor: pointer;
+              margin-bottom: 20px;
+              font-weight: bold;
+            }}
+
+            @media print {{
+              .btn-print {{ display: none; }}
+              body {{ padding: 0; }}
+              th {{ background: #eee !important; -webkit-print-color-adjust: exact; }}
+            }}
+          </style>
+        </head>
+        <body>
+          <button class="btn-print" onclick="window.print()">Print Receiving Sheet</button>
+
+          <div class="header">
+            <h2 style="margin:0;">Receiving Sheet: Ticket #{project_id}</h2>
+            <p style="margin:5px 0 0 0; color: #666;">Generated on {datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th class="col-idx">#</th>
+                <th class="col-sku">SKU</th>
+                <th class="col-qty">Requested Qty</th>
+                <th class="col-received">Received Qty</th>
+                <th class="col-bin">BIN</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows_html}
+            </tbody>
+          </table>
+        </body>
+        </html>
+        """
+
+        return Response(html, mimetype="text/html")
 
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)

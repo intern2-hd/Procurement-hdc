@@ -249,60 +249,118 @@ def build_reminder_html(tickets_list):
     return html
 
 
-def send_inventory_update_email(main_recipient, cc_recipients, ticket_id, sku_list):
+def send_inventory_update_email(
+    main_recipient,
+    cc_recipients,
+    ticket_id,
+    sku_list,
+):
     """
     Sends an email with a primary recipient and CCs.
     """
     try:
         mail = setup_mail()
 
+        # # -------- Bulk Godown Block (ONLY for Bulk tickets) --------
+        # bulk_godown_html = (
+        #     f"""
+        #     <p style="margin: 10px 0;">
+        #         <strong>Bulk Godown:</strong>
+        #         <span style="color:#0d6efd; font-weight:bold;">
+        #             {bulk_godown}
+        #         </span>
+        #     </p>
+        #     """
+        #     if bulk_godown
+        #     else ""
+        # )
+
+        # -------- SKU Table Rows --------
         table_rows = "".join(
             [
-                f"<tr><td style='padding:8px; border:1px solid #ddd;'>{item['sku']}</td>"
-                f"<td style='padding:8px; border:1px solid #ddd; text-align:center;'>{item['qty']}</td>"
-                f"<td style='padding:8px; border:1px solid #ddd; text-align:center;'>{item['bin']}</td></tr>"
+                f"""
+                <tr>
+                    <td style="padding:8px; border:1px solid #ddd;">
+                        {item['sku']}
+                    </td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        {item['qty']}
+                    </td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        {item['bin']}
+                    </td>
+                </tr>
+                """
                 for item in sku_list
             ]
         )
 
-        subject = f"📦 Action Required: Ticket #{ticket_id} Inventory Submission"
+        subject = f"Action Required: Ticket #{ticket_id} Production Submission"
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
+        # -------- HTML BODY --------
         html_body = f"""
         <p>Hello,</p>
-        <p>A completion update has been submitted for Inventory Production ticket <strong>#{ticket_id}</strong>.</p>
 
-        <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #007bff;">
-            <strong>Next Steps :</strong>
+        <p>
+            A completion update has been submitted for
+            <strong>Production Ticket #{ticket_id}</strong>.
+        </p>
+
+
+        <div style="background-color:#f8f9fa; padding:15px; border-left:4px solid #007bff;">
+            <strong>Next Steps:</strong>
             <ol>
-                <li>Update the SKU quantities and Bin locations in <strong>Vinculum</strong>.</li>
-                <li>Change the ticket status to <span style="color: #28a745; font-weight: bold;">Completed</span> on the portal.</li>
+                <li>
+                    Update the SKU quantities and BIN locations in
+                    <strong>Vinculum</strong>.
+                </li>
+                <li>
+                    Change the ticket status to
+                    <span style="color:#28a745; font-weight:bold;">Completed</span>
+                    on the portal.
+                </li>
             </ol>
-            <p><a href="{ticket_url}" style="display: inline-block; padding: 10px 18px; background-color: #007bff; color: white; text-decoration: none; border-radius: 4px;">Open Tickets Portal</a></p>
+            <p>
+                <a href="{ticket_url}"
+                   style="display:inline-block; padding:10px 18px;
+                          background-color:#007bff; color:white;
+                          text-decoration:none; border-radius:4px;">
+                    Open Tickets Portal
+                </a>
+            </p>
         </div>
+
         <br>
-        <table style="width: 100%; border-collapse: collapse; font-family: sans-serif;">
-            <tr style="background-color: #f2f2f2;">
-                <th style="padding: 8px; border: 1px solid #ddd;">SKU / Item Code</th>
-                <th style="padding: 8px; border: 1px solid #ddd;">Completion Qty</th>
-                <th style="padding: 8px; border: 1px solid #ddd;">Bin Location</th>
+
+        <table style="width:100%; border-collapse:collapse; font-family:sans-serif;">
+            <tr style="background-color:#f2f2f2;">
+                <th style="padding:8px; border:1px solid #ddd;">SKU / Item Code</th>
+                <th style="padding:8px; border:1px solid #ddd;">Completion Qty</th>
+                <th style="padding:8px; border:1px solid #ddd;">Bin Location</th>
             </tr>
             {table_rows}
         </table>
-        <p>Thanks,<br>Tech Team - HDC</p>
+
+        <p style="margin-top:20px;">
+            Thanks,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
         """
 
         msg = Message(
             subject=subject,
             recipients=[main_recipient],
-            cc=cc_recipients,  # Added CC here
+            cc=cc_recipients,
             html=html_body,
             sender=os.getenv("MAIL_DEFAULT_SENDER"),
         )
 
         with mail.connect() as conn:
             conn.send(msg)
+
         return True
+
     except Exception as e:
         print(f"❌ Email FAILED: {e}")
         return False
