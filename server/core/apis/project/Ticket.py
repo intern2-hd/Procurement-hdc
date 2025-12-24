@@ -6,6 +6,9 @@ from flask import Response
 # from core.__init__ import socketio
 import logging
 
+
+
+
 from core.libs.helpers import (
     datetime,
     send_ticket_email_async,
@@ -13,6 +16,7 @@ from core.libs.helpers import (
     send_inventory_update_email,
     send_status_update_email,
 )
+
 
 
 from core.models.Project.Ticket_sku import TicketSku
@@ -31,6 +35,7 @@ from sqlalchemy import func, cast, Integer, or_
 from collections import defaultdict
 from sqlalchemy.orm import selectinload, contains_eager, aliased
 from core.models.product.bombing import ProductBombing
+
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
@@ -233,7 +238,10 @@ def ticket_creation(user_id, user_role):
 
     except Exception as e:
         db.session.rollback()
-        return HDCoError.server_error(rollback_db=True, error=e)
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
 
 
 @ticket_resources.route("/all", methods=["GET"], strict_slashes=False)
@@ -564,6 +572,11 @@ def create_pendency_ticket_batch(user_id, user_role):
                 html=html,
             )
 
+
+        
+
+        
+
         return APIResponse.respond(
             {
                 "message": "Ticket created (atomic) successfully",
@@ -574,7 +587,7 @@ def create_pendency_ticket_batch(user_id, user_role):
         )
 
     except Exception as e:
-        # COMPLETE rollback on any error
+            # COMPLETE rollback on any error
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
@@ -1019,9 +1032,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 # --- Imports and setup remain the same ---
 
 
-@ticket_resources.route(
-    "/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False
-)
+@ticket_resources.route("/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_tickets_subtickets(user_id, user_role, ticket_id):
@@ -1049,9 +1060,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
         sub_tickets = [t for t in all_related_tickets if t.parent_id == ticket_id]
 
         if not main_ticket:
-            return APIResponse.respond(
-                {"message": f"Ticket ID {ticket_id} not found"}, 404
-            )
+            return APIResponse.respond({"message": f"Ticket ID {ticket_id} not found"}, 404)
 
         # 3️⃣ High-Performance Serializer
         # We define this inside to keep it local to the request scope
@@ -1096,6 +1105,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+    
 
 
 @ticket_resources.route(
@@ -1349,6 +1359,7 @@ def set_start_date(user_id, user_role, ticket_id):
         return HDCoError.server_error(error=e)
 
 
+
 @ticket_resources.route("/sku-global-capacity", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -1454,6 +1465,11 @@ def get_sku_global_capacity_with_details(user_id, user_role):
     except Exception as e:
         print(f"Server Error: {e}")
         return HDCoError.server_error(rollback_db=False, error=e)
+    
+
+
+    
+
 
 
 @ticket_resources.route("/generate-sku-excel", methods=["GET"], strict_slashes=False)
@@ -1494,7 +1510,7 @@ def generate_sku_excel():
             ws.append(
                 [
                     s.sku_id,
-                    sku_code,  # <-- HERE is the SKU code you want
+                    sku_code,  
                     s.qty,
                     sku_uom,
                 ]
