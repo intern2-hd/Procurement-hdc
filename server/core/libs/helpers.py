@@ -11,12 +11,8 @@ import os
 import pytz
 
 
-import easyocr
 
-from PIL import Image
 
-import io
-import numpy as np
 
 
 
@@ -1250,6 +1246,7 @@ def extract_text_from_pdf_or_image(file_path: str) -> str:
     except Exception:
         current_app.logger.exception("OCR extraction failed")
         return ""
+
 
 
 
