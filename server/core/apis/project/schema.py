@@ -3,8 +3,6 @@ from core.models.Project.Ticket import Ticket
 from core.models.Project.SubProject import SubProject
 
 
-
-
 class TicketSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = Ticket
@@ -12,9 +10,6 @@ class TicketSchema(ma.SQLAlchemyAutoSchema):
         include_fk = True
         datetimeformat = "%Y-%m-%d %H:%M:%S"
 
-
-
-    
     project_id = ma.auto_field()
     project_name = ma.auto_field()
     parent_id = ma.auto_field()
@@ -33,11 +28,12 @@ class TicketSchema(ma.SQLAlchemyAutoSchema):
     created_by = ma.auto_field()
     created_at = ma.auto_field()
     updated_by = ma.auto_field()
-    updated_at = ma.auto_field() 
+    updated_at = ma.auto_field()
+    is_locked = ma.auto_field(dump_only=True)
+
 
 ticket_schema = TicketSchema()
 tickets_schema = TicketSchema(many=True)
-
 
 
 # class subProjectSchema(ma.SQLAlchemyAutoSchema):
@@ -64,8 +60,7 @@ tickets_schema = TicketSchema(many=True)
 #     created_by = ma.auto_field()
 #     created_at = ma.auto_field()
 #     updated_by = ma.auto_field()
-#     updated_at = ma.auto_field()    
+#     updated_at = ma.auto_field()
 
 # sub_project_schema = subProjectSchema()
 # sub_projects_schema = subProjectSchema(many=True)
-

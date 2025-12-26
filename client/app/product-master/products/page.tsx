@@ -54,7 +54,7 @@ import {
 } from "@/middleware/services/product-master/ProductBomingService";
 
 import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDialog";
-import BulkPrintLabelDialog from "@/components/BulkPrintLabelDialog"
+import BulkPrintLabelDialog from "@/components/BulkPrintLabelDialog";
 
 import imageCompression from "browser-image-compression";
 
@@ -75,7 +75,7 @@ const ProductSchema = z.object({
   barcode: z.string().nullable().optional(),
   asin: z.string().nullable().optional(),
   myntra_style_id: z.string().nullable().optional(),
-  blinkit_item_code:z.string().nullable().optional(),
+  blinkit_item_code: z.string().nullable().optional(),
   nykaa_style_id: z.string().nullable().optional(),
   nykaa_fashion_style_id: z.string().nullable().optional(),
   color: z.string().optional(),
@@ -185,7 +185,7 @@ function ProductsPage() {
 
     bombingData: [],
   });
-   const [showBulkPrintLabelDialog, setShowBulkPrintLabelDialog] = useState(false);
+  const [showBulkPrintLabelDialog, setShowBulkPrintLabelDialog] = useState(false);
 
   // Define form fields in a dictionary-like structure
   const formFieldConfigs = [
@@ -195,7 +195,12 @@ function ProductsPage() {
     { name: "description", label: "Description", type: "text", initialValue: "" },
     { name: "barcode", label: "EAN(barcode)", type: "text", initialValue: null },
     { name: "asin", label: "ASIN(Amazon)", type: "text", initialValue: null },
-    {name: "blinkit_item_code", label: "Blinkit Item Code", type: "text", initialValue: null},
+    {
+      name: "blinkit_item_code",
+      label: "Blinkit Item Code",
+      type: "text",
+      initialValue: null,
+    },
     {
       name: "myntra_style_id",
       label: "Myntra Style Code",
@@ -822,24 +827,25 @@ function ProductsPage() {
               setOpen={setUploadDialogOpen}
               showUploadOptions={true}
             />
-            {role!==undefined && (role ===1 || role === 7 || role === 4)&&(
-             <Button onClick = {()=>setShowBulkPrintLabelDialog(true)}>Bulk Print Label</Button>
+            {role !== undefined && (role === 1 || role === 7 || role === 4) && (
+              <Button onClick={() => setShowBulkPrintLabelDialog(true)}>
+                Bulk Print Label
+              </Button>
             )}
             {/* Dialog for Bulk Print Labels */}
-<Dialog
-  open={showBulkPrintLabelDialog}
-  onOpenChange={setShowBulkPrintLabelDialog}
->
-  <DialogContent
-    aria-describedby="bulk-print-label-dialog"
-    className="max-w-full sm:max-w-[95vw] md:max-w-5xl p-0 h-[90vh] md:h-auto"
-  >
-    <BulkPrintLabelDialog
-      onClose={() => setShowBulkPrintLabelDialog(false)}
-    />
-  </DialogContent>
-</Dialog>
-
+            <Dialog
+              open={showBulkPrintLabelDialog}
+              onOpenChange={setShowBulkPrintLabelDialog}
+            >
+              <DialogContent
+                aria-describedby="bulk-print-label-dialog"
+                className="max-w-full sm:max-w-[95vw] md:max-w-5xl p-0 h-[90vh] md:h-auto"
+              >
+                <BulkPrintLabelDialog
+                  onClose={() => setShowBulkPrintLabelDialog(false)}
+                />
+              </DialogContent>
+            </Dialog>
             {/*Dialog to create new products*/}
             <ProductFormDialog
               open={dialogOpen}
