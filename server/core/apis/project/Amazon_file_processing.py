@@ -138,6 +138,8 @@ def upload_amazon_file(user_id, user_role, ticket_id):
         for row in rows:
             product = Product.query.filter_by(sku=row.get("sku")).first()
 
+            
+
             item = AmazonFBAFileItem(
                 file_id=file_record.id,
                 external_order_number=row["external_order_number"],
@@ -457,8 +459,8 @@ def generate_amazon_excel(user_id, user_role, file_id):
                 "Amazon Seller Services Pvt. Ltd.",     # Ship To Name (HARDCODED)
                 safe_address(item.ship_address or ""),  # Ship Address 1
                 "",                                     # Ship Address 2
-                item.ship_phone or "6789456789",                  # Phone
-                "logistics@amazon.in",                  # Email
+                "9974406267",                  # Phone
+                "manali@hairdramacompany.com",                  # Email
                 "India",                                # Country
                 item.ship_state or "",                  # State
                 item.ship_city or "",                   # City

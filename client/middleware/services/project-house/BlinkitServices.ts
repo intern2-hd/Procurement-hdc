@@ -172,4 +172,26 @@ public static getEwayBillComparison(
   });
 }
 
+public static approveBlinkitDispatch(
+    file_id: number,
+    force_approve: boolean = false,
+    remarks: string = "",
+    delay_remark: string = ""
+): CancelablePromise<{ status: string; message: string; details?: string[] }> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/blinkit/approve-dispatch/${file_id}`,
+        body: {
+            force_approve: force_approve,
+            remarks: remarks,
+            delay_remark
+        },
+        errors: {
+            400: "Critical Mismatches Found",
+            404: "Record Not Found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }    

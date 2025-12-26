@@ -134,12 +134,15 @@ export default function BlinkitPrintLabelDialog({
       const catId = Number(product.category);
 const categoryName = cmap[catId] ?? "";
 
+const originalQty = Number(item.qty) || 0; // Fallback to 0 if null/undefined
+const Incremental_qty = originalQty + 5;
+
 valid.push({
   sku: product.sku,
   itemCode: item.item_code,
   productName: item.product_description ?? product.name,
   price: item.mrp ?? product.mrp,
-  qty: item.qty,
+  qty: Incremental_qty,
   barcode: item.barcode ?? product.barcode,
   barcodetype: "general",
   category: categoryName,
