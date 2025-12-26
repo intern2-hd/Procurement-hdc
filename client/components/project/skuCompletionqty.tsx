@@ -170,7 +170,7 @@ export default function SKUCompletionQtyEditor({
     // ✅ BIN validation ONLY for Inventory + Production
     if (showBinField) {
       const hasInvalidBin = skuList.some((item) => {
-        const qty = Number(item.qty) || 0;
+        const qty = Number(getDisplayQty(item)) || 0;
         return qty > 0 && (!item.bin || item.bin.trim() === "");
       });
 
