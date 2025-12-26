@@ -6,6 +6,7 @@ from flask import Response
 # from core.__init__ import socketio
 import logging
 
+
 from core.libs.helpers import (
     datetime,
     send_ticket_email_async,
@@ -31,6 +32,7 @@ from sqlalchemy import func, cast, Integer, or_
 from collections import defaultdict
 from sqlalchemy.orm import selectinload, contains_eager, aliased
 from core.models.product.bombing import ProductBombing
+
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
@@ -1714,7 +1716,7 @@ def generate_sku_excel():
             ws.append(
                 [
                     s.sku_id,
-                    sku_code,  # <-- HERE is the SKU code you want
+                    sku_code,
                     s.qty,
                     sku_uom,
                 ]

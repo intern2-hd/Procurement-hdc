@@ -283,6 +283,8 @@ class Product(db.Model):
         db_query = db.session.query(cls)
         return db_query.filter(*criterion)
 
+   
+
     @classmethod
     def get_all_sku_uom_fast(cls):
         """
