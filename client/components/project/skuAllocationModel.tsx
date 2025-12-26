@@ -180,7 +180,7 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
             allocations.forEach((subTicketMap, skuId) => {
                 subTicketMap.forEach((qty, subTId) => {
                     // Only include SKUs with a quantity greater than 0
-                    if (qty > 0) { 
+                    if (qty >= 0) { 
                         if (!updatesBySubTicket.has(subTId)) {
                             updatesBySubTicket.set(subTId, []);
                         }

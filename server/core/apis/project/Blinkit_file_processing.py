@@ -129,14 +129,13 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         for row in rows:
             product = Product.query.filter_by(blinkit_item_code=row["item_code"]).first()
 
-            original_qty = row.get("qty")
-            incremented_qty = int(original_qty) + 5
+            
 
             item = BlinkitFileItem(
                 file_id=file_record.id,
                 item_code=row["item_code"],
                 sku_id=product.id if product else None,
-                qty=incremented_qty,
+                qty=row.get("qty"),
                 mrp=row.get("mrp"),
                 barcode=row.get("barcode"),
                 product_description=row.get("product_description"),

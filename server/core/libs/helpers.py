@@ -10,7 +10,10 @@ import os
 
 import pytz
 
+<<<<<<< HEAD
+=======
 
+>>>>>>> main
 from PIL import Image
 
 import io
@@ -863,24 +866,27 @@ def _norm(s: str) -> str:
 GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
 
 
-def extract_delivered_to_gstin(text):
+
+def extract_delivered_to_gstin(text: str) -> Optional[str]:
     """
-    Extract GSTIN specifically from Delivered To / Ship To block
+    Extract GSTIN that appears AFTER Delivered To / Ship To section
     """
     text = text.upper()
 
-    # Capture Delivered To block
-    block_match = re.search(
-        r"(DELIVERED\s+TO|SHIP\s+TO)(.*?)(GST\s*NO\.?|GSTIN)", text, re.DOTALL
-    )
-
-    if not block_match:
+    # Find Delivered To / Ship To position
+    m = re.search(r"(DELIVERED\s+TO|SHIP\s+TO)", text)
+    if not m:
         return None
 
-    delivered_block = block_match.group(0)
+    start_idx = m.end()
 
-    gst_match = re.search(GST_REGEX, delivered_block)
+    # Look ahead only in the next reasonable block (e.g. 1500 chars)
+    delivered_section = text[start_idx:start_idx + 1500]
+
+    gst_match = re.search(GST_REGEX, delivered_section)
     return gst_match.group(0) if gst_match else None
+
+
 
 
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
@@ -892,6 +898,9 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     text = ""
     for page in reader.pages:
         text += (page.extract_text() or "") + "\n"
+
+
+    print("Extracting Blinkit PDF fields...", text)    
 
     text = text.replace("\xa0", " ").strip()
     raw_lines = text.splitlines()
@@ -928,12 +937,15 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     # ---------------------------------------------------------
     # GST NUMBER  (NEW)
     # ---------------------------------------------------------
-    gst_number = None
-    gst_match = re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
-    if gst_match:
-        gst_number = gst_match.group(0).strip()
+    all_gstins = re.findall(GST_REGEX, text)
 
+    gst_number = all_gstins[0] if all_gstins else None
     delivered_to_gst_no = extract_delivered_to_gstin(text)
+
+# Safety: avoid duplicate assignment
+    if delivered_to_gst_no == gst_number:
+        
+        delivered_to_gst_no = all_gstins[1] if len(all_gstins) > 1 else None
 
     # ---------------------------------------------------------
     # NET AMOUNT / TOTAL AMOUNT (NEW)
@@ -1516,7 +1528,6 @@ def safe_filename(name: str) -> str:
 _reader = None
 _reader_lock = threading.Lock()
 
-
 def get_easyocr_reader():
     global _reader
 
@@ -1527,13 +1538,17 @@ def get_easyocr_reader():
         if _reader is None:
             try:
                 import easyocr
-
-                _reader = easyocr.Reader(["en"], gpu=False, verbose=False)
+                _reader = easyocr.Reader(
+                    ["en"],
+                    gpu=False,
+                    verbose=False
+                )
             except Exception as e:
                 current_app.logger.exception("EasyOCR init failed")
                 return None
 
     return _reader
+
 
 
 def extract_text_from_pdf_or_image(file_path: str) -> str:
@@ -1574,6 +1589,10 @@ def extract_text_from_pdf_or_image(file_path: str) -> str:
     except Exception:
         current_app.logger.exception("OCR extraction failed")
         return ""
+
+
+
+
 
 
 def _clean_gstin(s: str) -> str:
@@ -1669,6 +1688,52 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     extracted["raw_extracted"] = {"text_sample": text[:3000]}
 
     return extracted
+
+
+
+def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #2563eb;">
+          <h2 style="color:#2563eb;">🚚 E-Way Bill Approval Required</h2>
+          <p>Hello <strong>{user_name}</strong>,</p>
+          <p>An E-Way Bill has been uploaded for your project and requires your approval for dispatch.</p>
+          
+          <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
+            <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
+            <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
+            <p style="margin:5px 0;"><strong>E-Way Bill No:</strong> {eway_bill_no or "Not Extracted"}</p>
+            <p style="margin:5px 0; color: #dc2626;"><strong>Deadline:</strong> {deadline_date or "N/A"}</p>
+          </div>
+
+          <p>Please click the button below to view the document:</p>
+          <div style="text-align: center; margin: 25px 0;">
+            <a href="{view_url}" style="background:#2563eb; color:white; padding:12px 25px; text-decoration:none; border-radius:5px; font-weight:bold; display:inline-block;">View E-Way Bill</a>
+          </div>
+
+          <p style="color:#6b7280; font-size:12px;">Tech Team - HDC.</p>
+        </div>
+      </body>
+    </html>
+    """
+
+@async_task
+def send_approval_mail_async(subject, recipients, html_body):
+    # Call setup_mail INSIDE here so the thread gets its own config
+    mail = setup_mail() 
+    
+    msg = Message(
+        subject=subject,
+        recipients=recipients,
+        html=html_body,
+        sender=os.getenv("MAIL_DEFAULT_SENDER")
+    )
+    
+    # Use the mail instance directly
+    with mail.connect() as conn:
+        conn.send(msg)
+    print("✅ Background email sent successfully") 
 
 
 # def _read_file_to_dataframe(file):
