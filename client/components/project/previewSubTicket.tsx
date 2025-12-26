@@ -371,6 +371,7 @@ export default function PreviewSubTicket({
       const { is_final, completion_skus } = payload;
       const shouldLock = is_final !== null;
 
+      // 2. Call the new service method
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
         payload,
@@ -479,7 +480,6 @@ export default function PreviewSubTicket({
       setIsUnlocking(false);
     }
   };
-
   const handleSaveSkus = async (values: SkuQty[]) => {
     if (!selectedTicketId) return;
 
