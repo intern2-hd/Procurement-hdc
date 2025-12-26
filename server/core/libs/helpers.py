@@ -431,7 +431,7 @@ def send_inventory_update_email(
             email=main_recipient,
         )
 
-        action_url = f"https://procure.hairdrama.in/project/ticket/direct-update-status?token={token}"
+        action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
 
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 

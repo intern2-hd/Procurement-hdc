@@ -8,6 +8,7 @@ from pypdf import PdfReader
 import re
 import pytesseract
 from pdf2image import convert_from_path
+import gc
 
 import pandas as pd
 from core import app, db, cache
@@ -115,8 +116,8 @@ def is_partial_vendor_match(pdf_vendor, db_vendor):
 
 
 def extract_po_and_vendor_from_pdf(filepath):
-    images = convert_from_path(filepath, dpi=300, first_page=1, last_page=1)
-    img = images[0]
+    images = convert_from_path(filepath, dpi=200, first_page=1, last_page=1)
+    img = images[0].convert("L")
     width, height = img.size
 
     voucher_crop = img.crop(
@@ -137,6 +138,12 @@ def extract_po_and_vendor_from_pdf(filepath):
 
     po = extract_po_number(voucher_text)
     vendor = extract_supplier_name(supplier_text)
+
+    del images
+    del img
+    del voucher_crop
+    del supplier_crop
+    gc.collect()
 
     return po, vendor
 
@@ -433,28 +440,18 @@ def create(user_id, user_role):
 
         if pr_update_list:
             pr_rows = (
-            db.session.query(
-            SkuPRBifurcation.id,
-            SkuPRBifurcation.prid,
-            SkuPRBifurcation.remarks
-        )
-        .filter(SkuPRBifurcation.id.in_(pr_update_list))
-        .all()
-           )
+                db.session.query(
+                    SkuPRBifurcation.id, SkuPRBifurcation.prid, SkuPRBifurcation.remarks
+                )
+                .filter(SkuPRBifurcation.id.in_(pr_update_list))
+                .all()
+            )
 
         pr_remarks_map = {
-           row.id: {
-           "prid": row.prid,
-            "remarks": row.remarks or "-"
-            }
-            for row in pr_rows
-}        
+            row.id: {"prid": row.prid, "remarks": row.remarks or "-"} for row in pr_rows
+        }
 
-            
         pr_ids = list({row.prid for row in pr_rows})
-
-
- 
 
         if pr_ids:
             status_map = PR.get_mr_status_for_prs(pr_ids)
@@ -586,7 +583,6 @@ def create(user_id, user_role):
 
         db.session.commit()
 
-
         email_pr_remarks = []
 
         for item in sku_bifurcation_data:
@@ -595,12 +591,9 @@ def create(user_id, user_role):
             if line_item_id and line_item_id in pr_remarks_map:
                 email_pr_remarks.append(pr_remarks_map[line_item_id])
             else:
-                email_pr_remarks.append({
-                "prid": item.get("prid"),
-                "remarks": "-"
-                 })
+                email_pr_remarks.append({"prid": item.get("prid"), "remarks": "-"})
 
-        print(email_pr_remarks,"get the pr remarks")        
+        print(email_pr_remarks, "get the pr remarks")
 
         # --- THREADING FOR EMAIL ---
         # Consolidate all email arguments into a dictionary
