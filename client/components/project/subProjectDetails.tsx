@@ -945,6 +945,7 @@ const getInventoryQty = (skuName: string): number => {
     <BlinkitSection
       ticketId={mainTicket.project_id}
       allSkus={allSkus}
+      ticketDeadline = {mainTicket.deadline_date}
     />
   </div>
 )}

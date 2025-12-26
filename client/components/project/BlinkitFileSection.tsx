@@ -8,9 +8,11 @@ import BlinkitCheckList from "./BlinkitCheckList";
 export default function BlinkitSection({
   ticketId,
   allSkus,
+  ticketDeadline
 }: {
   ticketId: number;
   allSkus: any[];
+  ticketDeadline:string | Date
 }) {
   const [fileData, setFileData] = useState<any>(null);
   const [generatedExcel, setGeneratedExcel] = useState<any>(null);
@@ -117,7 +119,7 @@ export default function BlinkitSection({
 
 
   return (
-    <div className="p-6 rounded-2xl border shadow bg-gray-50 dark:bg-gray-900 dark:border-gray-700 transition-colors">
+<div className="p-6 rounded-2xl border shadow bg-gray-50 dark:bg-gray-900 dark:border-gray-700 transition-colors">
       <h2 className="text-2xl font-semibold mb-4 text-gray-900 dark:text-gray-100">
         Blinkit Section
       </h2>
@@ -168,6 +170,9 @@ export default function BlinkitSection({
           >
             Print Labels
           </button>
+          <p className="px-4 py-2 bg-blue-500 text-white">
+            Additional +5 qty added for extra print label!
+          </p>
 
           {/* ITEMS TABLE */}
           <div className="overflow-auto rounded-lg border border-gray-300 dark:border-gray-700 max-h-80">
@@ -300,6 +305,11 @@ export default function BlinkitSection({
          {hasRoNumber && generatedExcel?.generated_excel_url && (
   <BlinkitCheckList
     fileId={fileData.file_id}
+    initialApproved={fileData.is_dispatched_approved}
+    approvalRemarks={fileData.approval_remarks}
+    apporavedAt={fileData.dispatched_approved_at}
+    ticketDeadline={ticketDeadline}
+
     items={fileData.items}
   />
 )}

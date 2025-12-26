@@ -32,15 +32,17 @@ import re
 
 from sqlalchemy.orm import aliased
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone,date
 
 from PIL import Image
 import io
+from difflib import SequenceMatcher
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,send_ewaybill_dispatch_approval_mail,send_approval_mail_async,send_ticket_email_async,get_ist_now
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
+from core.models.Project.Ticket import Ticket
 
 
 
@@ -129,14 +131,13 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         for row in rows:
             product = Product.query.filter_by(blinkit_item_code=row["item_code"]).first()
 
-            original_qty = row.get("qty")
-            incremented_qty = int(original_qty) + 5
+            
 
             item = BlinkitFileItem(
                 file_id=file_record.id,
                 item_code=row["item_code"],
                 sku_id=product.id if product else None,
-                qty=incremented_qty,
+                qty=row.get("qty"),
                 mrp=row.get("mrp"),
                 barcode=row.get("barcode"),
                 product_description=row.get("product_description"),
@@ -187,6 +188,9 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             "uploaded_pdf_url": file_record.uploaded_pdf_url,
             "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
             "uploaded_pdf_onedrive_id": file_record.uploaded_pdf_onedrive_id,
+            "is_dispatched_approved":file_record.is_dispatched_approved,
+            "dispatched_approved_at":file_record.dispatched_approved_at,
+            "approval_remarks":file_record.approval_remarks,
             "items": [
                 {
                     "id": i.id,
@@ -250,7 +254,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         # Extract PDF Fields
         # ------------------------------
         extracted = extract_blinkit_pdf_fields(temp_path)
-        print("🔍 Extracted:", extracted)
+        print("🔍 Extracted pdf blinkit:", extracted)
 
         # ------------------------------
         # Upload PDF to OneDrive (same method as upload/<ticket_id>)
@@ -306,7 +310,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         file_record.blinkit_customer_code = state_code
 
         file_record.gst_no = extracted.get("gst_number")
-        file_record.delivered_to_gst_no = extracted.get("delivered_to_gst_no")
+        
         file_record.net_amount = extracted.get("net_amount")
 
         # New PDF Upload Info
@@ -329,6 +333,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
             item.blinkit_customer_code = state_code
 
             item.gst_no = extracted.get("gst_number")
+            item.delivered_to_gst_no = extracted.get("delivered_to_gst_no")
             item.net_amount = extracted.get("net_amount")
 
         db.session.commit()
@@ -1005,6 +1010,33 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
         if blinkit_item:
             comparison = compare_eway_with_blinkit(blinkit_item, eway_data)
             eway_data.comparison_result = comparison
+        
+
+        ticket = Ticket.query.filter_by(project_id=ticket_id).first()
+        
+        if ticket and ticket.requester:
+            recipient_email = ticket.requester.email
+            recipient_name = ticket.requester.email
+            
+            subject = f"Action Required: Dispatch Approval | Ticket #{ticket_id}"
+            
+            # Format HTML using your template
+            html = send_ewaybill_dispatch_approval_mail(
+                user_name=recipient_name,
+                ticket_id=ticket_id,
+                project_name=ticket.project_name,
+                eway_bill_no=eway_bill.eway_bill_no,
+                view_url=view_url,
+                deadline_date=ticket.deadline_date
+            )
+
+            # Use your EXISTING async function that works in ticket-creation
+            send_ticket_email_async(
+                subject=subject,
+                recipients=[recipient_email],
+                html=html
+            )
+      
 
         db.session.commit()
 
@@ -1074,6 +1106,117 @@ def get_ewaybill_comparison(user_id, user_role, file_id):
         )
 
 
+
+def is_similar(a, b, threshold=0.6):
+    """Helper to check if two strings are similar (for addresses)"""
+    if not a or not b: return False
+    return SequenceMatcher(None, str(a).lower(), str(b).lower()).ratio() > threshold
+
+@Blinkit_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def approve_blinkit_dispatch(user_role,user_id, file_id):
+    try:
+        data = request.get_json()
+        print(data,"data print")
+        force_approve = data.get("force_approve", False)
+        user_remarks = data.get("remarks", "")
+        delay_remark = data.get("delay_remark","")
+
+        blinkit_file = BlinkitFile.query.get_or_404(file_id)
+        ticket = Ticket.query.get(blinkit_file.ticket_id)
+        
+        # Get latest comparisons
+        vinc_data = VinculumInvoiceData.query.join(VinculumInvoice).filter(VinculumInvoice.blinkit_file_id == file_id).first()
+        eway_data = EWayBillData.query.join(EWayBill).filter(EWayBill.blinkit_file_id == file_id).first()
+
+        errors = []
+        warnings = []
+
+        now = get_ist_now() 
+        # get_ist_now() often returns a datetime object. 
+        # We need to ensure it's a 'date' object to compare with 'deadline_date'
+        if isinstance(now, datetime):
+            current_date = now.date()
+        elif isinstance(now, str):
+            # If it's a string like "2025-12-25...", parse it
+            current_date = datetime.fromisoformat(now.replace('Z', '+00:00')).date()
+        else:
+            current_date = now
+
+        is_delayed = False
+
+        # --- DATE COMPARISON FIX ---
+        if ticket.deadline_date:
+            # Ensure deadline_date is a date object (not a string)
+            deadline = ticket.deadline_date
+            if isinstance(deadline, str):
+                deadline = datetime.strptime(deadline, '%Y-%m-%d').date()
+
+            if current_date > deadline:
+                is_delayed = True
+                if not delay_remark and not force_approve:
+                    return APIResponse.respond({
+                        "status": "delay_required",
+                        "message": "Ticket is past deadline. Please provide a delay reason."
+                    }, 400)
+
+
+        # --- 1. CHECK VINCULUM JSON ---
+        if vinc_data and vinc_data.comparison_result:
+            v_comp = vinc_data.comparison_result
+            # Check Hard Mismatches
+            if v_comp.get("net_amount", {}).get("match") is False:
+                errors.append(f"Vinculum Amount Mismatch: {v_comp['net_amount']['blinkit']} vs {v_comp['net_amount']['vinculum']}")
+            
+            # Check Soft Mismatches (Address)
+            if v_comp.get("ship_address", {}).get("match") is False:
+                # If similarity is okay, move to warning instead of error
+                if not is_similar(v_comp['ship_address']['blinkit'], v_comp['ship_address']['vinculum']):
+                    warnings.append("Shipping Address formatting differs significantly in Vinculum.")
+
+        # --- 2. CHECK E-WAY JSON ---
+        if eway_data and eway_data.comparison_result:
+            e_comp = eway_data.comparison_result
+            if e_comp.get("net_amount", {}).get("match") is False:
+                errors.append(f"E-Way Amount Mismatch: {e_comp['net_amount']['blinkit']} vs {e_comp['net_amount']['eway']}")
+
+        # --- 3. LOGIC DECISION ---
+        if errors and not force_approve:
+            return APIResponse.respond({
+                "status": "error",
+                "message": "Critical Mismatches Found",
+                "details": errors
+            }, 400)
+
+        if warnings and not force_approve:
+             return APIResponse.respond({
+                "status": "warning",
+                "message": "Minor discrepancies found in addresses.",
+                "details": warnings
+            }, 200) # Sending 200 so frontend can show a 'Confirm' dialog
+
+        # --- 4. EXECUTE APPROVAL ---
+        blinkit_file.is_dispatched_approved = True
+        blinkit_file.dispatched_approved_at = now
+        blinkit_file.dispatched_approved_by = user_id
+        blinkit_file.approval_remarks = user_remarks
+
+        # Update Ticket to Completed
+        
+        ticket.status = "Completed"
+        
+        ticket.completion_date = now
+
+        if is_delayed and delay_remark:
+            ticket.status_remarks = delay_remark
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Successfully Approved & Ticket Completed"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e)
 
 
 
