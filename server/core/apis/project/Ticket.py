@@ -879,7 +879,7 @@ from flask import request, render_template_string, current_app
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 
-@ticket_resources.route("/direct-update-status", methods=["GET"])
+@ticket_resources.route("/direct-update-status", methods=["GET", "POST"])
 def direct_update_status():
     token = request.args.get("token")
 
@@ -905,6 +905,34 @@ def direct_update_status():
     ticket_id = data.get("ticket_id")
     action = data.get("action")  # "unlock" | "complete"
     email = data.get("email")
+
+    if request.method == "GET":
+        return render_template_string(
+            """
+            <div style="text-align:center; padding:50px; font-family:sans-serif; line-height:1.6;">
+                <div style="max-width:500px; margin:auto; border:1px solid #eee; padding:30px; border-radius:10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
+                    <h2 style="color:#333;">Confirm Action</h2>
+                    <p>You are about to <strong>{{action}}</strong> Ticket <b>#{{tid}}</b>.</p>
+
+                    <form method="POST">
+                        <button type="submit"
+                                style="padding:15px 30px; font-size:16px; color:white;
+                                       background-color:{% if action=='unlock' %}#f59e0b{% else %}#28a745{% endif %};
+                                       border:none; border-radius:5px; cursor:pointer; font-weight:bold;">
+                            Yes, Confirm {{action|capitalize}}
+                        </button>
+                    </form>
+
+                    <p style="margin-top:20px; color:#666; font-size:14px;">
+                        If you did not intend to take this action, simply close this window.
+                    </p>
+                </div>
+            </div>
+            """,
+            tid=ticket_id,
+            action=action,
+            token=token,  # Pass the token to the template
+        )
 
     if not ticket_id or not action or not email:
         return "<h3>Invalid token payload.</h3>", 403
@@ -1150,8 +1178,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         )
 
         if should_send_mail:
-            main_admin_email = "bhaskar@hairdramacompany.com"
-            # main_admin_email = "shiva@hairdramacompany.com"
+            # main_admin_email = "bhaskar@hairdramacompany.com"
+            main_admin_email = "shiva@hairdramacompany.com"
 
             # 2. Build CC list (Owner and Updater)
             cc_list = []
