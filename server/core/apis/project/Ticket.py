@@ -1,19 +1,19 @@
 from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket
+from flask import Response
 
 # from core.__init__ import socketio
 import logging
 
 
-
-
 from core.libs.helpers import (
-    datetime,send_ticket_email_async,ticket_created_email,
+    datetime,
+    send_ticket_email_async,
+    ticket_created_email,
     send_inventory_update_email,
     send_status_update_email,
 )
-
 
 
 from core.models.Project.Ticket_sku import TicketSku
@@ -28,7 +28,7 @@ from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
 from core.models.Project.Notification_ticket import TicketNotification
-from sqlalchemy import func, cast, Integer,or_
+from sqlalchemy import func, cast, Integer, or_
 from collections import defaultdict
 from sqlalchemy.orm import selectinload, contains_eager, aliased
 from core.models.product.bombing import ProductBombing
@@ -157,9 +157,7 @@ def ticket_creation(user_id, user_role):
                 data.get("shipped_to_state_id") if ticket_type == "Bulk" else None
             )
             shipped_to_city = (
-                data.get("shipped_to_city")
-                if channel == "Amazon-Fba"
-                else None
+                data.get("shipped_to_city") if channel == "Amazon-Fba" else None
             )
             shipped_to_city = (
                 data.get("shipped_to_city")
@@ -168,9 +166,7 @@ def ticket_creation(user_id, user_role):
             )
 
             if not owner_id:
-                return APIResponse.respond(
-                    {"message": "Owner is required"}, 400
-                )
+                return APIResponse.respond({"message": "Owner is required"}, 400)
 
             ticket = Ticket(
                 requester_id=user_id,
@@ -235,17 +231,11 @@ def ticket_creation(user_id, user_role):
         # ---------------------------------
         # 5️⃣ RESPONSE
         # ---------------------------------
-        return APIResponse.respond(
-            ticket_schema.dump(created_tickets, many=True),
-            200
-        )
+        return APIResponse.respond(ticket_schema.dump(created_tickets, many=True), 200)
 
     except Exception as e:
         db.session.rollback()
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @ticket_resources.route("/all", methods=["GET"], strict_slashes=False)
@@ -287,6 +277,7 @@ def list_all(user_id, user_role):
                 "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,
+                "is_locked": t.is_locked,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
@@ -347,7 +338,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         # ⭐ NEW — Combined Validation Logic
         is_blinkit = ticket.channel == "Blinkit"
         is_production = (
-            ticket.ticket_type == "Inventory"
+            ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
             and ticket.assigned_department == "Production"
         )
 
@@ -377,13 +368,13 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                         )
 
                 # Check Production/BOM Requirements
-                if is_production:
-                    # Using the classmethod from your ProductBombing model
-                    has_bom = ProductBombing.has_components(product.id)
-                    if not has_bom:
-                        errors.append(
-                            "BOM (Bill of Materials) data missing for Production"
-                        )
+                # if is_production:
+                #     # Using the classmethod from your ProductBombing model
+                #     has_bom = ProductBombing.has_components(product.id)
+                #     if not has_bom:
+                #         errors.append(
+                #             "BOM (Bill of Materials) data missing for Production"
+                #         )
 
                 if errors:
                     invalid_skus.append({"sku": sku_label, "reasons": errors})
@@ -482,28 +473,30 @@ def create_pendency_ticket_batch(user_id, user_role):
         invalid_skus = []
 
         # Check 1: Inventory + Production = BOM Required
-        is_production_inv = t_type == "Inventory" and dept == "Production"
+        is_production_inv = (
+            t_type in ("Inventory", "Bulk", "Pendency") and dept == "Production"
+        )
 
-        if is_production_inv:
-            for i in items:
-                sku_id = i.get("sku_id")
-                if not sku_id:
-                    continue
+        # if is_production_inv:
+        #     for i in items:
+        #         sku_id = i.get("sku_id")
+        #         if not sku_id:
+        #             continue
 
-                product = db.session.get(Product, sku_id)
-                if not product:
-                    continue
+        #         product = db.session.get(Product, sku_id)
+        #         if not product:
+        #             continue
 
-                sku_name = product.sku or product.name or f"ID: {sku_id}"
-                reasons = []
+        #         sku_name = product.sku or product.name or f"ID: {sku_id}"
+        #         reasons = []
 
-                if is_production_inv and not ProductBombing.has_components(sku_id):
-                    reasons.append(
-                        "BOM (Bill of Materials) data missing for Production"
-                    )
+        #         if is_production_inv and not ProductBombing.has_components(sku_id):
+        #             reasons.append(
+        #                 "BOM (Bill of Materials) data missing for Production"
+        #             )
 
-                if reasons:
-                    invalid_skus.append({"sku": sku_name, "reasons": reasons})
+        #         if reasons:
+        #             invalid_skus.append({"sku": sku_name, "reasons": reasons})
 
         if invalid_skus:
             return APIResponse.respond(
@@ -576,11 +569,6 @@ def create_pendency_ticket_batch(user_id, user_role):
                 html=html,
             )
 
-
-        
-
-        
-
         return APIResponse.respond(
             {
                 "message": "Ticket created (atomic) successfully",
@@ -591,7 +579,7 @@ def create_pendency_ticket_batch(user_id, user_role):
         )
 
     except Exception as e:
-            # COMPLETE rollback on any error
+        # COMPLETE rollback on any error
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
@@ -669,6 +657,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "ticket_type": ticket.ticket_type,
             "state": ticket.state,
             "status": ticket.status,
+            "is_locked": ticket.is_locked,
             "created_at": ticket.created_at,
             "updated_at": ticket.updated_at,
             "status_remarks": ticket.status_remarks,
@@ -722,6 +711,7 @@ def get_all_sub_tickets(user_id, user_role):
                 "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,
+                "is_locked": t.is_locked,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
@@ -820,6 +810,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
 
         if new_status in ["Completed", "Cancelled"] and ticket.completion_date is None:
             ticket.completion_date = helpers.get_ist_now()
+            ticket.is_locked = True
             print(ticket.completion_date)
 
         # 5. Commit the changes to the database
@@ -837,17 +828,17 @@ def update_ticket_status(user_id, user_role, ticket_id):
             if owner_user and owner_user.email:
                 recipient_emails.append(owner_user.email)
 
-            # # 2. Add Placeholder if Inventory + Production
-            # if (
-            #     ticket.ticket_type == "Inventory"
-            #     and ticket.assigned_department == "Production"
-            # ):
-            #     placeholder_email = ""  # Replace with actual
-            #     recipient_emails.append(placeholder_email)
+            # 2. Add Placeholder if Inventory + Production
+            if (
+                ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+                and ticket.assigned_department == "Production"
+                and new_status in ["Completed", "Cancelled"]
+            ):
+                placeholder_email = "nagji@hairdramacompany.com"
+                recipient_emails.append(placeholder_email)
 
             # 3. Remove duplicates and send
             final_list = list(set(recipient_emails))
-
             if final_list:
                 # We use the generic status update function
                 send_status_update_email(
@@ -884,6 +875,190 @@ def update_ticket_status(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+from flask import request, render_template_string, current_app
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+
+
+@ticket_resources.route("/direct-update-status", methods=["GET", "POST"])
+def direct_update_status():
+    token = request.args.get("token")
+
+    if not token:
+        return "<h3>Invalid request: missing token</h3>", 400
+
+    serializer = URLSafeTimedSerializer(current_app.secret_key)
+
+    # --------------------------------------------------
+    # Decode & validate token
+    # --------------------------------------------------
+    try:
+        data = serializer.loads(
+            token,
+            salt="ticket-email-action",
+            max_age=1800,  # 30 minutes
+        )
+    except SignatureExpired:
+        return "<h3>Link expired. Please reopen from portal.</h3>", 410
+    except BadSignature:
+        return "<h3>Invalid or tampered link.</h3>", 403
+
+    ticket_id = data.get("ticket_id")
+    action = data.get("action")  # "unlock" | "complete"
+    email = data.get("email")
+
+    if request.method == "GET":
+        return render_template_string(
+            """
+            <div style="text-align:center; padding:50px; font-family:sans-serif; line-height:1.6;">
+                <div style="max-width:500px; margin:auto; border:1px solid #eee; padding:30px; border-radius:10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
+                    <h2 style="color:#333;">Confirm Action</h2>
+                    <p>You are about to <strong>{{action}}</strong> Ticket <b>#{{tid}}</b>.</p>
+
+                    <form method="POST">
+                        <button type="submit"
+                                style="padding:15px 30px; font-size:16px; color:white;
+                                       background-color:{% if action=='unlock' %}#f59e0b{% else %}#28a745{% endif %};
+                                       border:none; border-radius:5px; cursor:pointer; font-weight:bold;">
+                            Yes, Confirm {{action|capitalize}}
+                        </button>
+                    </form>
+
+                    <p style="margin-top:20px; color:#666; font-size:14px;">
+                        If you did not intend to take this action, simply close this window.
+                    </p>
+                </div>
+            </div>
+            """,
+            tid=ticket_id,
+            action=action,
+            token=token,  # Pass the token to the template
+        )
+
+    if not ticket_id or not action or not email:
+        return "<h3>Invalid token payload.</h3>", 403
+
+    if action not in ["unlock", "complete"]:
+        return "<h3>Invalid action.</h3>", 400
+
+    # --------------------------------------------------
+    # Load ticket
+    # --------------------------------------------------
+    ticket = Ticket.query.filter_by(project_id=ticket_id).first()
+    if not ticket:
+        return f"<h3>Ticket #{ticket_id} not found.</h3>", 404
+
+    previous_status = ticket.status
+
+    # --------------------------------------------------
+    # Idempotency
+    # --------------------------------------------------
+    if action == "complete" and ticket.status == "Completed":
+        return render_template_string(
+            """
+            <div style="text-align:center; padding:40px; font-family:Arial;">
+                <h2 style="color:#0d6efd;">Already Completed</h2>
+                <p>Ticket <b>#{{tid}}</b> is already completed.</p>
+                <p>You can close this tab.</p>
+            </div>
+            """,
+            tid=ticket_id,
+        )
+
+    if action == "unlock" and ticket.is_locked is False:
+        return render_template_string(
+            """
+            <div style="text-align:center; padding:40px; font-family:Arial;">
+                <h2 style="color:#0d6efd;">Already Unlocked</h2>
+                <p>Ticket <b>#{{tid}}</b> is already unlocked.</p>
+                <p>You can close this tab.</p>
+            </div>
+            """,
+            tid=ticket_id,
+        )
+
+    # --------------------------------------------------
+    # Authorize user via email
+    # --------------------------------------------------
+    user = User.query.filter_by(email=email).first()
+    if not user:
+        return "<h3>Unauthorized user.</h3>", 403
+
+    # --------------------------------------------------
+    # DB UPDATE (single responsibility)
+    # --------------------------------------------------
+    try:
+        if action == "unlock":
+            ticket.is_locked = False
+
+        elif action == "complete":
+            ticket.status = "Completed"
+            ticket.is_locked = True
+            ticket.updated_by = user.id
+            ticket.status_remarks = "Completed via email action"
+
+            if not ticket.completion_date:
+                ticket.completion_date = helpers.get_ist_now()
+
+        db.session.commit()
+
+    except Exception as e:
+        db.session.rollback()
+        return f"<h3>Error updating ticket: {str(e)}</h3>", 500
+
+    # --------------------------------------------------
+    # Email notification (NON-BLOCKING)
+    # --------------------------------------------------
+    if action == "complete":
+        try:
+            recipients = set()
+
+            if user.email:
+                recipients.add(user.email)
+
+            owner = db.session.get(User, ticket.owner_id)
+            if owner and owner.email:
+                recipients.add(owner.email)
+
+            if (
+                ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+                and ticket.assigned_department == "Production"
+            ):
+                recipients.add("nagji@hairdramacompany.com")
+
+            if recipients:
+                send_status_update_email(
+                    recipients=list(recipients),
+                    ticket_id=ticket_id,
+                    old_status=previous_status,
+                    new_status="Completed",
+                    project_name=ticket.project_name or "N/A",
+                    remarks="Completed via email action",
+                )
+
+        except Exception as mail_err:
+            print(f"Email trigger failed (email-action): {mail_err}")
+
+    # --------------------------------------------------
+    # Success UI
+    # --------------------------------------------------
+    success_message = (
+        f"Ticket #{ticket_id} has been unlocked successfully."
+        if action == "unlock"
+        else f"Ticket #{ticket_id} has been marked as Completed."
+    )
+
+    return render_template_string(
+        """
+        <div style="text-align:center; padding:40px; font-family:Arial;">
+            <h1 style="color:#28a745;">Success</h1>
+            <p>{{ message }}</p>
+            <p>You can close this tab.</p>
+        </div>
+        """,
+        message=success_message,
+    )
+
+
 # update completion qty for sku
 @ticket_resources.route(
     "/update-completion-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False
@@ -905,6 +1080,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
     try:
         data = request.get_json()
         completion_data = data.get("completion_skus", [])
+        is_final = bool(data.get("is_final", False))
 
         if not isinstance(completion_data, list):
             return APIResponse.respond(
@@ -929,17 +1105,30 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         existing_sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
         email_sku_list = []
+        is_completion_production = (
+            ticket.ticket_type in ["Inventory", "Pendency"]
+            and ticket.assigned_department == "Production"
+        )
+
+        is_bulk_production = (
+            ticket.ticket_type == "Bulk" and ticket.assigned_department == "Production"
+        )
 
         # 2. Iterate through input data and update records
         for item in completion_data:
             sku_id = item.get("sku_id")
             new_completion_qty = item.get("qty")
             new_bin = item.get("bin")
+            received_qty = item.get("received_qty", 0)
 
             if not sku_id or sku_id not in existing_sku_map:
                 continue
 
             ticket_sku_item = existing_sku_map[sku_id]
+            should_lock_ticket = (
+                ticket.assigned_department == "Production"
+                and ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+            )
 
             # ---- Update completion qty ----
             if new_completion_qty is not None:
@@ -948,20 +1137,27 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 updated_count += 1
 
                 # Collect for email only if qty > 0
-                if int(new_completion_qty) > 0:
+                if int(received_qty) > 0:
                     product = db.session.get(Product, sku_id)
+
+                    if is_completion_production:
+                        bin_value = new_bin or (product.bin if product else "N/A")
+                    elif is_bulk_production:
+                        bin_value = "Gujarat-Bulk Saleable"
+                    else:
+                        bin_value = "N/A"
+
                     email_sku_list.append(
                         {
                             "sku": product.sku if product else f"ID: {sku_id}",
-                            "qty": new_completion_qty,
-                            "bin": new_bin or (product.bin if product else "N/A"),
+                            "qty": int(received_qty),
+                            "bin": bin_value,
                         }
                     )
 
             # ---- Update BIN (Inventory tickets ONLY) ----
             if (
-                ticket.ticket_type == "Inventory"
-                and ticket.assigned_department == "Production"
+                is_completion_production
                 and isinstance(new_bin, str)
                 and new_bin.strip()
             ):
@@ -969,16 +1165,21 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 if product:
                     product.bin = new_bin.strip()
                     db.session.add(product)
+        if should_lock_ticket:
+            ticket.is_locked = True
+            db.session.add(ticket)
 
         db.session.commit()
         should_send_mail = (
-            ticket.ticket_type == "Inventory"
-            and ticket.assigned_department == "Production"
+            ticket.assigned_department == "Production"
+            and ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
             and ticket.status not in ["Completed", "Cancelled"]
             and len(email_sku_list) > 0
         )
+
         if should_send_mail:
-            main_admin_email = "bhaskar@hairdramacompany.com"
+            # main_admin_email = "bhaskar@hairdramacompany.com"
+            main_admin_email = "shiva@hairdramacompany.com"
 
             # 2. Build CC list (Owner and Updater)
             cc_list = []
@@ -994,6 +1195,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             cc_list = list(set(cc_list))
             if main_admin_email in cc_list:
                 cc_list.remove(main_admin_email)
+            email_action = "complete" if is_final else "unlock"
 
             # Trigger the email
             send_inventory_update_email(
@@ -1001,6 +1203,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 cc_recipients=cc_list,
                 ticket_id=ticket_id,
                 sku_list=email_sku_list,
+                action=email_action,
             )
 
         return APIResponse.respond(
@@ -1019,7 +1222,55 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 # --- Imports and setup remain the same ---
 
 
-@ticket_resources.route("/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@ticket_resources.route(
+    "/unlock-ticket/<int:ticket_id>", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def unlock_ticket(user_id, user_role, ticket_id):
+    """
+    Unlocks a previously locked ticket by setting is_locked = False.
+    """
+
+    try:
+        ticket = db.session.query(Ticket).filter(Ticket.project_id == ticket_id).first()
+
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket {ticket_id} not found"},
+                404,
+            )
+
+        # Idempotent behavior
+        if not ticket.is_locked:
+            return APIResponse.respond(
+                {
+                    "message": f"Ticket {ticket_id} is already unlocked",
+                    "ticket_id": ticket_id,
+                },
+                200,
+            )
+
+        ticket.is_locked = False
+        db.session.add(ticket)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Ticket {ticket_id} unlocked successfully",
+                "ticket_id": ticket_id,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@ticket_resources.route(
+    "/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_tickets_subtickets(user_id, user_role, ticket_id):
@@ -1028,24 +1279,28 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
         # This reduces network latency significantly.
         stmt = (
             db.select(Ticket)
-            .options(
-                selectinload(Ticket.skus).selectinload(TicketSku.sku)
-            )
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(or_(Ticket.project_id == ticket_id, Ticket.parent_id == ticket_id))
             .order_by(Ticket.created_at.asc())
         )
-        
+
         all_related_tickets = db.session.execute(stmt).scalars().all()
 
         if not all_related_tickets:
-            return APIResponse.respond({"message": f"Ticket ID {ticket_id} not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"Ticket ID {ticket_id} not found"}, 404
+            )
 
         # 2️⃣ Separate the main ticket from the sub-tickets using Python (faster than 2 DB calls)
-        main_ticket = next((t for t in all_related_tickets if t.project_id == ticket_id), None)
+        main_ticket = next(
+            (t for t in all_related_tickets if t.project_id == ticket_id), None
+        )
         sub_tickets = [t for t in all_related_tickets if t.parent_id == ticket_id]
 
         if not main_ticket:
-            return APIResponse.respond({"message": f"Ticket ID {ticket_id} not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"Ticket ID {ticket_id} not found"}, 404
+            )
 
         # 3️⃣ High-Performance Serializer
         # We define this inside to keep it local to the request scope
@@ -1062,10 +1317,13 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "channel": t.channel,
                 "state": t.state,
                 "status": t.status,
+                "is_locked": t.is_locked,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "updated_at": t.updated_at.isoformat() if t.updated_at else None,
                 "start_date": t.start_date.isoformat() if t.start_date else None,
-                "completion_date": t.completion_date.isoformat() if t.completion_date else None,
+                "completion_date": (
+                    t.completion_date.isoformat() if t.completion_date else None
+                ),
                 "assigned_department": t.assigned_department,
                 "skus": [
                     {
@@ -1075,8 +1333,9 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                         "qty": ts.qty,
                         "uom": ts.uom,
                         "completion_qty": ts.completion_qty or 0,
-                    } for ts in t.skus
-                ]
+                    }
+                    for ts in t.skus
+                ],
             }
 
         # 4️⃣ Construct Final Payload
@@ -1087,7 +1346,6 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-    
 
 
 @ticket_resources.route(
@@ -1168,6 +1426,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "shipped_to_state_id": root.shipped_to_state_id,
                 "state": root.state,
                 "status": root.status,
+                "is_locked": root.is_locked,
                 "created_at": root.created_at,
                 "updated_at": root.updated_at,
                 "start_date": root.start_date,
@@ -1193,6 +1452,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "ticket_type": sub.ticket_type,
                     "state": sub.state,
                     "status": sub.status,
+                    "is_locked": sub.is_locked,
                     "created_at": sub.created_at,
                     "updated_at": sub.updated_at,
                     "start_date": sub.start_date,
@@ -1341,7 +1601,6 @@ def set_start_date(user_id, user_role, ticket_id):
         return HDCoError.server_error(error=e)
 
 
-
 @ticket_resources.route("/sku-global-capacity", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -1352,7 +1611,9 @@ def get_sku_global_capacity_with_details(user_id, user_role):
             db.session.query(
                 TicketSku.sku_id,
                 func.sum(cast(TicketSku.qty, Integer)).label("total_requested"),
-                func.sum(cast(TicketSku.completion_qty, Integer)).label("total_completed"),
+                func.sum(cast(TicketSku.completion_qty, Integer)).label(
+                    "total_completed"
+                ),
             )
             .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
             .filter(Ticket.status.in_(["Raised", "Accepted"]))
@@ -1366,8 +1627,12 @@ def get_sku_global_capacity_with_details(user_id, user_role):
                 Product.id,
                 Product.sku,
                 Product.available_stock,
-                func.coalesce(ticket_commitments_subquery.c.total_requested, 0).label("total_requested"),
-                func.coalesce(ticket_commitments_subquery.c.total_completed, 0).label("total_completed"),
+                func.coalesce(ticket_commitments_subquery.c.total_requested, 0).label(
+                    "total_requested"
+                ),
+                func.coalesce(ticket_commitments_subquery.c.total_completed, 0).label(
+                    "total_completed"
+                ),
             ).outerjoin(
                 ticket_commitments_subquery,
                 Product.id == ticket_commitments_subquery.c.sku_id,
@@ -1397,16 +1662,22 @@ def get_sku_global_capacity_with_details(user_id, user_role):
         # 4. Map details to SKU IDs for O(1) lookup
         details_map = defaultdict(list)
         for det in all_commitments_query:
-            details_map[det.sku_id].append({
-                "ticket_id": det.project_id,
-                "parent_id": det.parent_id,
-                "project_name": det.project_name,
-                "owner_name": det.owner_name,
-                "deadline": det.deadline_date.strftime("%Y-%m-%d") if det.deadline_date else "N/A",
-                "assigned_department": det.assigned_department,
-                "requested_qty": det.qty,
-                "completed_qty": det.completion_qty or 0,
-            })
+            details_map[det.sku_id].append(
+                {
+                    "ticket_id": det.project_id,
+                    "parent_id": det.parent_id,
+                    "project_name": det.project_name,
+                    "owner_name": det.owner_name,
+                    "deadline": (
+                        det.deadline_date.strftime("%Y-%m-%d")
+                        if det.deadline_date
+                        else "N/A"
+                    ),
+                    "assigned_department": det.assigned_department,
+                    "requested_qty": det.qty,
+                    "completed_qty": det.completion_qty or 0,
+                }
+            )
 
         # 5. Build Final Response (No more DB hits in this loop)
         final_capacity_data = []
@@ -1414,30 +1685,27 @@ def get_sku_global_capacity_with_details(user_id, user_role):
             available_stock = row.available_stock or 0
             total_req = row.total_requested
             total_comp = row.total_completed
-            
+
             net_commitment = total_req - total_comp
-            
-            final_capacity_data.append({
-                "sku_id": row.id,
-                "sku_name": row.sku,
-                "available_stock": available_stock,
-                "total_requested": total_req,
-                "total_completed": total_comp,
-                "net_commitment": net_commitment,
-                "net_available_capacity": available_stock - net_commitment,
-                "commitments_detail": details_map.get(row.id, [])
-            })
+
+            final_capacity_data.append(
+                {
+                    "sku_id": row.id,
+                    "sku_name": row.sku,
+                    "available_stock": available_stock,
+                    "total_requested": total_req,
+                    "total_completed": total_comp,
+                    "net_commitment": net_commitment,
+                    "net_available_capacity": available_stock - net_commitment,
+                    "commitments_detail": details_map.get(row.id, []),
+                }
+            )
 
         return APIResponse.respond(final_capacity_data, 200)
 
     except Exception as e:
         print(f"Server Error: {e}")
         return HDCoError.server_error(rollback_db=False, error=e)
-    
-
-
-    
-
 
 
 @ticket_resources.route("/generate-sku-excel", methods=["GET"], strict_slashes=False)
@@ -1478,7 +1746,7 @@ def generate_sku_excel():
             ws.append(
                 [
                     s.sku_id,
-                    sku_code,  
+                    sku_code,
                     s.qty,
                     sku_uom,
                 ]
@@ -1498,6 +1766,129 @@ def generate_sku_excel():
             download_name=filename,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@ticket_resources.route("/print-skus", methods=["GET"], strict_slashes=False)
+def print_ticket_skus():
+    try:
+        project_id = request.args.get("project_id", type=int)
+        if not project_id:
+            return APIResponse.respond({"error": "project_id is required"}, 400)
+
+        ticket = (
+            db.session.query(Ticket)
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
+            .filter(Ticket.project_id == project_id)
+            .first()
+        )
+
+        if not ticket:
+            return APIResponse.respond({"error": "Ticket not found"}, 404)
+
+        rows_html = ""
+        for idx, s in enumerate(ticket.skus, start=1):
+            product = s.sku
+            sku_val = product.sku if product else s.sku_id
+            rows_html += f"""
+              <tr>
+                <td>{idx}</td>
+                <td class="sku-cell">{sku_val}</td>
+                <td>{s.qty}</td>
+                <td class="empty-cell"></td>
+                <td class="empty-cell"></td>
+              </tr>
+            """
+
+        html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Ticket {project_id} - Receiving Sheet</title>
+          <style>
+            body {{
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+              padding: 30px;
+              color: #222;
+            }}
+            .header {{
+              margin-bottom: 25px;
+              border-bottom: 3px solid #333;
+              padding-bottom: 10px;
+            }}
+            table {{
+              width: 100%;
+              border-collapse: collapse;
+              table-layout: fixed; /* Ensures column widths stay consistent */
+            }}
+            th, td {{
+              border: 1px solid #999;
+              padding: 10px 8px;
+              text-align: left;
+              word-wrap: break-word;
+            }}
+            th {{
+              background: #f0f0f0;
+              font-size: 12px;
+              text-transform: uppercase;
+            }}
+            /* Specific column widths for printing utility */
+            .col-idx {{ width: 35px; }}
+            .col-sku {{ width: auto; }}
+            .col-qty {{ width: 100px; }}
+            .col-received {{ width: 110px; }}
+            .col-bin {{ width: 110px; }}
+
+            .sku-cell {{ font-weight: bold; font-family: monospace; font-size: 1.1em; }}
+            .empty-cell {{ background-color: #fff; }}
+
+            .btn-print {{
+              background: #007bff;
+              color: white;
+              padding: 10px 20px;
+              border: none;
+              border-radius: 4px;
+              cursor: pointer;
+              margin-bottom: 20px;
+              font-weight: bold;
+            }}
+
+            @media print {{
+              .btn-print {{ display: none; }}
+              body {{ padding: 0; }}
+              th {{ background: #eee !important; -webkit-print-color-adjust: exact; }}
+            }}
+          </style>
+        </head>
+        <body>
+          <button class="btn-print" onclick="window.print()">Print Receiving Sheet</button>
+
+          <div class="header">
+            <h2 style="margin:0;">Receiving Sheet: Ticket #{project_id}</h2>
+            <p style="margin:5px 0 0 0; color: #666;">Generated on {datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th class="col-idx">#</th>
+                <th class="col-sku">SKU</th>
+                <th class="col-qty">Requested Qty</th>
+                <th class="col-received">Received Qty</th>
+                <th class="col-bin">BIN</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows_html}
+            </tbody>
+          </table>
+        </body>
+        </html>
+        """
+
+        return Response(html, mimetype="text/html")
 
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)

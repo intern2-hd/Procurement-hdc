@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import PreviewSubTicket from "@/components/project/previewSubTicket"; 
+import PreviewSubTicket from "@/components/project/previewSubTicket";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { UsersService } from "@/middleware";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
@@ -31,7 +31,7 @@ export default function AllSubTicketsPage() {
       console.log(
         "⏱ /sub-tickets API time:",
         (performance.now() - start).toFixed(2),
-        "ms"
+        "ms",
       );
       return res;
     },
@@ -74,12 +74,9 @@ export default function AllSubTicketsPage() {
     parent_id: null,
   };
 
-  // 🧩 7️⃣ Render
   return (
     <div className="p-4">
-      <h1 className="text-3xl font-bold text-white mb-6">
-        Global Sub-Ticket List
-      </h1>
+      <h1 className="text-3xl font-bold text-white mb-6">Global Sub-Ticket List</h1>
       <PreviewSubTicket
         parentTicket={dummyParentTicket}
         subTickets={allSubTickets}

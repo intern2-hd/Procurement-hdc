@@ -7,6 +7,11 @@ export type StatusUpdateBody = {
   status: string;
 };
 
+export type UpdateCompletionSkusPayload = {
+  is_final: boolean;
+  completion_skus: SkuCompletionQty[];
+};
+
 export type SkuCompletionQty = {
   sku_id: number;
   qty: number;
@@ -94,12 +99,11 @@ export class TicketServices {
         skus: values, // array of { sku_id, qty, uom }
       },
       errors: {
-  400: ``,  // allow backend message to pass through
-  403: `Forbidden`,
-  404: `Ticket not found`,
-  500: `Internal server error`,
-},
-
+        400: ``, // allow backend message to pass through
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
+      },
     });
   }
 
@@ -147,16 +151,12 @@ export class TicketServices {
 
   public static updateTicketCompletionSkus(
     ticketId: number,
-    values: SkuCompletionQty[], // Array of { sku_id, qty (completion_qty) }
+    payload: UpdateCompletionSkusPayload,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PUT",
-      // Matches the new backend endpoint
       url: `/project/ticket/update-completion-skus/${ticketId}`,
-      body: {
-        // The backend expects an object with the key 'completion_skus'
-        completion_skus: values,
-      },
+      body: payload,
       errors: {
         400: `Bad request: Invalid payload or SKU ID.`,
         403: `Forbidden: Token missing or invalid.`,
@@ -174,6 +174,17 @@ export class TicketServices {
         403: `Forbidden: Token missing or invalid.`,
         404: `Ticket not found.`,
         500: `Internal server error.`,
+      },
+    });
+  }
+  public static unlockTicket(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/unlock-ticket/${ticketId}`,
+      errors: {
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
       },
     });
   }
@@ -205,13 +216,13 @@ export class TicketServices {
     });
   }
 
-  public static GenrateSkuExcel():CancelablePromise<any>{
-    return __request(OpenAPI,{
-      method:"GET",
-      url:`/project/ticket/generate-sku-excel`,
-      errors:{
-        500:`Internal server error`
-      }
-    })
+  public static GenrateSkuExcel(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/generate-sku-excel`,
+      errors: {
+        500: `Internal server error`,
+      },
+    });
   }
 }
