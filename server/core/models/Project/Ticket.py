@@ -1,28 +1,31 @@
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
-from core.models.product import Product 
+from core.models.product import Product
 from core.models.Project.States import State
 
 
 class Ticket(db.Model):
     __tablename__ = "tickets"
 
-    # NOTE: It's common practice to use 'id' as the PK name, 
-    
-    project_id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    
-    project_name = db.Column(db.String(500),nullable=True)
+    # NOTE: It's common practice to use 'id' as the PK name,
 
-    
+    project_id = db.Column(
+        db.Integer, primary_key=True, autoincrement=True, nullable=False
+    )
+
+    project_name = db.Column(db.String(500), nullable=True)
+
     # The ID of the parent ticket. NULL if this is a top-level ticket.
-    parent_id = db.Column(db.Integer, db.ForeignKey('tickets.project_id'), nullable=True) 
+    parent_id = db.Column(
+        db.Integer, db.ForeignKey("tickets.project_id"), nullable=True
+    )
 
     # Relationship to the parent ticket (optional)
     parent = db.relationship(
-        'Ticket', 
+        "Ticket",
         remote_side=[project_id],  # Ensures the foreign key references the PK
-        backref=db.backref('sub_tickets', lazy='dynamic', cascade='all, delete-orphan') 
+        backref=db.backref("sub_tickets", lazy="dynamic", cascade="all, delete-orphan"),
     )
 
     # Foreign keys (Existing fields)
@@ -41,6 +44,10 @@ class Ticket(db.Model):
 
     # Workflow/state fields (Existing fields)
     is_new = db.Column(db.Boolean, default=True, nullable=False)
+    is_locked = db.Column(
+        db.Boolean, nullable=False, default=False, server_default=db.text("false")
+    )
+
     state = db.Column(
         db.String(50),
         default="raised",
@@ -70,18 +77,17 @@ class Ticket(db.Model):
 
     status_remarks = db.Column(db.String(500), nullable=True)
 
-    assigned_department = db.Column(db.String(200),nullable=True)
+    assigned_department = db.Column(db.String(200), nullable=True)
 
     channel = db.Column(db.String(200), nullable=True, index=True)
 
-    shipped_to_state_id = db.Column(db.Integer, db.ForeignKey('states.id'), nullable=True)
+    shipped_to_state_id = db.Column(
+        db.Integer, db.ForeignKey("states.id"), nullable=True
+    )
 
     shipped_to_city = db.Column(db.String(200), nullable=True)
 
     shipped_to_state = db.relationship("State")
-
-
-
 
     # Relationships (Existing fields)
     sku = db.relationship("Product")
@@ -89,35 +95,26 @@ class Ticket(db.Model):
     owner = db.relationship("User", foreign_keys=[owner_id])
 
     def __repr__(self):
-        return f'<Ticket {self.project_id} | Parent: {self.parent_id}>'
+        return f"<Ticket {self.project_id} | Parent: {self.parent_id}>"
 
     @classmethod
     def get_root_tickets(cls):
         """Fetches all top-level (non-sub) tickets."""
         return cls.query.filter(cls.parent_id == None).all()
-    
+
     @classmethod
     def get_sub_tickets(cls, parent_id):
         """Fetches all direct sub-tickets for a given parent_id."""
         return cls.query.filter(cls.parent_id == parent_id).all()
-    
-
 
     @classmethod
     def update_status(self, new_status):
         """Updates the ticket status and marks the update timestamp."""
         # Optional: Add validation to check if new_status is valid (e.g., in a list of allowed statuses)
-        if new_status in ["In-Progress", "Completed", "New"]: 
+        if new_status in ["In-Progress", "Completed", "New"]:
             self.status = new_status
             # Ensure updated_at is set to the current time, though onupdate should handle this
-            self.updated_at = helpers.get_ist_now() 
+            self.updated_at = helpers.get_ist_now()
             db.session.commit()
             return True
         return False
-    
-    
-    
-
-
-
-    

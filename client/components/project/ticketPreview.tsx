@@ -41,6 +41,8 @@ interface SkuCompletionQty {
   sku_id: number;
   qty: number; // This represents the completion_qty
   bin?: string;
+  received_qty?: number; // NEW
+  // is_final?: boolean;
 }
 
 interface TicketPreviewProps {
@@ -108,6 +110,7 @@ export default function TicketPreview({
 
   const openStatuses = ["Accepted", "Raised"];
   const closedStatuses = ["Completed", "Cancelled"];
+  const [isUnlocking, setIsUnlocking] = useState(false);
 
   const [editingStartId, setEditingStartId] = useState<number | null>(null);
   const [manualDate, setManualDate] = useState("");
@@ -262,57 +265,64 @@ export default function TicketPreview({
     }
   };
 
-  const handleSaveCompletionSkus = async (values: SkuCompletionQty[]) => {
-    if (!selectedCompletionTicketId) return;
+  const handleSaveCompletionSkus = async (payload: {
+    is_final: boolean;
+    completion_skus: SkuCompletionQty[];
+  }) => {
+    if (!selectedCompletionTicketId) return false;
 
     try {
-      // 1. Filter out SKUs with zero completion quantity if necessary (Optional optimization)
-      const skusToSave = values;
+      const { is_final, completion_skus } = payload;
+      const shouldLock = is_final !== null;
 
-      // 2. Call the new service method
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
-        skusToSave,
+        payload,
       );
+
+      // 🔒 Update UI + lock ticket
       setStatusTickets((prev) =>
         prev.map((t) =>
           t.project_id === selectedCompletionTicketId
             ? {
                 ...t,
+                is_locked: shouldLock,
                 skus: t.skus.map((sku) => {
-                  const updatedItem = skusToSave.find(
+                  const updated = completion_skus.find(
                     (x) => x.sku_id === sku.sku_id,
                   );
-                  if (updatedItem) {
-                    return {
-                      ...sku,
-                      completion_qty: updatedItem.qty,
-                      bin: updatedItem.bin ?? sku.bin,
-                    };
-                  }
-                  return sku;
+                  return updated
+                    ? {
+                        ...sku,
+                        completion_qty: updated.qty,
+                        received_qty: updated.received_qty,
+                        bin: updated.bin ?? sku.bin,
+                      }
+                    : sku;
                 }),
               }
             : t,
         ),
       );
 
-      toast.success(`✅ SKUs updated for ticket #${selectedTicketId}`);
+      toast.success(`✅ SKUs updated for ticket #${selectedCompletionTicketId}`);
+
       const selectedTicket = statusTickets.find(
         (t) => t.project_id === selectedCompletionTicketId,
       );
 
-      // Check if it's a Production/Inventory type ticket
       const printableTypes = ["Inventory", "Pendency", "Bulk"];
       const isPrintable =
-        printableTypes.includes(selectedTicket?.ticket_type || "") ||
+        printableTypes.includes(selectedTicket?.ticket_type || "") &&
         selectedTicket?.assigned_department === "Production";
 
       if (isPrintable) {
-        const itemsToPrint = values.filter((v) => (v.qty || 0) > 0);
+        const itemsToPrint = completion_skus.filter(
+          (v) => (v.received_qty || 0) > 0,
+        );
 
         if (itemsToPrint.length > 0) {
-          const payload = {
+          const printPayload = {
             sku: itemsToPrint.map((item) => {
               const product = allSkus.find((p) => p.id === item.sku_id);
               return product?.sku || `SKU-${item.sku_id}`;
@@ -320,7 +330,6 @@ export default function TicketPreview({
             price: itemsToPrint.map(() => 0),
             productName: itemsToPrint.map((item) => {
               const product = allSkus.find((p) => p.id === item.sku_id);
-              // Return the Name if available, otherwise fallback to SKU code
               return product?.name || product?.sku || "N/A";
             }),
             barcode: itemsToPrint.map((item) => {
@@ -329,24 +338,48 @@ export default function TicketPreview({
             }),
             category: itemsToPrint.map(() => "Inventory"),
             barcodetype: itemsToPrint.map(() => "inventory"),
-            quantity: itemsToPrint.map((item) => item.qty),
+            quantity: itemsToPrint.map((item) => item.received_qty),
           };
 
-          const printResponse = await PrintLabelService.generateLabel(payload);
+          const printResponse = await PrintLabelService.generateLabel(printPayload);
           PrintLabelService.openPdf(printResponse);
         }
       }
+
       setCompletionDialogOpen(false);
       return true;
     } catch (error) {
       console.error("❌ Error saving completion SKUs:", error);
-      alert(
-        `Failed to save completion SKUs: ${
-          error instanceof Error ? error.message : "Unknown error"
-        }`,
-      );
       toast.error("Failed to save or print labels");
       return false;
+    }
+  };
+
+  const handleUnlockCompletionTicket = async () => {
+    if (!selectedCompletionTicketId) return;
+    if (isUnlocking) return;
+    try {
+      setIsUnlocking(true);
+      await TicketServices.unlockTicket(selectedCompletionTicketId);
+
+      // 🔓 Update local state
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedCompletionTicketId
+            ? { ...t, is_locked: false }
+            : t,
+        ),
+      );
+
+      toast.success(`🔓 Ticket #${selectedCompletionTicketId} unlocked`);
+
+      // Close dialog so user reopens fresh
+      setCompletionDialogOpen(false);
+    } catch (error) {
+      console.error("Unlock failed:", error);
+      toast.error("Failed to unlock ticket");
+    } finally {
+      setIsUnlocking(false);
     }
   };
 
@@ -1274,6 +1307,7 @@ export default function TicketPreview({
           const isCompletionTicket =
             selectedTicket?.ticket_type === "Inventory" ||
             selectedTicket?.ticket_type === "Pendency";
+          const isLocked = Boolean(selectedTicket?.is_locked);
 
           return (
             <SKUCompletionQtyEditor
@@ -1282,11 +1316,14 @@ export default function TicketPreview({
               allSkus={allSkus}
               initialValues={editingCompletionSkus}
               onSave={handleSaveCompletionSkus}
+              onUnlock={handleUnlockCompletionTicket}
+              isUnlocked={isUnlocking}
               isCompletionTicket={isCompletionTicket}
               department={selectedTicket?.assigned_department} // Using your variable name
               ticketStatus={selectedTicket?.status}
               dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
               ticketType={selectedTicket?.ticket_type}
+              isLocked={isLocked}
             />
           );
         })()}
