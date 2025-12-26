@@ -275,6 +275,7 @@ def list_all(user_id, user_role):
                 "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,
+                "is_locked": t.is_locked,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
@@ -470,7 +471,7 @@ def create_pendency_ticket_batch(user_id, user_role):
         invalid_skus = []
 
         # Check 1: Inventory + Production = BOM Required
-        is_production_inv = t_type == "Inventory" and dept == "Production"
+        is_production_inv = t_type in ("Inventory", "Pendency") and dept == "Production"
 
         if is_production_inv:
             for i in items:
@@ -652,6 +653,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "ticket_type": ticket.ticket_type,
             "state": ticket.state,
             "status": ticket.status,
+            "is_locked": ticket.is_locked,
             "created_at": ticket.created_at,
             "updated_at": ticket.updated_at,
             "status_remarks": ticket.status_remarks,
@@ -705,6 +707,7 @@ def get_all_sub_tickets(user_id, user_role):
                 "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,
+                "is_locked": t.is_locked,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
@@ -803,6 +806,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
 
         if new_status in ["Completed", "Cancelled"] and ticket.completion_date is None:
             ticket.completion_date = helpers.get_ist_now()
+            ticket.is_locked = True
             print(ticket.completion_date)
 
         # 5. Commit the changes to the database
@@ -867,6 +871,162 @@ def update_ticket_status(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+from flask import request, render_template_string, current_app
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+
+
+@ticket_resources.route("/direct-update-status", methods=["GET"])
+def direct_update_status():
+    token = request.args.get("token")
+
+    if not token:
+        return "<h3>Invalid request: missing token</h3>", 400
+
+    serializer = URLSafeTimedSerializer(current_app.secret_key)
+
+    # --------------------------------------------------
+    # Decode & validate token
+    # --------------------------------------------------
+    try:
+        data = serializer.loads(
+            token,
+            salt="ticket-email-action",
+            max_age=1800,  # 30 minutes
+        )
+    except SignatureExpired:
+        return "<h3>Link expired. Please reopen from portal.</h3>", 410
+    except BadSignature:
+        return "<h3>Invalid or tampered link.</h3>", 403
+
+    ticket_id = data.get("ticket_id")
+    action = data.get("action")  # "unlock" | "complete"
+    email = data.get("email")
+
+    if not ticket_id or not action or not email:
+        return "<h3>Invalid token payload.</h3>", 403
+
+    if action not in ["unlock", "complete"]:
+        return "<h3>Invalid action.</h3>", 400
+
+    # --------------------------------------------------
+    # Load ticket
+    # --------------------------------------------------
+    ticket = Ticket.query.filter_by(project_id=ticket_id).first()
+    if not ticket:
+        return f"<h3>Ticket #{ticket_id} not found.</h3>", 404
+
+    previous_status = ticket.status
+
+    # --------------------------------------------------
+    # Idempotency
+    # --------------------------------------------------
+    if action == "complete" and ticket.status == "Completed":
+        return render_template_string(
+            """
+            <div style="text-align:center; padding:40px; font-family:Arial;">
+                <h2 style="color:#0d6efd;">Already Completed</h2>
+                <p>Ticket <b>#{{tid}}</b> is already completed.</p>
+                <p>You can close this tab.</p>
+            </div>
+            """,
+            tid=ticket_id,
+        )
+
+    if action == "unlock" and ticket.is_locked is False:
+        return render_template_string(
+            """
+            <div style="text-align:center; padding:40px; font-family:Arial;">
+                <h2 style="color:#0d6efd;">Already Unlocked</h2>
+                <p>Ticket <b>#{{tid}}</b> is already unlocked.</p>
+                <p>You can close this tab.</p>
+            </div>
+            """,
+            tid=ticket_id,
+        )
+
+    # --------------------------------------------------
+    # Authorize user via email
+    # --------------------------------------------------
+    user = User.query.filter_by(email=email).first()
+    if not user:
+        return "<h3>Unauthorized user.</h3>", 403
+
+    # --------------------------------------------------
+    # DB UPDATE (single responsibility)
+    # --------------------------------------------------
+    try:
+        if action == "unlock":
+            ticket.is_locked = False
+
+        elif action == "complete":
+            ticket.status = "Completed"
+            ticket.is_locked = True
+            ticket.updated_by = user.id
+            ticket.status_remarks = "Completed via email action"
+
+            if not ticket.completion_date:
+                ticket.completion_date = helpers.get_ist_now()
+
+        db.session.commit()
+
+    except Exception as e:
+        db.session.rollback()
+        return f"<h3>Error updating ticket: {str(e)}</h3>", 500
+
+    # --------------------------------------------------
+    # Email notification (NON-BLOCKING)
+    # --------------------------------------------------
+    if action == "complete":
+        try:
+            recipients = set()
+
+            if user.email:
+                recipients.add(user.email)
+
+            owner = db.session.get(User, ticket.owner_id)
+            if owner and owner.email:
+                recipients.add(owner.email)
+
+            if (
+                ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+                and ticket.assigned_department == "Production"
+            ):
+                recipients.add("nagji@hairdramacompany.com")
+
+            if recipients:
+                send_status_update_email(
+                    recipients=list(recipients),
+                    ticket_id=ticket_id,
+                    old_status=previous_status,
+                    new_status="Completed",
+                    project_name=ticket.project_name or "N/A",
+                    remarks="Completed via email action",
+                )
+
+        except Exception as mail_err:
+            print(f"Email trigger failed (email-action): {mail_err}")
+
+    # --------------------------------------------------
+    # Success UI
+    # --------------------------------------------------
+    success_message = (
+        f"Ticket #{ticket_id} has been unlocked successfully."
+        if action == "unlock"
+        else f"Ticket #{ticket_id} has been marked as Completed."
+    )
+
+    return render_template_string(
+        """
+        <div style="text-align:center; padding:40px; font-family:Arial;">
+            <h1 style="color:#28a745;">Success</h1>
+            <p>{{ message }}</p>
+            <p>You can close this tab.</p>
+        </div>
+        """,
+        message=success_message,
+    )
+
+
 # update completion qty for sku
 @ticket_resources.route(
     "/update-completion-skus/<int:ticket_id>", methods=["PUT"], strict_slashes=False
@@ -888,6 +1048,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
     try:
         data = request.get_json()
         completion_data = data.get("completion_skus", [])
+        is_final = bool(data.get("is_final", False))
 
         if not isinstance(completion_data, list):
             return APIResponse.respond(
@@ -926,11 +1087,16 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             sku_id = item.get("sku_id")
             new_completion_qty = item.get("qty")
             new_bin = item.get("bin")
+            received_qty = item.get("received_qty", 0)
 
             if not sku_id or sku_id not in existing_sku_map:
                 continue
 
             ticket_sku_item = existing_sku_map[sku_id]
+            should_lock_ticket = (
+                ticket.assigned_department == "Production"
+                and ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+            )
 
             # ---- Update completion qty ----
             if new_completion_qty is not None:
@@ -939,7 +1105,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 updated_count += 1
 
                 # Collect for email only if qty > 0
-                if int(new_completion_qty) > 0:
+                if int(received_qty) > 0:
                     product = db.session.get(Product, sku_id)
 
                     if is_completion_production:
@@ -952,7 +1118,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     email_sku_list.append(
                         {
                             "sku": product.sku if product else f"ID: {sku_id}",
-                            "qty": int(new_completion_qty),
+                            "qty": int(received_qty),
                             "bin": bin_value,
                         }
                     )
@@ -967,6 +1133,9 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 if product:
                     product.bin = new_bin.strip()
                     db.session.add(product)
+        if should_lock_ticket:
+            ticket.is_locked = True
+            db.session.add(ticket)
 
         db.session.commit()
         should_send_mail = (
@@ -994,6 +1163,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             cc_list = list(set(cc_list))
             if main_admin_email in cc_list:
                 cc_list.remove(main_admin_email)
+            email_action = "complete" if is_final else "unlock"
 
             # Trigger the email
             send_inventory_update_email(
@@ -1001,6 +1171,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 cc_recipients=cc_list,
                 ticket_id=ticket_id,
                 sku_list=email_sku_list,
+                action=email_action,
             )
 
         return APIResponse.respond(
@@ -1017,6 +1188,52 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
 
 # --- Imports and setup remain the same ---
+
+
+@ticket_resources.route(
+    "/unlock-ticket/<int:ticket_id>", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def unlock_ticket(user_id, user_role, ticket_id):
+    """
+    Unlocks a previously locked ticket by setting is_locked = False.
+    """
+
+    try:
+        ticket = db.session.query(Ticket).filter(Ticket.project_id == ticket_id).first()
+
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket {ticket_id} not found"},
+                404,
+            )
+
+        # Idempotent behavior
+        if not ticket.is_locked:
+            return APIResponse.respond(
+                {
+                    "message": f"Ticket {ticket_id} is already unlocked",
+                    "ticket_id": ticket_id,
+                },
+                200,
+            )
+
+        ticket.is_locked = False
+        db.session.add(ticket)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Ticket {ticket_id} unlocked successfully",
+                "ticket_id": ticket_id,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @ticket_resources.route(
@@ -1068,6 +1285,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "channel": t.channel,
                 "state": t.state,
                 "status": t.status,
+                "is_locked": t.is_locked,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "updated_at": t.updated_at.isoformat() if t.updated_at else None,
                 "start_date": t.start_date.isoformat() if t.start_date else None,
@@ -1176,6 +1394,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "shipped_to_state_id": root.shipped_to_state_id,
                 "state": root.state,
                 "status": root.status,
+                "is_locked": root.is_locked,
                 "created_at": root.created_at,
                 "updated_at": root.updated_at,
                 "start_date": root.start_date,
@@ -1201,6 +1420,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "ticket_type": sub.ticket_type,
                     "state": sub.state,
                     "status": sub.status,
+                    "is_locked": sub.is_locked,
                     "created_at": sub.created_at,
                     "updated_at": sub.updated_at,
                     "start_date": sub.start_date,
