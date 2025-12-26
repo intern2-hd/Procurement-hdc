@@ -10,10 +10,7 @@ import os
 
 import pytz
 
-<<<<<<< HEAD
-=======
 
->>>>>>> main
 from PIL import Image
 
 import io
