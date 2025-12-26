@@ -368,13 +368,13 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                         )
 
                 # Check Production/BOM Requirements
-                if is_production:
-                    # Using the classmethod from your ProductBombing model
-                    has_bom = ProductBombing.has_components(product.id)
-                    if not has_bom:
-                        errors.append(
-                            "BOM (Bill of Materials) data missing for Production"
-                        )
+                # if is_production:
+                #     # Using the classmethod from your ProductBombing model
+                #     has_bom = ProductBombing.has_components(product.id)
+                #     if not has_bom:
+                #         errors.append(
+                #             "BOM (Bill of Materials) data missing for Production"
+                #         )
 
                 if errors:
                     invalid_skus.append({"sku": sku_label, "reasons": errors})
@@ -473,28 +473,30 @@ def create_pendency_ticket_batch(user_id, user_role):
         invalid_skus = []
 
         # Check 1: Inventory + Production = BOM Required
-        is_production_inv = t_type in ("Inventory", "Pendency") and dept == "Production"
+        is_production_inv = (
+            t_type in ("Inventory", "Bulk", "Pendency") and dept == "Production"
+        )
 
-        if is_production_inv:
-            for i in items:
-                sku_id = i.get("sku_id")
-                if not sku_id:
-                    continue
+        # if is_production_inv:
+        #     for i in items:
+        #         sku_id = i.get("sku_id")
+        #         if not sku_id:
+        #             continue
 
-                product = db.session.get(Product, sku_id)
-                if not product:
-                    continue
+        #         product = db.session.get(Product, sku_id)
+        #         if not product:
+        #             continue
 
-                sku_name = product.sku or product.name or f"ID: {sku_id}"
-                reasons = []
+        #         sku_name = product.sku or product.name or f"ID: {sku_id}"
+        #         reasons = []
 
-                if is_production_inv and not ProductBombing.has_components(sku_id):
-                    reasons.append(
-                        "BOM (Bill of Materials) data missing for Production"
-                    )
+        #         if is_production_inv and not ProductBombing.has_components(sku_id):
+        #             reasons.append(
+        #                 "BOM (Bill of Materials) data missing for Production"
+        #             )
 
-                if reasons:
-                    invalid_skus.append({"sku": sku_name, "reasons": reasons})
+        #         if reasons:
+        #             invalid_skus.append({"sku": sku_name, "reasons": reasons})
 
         if invalid_skus:
             return APIResponse.respond(

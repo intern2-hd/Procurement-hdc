@@ -851,6 +851,7 @@ def export_inventory_items_csv(user_id, user_role):
             Product.name,
             Product.value,
             Product.utilization,
+            Product.available_stock.label("live_stock"),
             tag_alias.owners.label("owner_name"),
             tag_alias.name.label("collection_name"),
             avg_rate_subquery.c.average_run_rate,
@@ -886,6 +887,7 @@ def export_inventory_items_csv(user_id, user_role):
             Product.name,
             Product.value,
             Product.utilization,
+            Product.available_stock,
             tag_alias.owners,
             tag_alias.name,
             avg_rate_subquery.c.average_run_rate,
@@ -927,6 +929,7 @@ def export_inventory_items_csv(user_id, user_role):
         "Procurement Type",  # --- NEW ---
         "Value",
         "Utilization",
+        "Live Stock",
         f"Avg Run Rate ({start_date.strftime('%b %d')} - {end_date.strftime('%b %d')})",
     ]
     for i in range(7):
@@ -956,6 +959,7 @@ def export_inventory_items_csv(user_id, user_role):
                 row.procurement_types or "N/A",
                 row.value.value if row.value else "N/A",
                 row.utilization.value if row.utilization else "N/A",
+                row.live_stock,
                 f"{float(row.average_run_rate or 0.0):.2f}",
                 *stock_row_values,
             ]
