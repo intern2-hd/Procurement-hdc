@@ -46,9 +46,14 @@ class GateEntry(db.Model):
         nullable=False,
     )
 
+    is_physical_invoice_checked = db.Column(db.Boolean, default=False, nullable=True)
+    physical_invoice_checked_at = db.Column(db.DateTime, nullable=True)
+    physical_invoice_checked_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])
     updater = db.relationship("User", foreign_keys=[updated_by])
+    invoice_checker = db.relationship("User", foreign_keys=[physical_invoice_checked_by])
 
     def __repr__(self):
         return f"<GateEntry {self.id} | Gate Entry No: {self.gate_entry_no}>"

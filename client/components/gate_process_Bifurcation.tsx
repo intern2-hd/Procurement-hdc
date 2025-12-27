@@ -20,13 +20,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { UsersService } from "@/middleware";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
-import { Loader2, Search, X, LockOpen } from "lucide-react"; // Import LockOpen for the change button
+import { Loader2, Search, X, LockOpen, Check } from "lucide-react"; // Import LockOpen for the change button
 import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 import GrnUploadComponent from "./grn-upload-invoice";
 import PurchaseBookingComponent from "./purchase-booking-componant";
 import { set } from "date-fns";
+import { Checkbox } from "@radix-ui/react-checkbox";
 
 
 
@@ -349,7 +350,7 @@ export default function GateEntryBifurcation({ entry }) {
   // Lock status (based on if it was already processed)
   const [isLocked, setIsLocked] = useState(Boolean(entry?.process_type));
 
-  const [isVerified, setIsVerified] = useState(false);
+const [isPhysicalVerified, setIsPhysicalVerified] = useState(entry?.is_physical_invoice_checked || false);
 
   const [form, setForm] = useState({
     document_remarks: entry?.document_remarks || "",
@@ -523,11 +524,14 @@ export default function GateEntryBifurcation({ entry }) {
 
     grn_number: finalGrn,
     purchase_booking_number: finalPb,
+    is_physical_invoice_checked: isPhysicalVerified,
 
     remarks:
       (processType === "purchase_goods" || processType === "job_work")
         ? form.remarks
-        : form.document_remarks
+        : form.document_remarks,
+    
+        
   };
 
   // ❗ Only if user manually typed in GRN/PB fields (if you have them)
@@ -728,6 +732,17 @@ const handlePbSucess = async (PbNumber:any)=>{
 // --- END NEW LOGIC ---
 
 
+const currentStatus = entry?.status;
+
+const showVerificationAction = currentStatus === "pending_verification" && !isLocked;
+
+
+const isAlreadyVerified = ["processed","pending_grn", "pending_pb", "completed"].includes(currentStatus);
+// Show the section if a PO is selected and at least one invoice exists
+const hasInvoices = (newlyUploaded?.length || 0) + (previouslyUploaded?.length || 0) > 0;
+const showPhysicalSection = (processType === "purchase_goods" || processType === "job_work") && form.po_number && hasInvoices;
+
+
   return (
     <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg max-w-lg mx-auto">
       {/* HEADER */}
@@ -911,83 +926,65 @@ const handlePbSucess = async (PbNumber:any)=>{
 {/* INVOICE / GRN FLOW - Appears only if PO is selected */}
 {form.po_number && (
     <section className="space-y-4">
-        {shouldShowGrnUpload ? (
-    // 🚨 CASE 1: GRN Upload is the next required step
-    <div className="bg-yellow-50 dark:bg-yellow-950/50 p-4 rounded-lg border border-yellow-200 dark:border-yellow-800">
-        <div className="flex justify-between items-center mb-3">
-            <h4 className="font-bold text-yellow-800 dark:text-yellow-300">
-                Grn Required for Invoice: {targetInvoiceForGrn.file_name}
-            </h4>
-            <button
-                onClick={() => setShowGrnUI(false)}
-                className="text-red-600 hover:text-red-800 transition"
-            >
-                <X className="w-5 h-5" />
-            </button>
-        </div>
-
-        {/* --- PHYSICAL VERIFICATION CHECKBOX --- */}
-        <div className="flex items-start space-x-3 p-4 mb-4 bg-white dark:bg-gray-800 rounded-lg border border-yellow-300 shadow-sm">
-            <input
-                type="checkbox"
-                id="physical-verify"
-                className="mt-1 w-5 h-5 accent-yellow-600 cursor-pointer"
-                checked={isVerified}
-                onChange={(e) => setIsVerified(e.target.checked)}
-            />
-            <label 
-                htmlFor="physical-verify" 
-                className="text-sm font-semibold text-gray-700 dark:text-gray-200 cursor-pointer select-none"
-            >
-                Received and verified physical invoice
-                <p className="text-xs font-normal text-gray-500 mt-1">
-                    Please confirm you have checked the physical paper invoice before submitting the GRN.
-                </p>
-            </label>
-        </div>
-
-        {/* GRN Component is only visible/interactable after verification.
-           Using a ternary to show a prompt or the component.
-        */}
-        {isVerified ? (
-            <GrnUploadComponent
-                gateEntryData={entry}
-                invoiceData={targetInvoiceForGrn}
-                onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
-            />
+        {isAlreadyVerified ? (
+            <>
+                {/* CASE 1: GRN UPLOAD (With Close Button) */}
+                {shouldShowGrnUpload ? (
+                    <div className="bg-yellow-50 dark:bg-yellow-950/50 p-4 rounded-lg border border-yellow-200 dark:border-yellow-800">
+                        <div className="flex justify-between items-center mb-3">
+                            <h4 className="font-bold text-yellow-800 dark:text-yellow-300">
+                                GRN Required for Invoice: {targetInvoiceForGrn?.file_name}
+                            </h4>
+                            <button
+                                onClick={() => setShowGrnUI(false)} // 👈 Restored Close Button
+                                className="text-red-600 hover:text-red-800 transition"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+                        <GrnUploadComponent
+                            gateEntryData={entry}
+                            invoiceData={targetInvoiceForGrn}
+                            onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
+                        />
+                    </div>
+                ) : shouldShowPBUpload ? (
+                    /* CASE 2: PURCHASE BOOKING (With Close Button) */
+                    <div className="bg-blue-50 dark:bg-blue-950/50 p-4 rounded-lg border border-blue-200 dark:border-blue-800">
+                        <div className="flex justify-between items-center mb-3">
+                            <h4 className="font-bold text-blue-800 dark:text-blue-300 flex items-center">
+                                Purchase Booking Required: {targetInvoiceForPB?.file_name}
+                            </h4>
+                            <button
+                                onClick={() => setShowPbUI(false)} // 👈 Restored Close Button
+                                className="text-red-600 hover:text-red-800 transition"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+                        <PurchaseBookingComponent
+                            invoiceData={targetInvoiceForPB} 
+                            onPBSubmitSuccess={handlePbSucess}
+                        />
+                    </div>
+                ) : (
+                    /* Standard Invoice Listing */
+                    <InvoiceManagementSection 
+                        newlyUploaded={newlyUploaded}
+                        previouslyUploaded={previouslyUploaded}
+                        isLocked={isLocked}
+                        deleteLoading={deleteLoading}
+                        handleDeleteInvoice={handleDeleteInvoice}
+                        setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
+                        handleInvoiceUpload={handleInvoiceUpload} 
+                        isInvoiceDialogOpen={isInvoiceDialogOpen} 
+                        gateEntryId={entry?.id}
+                    />
+                )}
+            </>
         ) : (
-            <div className="text-center py-4 border-2 border-dashed border-yellow-300 rounded-lg bg-yellow-100/30">
-                <p className="text-sm text-yellow-700 font-medium">
-                    Check the box above to enable GRN submission
-                </p>
-            </div>
-        )}
-    </div>
-):
-        shouldShowPBUpload ? (
-            // 🚨 CASE 2: PURCHASE BOOKING is the next required step (Next Priority)
-            <div className="bg-blue-50 dark:bg-blue-950/50 p-4 rounded-lg border border-blue-200 dark:border-blue-800">
-                <h4 className="font-bold text-blue-800 dark:text-blue-300 mb-3 flex items-center">
-                    <span>
-    Purchase Booking Required for Invoice: {targetInvoiceForPB.file_name}
-  </span>
-
-  <button
-    onClick={() => setShowPbUI(false)}
-    className="text-red-600 hover:text-red-800 transition"
-  >
-    <X className="w-5 h-5" />
-  </button>
-                </h4>
-                <PurchaseBookingComponent
-                    invoiceData={targetInvoiceForPB} 
-                    onPBSubmitSuccess={handlePbSucess}
-                    
-                />
-            </div>
-        ) : (
-            // 🚨 CASE 2: RENDER STANDARD INVOICE UPLOAD/LISTING
-            <InvoiceManagementSection
+            /* IF NOT VERIFIED: Show standard Invoice Management so they can upload first */
+            <InvoiceManagementSection 
                 newlyUploaded={newlyUploaded}
                 previouslyUploaded={previouslyUploaded}
                 isLocked={isLocked}
@@ -997,11 +994,74 @@ const handlePbSucess = async (PbNumber:any)=>{
                 handleInvoiceUpload={handleInvoiceUpload} 
                 isInvoiceDialogOpen={isInvoiceDialogOpen} 
                 gateEntryId={entry?.id}
-
-
             />
         )}
     </section>
+)}
+
+
+{/* PHYSICAL VERIFICATION WORKFLOW */}
+{(showVerificationAction || isAlreadyVerified) && (
+  <div className={`mt-6 p-4 rounded-xl border-2 transition-all ${
+    isAlreadyVerified 
+      ? "bg-green-50 border-green-500 dark:bg-green-900/20" 
+      : "bg-orange-50 border-orange-400 dark:bg-orange-900/20 animate-pulse"
+  }`}>
+    
+    {isAlreadyVerified ? (
+      /* CASE: VERIFIED STATUS (Shows after status becomes pending_grn) */
+      <div className="flex items-center gap-3">
+        <div className="bg-green-500 rounded-full p-1 shadow-sm">
+          <Check className="h-4 w-4 text-white" />
+        </div>
+        <div>
+          <p className="text-sm font-bold text-green-900 dark:text-green-100 uppercase tracking-tight">
+            Physical Invoice Verified
+          </p>
+          <p className="text-xs text-green-700 dark:text-green-400">
+            Status: {currentStatus.replace('_', ' ').toUpperCase()}
+          </p>
+        </div>
+      </div>
+    ) : (
+      /* CASE: PENDING VERIFICATION (Shows when status is pending_verification) */
+      <div className="space-y-4">
+       
+<div className="flex items-start gap-3">
+  <div className="flex items-center justify-center shrink-0"> {/* Add this wrapper */}
+    <Checkbox 
+      id="physical-check"
+      checked={isPhysicalVerified}
+      onCheckedChange={(checked) => setIsPhysicalVerified(checked)}
+      // Added min-width and better border visibility
+      className="mt-1 h-6 w-6 shrink-0 border-2 border-orange-500 data-[state=checked]:bg-orange-600 data-[state=checked]:border-orange-600"
+    />
+  </div>
+  <div className="grid gap-1.5 leading-none">
+    <label 
+      htmlFor="physical-check" 
+      className="text-sm font-black text-orange-900 dark:text-orange-100 cursor-pointer uppercase select-none"
+    >
+      Verify Physical Invoice Receipt
+    </label>
+    <p className="text-xs text-orange-700 dark:text-orange-300 font-medium">
+      Action Required: Please confirm you have received the hard-copy invoice.
+    </p>
+  </div>
+</div>
+
+        {/* Dedicated Verification Submit Button */}
+        <Button 
+          size="sm"
+          className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold"
+          disabled={!isPhysicalVerified || submitLoading}
+          onClick={submitProcess}
+        >
+          {submitLoading ? <Loader2 className="animate-spin h-4 w-4" /> : "Verify & Move to GRN"}
+        </Button>
+      </div>
+    )}
+  </div>
 )}
 
       {/* SUBMIT / UPDATE / UNLOCK BUTTONS (Modified based on new invoice check) */}
