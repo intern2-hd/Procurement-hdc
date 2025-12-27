@@ -1530,6 +1530,7 @@ def safe_filename(name: str) -> str:
 
 
 
+
 def extract_text_from_pdf_or_image(file_path: str) -> str:
     try:
         ext = os.path.splitext(file_path)[1].lower()
@@ -1649,6 +1650,52 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # Memory cleanup for low RAM instances
     gc.collect() 
     return extracted
+
+
+
+def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #2563eb;">
+          <h2 style="color:#2563eb;">🚚 E-Way Bill Approval Required</h2>
+          <p>Hello <strong>{user_name}</strong>,</p>
+          <p>An E-Way Bill has been uploaded for your project and requires your approval for dispatch.</p>
+          
+          <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
+            <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
+            <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
+            <p style="margin:5px 0;"><strong>E-Way Bill No:</strong> {eway_bill_no or "Not Extracted"}</p>
+            <p style="margin:5px 0; color: #dc2626;"><strong>Deadline:</strong> {deadline_date or "N/A"}</p>
+          </div>
+
+          <p>Please click the button below to view the document:</p>
+          <div style="text-align: center; margin: 25px 0;">
+            <a href="{view_url}" style="background:#2563eb; color:white; padding:12px 25px; text-decoration:none; border-radius:5px; font-weight:bold; display:inline-block;">View E-Way Bill</a>
+          </div>
+
+          <p style="color:#6b7280; font-size:12px;">Tech Team - HDC.</p>
+        </div>
+      </body>
+    </html>
+    """
+
+@async_task
+def send_approval_mail_async(subject, recipients, html_body):
+    # Call setup_mail INSIDE here so the thread gets its own config
+    mail = setup_mail() 
+    
+    msg = Message(
+        subject=subject,
+        recipients=recipients,
+        html=html_body,
+        sender=os.getenv("MAIL_DEFAULT_SENDER")
+    )
+    
+    # Use the mail instance directly
+    with mail.connect() as conn:
+        conn.send(msg)
+    print("✅ Background email sent successfully") 
 
 
 
