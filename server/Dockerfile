@@ -47,9 +47,7 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 
 # ✅ Install Python deps (Torch CPU for EasyOCR)
-RUN pip install --no-cache-dir \
-    --extra-index-url https://download.pytorch.org/whl/cpu \
-    -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # ✅ Copy rest of project
 COPY . /app/
