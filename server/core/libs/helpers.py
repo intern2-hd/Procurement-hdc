@@ -1529,6 +1529,7 @@ def safe_filename(name: str) -> str:
 
 
 
+
 def extract_text_from_pdf_or_image(file_path: str) -> str:
     try:
         ext = os.path.splitext(file_path)[1].lower()
