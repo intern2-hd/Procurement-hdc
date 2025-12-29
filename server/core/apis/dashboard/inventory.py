@@ -838,6 +838,15 @@ def export_inventory_items_csv(user_id, user_role):
         .group_by(ProductDailyMetrics.product_id)
         .subquery()
     )
+    stock_snapshot_subquery = (
+        db.session.query(
+            ProductDailyMetrics.product_id,
+            ProductDailyMetrics.min_stock,
+            ProductDailyMetrics.max_stock,
+        )
+        .filter(ProductDailyMetrics.date == end_date)
+        .subquery()
+    )
 
     tag_alias = aliased(Tag)
     # --- NEW: Alias category and subcategory models ---
@@ -856,6 +865,8 @@ def export_inventory_items_csv(user_id, user_role):
             tag_alias.name.label("collection_name"),
             avg_rate_subquery.c.average_run_rate,
             metrics_cte.c.daily_metrics_json,
+            stock_snapshot_subquery.c.min_stock,
+            stock_snapshot_subquery.c.max_stock,
             # --- NEW: Select new columns ---
             category_alias.code.label("category_code"),
             subcategory_alias.code.label("subcategory_code"),
@@ -866,6 +877,10 @@ def export_inventory_items_csv(user_id, user_role):
         .outerjoin(tag_alias, ProductTag.tag)
         .outerjoin(metrics_cte, Product.id == metrics_cte.c.product_id)
         .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
+        .outerjoin(
+            stock_snapshot_subquery,
+            Product.id == stock_snapshot_subquery.c.product_id,
+        )
         # --- NEW: Add all joins ---
         .outerjoin(category_alias, Product.category == category_alias.id)
         .outerjoin(subcategory_alias, Product.sub_category == subcategory_alias.id)
@@ -894,6 +909,8 @@ def export_inventory_items_csv(user_id, user_role):
             metrics_cte.c.daily_metrics_json,
             category_alias.code,
             subcategory_alias.code,
+            stock_snapshot_subquery.c.min_stock,
+            stock_snapshot_subquery.c.max_stock,
         )
     )
 
@@ -930,6 +947,8 @@ def export_inventory_items_csv(user_id, user_role):
         "Value",
         "Utilization",
         "Live Stock",
+        "Min Stock (End Date)",
+        "Max Stock (End Date)",
         f"Avg Run Rate ({start_date.strftime('%b %d')} - {end_date.strftime('%b %d')})",
     ]
     for i in range(7):
@@ -960,6 +979,8 @@ def export_inventory_items_csv(user_id, user_role):
                 row.value.value if row.value else "N/A",
                 row.utilization.value if row.utilization else "N/A",
                 row.live_stock,
+                row.min_stock if row.min_stock is not None else "N/A",
+                row.max_stock if row.max_stock is not None else "N/A",
                 f"{float(row.average_run_rate or 0.0):.2f}",
                 *stock_row_values,
             ]

@@ -249,6 +249,13 @@ const getColumns = (
                     </span>
                   </div>
                   <div className="grid grid-cols-3 items-center gap-4">
+                    <span className="font-semibold text-sm">PO Owner</span>
+                    <span className="col-span-2 text-sm">
+                      {details.owner_name || "N/A"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 items-center gap-4">
                     <span className="font-semibold text-sm">PO Link</span>
                     <Link
                       href={`/procurement/mrs/${details.mr_id}`}
