@@ -42,14 +42,14 @@ interface Option {
 // --- Hardcoded options ---
 const productValues = ["HIGH", "LOW"];
 const productUtilizations = ["HIGH", "LOW"];
-const channelOptions: Option[] = [
-  { label: "Shopify", value: "Shopify" },
-  { label: "Nykaa Fashion", value: "Nykaa Fashion" },
-  { label: "Myntraa", value: "Myntraa" },
-  { label: "Nykaa", value: "Nykaa" },
-  { label: "Promotional", value: "Promotional" },
-  { label: "Amazon Easyship", value: "Amazon Easyship" },
-];
+// const channelOptions: Option[] = [
+//   { label: "Shopify", value: "Shopify" },
+//   { label: "Nykaa Fashion", value: "Nykaa Fashion" },
+//   { label: "Myntraa", value: "Myntraa" },
+//   { label: "Nykaa", value: "Nykaa" },
+//   { label: "Promotional", value: "Promotional" },
+//   { label: "Amazon Easyship", value: "Amazon Easyship" },
+// ];
 const PER_PAGE = 30;
 
 const SalesDashboardPage = () => {
@@ -68,6 +68,8 @@ const SalesDashboardPage = () => {
   const [collections, setCollections] = useState<ProductTag[]>([]);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const isInitialMount = useRef(true);
+  const [channelOptions, setChannelOptions] = useState<Option[]>([]);
+  const [isLoadingChannels, setIsLoadingChannels] = useState(true);
 
   // State for what the user is currently selecting ("draft state")
   const [filterSelections, setFilterSelections] = useState({
@@ -137,6 +139,26 @@ const SalesDashboardPage = () => {
       }
     };
     fetchDropdownData();
+  }, []);
+
+  useEffect(() => {
+    const fetchChannels = async () => {
+      try {
+        const res = await SalesService.getSalesChannels();
+        const options: Option[] = res.channels.map((channel: string) => ({
+          label: channel,
+          value: channel,
+        }));
+        setChannelOptions(options);
+      } catch (error) {
+        console.error("Failed to fetch channels:", error);
+        setChannelOptions([]);
+      } finally {
+        setIsLoadingChannels(false);
+      }
+    };
+
+    fetchChannels();
   }, []);
 
   useEffect(() => {
@@ -442,8 +464,9 @@ const SalesDashboardPage = () => {
             options={channelOptions}
             selected={filterSelections.channels}
             onChange={handleChannelChange}
-            placeholder="All Channels"
+            placeholder={isLoadingChannels ? "Loading channels..." : "All Channels"}
             className="w-[350px]"
+            disabled={isLoadingChannels}
           />
         </div>
         <Button type="submit" disabled={isLoading}>

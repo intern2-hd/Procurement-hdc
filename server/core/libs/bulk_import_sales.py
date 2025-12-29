@@ -91,11 +91,11 @@ def _validate_and_prepare_dataframe(df: pd.DataFrame):
 
     # Define required columns and their target database names
     required_cols = {
-        "order no": "order_no",
-        "channel name": "channel_name",
-        "order date": "order_date",
-        "item code": "item_code",
-        "orderqty": "order_quantity",
+        "order_no": "order_no",
+        "channel_name": "channel_name",
+        "order_date": "order_date",
+        "product_id": "item_code",
+        "product_qty": "order_quantity",
     }
 
     # Check for missing columns
