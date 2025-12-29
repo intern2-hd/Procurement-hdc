@@ -836,15 +836,20 @@ def get_po_vendor_details(user_id, user_role, order_number):
     # This is the query you provided, made secure with parameters
     sql_query = text(
         """
-        SELECT
-            mr.id as mr_id,
-            u.name as vendor_name,
-            u.phone_number as vendor_number
-        FROM "OpenPurchaseOrder" opo
-        JOIN "mr" mr ON opo.order_number = mr.po_number
-        JOIN "users" u ON mr.vendor_code = u.id
-        WHERE opo.order_number = :order_num
-        LIMIT 1;
+    SELECT
+        mr.id AS mr_id,
+        vendor_user.name AS vendor_name,
+        vendor_user.phone_number AS vendor_number,
+        split_part(owner_user.email, '@', 1) AS owner_name
+    FROM "OpenPurchaseOrder" opo
+    JOIN "mr" mr
+        ON opo.order_number = mr.po_number
+    JOIN "users" vendor_user
+        ON mr.vendor_code = vendor_user.id
+    JOIN "users" owner_user
+        ON mr.owner = owner_user.id
+    WHERE opo.order_number = :order_num
+    LIMIT 1;
     """
     )
 
@@ -862,6 +867,7 @@ def get_po_vendor_details(user_id, user_role, order_number):
             "mr_id": result.mr_id,
             "vendor_name": result.vendor_name,
             "vendor_number": result.vendor_number,
+            "owner_name": result.owner_name,
         }
         return APIResponse.respond(details, 200)
 
