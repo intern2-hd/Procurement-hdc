@@ -41,6 +41,12 @@ class Ticket(db.Model):
 
     # Ticket type
     ticket_type = db.Column(db.String(200), nullable=True, default="General")
+    is_final = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.text("false"),
+    )
 
     # Workflow/state fields (Existing fields)
     is_new = db.Column(db.Boolean, default=True, nullable=False)

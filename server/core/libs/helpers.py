@@ -435,6 +435,9 @@ def send_inventory_update_email(
         )
 
         action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
+        # action_url = (
+        #     f"http://127.0.0.1:8000/project/ticket/direct-update-status?token={token}"
+        # )
 
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
@@ -535,6 +538,72 @@ using the button below.
 
     except Exception as e:
         print(f"❌ Email FAILED: {e}")
+        return False
+
+
+def send_sent_sku_info_email(
+    main_recipients,
+    cc_recipients,
+    ticket_id,
+    sku_list,
+):
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not sku_list:
+            return False
+
+        subject = f"Ticket #{ticket_id} – Sent Quantities Update"
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{item['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">
+                    {item['qty']}
+                </td>
+            </tr>
+            """
+            for item in sku_list
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            The following SKUs have been <strong>sent</strong> for
+            <strong>Ticket #{ticket_id}</strong>.
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Sent Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Sent SKU mail failed: {e}")
         return False
 
 

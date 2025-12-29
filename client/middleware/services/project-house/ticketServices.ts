@@ -8,10 +8,16 @@ export type StatusUpdateBody = {
 };
 
 export type UpdateCompletionSkusPayload = {
-  is_final: boolean;
+  is_final?: boolean;
   completion_skus: SkuCompletionQty[];
 };
-
+export type UpdateSentSkusPayload = {
+  is_final?: boolean; // optional, as discussed
+  sent_skus: {
+    sku_id: number;
+    qty: number;
+  }[];
+};
 export type SkuCompletionQty = {
   sku_id: number;
   qty: number;
@@ -160,6 +166,23 @@ export class TicketServices {
       errors: {
         400: `Bad request: Invalid payload or SKU ID.`,
         403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket or SKUs not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static updateTicketSentSkus(
+    ticketId: number,
+    payload: UpdateSentSkusPayload,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/update-sent-skus/${ticketId}`,
+      body: payload,
+      errors: {
+        400: `Bad request: Invalid sent_skus payload.`,
+        403: `Forbidden`,
         404: `Ticket or SKUs not found.`,
         500: `Internal server error.`,
       },
