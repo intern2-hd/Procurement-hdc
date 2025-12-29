@@ -11,10 +11,9 @@ import os
 import pytz
 
 
-from PIL import Image
 
 import io
-import numpy as np
+
 
 
 import threading
@@ -27,6 +26,10 @@ from pypdf import PdfReader
 import pdfplumber
 from pdf2image import convert_from_path
 from typing import Dict, List, Optional
+
+import pytesseract
+import PIL.Image
+import gc
 
 
 def setup_mail():
@@ -932,24 +935,27 @@ def _norm(s: str) -> str:
 GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
 
 
-def extract_delivered_to_gstin(text):
+
+def extract_delivered_to_gstin(text: str) -> Optional[str]:
     """
-    Extract GSTIN specifically from Delivered To / Ship To block
+    Extract GSTIN that appears AFTER Delivered To / Ship To section
     """
     text = text.upper()
 
-    # Capture Delivered To block
-    block_match = re.search(
-        r"(DELIVERED\s+TO|SHIP\s+TO)(.*?)(GST\s*NO\.?|GSTIN)", text, re.DOTALL
-    )
-
-    if not block_match:
+    # Find Delivered To / Ship To position
+    m = re.search(r"(DELIVERED\s+TO|SHIP\s+TO)", text)
+    if not m:
         return None
 
-    delivered_block = block_match.group(0)
+    start_idx = m.end()
 
-    gst_match = re.search(GST_REGEX, delivered_block)
+    # Look ahead only in the next reasonable block (e.g. 1500 chars)
+    delivered_section = text[start_idx:start_idx + 1500]
+
+    gst_match = re.search(GST_REGEX, delivered_section)
     return gst_match.group(0) if gst_match else None
+
+
 
 
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
@@ -961,6 +967,9 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     text = ""
     for page in reader.pages:
         text += (page.extract_text() or "") + "\n"
+
+
+    print("Extracting Blinkit PDF fields...", text)    
 
     text = text.replace("\xa0", " ").strip()
     raw_lines = text.splitlines()
@@ -997,12 +1006,15 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     # ---------------------------------------------------------
     # GST NUMBER  (NEW)
     # ---------------------------------------------------------
-    gst_number = None
-    gst_match = re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
-    if gst_match:
-        gst_number = gst_match.group(0).strip()
+    all_gstins = re.findall(GST_REGEX, text)
 
+    gst_number = all_gstins[0] if all_gstins else None
     delivered_to_gst_no = extract_delivered_to_gstin(text)
+
+# Safety: avoid duplicate assignment
+    if delivered_to_gst_no == gst_number:
+        
+        delivered_to_gst_no = all_gstins[1] if len(all_gstins) > 1 else None
 
     # ---------------------------------------------------------
     # NET AMOUNT / TOTAL AMOUNT (NEW)
@@ -1582,43 +1594,18 @@ def safe_filename(name: str) -> str:
     return name
 
 
-_reader = None
-_reader_lock = threading.Lock()
 
 
-def get_easyocr_reader():
-    global _reader
 
-    if _reader is not None:
-        return _reader
 
-    with _reader_lock:
-        if _reader is None:
-            try:
-                import easyocr
-
-                _reader = easyocr.Reader(["en"], gpu=False, verbose=False)
-            except Exception as e:
-                current_app.logger.exception("EasyOCR init failed")
-                return None
-
-    return _reader
 
 
 def extract_text_from_pdf_or_image(file_path: str) -> str:
     try:
         ext = os.path.splitext(file_path)[1].lower()
-        reader = get_easyocr_reader()
-
-        # ---------- IMAGE ----------
-        if ext in [".jpg", ".jpeg", ".png"]:
-            if not reader:
-                return ""
-            results = reader.readtext(file_path, detail=0)
-            return "\n".join(results)
-
-        # ---------- TEXT PDF ----------
         full_text = ""
+
+        # 1. Try Extracting Digital Text First (Fast & 0 RAM cost)
         with pdfplumber.open(file_path) as pdf:
             for page in pdf.pages:
                 page_text = page.extract_text() or ""
@@ -1628,21 +1615,27 @@ def extract_text_from_pdf_or_image(file_path: str) -> str:
         if full_text.strip():
             return full_text.strip()
 
-        # ---------- SCANNED PDF OCR ----------
-        if not reader:
-            return ""
-
-        images = convert_from_path(file_path, dpi=300)
+        # 2. If Scanned, use Tesseract (Lightweight OCR)
+        # We lower the DPI to 200 to save RAM during conversion
+        images = convert_from_path(file_path, dpi=200) 
+        
         for img in images:
-            img_np = np.array(img)
-            ocr_lines = reader.readtext(img_np, detail=0)
-            full_text += "\n".join(ocr_lines) + "\n"
+            # Convert to grayscale to help Tesseract and save memory
+            img = img.convert('L') 
+            page_ocr = pytesseract.image_to_string(img)
+            full_text += page_ocr + "\n"
+            
+            # Explicitly clear image from memory
+            img.close() 
 
         return full_text.strip()
-
-    except Exception:
-        current_app.logger.exception("OCR extraction failed")
+    except Exception as e:
+        current_app.logger.exception(f"OCR failed: {e}")
         return ""
+
+
+
+
 
 
 def _clean_gstin(s: str) -> str:
@@ -1650,94 +1643,174 @@ def _clean_gstin(s: str) -> str:
 
 
 def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
+    # 1. Get Text (Optimized for speed/RAM)
     text = extract_text_from_pdf_or_image(file_path)
     text = text.replace("\xa0", " ").strip()
-
+    
     lines = [l.strip() for l in text.splitlines() if l.strip()]
     joined_text = " ".join(lines)
-
+    
     extracted = {}
 
     # --------------------------------------------------
-    # 1. E-WAY BILL NUMBER (handles split numbers)
+    # 1. E-WAY BILL NUMBER (Handle "Unique No." format)
     # --------------------------------------------------
-    eway_bill_no = None
-    m = re.search(r"Unique\s*No\s*([\d\s]{10,25})", text, re.I)
-    if m:
-        eway_bill_no = re.sub(r"\s+", "", m.group(1))
-
+    # In your log: "Unique No. 6220 2691 5669"
+    m = re.search(r"Unique\s*No\.?\s*([\d\s]{10,25})", text, re.I)
+    eway_bill_no = re.sub(r"\s+", "", m.group(1)) if m else None
     extracted["eway_bill_no"] = eway_bill_no
 
     # --------------------------------------------------
-    # 2. GSTIN OF SUPPLIER
+    # 2. GSTINs (Cleaned of spaces automatically)
     # --------------------------------------------------
-    supplier_gstin = None
-    m = re.search(r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15})", joined_text, re.I)
-    if m:
-        supplier_gstin = _clean_gstin(m.group(1))
+    # Supplier
+    supp_m = re.search(r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15,20})", joined_text, re.I)
+    extracted["gstin_of_suppliar"] = _clean_gstin(supp_m.group(1)) if supp_m else None
 
-    extracted["gstin_of_suppliar"] = supplier_gstin
-
-    # --------------------------------------------------
-    # 3. GSTIN OF RECIPIENT
-    # --------------------------------------------------
-    recipient_gstin = None
-    m = re.search(r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15})", joined_text, re.I)
-    if m:
-        recipient_gstin = _clean_gstin(m.group(1))
-
-    extracted["gstin_of_recipient"] = recipient_gstin
+    # Recipient (Handles "06AAF CG984..." from your log)
+    recp_m = re.search(r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15,20})", joined_text, re.I)
+    extracted["gstin_of_recipient"] = _clean_gstin(recp_m.group(1)) if recp_m else None
 
     # --------------------------------------------------
-    # 4. PLACE OF DELIVERY (STRICT BLOCK)
+    # 3. PLACE OF DELIVERY & PINCODE (Robust Logic)
     # --------------------------------------------------
     place_of_delivery = None
+    pincode = None
 
     for i, ln in enumerate(lines):
-        if re.search(r"Place\s*of\s*Delivery", ln, re.I):
-            block = []
-
-            for j in range(i + 1, min(i + 4, len(lines))):
-                if re.search(
-                    r"\b(Document|Transaction|Value|HSN|Reason|Transporter)\b",
-                    lines[j],
-                    re.I,
-                ):
-                    break
-                block.append(lines[j])
-
-            place_of_delivery = " ".join(block).strip()
+        if "Place of Delivery" in ln:
+            # First, check if address is on the SAME line
+            # "Place of Delivery Gurugram,HARYANA-124105"
+            content_on_same_line = re.sub(r"Place\s*of\s*Delivery", "", ln, flags=re.I).strip()
+            
+            if len(content_on_same_line) > 5:
+                place_of_delivery = content_on_same_line
+            else:
+                # Fallback to multi-line block if same-line is empty
+                block = []
+                for j in range(i + 1, min(i + 4, len(lines))):
+                    if re.search(r"\b(Document|Value|HSN|Transporter)\b", lines[j], re.I):
+                        break
+                    block.append(lines[j])
+                place_of_delivery = " ".join(block).strip()
             break
 
-    extracted["place_of_delivery"] = place_of_delivery
-
-    # --------------------------------------------------
-    # 5. PINCODE
-    # --------------------------------------------------
-    pincode = None
+    # Extract Pincode from the extracted place or from the broad text
     if place_of_delivery:
-        m = re.search(r"\b(\d{6})\b", place_of_delivery)
-        if m:
-            pincode = m.group(1)
+        pin_m = re.search(r"(\d{6})", place_of_delivery)
+        pincode = pin_m.group(1) if pin_m else None
+    
+    # Global fallback for Pincode if Place logic failed
+    if not pincode:
+        pin_m = re.search(r"Place\s*of\s*Delivery.*?(\d{6})", joined_text, re.I)
+        pincode = pin_m.group(1) if pin_m else None
 
+    extracted["place_of_delivery"] = place_of_delivery
     extracted["pincode_of_delivery"] = pincode
 
     # --------------------------------------------------
-    # 6. VALUE OF GOODS
+    # 4. VALUE OF GOODS
     # --------------------------------------------------
-    net_amount = None
-    m = re.search(r"Value\s*of\s*Goods\s*([\d,]+)", joined_text, re.I)
-    if m:
-        net_amount = float(m.group(1).replace(",", ""))
+    val_m = re.search(r"Value\s*of\s*Goods\s*([\d,.]+)", joined_text, re.I)
+    extracted["net_amount"] = float(val_m.group(1).replace(",", "")) if val_m else None
 
-    extracted["net_amount"] = net_amount
-
-    # --------------------------------------------------
-    # RAW DEBUG
-    # --------------------------------------------------
-    extracted["raw_extracted"] = {"text_sample": text[:3000]}
-
+    extracted["raw_extracted"] = {"text_sample": text[:1000]}
+    
+    # Memory cleanup for low RAM instances
+    gc.collect() 
     return extracted
+
+
+
+def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #2563eb;">
+          <h2 style="color:#2563eb;">🚚 E-Way Bill Approval Required</h2>
+          <p>Hello <strong>{user_name}</strong>,</p>
+          <p>An E-Way Bill has been uploaded for your project and requires your approval for dispatch.</p>
+          
+          <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
+            <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
+            <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
+            <p style="margin:5px 0;"><strong>E-Way Bill No:</strong> {eway_bill_no or "Not Extracted"}</p>
+            <p style="margin:5px 0; color: #dc2626;"><strong>Deadline:</strong> {deadline_date or "N/A"}</p>
+          </div>
+
+          <p>Please click the button below to view the document:</p>
+          <div style="text-align: center; margin: 25px 0;">
+            <a href="{view_url}" style="background:#2563eb; color:white; padding:12px 25px; text-decoration:none; border-radius:5px; font-weight:bold; display:inline-block;">View E-Way Bill</a>
+          </div>
+
+          <p style="color:#6b7280; font-size:12px;">Tech Team - HDC.</p>
+        </div>
+      </body>
+    </html>
+    """
+
+@async_task
+def send_approval_mail_async(subject, recipients, html_body):
+    # Call setup_mail INSIDE here so the thread gets its own config
+    mail = setup_mail() 
+    
+    msg = Message(
+        subject=subject,
+        recipients=recipients,
+        html=html_body,
+        sender=os.getenv("MAIL_DEFAULT_SENDER")
+    )
+    
+    # Use the mail instance directly
+    with mail.connect() as conn:
+        conn.send(msg)
+    print("✅ Background email sent successfully") 
+
+
+
+def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #2563eb;">
+          <h2 style="color:#2563eb;">🚚 E-Way Bill Approval Required</h2>
+          <p>Hello <strong>{user_name}</strong>,</p>
+          <p>An E-Way Bill has been uploaded for your project and requires your approval for dispatch.</p>
+          
+          <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
+            <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
+            <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
+            <p style="margin:5px 0;"><strong>E-Way Bill No:</strong> {eway_bill_no or "Not Extracted"}</p>
+            <p style="margin:5px 0; color: #dc2626;"><strong>Deadline:</strong> {deadline_date or "N/A"}</p>
+          </div>
+
+          <p>Please click the button below to view the document:</p>
+          <div style="text-align: center; margin: 25px 0;">
+            <a href="{view_url}" style="background:#2563eb; color:white; padding:12px 25px; text-decoration:none; border-radius:5px; font-weight:bold; display:inline-block;">View E-Way Bill</a>
+          </div>
+
+          <p style="color:#6b7280; font-size:12px;">Tech Team - HDC.</p>
+        </div>
+      </body>
+    </html>
+    """
+
+@async_task
+def send_approval_mail_async(subject, recipients, html_body):
+    # Call setup_mail INSIDE here so the thread gets its own config
+    mail = setup_mail() 
+    
+    msg = Message(
+        subject=subject,
+        recipients=recipients,
+        html=html_body,
+        sender=os.getenv("MAIL_DEFAULT_SENDER")
+    )
+    
+    # Use the mail instance directly
+    with mail.connect() as conn:
+        conn.send(msg)
+    print("✅ Background email sent successfully") 
 
 
 # def _read_file_to_dataframe(file):

@@ -37,10 +37,13 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
+from core.models.Project.Ticket import Ticket
+
+from difflib import SequenceMatcher
 
 
 
@@ -129,14 +132,13 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         for row in rows:
             product = Product.query.filter_by(blinkit_item_code=row["item_code"]).first()
 
-            original_qty = row.get("qty")
-            incremented_qty = int(original_qty) + 5
+            
 
             item = BlinkitFileItem(
                 file_id=file_record.id,
                 item_code=row["item_code"],
                 sku_id=product.id if product else None,
-                qty=incremented_qty,
+                qty=row.get("qty"),
                 mrp=row.get("mrp"),
                 barcode=row.get("barcode"),
                 product_description=row.get("product_description"),
@@ -306,7 +308,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         file_record.blinkit_customer_code = state_code
 
         file_record.gst_no = extracted.get("gst_number")
-        file_record.delivered_to_gst_no = extracted.get("delivered_to_gst_no")
+        
         file_record.net_amount = extracted.get("net_amount")
 
         # New PDF Upload Info
@@ -327,8 +329,9 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
             item.ship_phone = extracted.get("phone")
             item.ship_state = ship_state_name
             item.blinkit_customer_code = state_code
-
+            
             item.gst_no = extracted.get("gst_number")
+            item.delivered_to_gst_no = extracted.get("delivered_to_gst_no")
             item.net_amount = extracted.get("net_amount")
 
         db.session.commit()
@@ -1073,15 +1076,111 @@ def get_ewaybill_comparison(user_id, user_role, file_id):
             error=e
         )
 
+def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
+    """
+    Checks if two strings are similar based on a threshold (0 to 1).
+    0.7 (70%) is usually good for addresses.
+    """
+    if not str1 or not str2:
+        return False
+    
+    # Normalize strings: lowercase and strip extra whitespace
+    s1 = str(str1).lower().strip()
+    s2 = str(str2).lower().strip()
+    
+    # Calculate similarity ratio
+    ratio = SequenceMatcher(None, s1, s2).ratio()
+    return ratio >= threshold
 
 
+@Blinkit_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def approve_blinkit_dispatch(user_id, user_role,file_id):
+    try:
+        data = request.get_json()
+        force_approve = data.get("force_approve", False)
+        user_remarks = data.get("remarks", "")
+        delay_remark = data.get("delay_remark", "") # Get delay remark from body
+
+        blinkit_file = BlinkitFile.query.get_or_404(file_id)
+        ticket = Ticket.query.get(blinkit_file.ticket_id)
+        
+        
+        errors = []
+        warnings = []
+
+        full_now = get_ist_now()
+        # If full_now is a string, convert to object, then to date
+        if isinstance(full_now, str):
+            # Assumes format "YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DD"
+            current_date = datetime.strptime(full_now.split(' ')[0], "%Y-%m-%d").date()
+        else:
+            current_date = full_now.date()
+
+        errors = []
+        warnings = []
+
+        # 2. VALIDATE DEADLINE
+        is_delayed = False
+        if ticket.deadline_date and current_date > ticket.deadline_date:
+            is_delayed = True
+            if not delay_remark and not force_approve:
+                errors.append(f"Ticket is delayed. Deadline was {ticket.deadline_date}. Please provide a delay remark.")
 
 
+        # --- 2. DATA COMPARISON (Vinculum & E-Way) ---
+        vinc_data = VinculumInvoiceData.query.join(VinculumInvoice).filter(VinculumInvoice.blinkit_file_id == file_id).first()
+        eway_data = EWayBillData.query.join(EWayBill).filter(EWayBill.blinkit_file_id == file_id).first()
 
+        if vinc_data and vinc_data.comparison_result:
+            v_comp = vinc_data.comparison_result
+            if v_comp.get("net_amount", {}).get("match") is False:
+                errors.append(f"Vinculum Amount Mismatch")
+            if v_comp.get("ship_address", {}).get("match") is False:
+                if not is_similar(v_comp['ship_address']['blinkit'], v_comp['ship_address']['vinculum']):
+                    warnings.append("Shipping Address formatting differs significantly.")
 
+        if eway_data and eway_data.comparison_result:
+            e_comp = eway_data.comparison_result
+            if e_comp.get("net_amount", {}).get("match") is False:
+                errors.append(f"E-Way Amount Mismatch")
 
+        # --- 3. LOGIC DECISION ---
+        if errors and not force_approve:
+            return APIResponse.respond({
+                "status": "error",
+                "message": "Validation Failed",
+                "details": errors,
+                "is_delayed": is_delayed # Frontend can use this to show Delay Input
+            }, 400)
 
+        # --- 4. EXECUTE APPROVAL & STATUS UPDATE ---
+        blinkit_file.is_dispatched_approved = True
+        blinkit_file.dispatched_approved_at = full_now
+        blinkit_file.dispatched_approved_by = user_id
+        blinkit_file.approval_remarks = user_remarks
 
+        # Update Ticket Fields
+        ticket.status = "Completed"
+        ticket.state = "completed"
+        ticket.completion_date = full_now
+        
+        # Combine remarks: User approval remarks + Delay remarks
+        final_status_remark = f"Approved by {user_id}. {user_remarks}"
+        if delay_remark:
+            final_status_remark += f" | Delay Reason: {delay_remark}"
+        
+        ticket.status_remarks = final_status_remark
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Successfully Approved & Ticket Completed"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
 
 
     

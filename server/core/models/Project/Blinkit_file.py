@@ -29,15 +29,22 @@ class BlinkitFile(db.Model):
     uploaded_pdf_onedrive_id = db.Column(db.String(200), nullable=True)
 
 
+    is_dispatched_approved = db.Column(db.Boolean, default=False, nullable=True)
+    dispatched_approved_at = db.Column(db.DateTime, nullable=True)
+    dispatched_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    approval_remarks = db.Column(db.String(500), nullable=True)
+
+
     # relationship
     ticket = db.relationship("Ticket", backref="blinkit_files")
-    user = db.relationship("User")  # optional: if you want uploader info
+    user = db.relationship("User",foreign_keys=[uploaded_by])  # optional: if you want uploader info
     items = db.relationship(
         "BlinkitFileItem",
         backref="file",
         cascade="all, delete-orphan",
         lazy="dynamic"
     )
+    approver = db.relationship("User", foreign_keys=[dispatched_approved_by])
 
 
 
