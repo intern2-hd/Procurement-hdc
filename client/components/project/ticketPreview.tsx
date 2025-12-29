@@ -41,6 +41,7 @@ interface SkuCompletionQty {
   sku_id: number;
   qty: number; // This represents the completion_qty
   bin?: string;
+  sent_qty?: number;
   received_qty?: number; // NEW
   // is_final?: boolean;
 }
@@ -130,6 +131,7 @@ export default function TicketPreview({
   const [selectedCompletionTicketId, setSelectedCompletionTicketId] = useState<
     number | null
   >(null);
+  const [initialIsFinal, setInitialIsFinal] = useState<boolean | null>(null);
 
   // 🌟 NEW STATE for "View All Completion SKUs" modal (similar to skuViewDialogOpen)
   const [completionViewDialogOpen, setCompletionViewDialogOpen] = useState(false);
@@ -149,6 +151,14 @@ export default function TicketPreview({
   const [statusTickets, setStatusTickets] = useState<TicketBifurcation[]>(tickets);
 
   const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
+  const printableTypes = ["Inventory", "Pendency", "Bulk"];
+
+  const printableTicket = statusTickets.find((t) => t.project_id === viewTicketId);
+
+  const canPrintSkus =
+    printableTicket &&
+    printableTypes.includes(printableTicket.ticket_type) &&
+    printableTicket.assigned_department === "Production";
 
   const openStatusDialogForTicket = (ticket: TicketBifurcation) => {
     setActiveTicketId(ticket.project_id);
@@ -247,12 +257,14 @@ export default function TicketPreview({
           sku_id: s.sku_id,
           assigned_qty: s.qty || 0,
           qty: s.completion_qty || 0,
+          sent_qty: s.sent_qty || 0,
           bin: s.bin ?? "",
         }),
       );
 
       // 3. Set the state and open the dialog
       setSelectedCompletionTicketId(ticket.project_id);
+      setInitialIsFinal(detailedTicket.is_final);
       setEditingCompletionSkus(initialCompletionData);
       setCompletionDialogOpen(true);
     } catch (error) {
@@ -273,7 +285,15 @@ export default function TicketPreview({
 
     try {
       const { is_final, completion_skus } = payload;
-      const shouldLock = is_final !== null;
+      const selectedTicket = statusTickets.find(
+        (t) => t.project_id === selectedCompletionTicketId,
+      );
+      const isLockEligible =
+        ["Inventory", "Pendency", "Bulk"].includes(
+          selectedTicket?.ticket_type || "",
+        ) && selectedTicket?.assigned_department === "Production";
+      const isReceivedStage = completion_skus.some((s) => (s.sent_qty || 0) > 0);
+      const shouldLock = isLockEligible && isReceivedStage && is_final !== null;
 
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
@@ -307,9 +327,9 @@ export default function TicketPreview({
 
       toast.success(`✅ SKUs updated for ticket #${selectedCompletionTicketId}`);
 
-      const selectedTicket = statusTickets.find(
-        (t) => t.project_id === selectedCompletionTicketId,
-      );
+      // const selectedTicket = statusTickets.find(
+      //   (t) => t.project_id === selectedCompletionTicketId,
+      // );
 
       const printableTypes = ["Inventory", "Pendency", "Bulk"];
       const isPrintable =
@@ -650,6 +670,25 @@ export default function TicketPreview({
     } catch (error) {
       console.error("Excel download failed:", error);
     }
+  };
+  const handleSaveSentSkus = async (payload) => {
+    await TicketServices.updateTicketSentSkus(selectedCompletionTicketId, payload);
+
+    setStatusTickets((prev) =>
+      prev.map((t) =>
+        t.project_id === selectedCompletionTicketId
+          ? {
+              ...t,
+              skus: t.skus.map((s) => {
+                const sent = payload.sent_skus.find((x) => x.sku_id === s.sku_id);
+                return sent ? { ...s, sent_qty: sent.sent_qty } : s;
+              }),
+            }
+          : t,
+      ),
+    );
+
+    toast.success("Sent quantities saved");
   };
 
   const handlePrintSkus = () => {
@@ -1144,12 +1183,14 @@ export default function TicketPreview({
             </div>
 
             <DialogFooter className="pt-2 flex flex-col sm:flex-row justify-end gap-3">
-              <Button
-                onClick={handlePrintSkus}
-                className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
-              >
-                Print SKUs
-              </Button>
+              {canPrintSkus && (
+                <Button
+                  onClick={handlePrintSkus}
+                  className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
+                >
+                  Print SKUs
+                </Button>
+              )}
 
               <Button
                 variant="secondary"
@@ -1317,11 +1358,13 @@ export default function TicketPreview({
               initialValues={editingCompletionSkus}
               onSave={handleSaveCompletionSkus}
               onUnlock={handleUnlockCompletionTicket}
-              isUnlocked={isUnlocking}
+              initialIsFinal={initialIsFinal}
+              isUnlocking={isUnlocking}
               isCompletionTicket={isCompletionTicket}
               department={selectedTicket?.assigned_department} // Using your variable name
               ticketStatus={selectedTicket?.status}
               dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
+              onSaveSent={handleSaveSentSkus}
               ticketType={selectedTicket?.ticket_type}
               isLocked={isLocked}
             />
