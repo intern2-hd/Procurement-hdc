@@ -33,28 +33,36 @@ import gc
 
 
 def setup_mail():
-    current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
-    current_app.config["MAIL_PORT"] = os.getenv("MAIL_PORT")
-    current_app.config["MAIL_USE_TLS"] = False
-    current_app.config["MAIL_USE_SSL"] = True
-    current_app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
-    current_app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
-    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAIL_DEFAULT_SENDER")
+    # Only set these if they aren't already set to avoid race conditions
+    if not current_app.config.get("MAIL_SERVER"):
+        current_app.config.update(
+            MAIL_SERVER="smtp.gmail.com",
+            MAIL_PORT=int(os.getenv("MAIL_PORT", 465)),
+            MAIL_USE_TLS=False,
+            MAIL_USE_SSL=True,
+            MAIL_USERNAME=os.getenv("MAIL_USERNAME"),
+            MAIL_PASSWORD=os.getenv("MAIL_PASSWORD"),
+            MAIL_DEFAULT_SENDER=os.getenv("MAIL_DEFAULT_SENDER")
+        )
 
-    current_app.config["MAIL_DEBUG"] = False
+    # Initialize Mail with the app
     mail = Mail(current_app)
     return mail
 
 
 def async_task(func):
-    """Decorator to run function in background thread"""
-
+    """Decorator to run function in background thread with app context"""
     def wrapper(*args, **kwargs):
-        thread = threading.Thread(target=func, args=args, kwargs=kwargs, daemon=True)
+        # Capture the actual app object from the proxy
+        app = current_app._get_current_object()
+        thread = threading.Thread(
+            target=func, 
+            args=(app, *args), # Pass app as the first argument
+            kwargs=kwargs, 
+            daemon=True
+        )
         thread.start()
-
     return wrapper
-
 
 def get_ist_now():
     """Returns the current IST time as a datetime object."""
@@ -1599,7 +1607,6 @@ def safe_filename(name: str) -> str:
 
 
 
-
 def extract_text_from_pdf_or_image(file_path: str) -> str:
     try:
         ext = os.path.splitext(file_path)[1].lower()
@@ -1750,21 +1757,24 @@ def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
     """
 
 @async_task
-def send_approval_mail_async(subject, recipients, html_body):
-    # Call setup_mail INSIDE here so the thread gets its own config
-    mail = setup_mail() 
-    
-    msg = Message(
-        subject=subject,
-        recipients=recipients,
-        html=html_body,
-        sender=os.getenv("MAIL_DEFAULT_SENDER")
-    )
-    
-    # Use the mail instance directly
-    with mail.connect() as conn:
-        conn.send(msg)
-    print("✅ Background email sent successfully") 
+def send_approval_mail_async(app, subject, recipients, html_body):
+    # Establish the application context so current_app works inside setup_mail
+    with app.app_context():
+        try:
+            mail = setup_mail() 
+            
+            msg = Message(
+                subject=subject,
+                recipients=recipients,
+                html=html_body,
+                sender=app.config.get("MAIL_DEFAULT_SENDER")
+            )
+            
+            with mail.connect() as conn:
+                conn.send(msg)
+            print("✅ Background email sent successfully")
+        except Exception as e:
+            print(f"❌ Failed to send background email: {str(e)}") 
 
 
 

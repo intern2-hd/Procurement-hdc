@@ -80,9 +80,5 @@ class BlinkitFileItem(db.Model):
     delivered_to_gst_no = db.Column(db.String(50), nullable=True)
     
 
-
-
-
-
+ 
     
-
