@@ -509,6 +509,21 @@ def get_inventory_items(user_id, user_role):
     category_alias = aliased(productCategory)
     subcategory_alias = aliased(productSubCategory)
 
+    procurement_types_subquery = (
+        db.session.query(
+            ProductProcurementType.product_id,
+            func.string_agg(ProcurementType.name.distinct(), ", ").label(
+                "procurement_types_list"
+            ),
+        )
+        .join(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
+        )
+        .group_by(ProductProcurementType.product_id)
+        .subquery()
+    )
+
     # 5. Build the final paginated query from scratch.
     # We use OUTERJOINs to ensure we get all products, even those without tags.
     # Then, we filter the results using the subquery of IDs from step 1.
@@ -520,15 +535,14 @@ def get_inventory_items(user_id, user_role):
         .outerjoin(
             highest_rate_subquery, Product.id == highest_rate_subquery.c.product_id
         )
+        .outerjoin(
+            procurement_types_subquery,
+            Product.id == procurement_types_subquery.c.product_id,
+        )
         .outerjoin(productCategory, Product.category == productCategory.id)
         .outerjoin(productSubCategory, Product.sub_category == productSubCategory.id)
         # Eagerly load the M2M relationships (Tags and Procurement Types)
-        .options(
-            subqueryload(Product.tag_links).joinedload(ProductTag.tag),
-            subqueryload(Product.procurement_type_links).joinedload(
-                ProductProcurementType.procurement_type
-            ),
-        )
+        .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
         # Select the Product object and external fields
         .with_entities(
             Product,  # Select the ORM object
@@ -538,6 +552,17 @@ def get_inventory_items(user_id, user_role):
             metrics_cte.c.daily_metrics_json,
             productCategory.code.label("category_code"),
             productSubCategory.code.label("subcategory_code"),
+            procurement_types_subquery.c.procurement_types_list,
+        )
+        .group_by(
+            Product.id,
+            avg_rate_subquery.c.average_run_rate,
+            highest_rate_subquery.c.highest_run_rate,
+            highest_rate_subquery.c.highest_run_rate_date,
+            metrics_cte.c.daily_metrics_json,
+            productCategory.code,
+            productSubCategory.code,
+            procurement_types_subquery.c.procurement_types_list,
         )
     )
 
@@ -556,6 +581,10 @@ def get_inventory_items(user_id, user_role):
         avg_rate_subquery.c.average_run_rate.desc().nullslast(),
     )
 
+    paginated_query = paginated_query.filter(
+        Product.id.in_(filtered_product_ids_subquery)
+    )
+
     paginated_results = paginated_query.paginate(
         page=page, per_page=per_page, error_out=False
     )
@@ -570,6 +599,7 @@ def get_inventory_items(user_id, user_role):
         daily_metrics_json,
         category_code,
         subcategory_code,
+        procurement_types_list,
     ) in paginated_results.items:
 
         # --- NEW LOGIC: Extract the FIRST Owner/Collection from the ORM object ---
@@ -580,11 +610,14 @@ def get_inventory_items(user_id, user_role):
         collection_name = tag.name if tag and tag.name else "N/A"
 
         # NEW LOGIC: Extract ALL Procurement Types and join them
-        proc_types = [
-            pt_link.procurement_type.name
-            for pt_link in product.procurement_type_links
-            if pt_link.procurement_type
-        ]
+        # proc_types = [
+        #     pt_link.procurement_type.name
+        #     for pt_link in product.procurement_type_links
+        #     if pt_link.procurement_type
+        # ]
+        proc_types = (
+            procurement_types_list.split(", ") if procurement_types_list else []
+        )
 
         data_for_schema.append(
             {
