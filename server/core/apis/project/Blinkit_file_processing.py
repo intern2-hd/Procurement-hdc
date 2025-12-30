@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now,send_ewaybill_dispatch_approval_mail,send_approval_mail_async
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
@@ -189,6 +189,9 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             "uploaded_pdf_url": file_record.uploaded_pdf_url,
             "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
             "uploaded_pdf_onedrive_id": file_record.uploaded_pdf_onedrive_id,
+            "is_dispatched_approved": file_record.is_dispatched_approved,
+            "dispatched_approved_at":file_record.dispatched_approved_at,
+            
             "items": [
                 {
                     "id": i.id,
@@ -917,6 +920,10 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             return APIResponse.respond(
                 {"message": "Only PDF or Image files are allowed"}, 400
             )
+        
+       
+
+        
 
         # ------------------------------
         # Validate Blinkit File
@@ -926,6 +933,25 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
         ticket_id = blinkit_file.ticket.project_id
+
+
+
+        ticket = blinkit_file.ticket
+        if not ticket:
+            return APIResponse.respond({"message": "No ticket associated with this file"}, 404)
+
+        # Recipient = The Requester (Requester_id -> User)
+        recipient_user = ticket.requester  # Access via relationship owner
+        recipient_email = recipient_user.email if recipient_user else None
+        recipient_name = recipient_user.name if recipient_user else "Approver"
+
+        # Project Info
+        t_id = ticket.project_id
+        t_name = ticket.project_name or "Dispatch Project"
+        
+        # Deadline calculation (from Ticket table or default 48h)
+        deadline_str = ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else \
+                       (datetime.utcnow() + timedelta(hours=48)).strftime('%Y-%m-%d')
 
         # ------------------------------
         # TEMP SAVE FILE LOCALLY
@@ -1008,6 +1034,30 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
         if blinkit_item:
             comparison = compare_eway_with_blinkit(blinkit_item, eway_data)
             eway_data.comparison_result = comparison
+
+
+        email_subject = f"🚚 Action Required: E-Way Bill Approval | Ticket #{t_id} - {t_name}"
+        
+        email_html = send_ewaybill_dispatch_approval_mail(
+            user_name=recipient_email,
+            ticket_id=t_id,
+            project_name=t_name,
+            eway_bill_no=extracted.get("eway_bill_no"),
+            view_url=view_url,
+            deadline_date=deadline_str
+        )
+
+        # ------------------------------
+        # 3. Trigger Async Email
+        # ------------------------------
+        if recipient_email:
+            send_approval_mail_async(
+                subject=email_subject,
+                recipients=[recipient_email],
+                html_body=email_html
+            )
+        else:
+            print(f"⚠️ Skipping email: No requester email found for Ticket #{t_id}")    
 
         db.session.commit()
 
