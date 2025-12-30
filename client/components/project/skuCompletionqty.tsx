@@ -128,7 +128,7 @@ export default function SKUCompletionQtyEditor({
     const initialReprint: Record<number, number> = {};
     initialValues.forEach((i) => {
       initialMap[i.sku_id] = 0;
-      initialReprint[i.sku_id] = 0;
+      initialReprint[i.sku_id] = i.sent_qty || 0;
     });
     setReceivedQtyMap(initialMap);
     setReprintQtys(initialReprint);
@@ -187,11 +187,12 @@ export default function SKUCompletionQtyEditor({
   }, [skuList, receivedQtyMap]);
 
   const handleChange = useCallback(
-    (i: number, field: keyof SkuCompletionQty, value: number | string) => {
-      if (isLocked) return; // Prevent changes if saved
-      setSkuList((p) =>
-        p.map((item, idx) =>
-          idx === i
+    (skuId: number, field: keyof SkuCompletionQty, value: number | string) => {
+      if (isLocked) return;
+
+      setSkuList((prev) =>
+        prev.map((item) =>
+          item.sku_id === skuId
             ? {
                 ...item,
                 [field]:
@@ -203,6 +204,15 @@ export default function SKUCompletionQtyEditor({
     },
     [isLocked],
   );
+
+  const sortedSkuList = useMemo(() => {
+    return [...skuList].sort((a, b) => {
+      const sentA = sentQtyMap[a.sku_id] ?? a.sent_qty ?? 0;
+      const sentB = sentQtyMap[b.sku_id] ?? b.sent_qty ?? 0;
+
+      return sentB - sentA; // DESCENDING
+    });
+  }, [skuList, sentQtyMap]);
 
   const buildFinalSkuPayload = () => {
     return skuList.map((item) => {
@@ -309,7 +319,7 @@ export default function SKUCompletionQtyEditor({
   }, [ticketType, department]);
 
   const handleManualPrint = async () => {
-    const itemsToPrint = skuList.filter((v) => (v.qty || 0) > 0);
+    const itemsToPrint = sortedSkuList.filter((v) => (v.qty || 0) > 0);
 
     if (itemsToPrint.length === 0) {
       toast.error("Enter a quantity greater than 0 to print.");
@@ -509,9 +519,9 @@ export default function SKUCompletionQtyEditor({
               </div>
 
               <ScrollArea className="h-[400px] pr-2">
-                {skuList.map((item, i) => (
+                {sortedSkuList.map((item, i) => (
                   <div
-                    key={i}
+                    key={item.sku_id}
                     className={cn(
                       "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
                       isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
@@ -593,7 +603,9 @@ export default function SKUCompletionQtyEditor({
                                 ? "BIN Required"
                                 : "BIN"
                             }
-                            onChange={(e) => handleChange(i, "bin", e.target.value)}
+                            onChange={(e) =>
+                              handleChange(item.sku_id, "bin", e.target.value)
+                            }
                             className={cn(
                               "text-center rounded-lg shadow-sm uppercase bg-white dark:bg-gray-950 border-gray-300",
                               Number(item.qty) > 0 &&
@@ -804,7 +816,7 @@ export default function SKUCompletionQtyEditor({
 
           <ScrollArea className="h-[350px] pr-2 mt-2">
             <div className="space-y-3">
-              {skuList.map((item) => (
+              {sortedSkuList.map((item) => (
                 <div
                   key={item.sku_id}
                   className="flex items-center justify-between p-3 border rounded-lg bg-gray-50 dark:bg-gray-800/50"

@@ -1933,8 +1933,16 @@ def print_ticket_skus():
         if not ticket:
             return APIResponse.respond({"error": "Ticket not found"}, 404)
 
+        sent_skus = [s for s in ticket.skus if (s.sent_qty or 0) > 0]
+
+        if not sent_skus:
+            return APIResponse.respond(
+                {"error": "No sent SKUs available for printing"},
+                400,
+            )
+        sent_skus.sort(key=lambda s: s.sent_qty or 0, reverse=True)
         rows_html = ""
-        for idx, s in enumerate(ticket.skus, start=1):
+        for idx, s in enumerate(sent_skus, start=1):
             product = s.sku
             sku_val = product.sku if product else s.sku_id
             rows_html += f"""

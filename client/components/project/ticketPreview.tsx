@@ -152,6 +152,7 @@ export default function TicketPreview({
 
   const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
   const printableTypes = ["Inventory", "Pendency", "Bulk"];
+  const [printTicket, setPrintTicket] = useState<TicketBifurcation | null>(null);
 
   const printableTicket = statusTickets.find((t) => t.project_id === viewTicketId);
 
@@ -692,12 +693,20 @@ export default function TicketPreview({
   };
 
   const handlePrintSkus = () => {
+    if (!printTicket) return;
     const token = localStorage.getItem("token");
 
     const url = `${OpenAPI.BASE}/project/ticket/print-skus?project_id=${viewTicketId}`;
 
     window.open(url, "_blank");
   };
+
+  const canPrint = Boolean(
+    printTicket &&
+      printableTypes.includes(printTicket.ticket_type) &&
+      printTicket.assigned_department === "Production" &&
+      printTicket.skus.some((s) => (s.sent_qty || 0) > 0),
+  );
 
   return (
     <div className="max-w-[1400px] mx-auto px-6 py-8 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800">
@@ -946,6 +955,7 @@ export default function TicketPreview({
                             className="text-blue-500 hover:text-blue-400 transition-all duration-150 text-xs self-start"
                             onClick={() => {
                               setViewSkus(ticket.skus);
+                              setPrintTicket(ticket);
                               setViewTicketId(ticket.project_id);
                               setSkuViewDialogOpen(true);
                             }}
@@ -1186,9 +1196,14 @@ export default function TicketPreview({
               {canPrintSkus && (
                 <Button
                   onClick={handlePrintSkus}
-                  className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
+                  disabled={!canPrint}
+                  className={`flex-1 sm:flex-none ${
+                    canPrint
+                      ? "bg-blue-600 hover:bg-blue-700 text-white"
+                      : "bg-gray-300 text-gray-600 cursor-not-allowed"
+                  }`}
                 >
-                  Print SKUs
+                  {canPrint ? "Print SKUs" : "No sent SKUs to print"}
                 </Button>
               )}
 
