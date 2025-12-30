@@ -8,7 +8,7 @@ from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
 from core.models.procurement.gate_entry_point import GateEntry
-from sqlalchemy import func,or_,and_
+from sqlalchemy import func,or_,and_,exists
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from datetime import date
 from core.models.procurement.po_invoice import PoInvoice
@@ -118,19 +118,26 @@ def list_po_pending_entries(user_id, user_role):
         # list_po_pending_entries
         # Fixed base_filter for list_po_pending_entries
         base_filter = and_(
-    # 1. Handle Process Type: Include if it's NULL OR if it's not document/free_sample
+
     or_(
         GateEntry.process_type == None,
         GateEntry.process_type.notin_(["document", "free_sample"])
     ),
     
-    # 2. Handle the Pending Condition
+
+    # 2. The Pending Condition (Matches your "Parcel Identification" logic)
     or_(
         # Case A: No PO assigned yet
         or_(GateEntry.po_number == None, GateEntry.po_number == ""),
-        # Case B: PO exists but warehouse verification is pending
+        # Case B: PO exists but warehouse verification is pending (Explicitly False)
         GateEntry.is_physical_invoice_checked == False
-    )
+    ),
+
+    # 3. STAGE GATE: Exclude if already moved to Inward or PB stage
+    # This prevents items with GRNs from showing up in the "Pending PO" list
+    or_(GateEntry.grn_number == None, GateEntry.grn_number == ""),
+    or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
+
 )
 
 
@@ -312,7 +319,7 @@ def list_pb_uploaded_entries(user_id, user_role):
         # 2️⃣ Build Filter: 
         # Standard PO and GRN exist, but no PB number yet.
         # MUST EXCLUDE special process types and Challan IDs.
-        base_filter = and_(
+        standard_pb = and_(
             GateEntry.po_number.isnot(None),
             GateEntry.po_number != "",
 
@@ -325,6 +332,12 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.process_type.notin_(["document", "free_sample"]), # Skip auto-closed types
             GateEntry.id.notin_(challan_ids_subquery)                  # Skip Challans
         )
+
+        staus_pb = and_(
+            GateEntry.status == "Grn_done"
+        )
+
+        base_filter = or_(standard_pb,staus_pb)
 
         total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
@@ -369,13 +382,18 @@ def list_process_closed_entries(user_id, user_role):
         standard_closed = and_(
             GateEntry.po_number.isnot(None), GateEntry.po_number != "",
             GateEntry.grn_number.isnot(None), GateEntry.grn_number != "",
-            GateEntry.purchase_booking_number.isnot(None), GateEntry.purchase_booking_number != ""
+            GateEntry.purchase_booking_number.isnot(None), GateEntry.purchase_booking_number != "",
+            
+        )
+
+        staus_closed = and_(
+            GateEntry.status == "closed"
         )
 
         # Special workflow is finished (Document or Free Sample)
         auto_closed = GateEntry.process_type.in_(["document", "free_sample"])
 
-        base_filter = or_(standard_closed, auto_closed)
+        base_filter = or_(standard_closed, auto_closed,staus_closed)
 
         total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
@@ -600,7 +618,9 @@ def update_gate_entry_extra(user_id, user_role, id):
 
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
-            entry.status = "pb_done"
+
+            entry.status = "closed"
+
 
         entry.updated_by = user_id
 
@@ -627,46 +647,67 @@ def update_gate_entry_extra(user_id, user_role, id):
 
 def get_all_gate_entries_report():
     try:
-        # Use joinedload to fetch GateEntry and PoInvoice in ONE database hit
-        # This makes the API significantly faster for large datasets
+        # 1. Filter: Show only if it's NOT a document/sample AND PB is missing
+        # We use a subquery check to see if there are invoices without PB numbers
+        pending_pb_subquery = ~exists().where(
+            and_(
+                PoInvoice.gate_entry_id == GateEntry.id,
+                PoInvoice.purchase_booking_number != None,
+                PoInvoice.purchase_booking_number != ""
+            )
+        )
+
         query = (
             db.session.query(GateEntry)
             .options(joinedload(GateEntry.po_invoices))
+            # Filter out documents/samples as they don't follow the PO->GRN->PB flow
+            .filter(GateEntry.process_type.notin_(["document", "free_sample"]))
+            # Only include records where PB is not yet completed
+            .filter(pending_pb_subquery)
             .order_by(GateEntry.created_at.desc())
         )
         
-        # Optional: Add simple limit to prevent system crash if data is huge
-        limit = request.args.get('limit', 100, type=int)
-        entries = query.limit(limit).all()
+        # Removed hard limit to ensure all pending work is captured
+        entries = query.all()
 
         report_data = []
         for entry in entries:
-            # Aggregate GRN and PB details from all linked invoices
-            grn_details = [
+            # We want ALL invoices for these pending entries to see where they are stuck
+            invoice_details = [
                 {
                     "invoice_no": inv.file_name,
-                    "grn_no": inv.grn_number,
+                    "is_challan":inv.is_challan,
+                    "grn_no": inv.grn_number if inv.grn_number else "",
                     "grn_date": inv.grn_date.strftime("%Y-%m-%d") if inv.grn_date else None,
-                    "pb_no": inv.purchase_booking_number
+                    "pb_no": inv.purchase_booking_number if inv.purchase_booking_number else ""
                 } 
-                for inv in entry.po_invoices if inv.grn_number or inv.purchase_booking_number
+                for inv in entry.po_invoices
+
             ]
 
             report_data.append({
                 "ge_no": entry.gate_entry_no,
                 "created_at": entry.created_at.strftime("%Y-%m-%d %H:%M"),
                 "vendor": entry.vendor_name or entry.parcel_name,
-                "po_no": entry.po_number,
+
+                "po_no": entry.po_number if entry.po_number else "",
                 "status": entry.status,
+                "inward_type": entry.process_type, # Added inward_type
+
+                "ge_grn_number": entry.grn_number,
+                "ge_purchase_booking_number": entry.purchase_booking_number,
+
                 "verification": {
                     "verified": entry.is_physical_invoice_checked,
                     "verified_at": entry.physical_invoice_checked_at.strftime("%Y-%m-%d %H:%M") if entry.physical_invoice_checked_at else None,
                 },
-                "processing_details": grn_details
+
+                "processing_details": invoice_details
             })
 
         return APIResponse.respond({
-            "total_records": len(report_data),
+            "total_pending_records": len(report_data),
+
             "data": report_data
         }, 200)
 

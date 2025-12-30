@@ -74,3 +74,4 @@ class PoInvoice(db.Model):
     @classmethod
     def get_by_id(cls, id):
         return cls.query.filter_by(id=id).first()
+    
