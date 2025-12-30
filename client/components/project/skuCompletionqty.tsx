@@ -26,6 +26,7 @@ interface SkuCompletionQty {
   sku_id: number;
   qty: number;
   bin?: string;
+  sent_qty?: number;
   received_qty?: number;
   // is_final?: boolean;
 }
@@ -35,11 +36,16 @@ interface SkuCompletionQtyEditorProps {
   onClose: () => void;
   allSkus: Product[];
   initialValues?: SkuCompletionQty[];
+  initialIsFinal: boolean | null;
   onSave: (payload: {
     is_final: boolean;
     completion_skus: SkuCompletionQty[];
   }) => Promise<boolean> | void;
   onUnlock: () => Promise<void>;
+  onSaveSent: (payload: {
+    is_final: boolean | null;
+    sent_skus: { sku_id: number; sent_qty: number }[];
+  }) => Promise<void>;
   isUnlocking: boolean;
   dialogTitle?: string;
   isCompletionTicket?: boolean;
@@ -54,8 +60,10 @@ export default function SKUCompletionQtyEditor({
   onClose,
   allSkus,
   initialValues = [],
+  initialIsFinal,
   onSave,
   onUnlock,
+  onSaveSent,
   isUnlocking,
   dialogTitle = "Edit Completion Quantities",
   isCompletionTicket = false,
@@ -78,6 +86,21 @@ export default function SKUCompletionQtyEditor({
   const { user } = useStore();
   const currentUserId = user?.id;
   const currentUserRole = user?.role;
+  const [sentQtyMap, setSentQtyMap] = useState<Record<number, number>>({});
+
+  const isEligibleForSentStage = showBinField || showBulkBin;
+  const [isSavingSent, setIsSavingSent] = useState(false);
+
+  const isSentStage = useMemo(() => {
+    if (!isEligibleForSentStage) return false;
+    return skuList.every((s) => (s.sent_qty || 0) === 0);
+  }, [skuList, isEligibleForSentStage]);
+
+  const isReceivedStage = useMemo(() => {
+    if (!isEligibleForSentStage) return true;
+    return skuList.some((s) => (s.sent_qty || 0) > 0);
+  }, [skuList, isEligibleForSentStage]);
+  const skuColSpan = isSentStage ? "col-span-3" : "col-span-2";
 
   // ⭐ LIVE CHECK LOGIC:
   // If this is a production ticket, check if any SKU already has a completion quantity > 0
@@ -105,7 +128,7 @@ export default function SKUCompletionQtyEditor({
     const initialReprint: Record<number, number> = {};
     initialValues.forEach((i) => {
       initialMap[i.sku_id] = 0;
-      initialReprint[i.sku_id] = 0;
+      initialReprint[i.sku_id] = i.sent_qty || 0;
     });
     setReceivedQtyMap(initialMap);
     setReprintQtys(initialReprint);
@@ -113,6 +136,42 @@ export default function SKUCompletionQtyEditor({
     setError(isLocked ? "This ticket is locked and cannot be modified." : null);
     setShowConfirm(false);
   }, [initialValues, open, isLocked]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const sentInit: Record<number, number> = {};
+    initialValues.forEach((i) => {
+      sentInit[i.sku_id] = i.sent_qty || 0;
+    });
+    setSentQtyMap(sentInit);
+  }, [initialValues, open]);
+  useEffect(() => {
+    if (!open) return;
+
+    // SENT STAGE → force reset (ignore backend)
+    if (isSentStage) {
+      setIsFinalQty(null);
+      return;
+    }
+
+    // RECEIVED STAGE → hydrate from backend
+    setIsFinalQty(initialIsFinal ?? null);
+  }, [open, isSentStage, initialIsFinal]);
+  const hasSentReceivedMismatch = useMemo(() => {
+    if (isSentStage) return false; // not applicable
+
+    return skuList.some((item) => {
+      const sent = item.sent_qty || 0;
+      const received = receivedQtyMap[item.sku_id] || 0;
+
+      // Only validate SKUs that were actually sent
+      if (sent > 0) {
+        return received !== sent;
+      }
+      return false;
+    });
+  }, [skuList, receivedQtyMap, isSentStage]);
 
   const getDisplayQty = (item: SkuCompletionQty) => {
     const received = receivedQtyMap[item.sku_id] || 0;
@@ -128,11 +187,12 @@ export default function SKUCompletionQtyEditor({
   }, [skuList, receivedQtyMap]);
 
   const handleChange = useCallback(
-    (i: number, field: keyof SkuCompletionQty, value: number | string) => {
-      if (isLocked) return; // Prevent changes if saved
-      setSkuList((p) =>
-        p.map((item, idx) =>
-          idx === i
+    (skuId: number, field: keyof SkuCompletionQty, value: number | string) => {
+      if (isLocked) return;
+
+      setSkuList((prev) =>
+        prev.map((item) =>
+          item.sku_id === skuId
             ? {
                 ...item,
                 [field]:
@@ -144,6 +204,15 @@ export default function SKUCompletionQtyEditor({
     },
     [isLocked],
   );
+
+  const sortedSkuList = useMemo(() => {
+    return [...skuList].sort((a, b) => {
+      const sentA = sentQtyMap[a.sku_id] ?? a.sent_qty ?? 0;
+      const sentB = sentQtyMap[b.sku_id] ?? b.sent_qty ?? 0;
+
+      return sentB - sentA; // DESCENDING
+    });
+  }, [skuList, sentQtyMap]);
 
   const buildFinalSkuPayload = () => {
     return skuList.map((item) => {
@@ -160,6 +229,12 @@ export default function SKUCompletionQtyEditor({
 
   const handleSaveAttempt = () => {
     if (isLocked) return;
+    if (!isSentStage && hasSentReceivedMismatch) {
+      setError(
+        "Received quantity must exactly match Sent quantity for all dispatched SKUs.",
+      );
+      return;
+    }
     if (showBinField || showBulkBin) {
       if (isFinalQty === null) {
         setError("Please select whether this is a Final or Partial receipt.");
@@ -244,7 +319,7 @@ export default function SKUCompletionQtyEditor({
   }, [ticketType, department]);
 
   const handleManualPrint = async () => {
-    const itemsToPrint = skuList.filter((v) => (v.qty || 0) > 0);
+    const itemsToPrint = sortedSkuList.filter((v) => (v.qty || 0) > 0);
 
     if (itemsToPrint.length === 0) {
       toast.error("Enter a quantity greater than 0 to print.");
@@ -273,6 +348,60 @@ export default function SKUCompletionQtyEditor({
       toast.error("Failed to generate labels.");
     }
   };
+
+  const handleSaveSent = async () => {
+    if (isLocked) return;
+    if (isSavingSent) return;
+
+    // ✅ Validate: at least one SKU must be sent
+    const hasAnySent = skuList.some((s) => (sentQtyMap[s.sku_id] || 0) > 0);
+
+    if (!hasAnySent) {
+      setError("Enter sent quantity for at least one SKU.");
+      return;
+    }
+
+    // ✅ is_final must be chosen (sent stage rule)
+    if (isFinalQty === null) {
+      setError("Please select Final / Not Final before saving sent quantities.");
+      return;
+    }
+
+    setError(null);
+    setIsSavingSent(true);
+
+    const payload = {
+      is_final: isFinalQty,
+      sent_skus: skuList
+        .map((s) => ({
+          sku_id: s.sku_id,
+          sent_qty: sentQtyMap[s.sku_id] || 0,
+        }))
+        .filter((s) => s.sent_qty > 0), // 🔥 send ONLY meaningful rows
+    };
+
+    try {
+      await onSaveSent(payload);
+
+      // ✅ Update local skuList so stage flips immediately
+      setSkuList((prev) =>
+        prev.map((s) => ({
+          ...s,
+          sent_qty: sentQtyMap[s.sku_id] || 0,
+        })),
+      );
+
+      toast.success("Sent quantities saved successfully");
+
+      // ✅ CLOSE dialog on success
+      onClose();
+    } catch (e) {
+      toast.error("Failed to save sent quantities");
+    } finally {
+      setIsSavingSent(false);
+    }
+  };
+
   const handleReprintSubmit = async () => {
     const itemsToPrint = skuList.filter(
       (item) => (reprintQtys[item.sku_id] || 0) > 0,
@@ -342,7 +471,7 @@ export default function SKUCompletionQtyEditor({
 
                   <div className="relative">
                     <select
-                      disabled={isLocked}
+                      disabled={isLocked || isReceivedStage}
                       value={isFinalQty === null ? "" : String(isFinalQty)}
                       onChange={(e) =>
                         setIsFinalQty(
@@ -375,25 +504,30 @@ export default function SKUCompletionQtyEditor({
               )}
 
               <div className="grid grid-cols-12 gap-4 text-sm font-semibold text-gray-500 dark:text-gray-400 border-b pb-3 mb-4 dark:border-gray-700">
-                <div className="col-span-3">SKU / UOM</div>
+                <div className={cn(skuColSpan)}>SKU / UOM</div>
                 <div className="col-span-2 text-center">Assigned</div>
                 <div className="col-span-2 text-center">Qty Completed</div>
-                <div className="col-span-3 text-center">Qty Received</div>
-                {(showBinField || showBulkBin) && (
+                {isEligibleForSentStage && (
+                  <div className="col-span-2 text-center">Qty Sent</div>
+                )}
+                {!isSentStage && (
+                  <div className="col-span-2 text-center">Qty Received</div>
+                )}
+                {!isSentStage && (showBinField || showBulkBin) && (
                   <div className="col-span-2 text-center">BIN</div>
                 )}
               </div>
 
               <ScrollArea className="h-[400px] pr-2">
-                {skuList.map((item, i) => (
+                {sortedSkuList.map((item, i) => (
                   <div
-                    key={i}
+                    key={item.sku_id}
                     className={cn(
                       "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
                       isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
                     )}
                   >
-                    <div className="col-span-3">
+                    <div className={cn(skuColSpan)}>
                       <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
                         {getSkuLabel(item.sku_id)}
                       </p>
@@ -413,22 +547,42 @@ export default function SKUCompletionQtyEditor({
                         className="text-center font-semibold bg-gray-100 cursor-not-allowed"
                       />
                     </div>
-                    <div className="col-span-3">
-                      <Input
-                        type="number"
-                        min={0}
-                        disabled={isLocked}
-                        value={receivedQtyMap[item.sku_id] || 0}
-                        onChange={(e) =>
-                          setReceivedQtyMap((prev) => ({
-                            ...prev,
-                            [item.sku_id]: Number(e.target.value) || 0,
-                          }))
-                        }
-                        className="text-center font-semibold"
-                      />
-                    </div>
-                    {(showBinField || showBulkBin) && (
+                    {isEligibleForSentStage && (
+                      <div className="col-span-2">
+                        <Input
+                          type="number"
+                          min={0}
+                          disabled={!isSentStage || isLocked}
+                          value={sentQtyMap[item.sku_id] || 0}
+                          onChange={(e) =>
+                            setSentQtyMap((p) => ({
+                              ...p,
+                              [item.sku_id]: Number(e.target.value) || 0,
+                            }))
+                          }
+                          className="text-center font-semibold"
+                        />
+                      </div>
+                    )}
+
+                    {!isSentStage && (
+                      <div className="col-span-2">
+                        <Input
+                          type="number"
+                          min={0}
+                          disabled={isLocked || isSentStage}
+                          value={receivedQtyMap[item.sku_id] || 0}
+                          onChange={(e) =>
+                            setReceivedQtyMap((prev) => ({
+                              ...prev,
+                              [item.sku_id]: Number(e.target.value) || 0,
+                            }))
+                          }
+                          className="text-center font-semibold"
+                        />
+                      </div>
+                    )}
+                    {!isSentStage && (showBinField || showBulkBin) && (
                       <div className="col-span-2">
                         {showBulkBin ? (
                           // 🔒 BULK BIN — READ ONLY
@@ -442,14 +596,16 @@ export default function SKUCompletionQtyEditor({
                           // ✍️ INVENTORY / PRODUCTION BIN — EDITABLE
                           <Input
                             type="text"
-                            disabled={isLocked}
+                            disabled={isLocked || isSentStage}
                             value={item.bin ?? ""}
                             placeholder={
                               Number(getDisplayQty(item)) > 0
                                 ? "BIN Required"
                                 : "BIN"
                             }
-                            onChange={(e) => handleChange(i, "bin", e.target.value)}
+                            onChange={(e) =>
+                              handleChange(item.sku_id, "bin", e.target.value)
+                            }
                             className={cn(
                               "text-center rounded-lg shadow-sm uppercase bg-white dark:bg-gray-950 border-gray-300",
                               Number(item.qty) > 0 &&
@@ -479,6 +635,13 @@ export default function SKUCompletionQtyEditor({
               )}
 
               <DialogFooter className="pt-6 gap-3">
+                <Button
+                  variant="secondary"
+                  onClick={onClose}
+                  className="rounded-xl"
+                >
+                  {isLocked ? "Close" : "Cancel"}
+                </Button>
                 {canUnlock && (
                   <Button
                     variant="destructive"
@@ -489,14 +652,15 @@ export default function SKUCompletionQtyEditor({
                     {isUnlocking ? "Unlocking..." : "Unlock Ticket"}
                   </Button>
                 )}
-
-                <Button
-                  variant="secondary"
-                  onClick={onClose}
-                  className="rounded-xl"
-                >
-                  {isLocked ? "Close" : "Cancel"}
-                </Button>
+                {isSentStage && !isLocked && (
+                  <Button
+                    onClick={handleSaveSent}
+                    disabled={isSavingSent}
+                    className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl px-8"
+                  >
+                    {isSavingSent ? "Saving..." : "Save Sent"}
+                  </Button>
+                )}
                 {isLocked && canPrint && (
                   <Button
                     variant="outline"
@@ -521,7 +685,7 @@ export default function SKUCompletionQtyEditor({
                     Reprint Labels
                   </Button>
                 )}
-                {!isLocked && (
+                {isReceivedStage && !isLocked && (
                   <Button
                     onClick={handleSaveAttempt}
                     className="bg-purple-600 hover:bg-purple-700 text-white rounded-xl px-8"
@@ -652,7 +816,7 @@ export default function SKUCompletionQtyEditor({
 
           <ScrollArea className="h-[350px] pr-2 mt-2">
             <div className="space-y-3">
-              {skuList.map((item) => (
+              {sortedSkuList.map((item) => (
                 <div
                   key={item.sku_id}
                   className="flex items-center justify-between p-3 border rounded-lg bg-gray-50 dark:bg-gray-800/50"

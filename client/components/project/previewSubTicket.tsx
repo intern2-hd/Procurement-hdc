@@ -27,6 +27,7 @@ import useSearchStore from "@/stores/searchStore";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
 import { sub } from "date-fns";
 import StatusDialog from "./statusDialog";
+import { OpenAPI } from "@/middleware/core/OpenAPI";
 
 interface SkuQty {
   sku_id: number;
@@ -50,6 +51,7 @@ interface SkuCompletionQty {
   sku_id: number;
   qty: number;
   bin?: string;
+  sent_qty?: number;
   received_qty?: number;
   // is_final?: boolean;
 }
@@ -90,6 +92,7 @@ export default function PreviewSubTicket({
   const [skuViewDialogOpen, setSkuViewDialogOpen] = useState(false);
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
+  const [initialIsFinal, setInitialIsFinal] = useState<boolean | null>(null);
 
   const [openStatusDialog, setOpenStatusDialog] = useState(false);
   const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
@@ -139,6 +142,15 @@ export default function PreviewSubTicket({
   const closedStatuses = ["Completed", "Cancelled"];
 
   const isSaving = statusUpdating === subTickets.project_id;
+  const printableTypes = ["Inventory", "Pendency", "Bulk"];
+
+  const printableTicket = statusTickets.find((t) => t.project_id === viewTicketId);
+  const [printTicket, setPrintTicket] = useState<TicketBifurcation | null>(null);
+
+  const canPrintSkus =
+    printableTicket &&
+    printableTypes.includes(printableTicket.ticket_type) &&
+    printableTicket.assigned_department === "Production";
 
   const openStatusDialogForTicket = (ticket: TicketBifurcation) => {
     setActiveTicketId(ticket.project_id);
@@ -344,22 +356,27 @@ export default function PreviewSubTicket({
     );
   };
 
-  const handleEditCompletionSkus = (ticket: TicketBifurcation) => {
-    setSelectedCompletionTicketId(ticket.project_id); // Map the ticket SKUs to the SkuCompletionQty format
-    const initialData: SkuCompletionQty[] = Array.isArray(ticket.skus)
-      ? ticket.skus.map((s) => ({
-          sku_id: s.sku_id,
-          assigned_qty: s.qty, // Original required quantity
-          qty: s.completion_qty || 0, // Current completion quantity
-        }))
-      : [];
-    setEditingCompletionSkus(
-      initialData.length > 0
-        ? initialData
-        : [{ sku_id: 0, qty: 0, assigned_qty: 0 }],
-    );
-    setCompletionDialogOpen(true);
-  }; // ✨ NEW: Handler to save the Completion Qty
+  const handleEditCompletionSkus = async (ticket: TicketBifurcation) => {
+    try {
+      const detailedTicket = await TicketServices.getTicketById(ticket.project_id);
+
+      const initialData: SkuCompletionQty[] = detailedTicket.skus.map((s) => ({
+        sku_id: s.sku_id,
+        assigned_qty: s.qty,
+        qty: s.completion_qty || 0,
+        sent_qty: s.sent_qty || 0, // ✅ REQUIRED
+        bin: s.bin ?? "",
+      }));
+
+      setSelectedCompletionTicketId(ticket.project_id);
+      setEditingCompletionSkus(initialData);
+      setInitialIsFinal(detailedTicket.is_final ?? null); // ✅ REQUIRED
+      setCompletionDialogOpen(true);
+    } catch (e) {
+      console.error("Failed to load ticket", e);
+      toast.error("Failed to load ticket details");
+    }
+  };
 
   const handleSaveCompletionSkus = async (payload: {
     is_final: boolean;
@@ -369,7 +386,15 @@ export default function PreviewSubTicket({
 
     try {
       const { is_final, completion_skus } = payload;
-      const shouldLock = is_final !== null;
+      const selectedTicket = statusTickets.find(
+        (t) => t.project_id === selectedCompletionTicketId,
+      );
+      const isLockEligible =
+        ["Inventory", "Pendency", "Bulk"].includes(
+          selectedTicket?.ticket_type || "",
+        ) && selectedTicket?.assigned_department === "Production";
+      const isReceivedStage = completion_skus.some((s) => (s.sent_qty || 0) > 0);
+      const shouldLock = isLockEligible && isReceivedStage && is_final !== null;
 
       // 2. Call the new service method
       await TicketServices.updateTicketCompletionSkus(
@@ -404,9 +429,9 @@ export default function PreviewSubTicket({
 
       toast.success(`✅ SKUs updated for ticket #${selectedCompletionTicketId}`);
 
-      const selectedTicket = statusTickets.find(
-        (t) => t.project_id === selectedCompletionTicketId,
-      );
+      // const selectedTicket = statusTickets.find(
+      //   (t) => t.project_id === selectedCompletionTicketId,
+      // );
 
       const printableTypes = ["Inventory", "Pendency", "Bulk"];
       const isPrintable =
@@ -450,6 +475,25 @@ export default function PreviewSubTicket({
       toast.error("Failed to save or print labels");
       return false;
     }
+  };
+  const handleSaveSentSkus = async (payload) => {
+    await TicketServices.updateTicketSentSkus(selectedCompletionTicketId, payload);
+
+    setStatusTickets((prev) =>
+      prev.map((t) =>
+        t.project_id === selectedCompletionTicketId
+          ? {
+              ...t,
+              skus: t.skus.map((s) => {
+                const sent = payload.sent_skus.find((x) => x.sku_id === s.sku_id);
+                return sent ? { ...s, sent_qty: sent.sent_qty } : s;
+              }),
+            }
+          : t,
+      ),
+    );
+
+    toast.success("Sent quantities saved");
   };
 
   const handleUnlockCompletionTicket = async () => {
@@ -521,6 +565,20 @@ export default function PreviewSubTicket({
   const createLink = isGlobalView
     ? "/project-house/add-ticket"
     : `/project-house/add-sub-ticket/${parentTicket.project_id}`;
+
+  const handlePrintSkus = () => {
+    if (!viewTicketId) return;
+    if (!printTicket) return;
+
+    const url = `${OpenAPI.BASE}/project/ticket/print-skus?project_id=${viewTicketId}`;
+    window.open(url, "_blank");
+  };
+  const canPrint = Boolean(
+    printTicket &&
+      printableTypes.includes(printTicket.ticket_type) &&
+      printTicket.assigned_department === "Production" &&
+      printTicket.skus.some((s) => (s.sent_qty || 0) > 0),
+  );
 
   return (
     <div className="p-6 bg-gradient-to-b from-gray-900 to-gray-950 text-gray-100 rounded-2xl shadow-2xl border border-gray-800">
@@ -745,6 +803,7 @@ export default function PreviewSubTicket({
                             size="xs"
                             onClick={() => {
                               setViewSkus(ticket.skus);
+                              setPrintTicket(ticket);
                               setViewTicketId(ticket.project_id);
                               setSkuViewDialogOpen(true);
                             }}
@@ -937,12 +996,21 @@ export default function PreviewSubTicket({
             })}
           </div>
 
-          <DialogFooter className="pt-4">
-            <Button
-              variant="secondary"
-              onClick={() => setSkuViewDialogOpen(false)}
-              className="bg-gray-800 text-gray-200 hover:bg-gray-700 w-full"
-            >
+          <DialogFooter className="pt-4 flex gap-3">
+            {canPrintSkus && (
+              <Button
+                onClick={handlePrintSkus}
+                disabled={!canPrint}
+                className={`flex-1 sm:flex-none ${
+                  canPrint
+                    ? "bg-blue-600 hover:bg-blue-700 text-white"
+                    : "bg-gray-300 text-gray-600 cursor-not-allowed"
+                }`}
+              >
+                {canPrint ? "Print SKUs" : "No sent SKUs to print"}
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setSkuViewDialogOpen(false)}>
               Close
             </Button>
           </DialogFooter>
@@ -1098,6 +1166,7 @@ export default function PreviewSubTicket({
             onClose={() => setCompletionDialogOpen(false)}
             allSkus={allSkus}
             initialValues={editingCompletionSkus}
+            initialIsFinal={initialIsFinal}
             onSave={handleSaveCompletionSkus}
             onUnlock={handleUnlockCompletionTicket}
             isUnlocking={isUnlocking}
@@ -1105,6 +1174,7 @@ export default function PreviewSubTicket({
             department={selectedTicket?.assigned_department} // Using your variable name
             ticketStatus={selectedTicket?.status}
             dialogTitle={`Add Completion Qty for Ticket #${selectedCompletionTicketId}`}
+            onSaveSent={handleSaveSentSkus}
             ticketType={selectedTicket?.ticket_type}
             isLocked={isLocked}
           />

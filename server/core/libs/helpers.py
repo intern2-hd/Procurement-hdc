@@ -443,6 +443,9 @@ def send_inventory_update_email(
         )
 
         action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
+        # action_url = (
+        #     f"http://127.0.0.1:8000/project/ticket/direct-update-status?token={token}"
+        # )
 
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
@@ -543,6 +546,72 @@ using the button below.
 
     except Exception as e:
         print(f"❌ Email FAILED: {e}")
+        return False
+
+
+def send_sent_sku_info_email(
+    main_recipients,
+    cc_recipients,
+    ticket_id,
+    sku_list,
+):
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not sku_list:
+            return False
+
+        subject = f"Ticket #{ticket_id} – Sent Quantities Update"
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{item['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">
+                    {item['qty']}
+                </td>
+            </tr>
+            """
+            for item in sku_list
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            The following SKUs have been <strong>sent</strong> for
+            <strong>Ticket #{ticket_id}</strong>.
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Sent Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Sent SKU mail failed: {e}")
         return False
 
 
@@ -1706,6 +1775,52 @@ def send_approval_mail_async(app, subject, recipients, html_body):
             print("✅ Background email sent successfully")
         except Exception as e:
             print(f"❌ Failed to send background email: {str(e)}") 
+
+
+
+def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #2563eb;">
+          <h2 style="color:#2563eb;">🚚 E-Way Bill Approval Required</h2>
+          <p>Hello <strong>{user_name}</strong>,</p>
+          <p>An E-Way Bill has been uploaded for your project and requires your approval for dispatch.</p>
+          
+          <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
+            <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
+            <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
+            <p style="margin:5px 0;"><strong>E-Way Bill No:</strong> {eway_bill_no or "Not Extracted"}</p>
+            <p style="margin:5px 0; color: #dc2626;"><strong>Deadline:</strong> {deadline_date or "N/A"}</p>
+          </div>
+
+          <p>Please click the button below to view the document:</p>
+          <div style="text-align: center; margin: 25px 0;">
+            <a href="{view_url}" style="background:#2563eb; color:white; padding:12px 25px; text-decoration:none; border-radius:5px; font-weight:bold; display:inline-block;">View E-Way Bill</a>
+          </div>
+
+          <p style="color:#6b7280; font-size:12px;">Tech Team - HDC.</p>
+        </div>
+      </body>
+    </html>
+    """
+
+@async_task
+def send_approval_mail_async(subject, recipients, html_body):
+    # Call setup_mail INSIDE here so the thread gets its own config
+    mail = setup_mail() 
+    
+    msg = Message(
+        subject=subject,
+        recipients=recipients,
+        html=html_body,
+        sender=os.getenv("MAIL_DEFAULT_SENDER")
+    )
+    
+    # Use the mail instance directly
+    with mail.connect() as conn:
+        conn.send(msg)
+    print("✅ Background email sent successfully") 
 
 
 # def _read_file_to_dataframe(file):

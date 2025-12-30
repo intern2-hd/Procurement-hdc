@@ -118,12 +118,13 @@ def list_po_pending_entries(user_id, user_role):
         # list_po_pending_entries
         # Fixed base_filter for list_po_pending_entries
         base_filter = and_(
-    # 1. Process Type Exclusion (Same as before)
+
     or_(
         GateEntry.process_type == None,
         GateEntry.process_type.notin_(["document", "free_sample"])
     ),
     
+
     # 2. The Pending Condition (Matches your "Parcel Identification" logic)
     or_(
         # Case A: No PO assigned yet
@@ -136,6 +137,7 @@ def list_po_pending_entries(user_id, user_role):
     # This prevents items with GRNs from showing up in the "Pending PO" list
     or_(GateEntry.grn_number == None, GateEntry.grn_number == ""),
     or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
+
 )
 
 
@@ -616,7 +618,9 @@ def update_gate_entry_extra(user_id, user_role, id):
 
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
+
             entry.status = "closed"
+
 
         entry.updated_by = user_id
 
@@ -640,6 +644,7 @@ def update_gate_entry_extra(user_id, user_role, id):
 
 
 @gate_entry_resource.route("/report/all", methods=["GET"])
+
 def get_all_gate_entries_report():
     try:
         # 1. Filter: Show only if it's NOT a document/sample AND PB is missing
@@ -677,27 +682,32 @@ def get_all_gate_entries_report():
                     "pb_no": inv.purchase_booking_number if inv.purchase_booking_number else ""
                 } 
                 for inv in entry.po_invoices
+
             ]
 
             report_data.append({
                 "ge_no": entry.gate_entry_no,
                 "created_at": entry.created_at.strftime("%Y-%m-%d %H:%M"),
                 "vendor": entry.vendor_name or entry.parcel_name,
+
                 "po_no": entry.po_number if entry.po_number else "",
                 "status": entry.status,
                 "inward_type": entry.process_type, # Added inward_type
 
                 "ge_grn_number": entry.grn_number,
                 "ge_purchase_booking_number": entry.purchase_booking_number,
+
                 "verification": {
                     "verified": entry.is_physical_invoice_checked,
                     "verified_at": entry.physical_invoice_checked_at.strftime("%Y-%m-%d %H:%M") if entry.physical_invoice_checked_at else None,
                 },
+
                 "processing_details": invoice_details
             })
 
         return APIResponse.respond({
             "total_pending_records": len(report_data),
+
             "data": report_data
         }, 200)
 

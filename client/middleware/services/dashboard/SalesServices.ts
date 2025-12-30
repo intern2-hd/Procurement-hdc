@@ -108,4 +108,12 @@ export class SalesService {
       },
     });
   }
+  public static getSalesChannels(): CancelablePromise<{
+    channels: string[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/sales/channels",
+    });
+  }
 }

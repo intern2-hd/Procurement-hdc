@@ -13,6 +13,7 @@ from core.libs.helpers import (
     ticket_created_email,
     send_inventory_update_email,
     send_status_update_email,
+    send_sent_sku_info_email,
 )
 
 
@@ -278,6 +279,7 @@ def list_all(user_id, user_role):
                 "state": t.state,
                 "status": t.status,
                 "is_locked": t.is_locked,
+                "is_final": t.is_final,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
@@ -293,6 +295,7 @@ def list_all(user_id, user_role):
                         "sku_id": s.sku_id,
                         "qty": s.qty,
                         "uom": s.uom,
+                        "sent_qty": s.sent_qty or 0,
                         "completion_qty": s.completion_qty or 0,
                         "bin": s.sku.bin if s.sku else None,
                     }
@@ -631,6 +634,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
                 "qty": ts.qty,
                 "uom": ts.uom,
                 "completion_qty": ts.completion_qty or 0,
+                "sent_qty": ts.sent_qty or 0,
                 "bin": ts.sku.bin if ts.sku else None,
             }
             skus_list.append(sku_data)
@@ -658,6 +662,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "state": ticket.state,
             "status": ticket.status,
             "is_locked": ticket.is_locked,
+            "is_final": ticket.is_final,
             "created_at": ticket.created_at,
             "updated_at": ticket.updated_at,
             "status_remarks": ticket.status_remarks,
@@ -712,6 +717,7 @@ def get_all_sub_tickets(user_id, user_role):
                 "state": t.state,
                 "status": t.status,
                 "is_locked": t.is_locked,
+                "is_final": t.is_final,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
@@ -726,6 +732,7 @@ def get_all_sub_tickets(user_id, user_role):
                         "qty": s.qty,
                         "uom": s.uom,
                         "completion_qty": s.completion_qty or 0,
+                        "sent_qty": s.sent_qty or 0,
                     }
                     for s in t.skus
                 ],
@@ -989,6 +996,14 @@ def direct_update_status():
     try:
         if action == "unlock":
             ticket.is_locked = False
+            (
+                db.session.query(TicketSku)
+                .filter(TicketSku.ticket_id == ticket_id)
+                .update(
+                    {TicketSku.sent_qty: 0},
+                    synchronize_session=False,
+                )
+            )
 
         elif action == "complete":
             ticket.status = "Completed"
@@ -1178,8 +1193,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         )
 
         if should_send_mail:
-            # main_admin_email = "bhaskar@hairdramacompany.com"
-            main_admin_email = "shiva@hairdramacompany.com"
+            main_admin_email = "bhaskar@hairdramacompany.com"
+            # main_admin_email = "shiva@hairdramacompany.com"
 
             # 2. Build CC list (Owner and Updater)
             cc_list = []
@@ -1210,6 +1225,121 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             {
                 "message": f"{updated_count} completion quantities updated successfully for Ticket {ticket_id}",
                 "ticket_id": ticket_id,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@ticket_resources.route(
+    "/update-sent-skus/<int:ticket_id>",
+    methods=["PUT"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def update_ticket_sent_skus(user_id, user_role, ticket_id):
+    try:
+        data = request.get_json() or {}
+        sent_skus = data.get("sent_skus", [])
+        raw_is_final = data.get("is_final", False)
+        is_final = True if raw_is_final is True else False
+
+        if not isinstance(sent_skus, list):
+            return APIResponse.respond(
+                {"message": "Invalid 'sent_skus'. Expected a list."}, 400
+            )
+
+        ticket = db.session.query(Ticket).filter(Ticket.project_id == ticket_id).first()
+
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket {ticket_id} not found"}, 404
+            )
+
+        ticket_skus = (
+            db.session.query(TicketSku).filter(TicketSku.ticket_id == ticket_id).all()
+        )
+
+        if not ticket_skus:
+            return APIResponse.respond(
+                {"message": f"No SKUs found for Ticket {ticket_id}"}, 404
+            )
+
+        sku_map = {ts.sku_id: ts for ts in ticket_skus}
+        updated_count = 0
+
+        for item in sent_skus:
+            sku_id = item.get("sku_id")
+            qty = item.get("sent_qty")
+
+            if sku_id not in sku_map:
+                continue
+
+            if qty is None:
+                continue
+            if int(qty) < 0:
+                continue
+
+            sku_row = sku_map[sku_id]
+            sku_row.sent_qty = int(qty)
+            db.session.add(sku_row)
+            updated_count += 1
+
+        # 🔒 Stage-1 lock + persist intent
+        ticket.is_final = is_final
+        ticket.updated_by = user_id
+
+        db.session.add(ticket)
+        db.session.commit()
+        # ---- Build email SKU list ----
+        email_sku_list = []
+
+        for item in sent_skus:
+            sku_id = item.get("sku_id")
+            qty = item.get("sent_qty")
+
+            if qty and int(qty) > 0:
+                product = db.session.get(Product, sku_id)
+                email_sku_list.append(
+                    {
+                        "sku": product.sku if product else f"ID:{sku_id}",
+                        "qty": int(qty),
+                    }
+                )
+        # ---- Recipients ----
+        placeholder_mails = [
+            "nagji@hairdramacompany.com",
+            "sabina.shaikh@hairdramacompany.com",
+        ]
+
+        cc_list = ["bhaskar@hairdramacompany.com"]
+
+        owner = db.session.get(User, ticket.owner_id)
+        updater = db.session.get(User, user_id)
+        requester = db.session.get(User, ticket.created_by)
+
+        for u in [owner, updater, requester]:
+            if u and u.email:
+                cc_list.append(u.email)
+
+        cc_list = list(set(cc_list))
+        if email_sku_list:
+            send_sent_sku_info_email(
+                main_recipients=placeholder_mails,
+                cc_recipients=cc_list,
+                ticket_id=ticket_id,
+                sku_list=email_sku_list,
+            )
+
+        return APIResponse.respond(
+            {
+                "message": f"{updated_count} sent quantities updated for Ticket {ticket_id}",
+                "ticket_id": ticket_id,
+                "is_final": ticket.is_final,
             },
             200,
         )
@@ -1252,6 +1382,16 @@ def unlock_ticket(user_id, user_role, ticket_id):
             )
 
         ticket.is_locked = False
+
+        (
+            db.session.query(TicketSku)
+            .filter(TicketSku.ticket_id == ticket_id)
+            .update(
+                {TicketSku.sent_qty: 0},
+                synchronize_session=False,
+            )
+        )
+
         db.session.add(ticket)
         db.session.commit()
 
@@ -1318,6 +1458,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "state": t.state,
                 "status": t.status,
                 "is_locked": t.is_locked,
+                "is_final": t.is_final,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "updated_at": t.updated_at.isoformat() if t.updated_at else None,
                 "start_date": t.start_date.isoformat() if t.start_date else None,
@@ -1333,6 +1474,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                         "qty": ts.qty,
                         "uom": ts.uom,
                         "completion_qty": ts.completion_qty or 0,
+                        "sent_qty": ts.sent_qty or 0,
                     }
                     for ts in t.skus
                 ],
@@ -1403,6 +1545,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "qty": ts.qty,
                     "uom": ts.uom,
                     "completion_qty": ts.completion_qty or 0,
+                    "sent_qty": ts.sent_qty or 0,
                 }
             )
 
@@ -1427,6 +1570,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "state": root.state,
                 "status": root.status,
                 "is_locked": root.is_locked,
+                "is_final": root.is_final,
                 "created_at": root.created_at,
                 "updated_at": root.updated_at,
                 "start_date": root.start_date,
@@ -1453,6 +1597,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "state": sub.state,
                     "status": sub.status,
                     "is_locked": sub.is_locked,
+                    "is_final": sub.is_final,
                     "created_at": sub.created_at,
                     "updated_at": sub.updated_at,
                     "start_date": sub.start_date,
@@ -1788,8 +1933,16 @@ def print_ticket_skus():
         if not ticket:
             return APIResponse.respond({"error": "Ticket not found"}, 404)
 
+        sent_skus = [s for s in ticket.skus if (s.sent_qty or 0) > 0]
+
+        if not sent_skus:
+            return APIResponse.respond(
+                {"error": "No sent SKUs available for printing"},
+                400,
+            )
+        sent_skus.sort(key=lambda s: s.sent_qty or 0, reverse=True)
         rows_html = ""
-        for idx, s in enumerate(ticket.skus, start=1):
+        for idx, s in enumerate(sent_skus, start=1):
             product = s.sku
             sku_val = product.sku if product else s.sku_id
             rows_html += f"""
@@ -1797,6 +1950,7 @@ def print_ticket_skus():
                 <td>{idx}</td>
                 <td class="sku-cell">{sku_val}</td>
                 <td>{s.qty}</td>
+                <td>{s.sent_qty}</td>
                 <td class="empty-cell"></td>
                 <td class="empty-cell"></td>
               </tr>
@@ -1838,6 +1992,7 @@ def print_ticket_skus():
             .col-idx {{ width: 35px; }}
             .col-sku {{ width: auto; }}
             .col-qty {{ width: 100px; }}
+            .col-sent {{ width: 100px;}}
             .col-received {{ width: 110px; }}
             .col-bin {{ width: 110px; }}
 
@@ -1876,6 +2031,7 @@ def print_ticket_skus():
                 <th class="col-idx">#</th>
                 <th class="col-sku">SKU</th>
                 <th class="col-qty">Requested Qty</th>
+                <th class="col-sent">Sent Qty</th>
                 <th class="col-received">Received Qty</th>
                 <th class="col-bin">BIN</th>
               </tr>

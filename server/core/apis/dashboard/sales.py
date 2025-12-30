@@ -231,3 +231,25 @@ def get_sales_items(user_id, user_role):
         },
     }
     return APIResponse.respond(final_response, 200)
+
+
+@sales_resources.route("/channels", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+def get_sales_channels(user_id, user_role):
+    """
+    Returns distinct channel names from sales_data table.
+    Used to populate channel filter dropdown.
+    """
+    channels = (
+        db.session.query(func.distinct(SalesData.channel_name))
+        .filter(SalesData.channel_name.isnot(None))
+        .filter(SalesData.channel_name != "")
+        .order_by(SalesData.channel_name.asc())
+        .all()
+    )
+
+    # Flatten list of tuples → list of strings
+    channel_list = [c[0] for c in channels]
+
+    return APIResponse.respond({"channels": channel_list}, 200)
