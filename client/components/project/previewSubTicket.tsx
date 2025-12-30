@@ -145,6 +145,7 @@ export default function PreviewSubTicket({
   const printableTypes = ["Inventory", "Pendency", "Bulk"];
 
   const printableTicket = statusTickets.find((t) => t.project_id === viewTicketId);
+  const [printTicket, setPrintTicket] = useState<TicketBifurcation | null>(null);
 
   const canPrintSkus =
     printableTicket &&
@@ -567,10 +568,17 @@ export default function PreviewSubTicket({
 
   const handlePrintSkus = () => {
     if (!viewTicketId) return;
+    if (!printTicket) return;
 
     const url = `${OpenAPI.BASE}/project/ticket/print-skus?project_id=${viewTicketId}`;
     window.open(url, "_blank");
   };
+  const canPrint = Boolean(
+    printTicket &&
+      printableTypes.includes(printTicket.ticket_type) &&
+      printTicket.assigned_department === "Production" &&
+      printTicket.skus.some((s) => (s.sent_qty || 0) > 0),
+  );
 
   return (
     <div className="p-6 bg-gradient-to-b from-gray-900 to-gray-950 text-gray-100 rounded-2xl shadow-2xl border border-gray-800">
@@ -795,6 +803,7 @@ export default function PreviewSubTicket({
                             size="xs"
                             onClick={() => {
                               setViewSkus(ticket.skus);
+                              setPrintTicket(ticket);
                               setViewTicketId(ticket.project_id);
                               setSkuViewDialogOpen(true);
                             }}
@@ -991,9 +1000,14 @@ export default function PreviewSubTicket({
             {canPrintSkus && (
               <Button
                 onClick={handlePrintSkus}
-                className="bg-blue-600 hover:bg-blue-700 text-white"
+                disabled={!canPrint}
+                className={`flex-1 sm:flex-none ${
+                  canPrint
+                    ? "bg-blue-600 hover:bg-blue-700 text-white"
+                    : "bg-gray-300 text-gray-600 cursor-not-allowed"
+                }`}
               >
-                Print SKUs
+                {canPrint ? "Print SKUs" : "No sent SKUs to print"}
               </Button>
             )}
             <Button variant="secondary" onClick={() => setSkuViewDialogOpen(false)}>
