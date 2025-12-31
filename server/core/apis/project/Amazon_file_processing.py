@@ -453,7 +453,7 @@ def generate_amazon_excel(user_id, user_role, file_id):
                 "HAIR",                                 # Order Owner
                 "INR",                                  # Order Currency
                 "999999",                               # Customer Code (HARDCODED)
-                "Offline Order",                           # Site Location
+                "Offline Orders",                           # Site Location
                 "", "", "",                             # Tin, Discount
                 "",                                     # Address Type
                 "Amazon Seller Services Pvt. Ltd.",     # Ship To Name (HARDCODED)

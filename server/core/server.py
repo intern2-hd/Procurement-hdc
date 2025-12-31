@@ -21,6 +21,8 @@ from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoice
 from core.models.Project.Amazon_file import AmazonFBAFile,AmazonFBAFileItem
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
 
+from core.models.Project.Pmn_file import PmnFile,PmnFileItem
+
 
 # Register all routes
 for blueprint, url_prefix in ALL_API_ROUTES:
@@ -31,8 +33,8 @@ if __name__ == "__main__":
     # 🚨 CRUCIAL: Run the app using socketio.run()
     # This enables WebSocket support (via eventlet/gevent).
     print("Starting Flask server with SocketIO enabled...")
-    socketio.run(
-        app,
+    app.run(
+        
         host="0.0.0.0",
         port=8000,  # Use your desired port
         debug=app.config.get("DEBUG", True),

@@ -95,6 +95,9 @@ class Ticket(db.Model):
 
     shipped_to_state = db.relationship("State")
 
+    follow_on_remarks = db.Column(db.String(500),nullable=True)
+    
+
     # Relationships (Existing fields)
     sku = db.relationship("Product")
     requester = db.relationship("User", foreign_keys=[requester_id])

@@ -276,9 +276,7 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
             Parent Required Qty
           </th>
 
-          <th className="sticky top-0 z-40 bg-gray-100 dark:bg-gray-800 h-12 px-4 text-center font-medium">
-            Total Allocated
-          </th>
+          
 
           <th className="sticky top-0 z-40 bg-yellow-50 dark:bg-yellow-950/50 border-l border-r text-center min-w-[120px] h-12 px-4 font-medium">
             WH-Inventory
@@ -389,20 +387,7 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
                 </td>
 
                 {/* Total Allocated */}
-                <td
-                  className={`text-center font-bold p-4 ${
-                    isOverAllocated ? "text-red-600" : "text-purple-600"
-                  }`}
-                >
-                  {totalAllocated}
-                  {isOverAllocated && (
-                    <X
-                      size={14}
-                      className="inline ml-1 text-red-600"
-                      title="Over-Allocated"
-                    />
-                  )}
-                </td>
+              
 
                 {/* GLOBAL COMMITMENT CELLS */}
                 <td className="text-center bg-yellow-50 dark:bg-yellow-950/50 border-l border-r font-medium text-sm p-4">
