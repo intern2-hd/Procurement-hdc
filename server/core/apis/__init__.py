@@ -65,6 +65,7 @@ from core.apis.procurement.gate_entry_point import gate_entry_resource
 from core.apis.procurement.payments import payment_status_resources
 from core.apis.project.Blinkit_file_processing import Blinkit_file_processing_resources
 from core.apis.project.Amazon_file_processing import Amazon_file_processing_resources
+from core.apis.project.Pmn_file import Pmn_file_processing_resources
 
 
 ALL_API_ROUTES = [
@@ -113,5 +114,6 @@ ALL_API_ROUTES = [
     (gate_entry_resource, "/procurement/gate-entry"),
     (payment_status_resources, "/procurement/payments"),
     (Blinkit_file_processing_resources,"/project/blinkit"),
-    (Amazon_file_processing_resources,"/project/amazon")
+    (Amazon_file_processing_resources,"/project/amazon"),
+    (Pmn_file_processing_resources,"/project/pmn")
 ]

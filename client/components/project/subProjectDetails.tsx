@@ -50,6 +50,15 @@ const AmazonFBASection = dynamic(
   }
 )
 
+const PmnSection = dynamic(
+  ()=> import("@/components/project/Pmn-Section"),
+  {
+    loading: ()=><p className="text-gray-400">Loading PMN section</p>,
+    ssr:false
+
+  }
+)
+
 
 // --- Interfaces ---
 interface TicketAndSubTickets {
@@ -365,6 +374,11 @@ export default function SubProjectDetails({
 const hasAmazonFBA =
   mainTicket.channel?.toLowerCase() === "amazon-fba" ||
   children.some(t => t.channel?.toLowerCase() === "amazon-fba");
+
+
+  const hasPmn = 
+  mainTicket.ticket_type?.toLowerCase() === "pmn" 
+
 
 
   // helper method to give data
@@ -957,6 +971,18 @@ const getInventoryQty = (skuName: string): number => {
       allSkus={allSkus}
     />
   </div>
+)}
+
+
+{hasPmn &&(
+  <div className="mt-10">
+    <PmnSection
+    ticketId={mainTicket.project_id}
+    allSkus={allSkus}
+    
+    />
+
+    </div>
 )}
 
 

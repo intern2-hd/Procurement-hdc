@@ -32,10 +32,10 @@ import PIL.Image
 import gc
 
 
-def setup_mail():
-    # Only set these if they aren't already set to avoid race conditions
-    if not current_app.config.get("MAIL_SERVER"):
-        current_app.config.update(
+def setup_mail(app): # Add app parameter
+    # Use app.config instead of current_app.config
+    if not app.config.get("MAIL_SERVER"):
+        app.config.update(
             MAIL_SERVER="smtp.gmail.com",
             MAIL_PORT=int(os.getenv("MAIL_PORT", 465)),
             MAIL_USE_TLS=False,
@@ -45,8 +45,8 @@ def setup_mail():
             MAIL_DEFAULT_SENDER=os.getenv("MAIL_DEFAULT_SENDER")
         )
 
-    # Initialize Mail with the app
-    mail = Mail(current_app)
+    # Initialize Mail with the specific app instance
+    mail = Mail(app)
     return mail
 
 
@@ -1806,21 +1806,108 @@ def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
     """
 
 @async_task
-def send_approval_mail_async(subject, recipients, html_body):
-    # Call setup_mail INSIDE here so the thread gets its own config
-    mail = setup_mail() 
-    
-    msg = Message(
-        subject=subject,
-        recipients=recipients,
-        html=html_body,
-        sender=os.getenv("MAIL_DEFAULT_SENDER")
-    )
-    
-    # Use the mail instance directly
-    with mail.connect() as conn:
-        conn.send(msg)
-    print("✅ Background email sent successfully") 
+def send_approval_mail_async(app, subject, recipients, html_body):
+    with app.app_context():
+        # Pass the app instance here ----------------v
+        mail = setup_mail(app) 
+        msg = Message(
+            subject=subject,
+            recipients=recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER")
+        )
+        with mail.connect() as conn:
+            conn.send(msg)
+        print("✅ Background email sent successfully") 
+
+
+
+def extract_pmn_rows(file_source):
+    try:
+        if str(file_source).startswith('http'):
+            response = requests.get(file_source)
+            df = pd.read_excel(BytesIO(response.content))
+        else:
+            df = pd.read_excel(file_source)
+
+        df.columns = [str(c).strip() for c in df.columns]
+        
+        rows = []
+        # Trackers for the "Order Level" data
+        current_name, current_addr, current_phone = None, None, None
+        current_city, current_state = None, None
+        current_deadline, current_remarks = None, None
+
+        for _, r in df.iterrows():
+            raw_sku = r.get("Sku") or r.get("SKU")
+            sku = str(raw_sku).replace(".0", "").strip() if pd.notna(raw_sku) else None
+            
+            if not sku or sku.lower() in ["nan", "total", ""]:
+                continue
+
+            # Update Fill-Down trackers only if new data is present in this row
+            if pd.notna(r.get("Name")): current_name = str(r.get("Name")).strip()
+            if pd.notna(r.get("Address")): current_addr = str(r.get("Address")).strip()
+            if pd.notna(r.get("Phone No")): current_phone = str(r.get("Phone No")).replace(".0", "").strip()
+            if pd.notna(r.get("City")): current_city = str(r.get("City")).strip()
+            if pd.notna(r.get("State")): current_state = str(r.get("State")).strip()
+            
+            # New trackers for Deadline and Remarks
+            if pd.notna(r.get("Deadline")): current_deadline = r.get("Deadline")
+            if pd.notna(r.get("Remarks")): current_remarks = str(r.get("Remarks")).strip()
+
+            qty = 1
+            try:
+                if pd.notna(r.get("Quantity")): qty = int(float(r.get("Quantity")))
+            except: pass
+
+            cogs = 0.0
+            try:
+                if pd.notna(r.get("Cogs")): cogs = float(r.get("Cogs"))
+            except: pass
+
+            rows.append({
+                "name": current_name or "Unknown",
+                "phone_no": current_phone,
+                "sku": sku,
+                "qty": qty,
+                "cogs": cogs,
+                "address": current_addr,
+                "city": current_city,
+                "state": current_state,
+                "deadline": current_deadline, # Pass this to the API
+                "remarks": current_remarks    # Pass this to the API
+            })
+        return rows
+    except Exception as e:
+        print(f"Error: {e}")
+        return []
+
+
+
+
+def send_pmn_upload_notification_mail(ticket_id, project_name, remarks):
+    return f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #10b981;">
+          <h2 style="color:#10b981;">📝 PMN File Uploaded</h2>
+          <p>Hello,</p>
+          <p>This is a <strong>gentle reminder</strong> that a new PMN file has been uploaded for your ticket.</p>
+          
+          <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
+            <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
+            <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
+            <p style="margin:5px 0;"><strong>Remarks:</strong> {remarks or "No remarks provided"}</p>
+          </div>
+
+          <p>Please login to the Internal Portal to generate the final Excel and process the dispatch.</p>
+          <p style="color:#6b7280; font-size:12px; margin-top:20px;">Tech Team - HDC.</p>
+        </div>
+      </body>
+    </html>
+    """
+
 
 
 # def _read_file_to_dataframe(file):

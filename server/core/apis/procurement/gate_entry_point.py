@@ -644,7 +644,6 @@ def update_gate_entry_extra(user_id, user_role, id):
 
 
 @gate_entry_resource.route("/report/all", methods=["GET"])
-
 def get_all_gate_entries_report():
     try:
         # 1. Filter: Show only if it's NOT a document/sample AND PB is missing
@@ -661,7 +660,12 @@ def get_all_gate_entries_report():
             db.session.query(GateEntry)
             .options(joinedload(GateEntry.po_invoices))
             # Filter out documents/samples as they don't follow the PO->GRN->PB flow
-            .filter(GateEntry.process_type.notin_(["document", "free_sample"]))
+            .filter(
+        or_(
+            GateEntry.process_type.notin_(["document", "free_sample"]),
+            GateEntry.process_type == None,
+            GateEntry.purchase_booking_number == ""
+        ))
             # Only include records where PB is not yet completed
             .filter(pending_pb_subquery)
             .order_by(GateEntry.created_at.desc())

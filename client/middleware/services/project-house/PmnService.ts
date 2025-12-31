@@ -1,0 +1,74 @@
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+
+
+export class PmnFileServices{
+    public static uploadPmnFile(
+        ticket_id: string,
+        file: File
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/pmn/upload/${ticket_id}`,
+            formData: {
+                file: file, // ✅ MUST match backend "file"
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                500: "Internal Server Error",
+                404: "Details not found for this order number",
+                400: "Bad Request",
+            },
+        });
+    }
+    
+    
+        public static getPmnFile(ticketId:string):CancelablePromise<any>{
+            return __request(OpenAPI,{
+                method:"GET",
+                url:`/project/pmn/get/${ticketId}`,
+                errors:{
+                    500:"Interval Server Error",
+                    400:"Bad request"
+    
+                }
+    
+    
+            })
+        }
+
+         public static generatePmnExcel(
+    file_id: string
+): CancelablePromise<{
+    message: string;
+    excel_url: string;
+}> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/pmn/generate-excel/${file_id}`,
+        errors: {
+            500: "Internal Server Error",
+            404: "File ID not found",
+            400: "No items found to generate Excel",
+        },
+    });
+}
+
+public static getGeneratedExcel(
+    file_id: string
+): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/project/pmn/generated-excel/${file_id}`,
+        errors: {
+            404: "Invalid file_id",
+            400: "Excel not generated",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+
+}
