@@ -82,6 +82,47 @@ class ProductProcurementType(db.Model):
         return cls.query.filter(cls.procurement_type_id == procurement_type_id).all()
 
 
+class ProductPackaging(db.Model):
+    __tablename__ = "product_packaging"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+
+    # The main product being sold (Finished Good)
+    parent_product_id = db.Column(
+        db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+
+    # The packaging item (the SKU with type='packaging')
+    packaging_sku_id = db.Column(
+        db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+
+    # Channel can be a String (Amazon, Shopify) or a ForeignKey to a Channels table
+    channel = db.Column(db.String(100), nullable=False, index=True)
+
+    # How many units of this packaging SKU are needed
+    quantity = db.Column(db.Float, nullable=False, default=1.0)
+
+    added_on = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+
+    # Relationships
+    parent_product = db.relationship(
+        "Product",
+        foreign_keys=[parent_product_id],
+        back_populates="packaging_materials",
+    )
+    packaging_item = db.relationship("Product", foreign_keys=[packaging_sku_id])
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "parent_product_id",
+            "packaging_sku_id",
+            "channel",
+            name="unique_parent_packaging_channel",
+        ),
+    )
+
+
 class ProductFabric(db.Model):
     __tablename__ = "product_fabrics"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
@@ -203,6 +244,13 @@ class Product(db.Model):
     )
     procurement_types = association_proxy("procurement_type_links", "procurement_type")
 
+    packaging_materials = db.relationship(
+        "ProductPackaging",
+        foreign_keys=[ProductPackaging.parent_product_id],
+        back_populates="parent_product",
+        cascade="all, delete-orphan",
+    )
+
     color = db.Column(db.String(100), nullable=True)
     size = db.Column(db.Integer, db.ForeignKey(Size.id), nullable=True)
     hsn = db.Column(db.Integer, db.ForeignKey(hsnCode.id), nullable=True, index=True)
@@ -282,8 +330,6 @@ class Product(db.Model):
         """Retrieves the product by the given query criterion."""
         db_query = db.session.query(cls)
         return db_query.filter(*criterion)
-
-   
 
     @classmethod
     def get_all_sku_uom_fast(cls):

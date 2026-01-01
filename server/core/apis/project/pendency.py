@@ -343,6 +343,7 @@ def sync_vinculum_stock(user_id, user_role):
         cache.delete("pendency-summary")
         cache.delete("all-pendency:sensitive")
         cache.delete("all-pendency:non-sensitive")
+        cache.clear()
 
         final_message = f"Vinculum Stock Sync SUCCESS: Updated {updated_count}, Skipped {skipped_count}, Reset {reset_count}"
         print(f"[SYNC-RESULT] {final_message}")
@@ -818,6 +819,7 @@ def upload_stock(user_id, user_role):
             cache.delete("pendency-summary")
             cache.delete("all-pendency:sensitive")
             cache.delete("all-pendency:non-sensitive")
+            cache.clear()
 
         except Exception as e:
             db.session.rollback()
