@@ -4,11 +4,14 @@ import logging
 import uuid
 import pandas as pd
 from flask import request
-from core import db
+from core import db, cache
 from core.models.sales.sales_data import (
     SalesData,
+    TopSalesData,
 )  # Assuming your SalesData model is here
 from .response import APIResponse
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import delete
 
 # --- Logger Setup ---
 logger = logging.getLogger("hdco.bulk_import.sales")
@@ -73,12 +76,22 @@ def bulk_import_sales_data():
 
 
 def _read_file_to_dataframe(file):
-    """Reads an uploaded .csv or .xlsx file into a DataFrame."""
+    """Reads an uploaded .csv or .xlsx file into a DataFrame with encoding fallback."""
     filename = file.filename.lower()
+
     if filename.endswith(".xlsx"):
         return pd.read_excel(file)
+
     if filename.endswith(".csv"):
-        return pd.read_csv(file)
+        try:
+            # Try standard UTF-8 first
+            return pd.read_csv(file)
+        except UnicodeDecodeError:
+            # Fallback to 'latin1' (ISO-8859-1) which handles special characters
+            # common in Excel exports like the non-breaking space (0xA0)
+            file.seek(0)  # Reset file pointer after failed read
+            return pd.read_csv(file, encoding="latin1", low_memory=False)
+
     raise ValueError("Unsupported file type (please use .csv or .xlsx)")
 
 
@@ -167,3 +180,104 @@ def _process_sales_in_batches(df: pd.DataFrame, col_map: dict, import_id: str):
         )
 
     return total_processed
+
+
+def bulk_import_top_80_sales_data():
+    import_id = str(uuid.uuid4())[:8]
+    _audit("top_80_import_start", import_id=import_id)
+
+    if "file" not in request.files:
+        _audit("import_abort", import_id=import_id, reason="file_missing")
+        return APIResponse.respond({"message": "No file uploaded"}, 400)
+
+    file = request.files["file"]
+    try:
+        # 1. Read and Clean Column Names
+        df = _read_file_to_dataframe(file)
+        df.columns = [c.strip().upper() for c in df.columns]
+
+        # 2. Pre-process Numeric Columns for aggregation
+        def clean_num(val):
+            if pd.isna(val) or val == "" or val == "NaN":
+                return 0
+            try:
+                return float(str(val).replace(",", ""))
+            except:
+                return 0
+
+        numeric_cols = [
+            "QTY_YESTERDAY",
+            "SALE_AMOUNT_YESTERDAY",
+            "QTY_LAST7D",
+            "SALE_AMOUNT_LAST7D (?)",
+            "QTY_LAST30D",
+            "SALE_AMOUNT_LAST30D (?)",
+        ]
+
+        for col in numeric_cols:
+            if col in df.columns:
+                df[col] = df[col].apply(clean_num)
+
+        # 3. Aggregation Logic (Sum duplicates in the file)
+        agg_map = {
+            "PRODUCT_NAME": "first",
+            "CATEGORY": "first",
+            "QTY_YESTERDAY": "sum",
+            "SALE_AMOUNT_YESTERDAY": "sum",
+            "QTY_LAST7D": "sum",
+            "SALE_AMOUNT_LAST7D (?)": "sum",
+            "QTY_LAST30D": "sum",
+            "SALE_AMOUNT_LAST30D (?)": "sum",
+        }
+
+        df = df.dropna(subset=["PRODUCT_ID"])
+        df_aggregated = (
+            df.groupby(["CHANNEL_NAME", "PRODUCT_ID"]).agg(agg_map).reset_index()
+        )
+
+        # 4. EMPTY THE TABLE BEFORE INSERTING NEW DATA
+        # This removes all existing rows to ensure a fresh start
+        db.session.execute(delete(TopSalesData))
+        db.session.flush()  # Sync the deletion with the transaction
+        _audit("top_80_table_cleared", import_id=import_id)
+
+        # 5. Prepare Payload
+        payload = []
+        for _, row in df_aggregated.iterrows():
+            payload.append(
+                {
+                    "channel_name": row.get("CHANNEL_NAME"),
+                    "product_id": str(row.get("PRODUCT_ID")),
+                    "product_name": row.get("PRODUCT_NAME"),
+                    "qty_yesterday": int(row.get("QTY_YESTERDAY", 0)),
+                    "sale_amount_yesterday": row.get("SALE_AMOUNT_YESTERDAY", 0),
+                    "qty_last7d": int(row.get("QTY_LAST7D", 0)),
+                    "sale_amount_last7d": row.get("SALE_AMOUNT_LAST7D (?)", 0),
+                    "qty_last30d": int(row.get("QTY_LAST30D", 0)),
+                    "sale_amount_last30d": row.get("SALE_AMOUNT_LAST30D (?)", 0),
+                    "category": row.get("CATEGORY"),
+                }
+            )
+
+        # 6. Batch Insert
+        if payload:
+            for i in range(0, len(payload), 200):
+                batch = payload[i : i + 200]
+                # Simple insert since table is now empty
+                db.session.execute(insert(TopSalesData).values(batch))
+                db.session.commit()
+                cache.clear()
+
+        _audit("top_80_import_complete", import_id=import_id, count=len(payload))
+        return APIResponse.respond(
+            {
+                "message": f"Table cleared and {len(payload)} aggregated records imported",
+                "import_id": import_id,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f"Top 80 Import Failed: {str(e)}")
+        return APIResponse.respond({"message": f"Import failed: {str(e)}"}, 500)

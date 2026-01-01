@@ -881,6 +881,31 @@ def export_inventory_items_csv(user_id, user_role):
         .subquery()
     )
 
+    procurement_types_subquery = (
+        db.session.query(
+            ProductProcurementType.product_id,
+            func.string_agg(ProcurementType.name.distinct(), ", ").label(
+                "procurement_types"
+            ),
+        )
+        .join(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
+        )
+        .group_by(ProductProcurementType.product_id)
+        .subquery()
+    )
+    tag_subquery = (
+        db.session.query(
+            ProductTag.product_id,
+            func.min(Tag.owners).label("owner_name"),
+            func.min(Tag.name).label("collection_name"),
+        )
+        .join(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(ProductTag.product_id)
+        .subquery()
+    )
+
     tag_alias = aliased(Tag)
     # --- NEW: Alias category and subcategory models ---
     category_alias = aliased(productCategory)
@@ -894,20 +919,16 @@ def export_inventory_items_csv(user_id, user_role):
             Product.value,
             Product.utilization,
             Product.available_stock.label("live_stock"),
-            tag_alias.owners.label("owner_name"),
-            tag_alias.name.label("collection_name"),
+            tag_subquery.c.owner_name,
+            tag_subquery.c.collection_name,
             avg_rate_subquery.c.average_run_rate,
             metrics_cte.c.daily_metrics_json,
             stock_snapshot_subquery.c.min_stock,
             stock_snapshot_subquery.c.max_stock,
-            # --- NEW: Select new columns ---
+            procurement_types_subquery.c.procurement_types,
             category_alias.code.label("category_code"),
             subcategory_alias.code.label("subcategory_code"),
-            # Use string_agg to combine multiple procurement types into one string
-            func.string_agg(ProcurementType.name, ", ").label("procurement_types"),
         )
-        .outerjoin(Product.tag_links)
-        .outerjoin(tag_alias, ProductTag.tag)
         .outerjoin(metrics_cte, Product.id == metrics_cte.c.product_id)
         .outerjoin(avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id)
         .outerjoin(
@@ -918,12 +939,12 @@ def export_inventory_items_csv(user_id, user_role):
         .outerjoin(category_alias, Product.category == category_alias.id)
         .outerjoin(subcategory_alias, Product.sub_category == subcategory_alias.id)
         .outerjoin(
-            ProductProcurementType,
-            Product.id == ProductProcurementType.product_id,
+            procurement_types_subquery,
+            Product.id == procurement_types_subquery.c.product_id,
         )
         .outerjoin(
-            ProcurementType,
-            ProductProcurementType.procurement_type_id == ProcurementType.id,
+            tag_subquery,
+            Product.id == tag_subquery.c.product_id,
         )
         .filter(
             Product.id.in_(base_filtered_query.with_entities(Product.id).subquery())
@@ -936,8 +957,9 @@ def export_inventory_items_csv(user_id, user_role):
             Product.value,
             Product.utilization,
             Product.available_stock,
-            tag_alias.owners,
-            tag_alias.name,
+            tag_subquery.c.owner_name,
+            tag_subquery.c.collection_name,
+            procurement_types_subquery.c.procurement_types,
             avg_rate_subquery.c.average_run_rate,
             metrics_cte.c.daily_metrics_json,
             category_alias.code,
