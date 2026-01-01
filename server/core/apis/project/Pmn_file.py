@@ -22,7 +22,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
 from io import BytesIO
 
-from core.libs.helpers import extract_pmn_rows,send_pmn_upload_notification_mail,send_approval_mail_async
+from core.libs.helpers import extract_pmn_rows,send_pmn_upload_notification_mail,send_approval_mail_async,trigger_pmn_upload_mail
 
 from core.libs.one_drive import (
     ensure_nested_folder,
@@ -128,18 +128,24 @@ def upload_pmn_file(user_id, user_role, ticket_id):
         db.session.commit()
         os.remove(temp_path)
 
-        subject = f"Gentle Reminder: PMN Uploaded - Ticket #{ticket_id}"
-        recipients = ["banshi.makadiya@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com"] # Add your target users here
-        
-        # 2. Generate the HTML body using the template
-        html_body = send_pmn_upload_notification_mail(
-            ticket_id=ticket_id,
-            project_name=ticket.project_name,# Or fetch from Ticket model
-            remarks=ticket.remarks
-        )
 
-        # 3. Trigger the Background Task (This won't block the API)
-        send_approval_mail_async(subject, recipients, html_body)
+        
+        recipients = ["banshi.makadiya@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com","sabina.shaikh@hairdramacompany.com"] # Add your target users here
+        # recipients = ["modiutsav2003@gmail.com"]
+        try:
+            trigger_pmn_upload_mail(
+                ticket_id=ticket_id,
+                project_name=ticket.project_name,
+                remarks=ticket.remarks, # Use extracted remarks from the file
+                recipient_emails=recipients
+            )
+            print("✅ PMN Mail trigger initiated")
+        except Exception as mail_err:
+            # We log the error but don't fail the API response 
+            # because the file was already successfully saved
+            print(f"⚠️ Mail trigger failed: {str(mail_err)}")
+
+
 
         return APIResponse.respond({
             "message": "PMN File uploaded successfully",
