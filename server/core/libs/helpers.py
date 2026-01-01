@@ -32,22 +32,37 @@ import PIL.Image
 import gc
 
 
-def setup_mail():
-    # Only set these if they aren't already set to avoid race conditions
-    if not current_app.config.get("MAIL_SERVER"):
-        current_app.config.update(
-            MAIL_SERVER="smtp.gmail.com",
-            MAIL_PORT=int(os.getenv("MAIL_PORT", 465)),
-            MAIL_USE_TLS=False,
-            MAIL_USE_SSL=True,
-            MAIL_USERNAME=os.getenv("MAIL_USERNAME"),
-            MAIL_PASSWORD=os.getenv("MAIL_PASSWORD"),
-            MAIL_DEFAULT_SENDER=os.getenv("MAIL_DEFAULT_SENDER")
-        )
+# def setup_mail(app): # Add app parameter
+#     # Use app.config instead of current_app.config
+#     if not app.config.get("MAIL_SERVER"):
+#         app.config.update(
+#             MAIL_SERVER="smtp.gmail.com",
+#             MAIL_PORT=int(os.getenv("MAIL_PORT", 465)),
+#             MAIL_USE_TLS=False,
+#             MAIL_USE_SSL=True,
+#             MAIL_USERNAME=os.getenv("MAIL_USERNAME"),
+#             MAIL_PASSWORD=os.getenv("MAIL_PASSWORD"),
+#             MAIL_DEFAULT_SENDER=os.getenv("MAIL_DEFAULT_SENDER")
+#         )
 
-    # Initialize Mail with the app
+#     # Initialize Mail with the specific app instance
+#     mail = Mail(app)
+#     return mail
+
+
+def setup_mail():
+    current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
+    current_app.config["MAIL_PORT"] = os.getenv("MAIL_PORT")
+    current_app.config["MAIL_USE_TLS"] = False
+    current_app.config["MAIL_USE_SSL"] = True
+    current_app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
+    current_app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
+    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAIL_DEFAULT_SENDER")
+
+    current_app.config["MAIL_DEBUG"] = False
     mail = Mail(current_app)
     return mail
+
 
 
 def async_task(func):
@@ -386,7 +401,7 @@ def build_reminder_html(tickets_list):
 
 
 from itsdangerous import URLSafeTimedSerializer
-import os
+
 
 
 def generate_email_action_token(ticket_id, action, email):
@@ -682,6 +697,15 @@ def send_ticket_reminder_email(owner_email, tickets_list):
         return False
 
 
+
+
+
+
+
+
+
+
+
 # Ticket-created email system
 
 
@@ -701,6 +725,9 @@ def send_ticket_email_async(subject, recipients, body=None, html=None, sender=No
                 html=html,
                 sender=sender,
             )
+
+    
+    print("ticket mail creation runned..")    
 
     thread = threading.Thread(target=task)
     thread.daemon = True
@@ -745,130 +772,10 @@ def ticket_created_email(ticket, created_by_name):
     """
 
 
-# Ticket-created email system
 
 
-def send_ticket_email_async(subject, recipients, body=None, html=None, sender=None):
-    """
-    Run email sending in background thread
-    """
-
-    app = current_app._get_current_object()
-
-    def task():
-        with app.app_context():
-            send_email_ticket(
-                subject=subject,
-                recipients=recipients,
-                body=body,
-                html=html,
-                sender=sender,
-            )
-
-    thread = threading.Thread(target=task)
-    thread.daemon = True
-    thread.start()
 
 
-def ticket_created_email(ticket, created_by_name):
-    return f"""
-    <html>
-      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
-        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px;">
-
-          <h2 style="color:#2563eb;">📌 New Ticket Assigned</h2>
-
-          <p><strong>Ticket ID:</strong> {ticket.project_id}</p>
-          <p><strong>Project:</strong> {ticket.project_name}</p>
-          <p><strong>Ticket Type:</strong> {ticket.ticket_type}</p>
-          <p><strong>Department:</strong> {ticket.assigned_department or "N/A"}</p>
-          <p><strong>Deadline:</strong> {ticket.deadline_date or "N/A"}</p>
-          <p><strong>Created By:</strong> {created_by_name}</p>
-
-          <hr />
-
-          <p><strong>Remarks:</strong></p>
-          <p style="background:#f3f4f6; padding:10px; border-radius:4px;">
-            {ticket.remarks or "No remarks provided"}
-          </p>
-
-          <br />
-          <p>Please log in to the system to take action.</p>
-
-          <p style="color:#6b7280; font-size:12px;">
-            HairDrama Internal Ticketing System
-          </p>
-
-          <p style="color:#6b7280; font-size:12px;">
-            Tech Team - HDC.
-          </p>
-        </div>
-      </body>
-    </html>
-    """
-
-
-# Ticket-created email system
-
-
-def send_ticket_email_async(subject, recipients, body=None, html=None, sender=None):
-    """
-    Run email sending in background thread
-    """
-
-    app = current_app._get_current_object()
-
-    def task():
-        with app.app_context():
-            send_email_ticket(
-                subject=subject,
-                recipients=recipients,
-                body=body,
-                html=html,
-                sender=sender,
-            )
-
-    thread = threading.Thread(target=task)
-    thread.daemon = True
-    thread.start()
-
-
-def ticket_created_email(ticket, created_by_name):
-    return f"""
-    <html>
-      <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
-        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px;">
-
-          <h2 style="color:#2563eb;">📌 New Ticket Assigned</h2>
-
-          <p><strong>Ticket ID:</strong> {ticket.project_id}</p>
-          <p><strong>Project:</strong> {ticket.project_name}</p>
-          <p><strong>Ticket Type:</strong> {ticket.ticket_type}</p>
-          <p><strong>Department:</strong> {ticket.assigned_department or "N/A"}</p>
-          <p><strong>Deadline:</strong> {ticket.deadline_date or "N/A"}</p>
-          <p><strong>Created By:</strong> {created_by_name}</p>
-
-          <hr />
-
-          <p><strong>Remarks:</strong></p>
-          <p style="background:#f3f4f6; padding:10px; border-radius:4px;">
-            {ticket.remarks or "No remarks provided"}
-          </p>
-
-          <br />
-          <p>Please log in to the system to take action.</p>
-
-          <p style="color:#6b7280; font-size:12px;">
-            HairDrama Internal Ticketing System
-          </p>
-
-          <p style="color:#6b7280; font-size:12px;">
-            Tech Team - HDC.
-          </p>
-        </div>
-      </body>
-    </html>
-    """
 
 
 def extract_blinkit_rows(file_url):
@@ -1777,67 +1684,152 @@ def send_approval_mail_async(app, subject, recipients, html_body):
             print(f"❌ Failed to send background email: {str(e)}") 
 
 
+def trigger_eway_bill_approval(user_data, ticket_data):
+    # 1. Generate the HTML body using your template function
+    html_content = send_ewaybill_dispatch_approval_mail(
+        user_name=user_data['name'],
+        ticket_id=ticket_data['id'],
+        project_name=ticket_data['project'],
+        eway_bill_no=ticket_data['eway_bill'],
+        view_url="https://your-app.com/view/123",
+        deadline_date="2025-12-30"
+    )
 
-def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+    # 2. Get the real App Object (crucial for async/threading)
+    app = current_app._get_current_object()
+
+    # 3. Call your async function
+    send_approval_mail_async(
+        app=app,
+        subject=f"Action Required: E-Way Bill Approval - #{ticket_data['id']}",
+        recipients=[user_data['email']],
+        html_body=html_content
+    )
+
+
+
+
+def extract_pmn_rows(file_source):
+    try:
+        if str(file_source).startswith('http'):
+            response = requests.get(file_source)
+            df = pd.read_excel(BytesIO(response.content))
+        else:
+            df = pd.read_excel(file_source)
+
+        df.columns = [str(c).strip() for c in df.columns]
+        
+        rows = []
+        # Trackers for the "Order Level" data
+        current_name, current_addr, current_phone = None, None, None
+        current_city, current_state = None, None
+        current_deadline, current_remarks = None, None
+
+        for _, r in df.iterrows():
+            raw_sku = r.get("Sku") or r.get("SKU")
+            sku = str(raw_sku).replace(".0", "").strip() if pd.notna(raw_sku) else None
+            
+            if not sku or sku.lower() in ["nan", "total", ""]:
+                continue
+
+            # Update Fill-Down trackers only if new data is present in this row
+            if pd.notna(r.get("Name")): current_name = str(r.get("Name")).strip()
+            if pd.notna(r.get("Address")): current_addr = str(r.get("Address")).strip()
+            if pd.notna(r.get("Phone No")): current_phone = str(r.get("Phone No")).replace(".0", "").strip()
+            if pd.notna(r.get("City")): current_city = str(r.get("City")).strip()
+            if pd.notna(r.get("State")): current_state = str(r.get("State")).strip()
+            
+            # New trackers for Deadline and Remarks
+            if pd.notna(r.get("Deadline")): current_deadline = r.get("Deadline")
+            if pd.notna(r.get("Remarks")): current_remarks = str(r.get("Remarks")).strip()
+
+            qty = 1
+            try:
+                if pd.notna(r.get("Quantity")): qty = int(float(r.get("Quantity")))
+            except: pass
+
+            cogs = 0.0
+            try:
+                if pd.notna(r.get("Cogs")): cogs = float(r.get("Cogs"))
+            except: pass
+
+            rows.append({
+                "name": current_name or "Unknown",
+                "phone_no": current_phone,
+                "sku": sku,
+                "qty": qty,
+                "cogs": cogs,
+                "address": current_addr,
+                "city": current_city,
+                "state": current_state,
+                "deadline": current_deadline, # Pass this to the API
+                "remarks": current_remarks    # Pass this to the API
+            })
+        return rows
+    except Exception as e:
+        print(f"Error: {e}")
+        return []
+
+
+
+
+def send_pmn_upload_notification_mail(ticket_id, project_name, remarks):
     return f"""
     <html>
       <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
-        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #2563eb;">
-          <h2 style="color:#2563eb;">🚚 E-Way Bill Approval Required</h2>
-          <p>Hello <strong>{user_name}</strong>,</p>
-          <p>An E-Way Bill has been uploaded for your project and requires your approval for dispatch.</p>
+        <div style="max-width:600px; margin:auto; background:#ffffff; padding:20px; border-radius:8px; border-top: 4px solid #10b981;">
+          <h2 style="color:#10b981;">📝 PMN File Uploaded</h2>
+          <p>Hello,</p>
+          <p>This is a <strong>gentle reminder</strong> that a new PMN file has been uploaded for your ticket.</p>
           
           <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
             <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
             <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
-            <p style="margin:5px 0;"><strong>E-Way Bill No:</strong> {eway_bill_no or "Not Extracted"}</p>
-            <p style="margin:5px 0; color: #dc2626;"><strong>Deadline:</strong> {deadline_date or "N/A"}</p>
+            <p style="margin:5px 0;"><strong>Remarks:</strong> {remarks or "No remarks provided"}</p>
           </div>
 
-          <p>Please click the button below to view the document:</p>
-          <div style="text-align: center; margin: 25px 0;">
-            <a href="{view_url}" style="background:#2563eb; color:white; padding:12px 25px; text-decoration:none; border-radius:5px; font-weight:bold; display:inline-block;">View E-Way Bill</a>
-          </div>
-
-          <p style="color:#6b7280; font-size:12px;">Tech Team - HDC.</p>
+          <p>Please login to the Internal Portal to generate the final Excel and process the dispatch.</p>
+          <p style="color:#6b7280; font-size:12px; margin-top:20px;">Tech Team - HDC.</p>
         </div>
       </body>
     </html>
     """
 
-@async_task
-def send_approval_mail_async(subject, recipients, html_body):
-    # Call setup_mail INSIDE here so the thread gets its own config
-    mail = setup_mail() 
-    
-    msg = Message(
-        subject=subject,
-        recipients=recipients,
-        html=html_body,
-        sender=os.getenv("MAIL_DEFAULT_SENDER")
+
+
+
+def trigger_pmn_upload_mail(ticket_id, project_name, remarks, recipient_emails):
+    # 1. Generate the HTML body
+    html_content = send_pmn_upload_notification_mail(
+        ticket_id=ticket_id,
+        project_name=project_name,
+        remarks=remarks
     )
-    
-    # Use the mail instance directly
-    with mail.connect() as conn:
-        conn.send(msg)
-    print("✅ Background email sent successfully") 
+
+    # 2. Call the async function exactly like your working E-Way Bill code
+    # DO NOT pass 'app' here.
+    send_approval_mail_async(
+        subject=f"Notification: PMN File Uploaded - #{ticket_id}",
+        recipients=recipient_emails,
+        html_body=html_content
+    )
+@async_task
+def send_approval_mail_async(app, subject, recipients, html_body):
+    with app.app_context():
+        # Pass the app instance here ----------------v
+        mail = setup_mail(app) 
+        msg = Message(
+            subject=subject,
+            recipients=recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER")
+        )
+        with mail.connect() as conn:
+            conn.send(msg)
+        print("✅ Background email sent successfully") 
 
 
-# def _read_file_to_dataframe(file):
-#     """Read uploaded file and return pandas DataFrame."""
-#     filename = file.filename.lower()
 
-#     if filename.endswith(".xlsx"):
-#         return pd.read_excel(file)
-#     elif filename.endswith(".csv"):
-#         return pd.read_csv(file)
-#     else:
-#         raise ValueError("Unsupported file format. Please use XLSX or CSV files.")
-
-
-# def _validate_and_prepare_dataframe(df):
-#     """Validate DataFrame structure and prepare for processing."""
-#     # Clean column names
 #     df.columns = [col.strip() for col in df.columns]
 
 #     # Check for required SKU column

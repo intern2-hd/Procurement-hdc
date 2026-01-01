@@ -820,6 +820,22 @@ def update_ticket_status(user_id, user_role, ticket_id):
             ticket.is_locked = True
             print(ticket.completion_date)
 
+
+        if new_status in ["Completed", "Cancelled"]:
+            # Find all sub-tickets of this ticket
+            sub_tickets = Ticket.query.filter_by(parent_id=ticket.project_id).all()
+            
+            ist_now = helpers.get_ist_now()
+            
+            for sub in sub_tickets:
+                # Only update sub-tickets that aren't already closed
+                if sub.status not in ["Completed", "Cancelled"]:
+                    sub.status = new_status
+                    sub.updated_by = user_id
+                    sub.completion_date = ist_now
+                    sub.is_locked = True
+                    sub.status_remarks = f"Automatically {new_status} due to Parent Ticket closure."    
+
         # 5. Commit the changes to the database
         db.session.commit()
         try:
@@ -1457,6 +1473,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "channel": t.channel,
                 "state": t.state,
                 "status": t.status,
+                "status_remarks":t.status_remarks,
                 "is_locked": t.is_locked,
                 "is_final": t.is_final,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
@@ -1569,6 +1586,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "shipped_to_state_id": root.shipped_to_state_id,
                 "state": root.state,
                 "status": root.status,
+                "status_remarks":root.status_remarks,
                 "is_locked": root.is_locked,
                 "is_final": root.is_final,
                 "created_at": root.created_at,
