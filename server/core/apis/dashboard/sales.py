@@ -4,7 +4,10 @@
 from flask import Blueprint, request
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required, api_key_required
-from core.libs.bulk_import_sales import bulk_import_sales_data
+from core.libs.bulk_import_sales import (
+    bulk_import_sales_data,
+    bulk_import_top_80_sales_data,
+)
 from sqlalchemy.orm import subqueryload
 from sqlalchemy import func, case, and_, or_
 from core import db, cache
@@ -16,7 +19,7 @@ from core.models.product.product import (
     ProductUtilizationEnum,
 )
 from core.models.product.tag import Tag
-from core.models.sales.sales_data import SalesData
+from core.models.sales.sales_data import SalesData, TopSalesData
 from core.libs.response import APIResponse
 from .schemas import sales_dashboard_list_schema
 import datetime
@@ -37,6 +40,20 @@ def import_sales_data(user_id, user_role):
 @api_key_required
 def update_sales_via_api():
     return bulk_import_sales_data()
+
+
+@sales_resources.route("/import-top-80", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 7])
+def import_top_80_sales(user_id, user_role):
+    """API endpoint to upload Top 80% sales snapshot."""
+    return bulk_import_top_80_sales_data()
+
+
+@sales_resources.route("/direct-import-top-80", methods=["POST"], strict_slashes=False)
+@api_key_required
+def update_top_sales_via_api():
+    return bulk_import_top_80_sales_data()
 
 
 # --- REFACTORED Sales Dashboard Route ---
@@ -231,6 +248,81 @@ def get_sales_items(user_id, user_role):
         },
     }
     return APIResponse.respond(final_response, 200)
+
+
+@sales_resources.route("/dashboard/top-80-matrix", methods=["GET"])
+@check_jwt
+@cache.cached(timeout=900, query_string=True)
+def get_top_80_matrix(user_id, user_role):
+    metric = request.args.get("metric", "qty")  # 'qty' or 'revenue'
+
+    results = (
+        db.session.query(TopSalesData, Product)
+        .join(Product, Product.sku == TopSalesData.product_id)
+        .all()
+    )
+
+    matrix = {}
+    for row in results:
+        top = row.TopSalesData
+        product = row.Product
+        ch = top.channel_name
+
+        if ch not in matrix:
+            matrix[ch] = {"channel": ch, "products": [], "total_metric": 0}
+
+        # 1. Determine active value for sorting/totaling
+        val = top.qty_yesterday if metric == "qty" else top.sale_amount_yesterday
+        matrix[ch]["total_metric"] += val
+
+        # 2. Build the base product data
+        product_data = {
+            "sku": top.product_id,
+            "name": top.product_name,
+            "image": product.image_url,
+            "live_inv": product.available_stock,
+            "min_max": f"{product.min_stock}/{product.max_stock}",
+            "display_value": val,  # This remains for sorting logic
+            "drr": getattr(product, "daily_run_rate", 0),
+            "value_tag": getattr(product, "value", ""),
+            "utilization_tag": getattr(product, "utilization", ""),
+        }
+
+        # 3. Dynamically add columns based on the metric
+        if metric == "qty":
+            product_data.update(
+                {
+                    "yesterday": top.qty_yesterday,
+                    "period_7d": top.qty_last7d,
+                    "period_30d": top.qty_last30d,
+                    "type": "Quantity",
+                }
+            )
+        else:
+            product_data.update(
+                {
+                    "yesterday": top.sale_amount_yesterday,
+                    "period_7d": top.sale_amount_last7d,  # Ensure these fields exist in your model
+                    "period_30d": top.sale_amount_last30d,
+                    "type": "Revenue",
+                }
+            )
+
+        matrix[ch]["products"].append(product_data)
+
+    # Sorting logic
+    sorted_channels = sorted(
+        matrix.values(), key=lambda x: x["total_metric"], reverse=True
+    )
+
+    for ch_data in sorted_channels:
+        ch_data["products"] = sorted(
+            ch_data["products"],
+            key=lambda x: x["display_value"],
+            reverse=True,
+        )
+
+    return APIResponse.respond(sorted_channels, 200)
 
 
 @sales_resources.route("/channels", methods=["GET"])
