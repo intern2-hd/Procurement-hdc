@@ -248,6 +248,7 @@ def generate_pmn_excel(user_id, user_role, file_id):
             "MFG Date", "lineLevelUdf3", "lineLevelUdf4", "lineLevelUdf5",
             "Priority"
         ]
+        ws.append([])
         ws.append(columns)
 
         order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

@@ -157,14 +157,14 @@ def ticket_creation(user_id, user_role):
             shipped_to_state_id = (
                 data.get("shipped_to_state_id") if ticket_type == "Bulk" else None
             )
-            shipped_to_city = (
-                data.get("shipped_to_city") if channel == "Amazon-Fba" else None
-            )
-            shipped_to_city = (
-                data.get("shipped_to_city")
-                if data.get("channel") == "Amazon-Fba"
-                else None
-            )
+
+            hamleys_store_id = None
+            if ticket_type == "Bulk" and channel == "Hamleys-Stores":
+                hamleys_store_id = data.get("hamleys_store_id")
+
+            shipped_to_city = None
+            if ticket_type == "Bulk" and channel in ["Amazon-Fba", "Hamleys-Stores"]:
+                shipped_to_city = data.get("shipped_to_city")
 
             if not owner_id:
                 return APIResponse.respond({"message": "Owner is required"}, 400)
@@ -183,6 +183,7 @@ def ticket_creation(user_id, user_role):
                 channel=channel,
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
+                hamleys_store_id=hamleys_store_id
             )
 
             db.session.add(ticket)
