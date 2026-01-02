@@ -513,7 +513,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
                 ship_pincode,                              # Ship Pincode
                 "YES", "", "", "", "",                      # Bill related and empty fields
                 "", "", "", "", "", "", "", "", "", "", "",
-                 "","","","",""
+                "Gujarat-Bulk","","","",""
                 "Confirmed",                               # Status
                 order_date,                                # Order Date
                 sku,                                       # SKU

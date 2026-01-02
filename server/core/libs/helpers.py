@@ -1813,22 +1813,95 @@ def trigger_pmn_upload_mail(ticket_id, project_name, remarks, recipient_emails):
         recipients=recipient_emails,
         html_body=html_content
     )
-@async_task
-def send_approval_mail_async(app, subject, recipients, html_body):
-    with app.app_context():
-        # Pass the app instance here ----------------v
-        mail = setup_mail(app) 
-        msg = Message(
-            subject=subject,
-            recipients=recipients,
-            html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER")
-        )
-        with mail.connect() as conn:
-            conn.send(msg)
-        print("✅ Background email sent successfully") 
 
 
+
+
+def extract_hamleys_po_data(pdf_source):
+    if pdf_source.startswith("http"):
+        response = requests.get(pdf_source)
+        response.raise_for_status()
+        pdf_file = io.BytesIO(response.content)
+    else:
+        pdf_file = pdf_source
+
+    extracted_data = {"header": {}, "items": []}
+
+    with pdfplumber.open(pdf_file) as pdf:
+        # --- PAGE 1: HEADER & ADDRESS ---
+        if len(pdf.pages) >= 1:
+            page1 = pdf.pages[0]
+            page1_text = page1.extract_text()
+            print("page1 extracted data",page1_text)
+            
+            # Extract PO, GST, and Net Amount
+            po_match = re.search(r"PO NO\.:\s*(\d+)", page1_text)
+            extracted_data["header"]["external_no"] = po_match.group(1) if po_match else None
+            
+            gst_match = re.search(r"GSTN No\s*:\s*([A-Z0-9]+)", page1_text)
+            extracted_data["header"]["gst_no"] = gst_match.group(1) if gst_match else None
+            
+
+            store_match = re.search(r"(RBL Hamleys [^\n]+)", page1_text)
+            extracted_data["header"]["store_name"] = store_match.group(1).strip() if store_match else None
+
+
+            val_match = re.search(r"Total Order Value:\s*INR\s*([\d,.]+)", page1_text)
+            if val_match:
+                extracted_data["header"]["net_amount"] = float(val_match.group(1).replace(',', ''))
+
+            # Extract Store Name and Address
+            # Usually found after "Delivery Address :"
+            if "Delivery Address :" in page1_text:
+                # Get text between Delivery Address and the next major block
+                raw_address = page1_text.split("Delivery Address :")[1].split("Tel :")[0]
+                # Filter out the noise and join into a single clean string
+                address_lines = [l.strip() for l in raw_address.split('\n') if l.strip()]
+                extracted_data["header"]["ship_address"] = ", ".join(address_lines)
+                
+                # Pincode
+                pin_match = re.search(r"(\d{6})", raw_address)
+                extracted_data["header"]["pincode"] = pin_match.group(1) if pin_match else None
+
+        # --- PAGE 2: TABLE DATA ---
+        if len(pdf.pages) >= 2:
+            page2_text = pdf.pages[1].extract_text()
+            lines = [l.strip() for l in page2_text.split('\n')]
+            
+            for i, line in enumerate(lines):
+                # Search for Article Number (starts with 494)
+                article_match = re.search(r"(494\d{6,})", line)
+                
+                if article_match:
+                    try:
+                        # Scan the current line + next 3 lines for data
+                        lookahead_block = " ".join(lines[i : i+4])
+                        
+                        # Extract 13-digit EAN
+                        ean_match = re.search(r"(\d{13})", lookahead_block)
+                        
+                        # Extract IGST % (looks for a number followed by % or just the tax rate)
+                        # Usually 5.00, 12.00, or 18.00
+                        tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
+                        
+                        # Extract Numeric values (Qty, MRP, Base Cost)
+                        # Find all patterns like 6.00, 1,234.00, etc.
+                        nums = re.findall(r"(\d+[\.,]\d{2})", lookahead_block)
+                        
+                        if ean_match:
+                            item = {
+                                "article_no": article_match.group(1),
+                                "ean_code": ean_match.group(1),
+                                "igst_percent": tax_match.group(1) if tax_match else "0.00",
+                                "qty": nums[0] if len(nums) > 0 else "0.00",
+                                "mrp": nums[1] if len(nums) > 1 else "0.00",
+                                "base_cost": nums[2] if len(nums) > 2 else "0.00"
+                            }
+                            extracted_data["items"].append(item)
+                    except Exception as e:
+                        print(f"Row extraction error: {e}")
+
+    return extracted_data
 
 #     df.columns = [col.strip() for col in df.columns]
 

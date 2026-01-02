@@ -66,6 +66,7 @@ from core.apis.procurement.payments import payment_status_resources
 from core.apis.project.Blinkit_file_processing import Blinkit_file_processing_resources
 from core.apis.project.Amazon_file_processing import Amazon_file_processing_resources
 from core.apis.project.Pmn_file import Pmn_file_processing_resources
+from core.apis.project.Hamleys_file_processing import Hamleys_file_processing_resources
 
 
 ALL_API_ROUTES = [
@@ -115,5 +116,6 @@ ALL_API_ROUTES = [
     (payment_status_resources, "/procurement/payments"),
     (Blinkit_file_processing_resources,"/project/blinkit"),
     (Amazon_file_processing_resources,"/project/amazon"),
-    (Pmn_file_processing_resources,"/project/pmn")
+    (Pmn_file_processing_resources,"/project/pmn"),
+    (Hamleys_file_processing_resources,"/project/hamleys")
 ]

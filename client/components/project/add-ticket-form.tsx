@@ -43,6 +43,7 @@ const channelTypes = [
   { label: "Blinkit", value: "Blinkit" },
   { label: "Amazon-Fba", value: "Amazon-Fba" },
   { label: "Retails-Stores", value: "Retails-Stores" },
+  {label: "Hamleys-Stores", value:"Hamleys-Stores"},
   { label: "Other", value: "Other" },
 ];
 
@@ -87,6 +88,25 @@ export const stateOptions = [
   { label: "Puducherry", value: "36" },
 ];
 
+
+const HAMLEYS_STORES = [
+  { label: "RBL Hamleys Palladium Mall MH", value: "1" },
+  { label: "RBL Hamleys MallofAsia KA", value: "2" },
+  { label: "RBL-Hamleysplay-Palladiummall-", value: "3" },
+  { label: "RLHL Hamleys Express Avenue St", value: "4" },
+  { label: "Hamleys PMC Banglore KA", value: "5" },
+  { label: "RLHL Hamleys Elante Mall Chand", value: "6" },
+  { label: "RLHL Hemleys Ambience Mall - V", value: "7" },
+  { label: "RLHL Hamleys PMC Chennai", value: "8" },
+  { label: "RLHL Hamleys Ambience Mall Gur", value: "9" },
+  { label: "RLHL_Hamleys_Selectcity_Delhi", value: "10" },
+  { label: "Hamleys Mall of india Noida", value: "11" },
+  { label: "RLHL-HAMLEYS-HYD-TG", value: "12" },
+  { label: "RLHL-HAMLEYS-SOUTHCITY-WB", value: "13" },
+  { label: "Hamleys HSRLAYOUT-Karnatak", value: "14" },
+  { label: "RBL-HAMLEYS-JWD-MH", value: "15" },
+  // Add more stores here...
+];
 // Schema
 const ticketFormSchema = z.object({
   tickets: z
@@ -102,6 +122,8 @@ const ticketFormSchema = z.object({
         channel: z.string().optional(),
         shipped_to_state_id: z.string().optional(),
         shipped_to_city: z.string().optional(),
+
+        hamleys_store_id: z.string().optional(),
       }),
     )
     .min(1, "At least one ticket is required"),
@@ -531,6 +553,62 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                           />
                         </div>
                       )}
+
+
+                      {currentChannelType === "Hamleys-Stores" &&
+                      cityOptions.length > 0 && (
+                        <div>
+                          <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                            Shipped To City *
+                          </label>
+
+                          <Controller
+                            name={`tickets.${index}.shipped_to_city`}
+                            control={form.control}
+                            render={({ field }) => (
+                              <Combobox
+                                options={cityOptions}
+                                value={field.value || ""}
+                                onChange={field.onChange}
+                                placeholder="Select City"
+                                className="w-full"
+                              />
+                            )}
+                          />
+                        </div>
+                      )}
+
+                      {currentChannelType === "Hamleys-Stores" && (
+  <div className="col-span-1 md:col-span-1">
+    <label className="block text-sm font-medium text-gray-900 dark:text-white">
+      Select Hamleys Store *
+    </label>
+    <Controller
+      name={`tickets.${index}.hamleys_store_id`}
+      control={form.control}
+      render={({ field }) => (
+        <Combobox
+          options={HAMLEYS_STORES}
+          value={field.value || ""}
+          onChange={(val) => {
+            field.onChange(val);
+            // Optional: Auto-set state/city if your HAMLEYS_STORES object has that data
+          }}
+          placeholder="Search Store..."
+          className="w-full"
+        />
+      )}
+    />
+    {form.formState.errors.tickets?.[index]?.hamleys_store_id && (
+      <p className="text-red-500 text-xs mt-1">
+        {form.formState.errors.tickets[index].hamleys_store_id?.message}
+      </p>
+    )}
+  </div>
+)}
+
+                      {/* Hamleys Store Dropdown (Visible only for Hamleys-Stores channel) */}
+
                   </div>
 
                   {/* Add/Remove Buttons */}
