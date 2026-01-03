@@ -194,7 +194,14 @@ def bulk_import_top_80_sales_data():
     try:
         # 1. Read and Clean Column Names
         df = _read_file_to_dataframe(file)
-        df.columns = [c.strip().upper() for c in df.columns]
+        df.columns = (
+            df.columns.str.strip()
+            .str.upper()
+            .str.replace(r"\(.*?\)", "", regex=True)  # remove (₹)
+            .str.replace(" ", "_")
+            .str.replace(r"_+", "_", regex=True)  # collapse multiple _
+            .str.strip("_")  # remove leading/trailing _
+        )
 
         # 2. Pre-process Numeric Columns for aggregation
         def clean_num(val):
@@ -209,9 +216,9 @@ def bulk_import_top_80_sales_data():
             "QTY_YESTERDAY",
             "SALE_AMOUNT_YESTERDAY",
             "QTY_LAST7D",
-            "SALE_AMOUNT_LAST7D (?)",
+            "SALE_AMOUNT_LAST7D",
             "QTY_LAST30D",
-            "SALE_AMOUNT_LAST30D (?)",
+            "SALE_AMOUNT_LAST30D",
         ]
 
         for col in numeric_cols:
@@ -225,9 +232,9 @@ def bulk_import_top_80_sales_data():
             "QTY_YESTERDAY": "sum",
             "SALE_AMOUNT_YESTERDAY": "sum",
             "QTY_LAST7D": "sum",
-            "SALE_AMOUNT_LAST7D (?)": "sum",
+            "SALE_AMOUNT_LAST7D": "sum",
             "QTY_LAST30D": "sum",
-            "SALE_AMOUNT_LAST30D (?)": "sum",
+            "SALE_AMOUNT_LAST30D": "sum",
         }
 
         df = df.dropna(subset=["PRODUCT_ID"])
@@ -246,15 +253,15 @@ def bulk_import_top_80_sales_data():
         for _, row in df_aggregated.iterrows():
             payload.append(
                 {
-                    "channel_name": row.get("CHANNEL_NAME"),
-                    "product_id": str(row.get("PRODUCT_ID")),
-                    "product_name": row.get("PRODUCT_NAME"),
+                    "channel_name": row["CHANNEL_NAME"],
+                    "product_id": str(row["PRODUCT_ID"]),
+                    "product_name": row["PRODUCT_NAME"],
                     "qty_yesterday": int(row.get("QTY_YESTERDAY", 0)),
                     "sale_amount_yesterday": row.get("SALE_AMOUNT_YESTERDAY", 0),
                     "qty_last7d": int(row.get("QTY_LAST7D", 0)),
-                    "sale_amount_last7d": row.get("SALE_AMOUNT_LAST7D (?)", 0),
+                    "sale_amount_last7d": row.get("SALE_AMOUNT_LAST7D", 0),
                     "qty_last30d": int(row.get("QTY_LAST30D", 0)),
-                    "sale_amount_last30d": row.get("SALE_AMOUNT_LAST30D (?)", 0),
+                    "sale_amount_last30d": row.get("SALE_AMOUNT_LAST30D", 0),
                     "category": row.get("CATEGORY"),
                 }
             )
