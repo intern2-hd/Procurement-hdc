@@ -3,6 +3,7 @@ from core.libs import helpers
 from core.models.user.user import User
 from core.models.product import Product
 from core.models.Project.States import State
+from core.models.Project.HamleysStores import HamleysStore
 
 
 class Ticket(db.Model):
@@ -96,6 +97,9 @@ class Ticket(db.Model):
     shipped_to_state = db.relationship("State")
 
     follow_on_remarks = db.Column(db.String(500),nullable=True)
+
+    hamleys_store_id = db.Column(db.Integer, db.ForeignKey("hamleys_stores.id"), nullable=True)
+    hamleys_store = db.relationship("HamleysStore")
     
 
     # Relationships (Existing fields)

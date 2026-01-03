@@ -23,6 +23,12 @@ from core.models.Project.Eway_bill import EWayBill,EWayBillData
 
 from core.models.Project.Pmn_file import PmnFile,PmnFileItem
 
+from core.models.Project.Hamleys_file import HamleysFile,HamleysFileItem
+
+from core.models.Project.HamleysStores import HamleysStore
+
+
+
 
 # Register all routes
 for blueprint, url_prefix in ALL_API_ROUTES:

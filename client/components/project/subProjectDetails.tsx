@@ -59,6 +59,15 @@ const PmnSection = dynamic(
   }
 )
 
+const HamleysSection = dynamic(
+  ()=> import ("@/components/project/HamleysFileSection"),
+  {
+    loading: ()=><p className="text-gray-400">Loading PMN section</p>,
+    ssr:false
+
+  }
+)
+
 
 // --- Interfaces ---
 interface TicketAndSubTickets {
@@ -376,9 +385,13 @@ const hasAmazonFBA =
   children.some(t => t.channel?.toLowerCase() === "amazon-fba");
 
 
-  const hasPmn = 
+const hasPmn = 
   mainTicket.ticket_type?.toLowerCase() === "pmn" 
 
+  
+const hasHamleys = 
+ mainTicket.channel?.toLowerCase() === "hamleys-stores" ||
+ children.some(t => t.channel?.toLowerCase()==="hamleys-stores")
 
 
   // helper method to give data
@@ -984,6 +997,24 @@ const getInventoryQty = (skuName: string): number => {
 
     </div>
 )}
+
+{hasHamleys &&(
+  
+<div className="mt-10">
+    <HamleysSection
+    ticketId={mainTicket.project_id}
+    allSkus={allSkus}
+    ticketDeadline={mainTicket.deadline_date}
+    
+    />
+
+    </div>
+
+
+  
+)}
+
+
 
 
     </div>
