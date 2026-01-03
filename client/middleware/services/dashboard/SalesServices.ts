@@ -44,6 +44,7 @@ export interface Top80Product {
   drr: number;
   value_tag: string;
   utilization_tag: string;
+  lead_time: number;
 }
 
 export interface ChannelMatrix {
