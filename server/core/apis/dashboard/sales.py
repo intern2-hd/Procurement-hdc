@@ -286,6 +286,7 @@ def get_top_80_matrix(user_id, user_role):
             "drr": getattr(product, "daily_run_rate", 0),
             "value_tag": getattr(product, "value", ""),
             "utilization_tag": getattr(product, "utilization", ""),
+            "lead_time": getattr(product, "vendor_lead_time", 14) or 14,
         }
 
         # 3. Dynamically add columns based on the metric
