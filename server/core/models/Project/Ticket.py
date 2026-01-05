@@ -131,3 +131,14 @@ class Ticket(db.Model):
             db.session.commit()
             return True
         return False
+
+
+    
+    def add_follow_on_remarks(self,user_name,remark_text):
+        timestamp = helpers.get_ist_now()
+        new_entry = f"[{timestamp} | {user_name}]:{remark_text}"
+
+        if self.follow_on_remarks:
+            self.follow_on_remarks = f"{self.follow_on_remarks}\n{new_entry}"
+        else:
+            self.follow_on_remarks = new_entry        
