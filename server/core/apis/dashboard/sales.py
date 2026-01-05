@@ -503,6 +503,7 @@ def get_risk_dashboard(user_id, user_role):
         max_s = p.max_stock or 0
         cop = float(p.cop or 0)
         owner = owner_name if owner_name else "Unassigned"
+        image_url = p.image_url
 
         # --- Low Stock Logic (Safety Gap) ---
         days_left = available / drr if drr > 0 else 999
@@ -513,6 +514,7 @@ def get_risk_dashboard(user_id, user_role):
                 {
                     "sku": p.sku,
                     "name": p.name,
+                    "image_url": image_url,
                     "owner": owner,
                     "days_left": round(days_left, 1),
                     "lead_time": lt,
@@ -528,6 +530,7 @@ def get_risk_dashboard(user_id, user_role):
                 {
                     "sku": p.sku,
                     "name": p.name,
+                    "image_url": image_url,
                     "owner": owner,
                     "available_stock": available,
                     "cop": p.cop,
