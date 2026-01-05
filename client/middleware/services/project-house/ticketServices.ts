@@ -248,4 +248,22 @@ export class TicketServices {
       },
     });
   }
+
+  public static addFollowOn(
+    ticket_id:number,
+    body:{follow_on_remarks:string}
+  ): CancelablePromise<any>{
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/ticket-add-follow-on/${ticket_id}`,
+      body: body,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+
+
+  }
 }

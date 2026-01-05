@@ -6,7 +6,7 @@ import Link from "next/link";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { User } from "@/middleware/models/User";
-import { Pencil, Eye } from "lucide-react";
+import { Pencil, Eye,MessageSquare } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -144,6 +144,12 @@ export default function TicketPreview({
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [viewRemarks, setViewRemarks] = useState<string | null>(null);
+
+  // follow_on_remarks
+  const [followOnOpen,setFollowOnOpen] = useState(false);
+  const [newRemark,setNewRemark] = useState("")
+  const [selectedTicket, setSelectedTicket] = useState<any>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [openStatusDialog, setOpenStatusDialog] = useState(false);
   const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
@@ -708,6 +714,53 @@ export default function TicketPreview({
       printTicket.skus.some((s) => (s.sent_qty || 0) > 0),
   );
 
+
+  const openFollowOnDialog = (ticket: any) => {
+  setSelectedTicket(ticket.project_id); // Store the specific ticket object
+  setNewRemark("");          // Clear any previous text in the textarea
+  setFollowOnOpen(true);     // Open the Dialog
+};
+
+ // Change 1: Don't pass selectedTicket as a parameter here if it's already in state
+const submitFollowOn = async () => {
+  // Change 2: Ensure we have the ID. 
+  // If your state stores the whole object, use selectedTicket.project_id
+  const ticketId = typeof selectedTicket === 'object' ? selectedTicket?.project_id : selectedTicket;
+
+  if (!newRemark.trim() || !ticketId) {
+    toast.error("Invalid Ticket ID");
+    return;
+  }
+
+  setIsSubmitting(true);
+  try {
+    const res = await TicketServices.addFollowOn(
+      ticketId, // Pass the NUMBER, not the OBJECT
+      { follow_on_remarks: newRemark }
+    );
+
+    if (res) {
+      toast.success("Remark added successfully!");
+      
+      // Update local state
+      setStatusTickets((prevTickets) =>
+        prevTickets.map((t) =>
+          t.project_id === ticketId
+            ? { ...t, follow_on_remarks: newRemark }
+            : t
+        )
+      );
+
+      setNewRemark("");
+      setFollowOnOpen(false);
+    }
+  } catch (error: any) {
+    toast.error("Failed to add remark.");
+  } finally {
+    setIsSubmitting(false);
+  }
+};
+
   return (
     <div className="max-w-[1400px] mx-auto px-6 py-8 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800">
       {/* Header Section */}
@@ -826,6 +879,13 @@ export default function TicketPreview({
                       >
                         <Eye size={18} />
                       </Link>
+
+                      <button 
+       onClick={() => openFollowOnDialog(ticket)} 
+       title="Add Follow-up Remark"
+    >
+      <MessageSquare size={18} className="text-gray-400 hover:text-green-500 transition-colors" />
+    </button>
                     </td>
                     <td
                       className="sticky left-[80px]
@@ -1039,25 +1099,52 @@ export default function TicketPreview({
 
                     {/* REMARKS COLUMN: Interactive and readable */}
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400 max-w-[220px] align-top">
-                      {ticket.remarks ? (
-                        <div className="group relative">
-                          <p
-                            className="text-sm text-gray-800 dark:text-gray-400 line-clamp-2 leading-snug cursor-pointer hover:text-blue-400 transition-colors"
-                            onClick={() => {
-                              setViewRemarks(ticket.remarks);
-                              setRemarksDialogOpen(true);
-                            }}
-                            title="Click to expand"
-                          >
-                            {ticket.remarks}
-                          </p>
-                        </div>
-                      ) : (
-                        <span className="text-gray-500 text-sm italic">
-                          No remarks
-                        </span>
-                      )}
-                    </td>
+  <div className="flex flex-col gap-1">
+    {/* Initial Remark Label */}
+    <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">
+      Remarks:
+    </p>
+
+    {ticket.remarks ? (
+      <div 
+        className="group cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800 p-1 rounded transition-colors"
+        onClick={() => {
+          setViewRemarks(ticket.remarks);
+          setRemarksDialogOpen(true);
+        }}
+        title="Click to view full remarks"
+      >
+        <p className="line-clamp-2 text-sm italic leading-snug text-gray-700 dark:text-gray-300">
+          {ticket.remarks}
+        </p>
+        <span className="text-[10px] text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity">
+          Click to expand
+        </span>
+      </div>
+    ) : (
+      <span className="text-sm text-gray-400 italic">No remarks provided</span>
+    )}
+
+    {/* Follow-on Remarks Preview (Only showing if they exist, no "Add" button here) */}
+    {ticket.follow_on_remarks && (
+      <div 
+        className="mt-2 bg-blue-50/50 dark:bg-blue-900/10 p-2 rounded border border-blue-100 dark:border-blue-900 cursor-pointer hover:bg-blue-100 dark:hover:bg-blue-900/20"
+        onClick={() => {
+            // If you want a separate view for follow-on history, 
+            // you can use setViewRemarks(ticket.follow_on_remarks) 
+            // or a new state/dialog.
+            setViewRemarks(ticket.follow_on_remarks);
+            setRemarksDialogOpen(true);
+        }}
+      >
+        <p className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase">Latest Update:</p>
+        <p className="line-clamp-1 text-xs text-gray-600 dark:text-gray-400">
+          {ticket.follow_on_remarks}
+        </p>
+      </div>
+    )}
+  </div>
+</td>
                     <td
                       className="px-4 py-4 cursor-pointer group"
                       onClick={() => setEditingStartId(ticket.project_id)}
@@ -1218,6 +1305,43 @@ export default function TicketPreview({
           </DialogContent>
         </Dialog>
 
+
+        {/* ✳️ Follow-on Remark Modal */}
+<Dialog open={followOnOpen} onOpenChange={setFollowOnOpen}>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+    <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+      Add Follow-on Remark
+      <p className="text-xs text-blue-500 mt-1">Ticket #{selectedTicket?.project_id}</p>
+    </DialogTitle>
+
+    <div className="mt-4">
+      <textarea
+        className="w-full p-3 text-sm border rounded-lg bg-gray-50 dark:bg-gray-800 dark:border-gray-700 focus:ring-2 focus:ring-blue-500 outline-none min-h-[120px]"
+        placeholder="Enter your review or follow-up notes here..."
+        value={newRemark}
+        onChange={(e) => setNewRemark(e.target.value)}
+      />
+    </div>
+
+    <DialogFooter className="mt-6 flex gap-3">
+      <Button
+        variant="secondary"
+        onClick={() => setFollowOnOpen(false)}
+        className="flex-1 bg-gray-100 dark:bg-gray-800"
+      >
+        Cancel
+      </Button>
+      <Button
+        onClick={submitFollowOn}
+        disabled={isSubmitting || !newRemark.trim()}
+        className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
+      >
+        {isSubmitting ? "Saving..." : "Save Remark"}
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
         <Dialog
           open={completionViewDialogOpen}
           onOpenChange={setCompletionViewDialogOpen}
@@ -1342,6 +1466,9 @@ export default function TicketPreview({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        
+
 
         {/* Existing SKU editor */}
         <SkuQtyEditor

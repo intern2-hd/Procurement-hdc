@@ -61,11 +61,11 @@ class PmnFile(db.Model):
             try:
                 # Extract the number after the last slash and increment
                 last_num = int(last_item.external_no.split('/')[-1])
-                new_num = last_num + 1
+                new_num = max(last_num + 1, 142)
             except (ValueError, IndexError):
-                new_num = 1
+                new_num = 142
         else:
-            new_num = 1
+            new_num = 142
 
         return f"{prefix}{new_num}"
     
