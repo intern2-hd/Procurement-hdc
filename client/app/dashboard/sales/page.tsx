@@ -34,6 +34,7 @@ import {
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
+  TooltipPortal,
 } from "@/components/ui/tooltip";
 import {
   Select,
@@ -89,8 +90,38 @@ const formatINRCompact = (value: number) => {
   return `₹${value}`;
 };
 
-// --- NEW COMPONENT: MTD Sales Table ---
-const MTDSalesTable = ({ data, channels, sortConfig, onSort }: any) => {
+// --- UPDATED COMPONENT: MTD Sales Table ---
+const CHANNEL_ORDER = [
+  "shopify",
+  "offline",
+  "Blinkit",
+  "Amazon India",
+  "Amazon US",
+  "Amazon UAE",
+  "Nykaa",
+  "Nykaa Fashion",
+  "Myntraa",
+];
+
+const MTDSalesTable = ({
+  data,
+  fullData,
+  channels: rawChannels,
+  sortConfig,
+  onSort,
+}: any) => {
+  const channels = useMemo(() => {
+    return [...rawChannels].sort((a, b) => {
+      const indexA = CHANNEL_ORDER.findIndex(
+        (name) => name.toLowerCase() === a.toLowerCase(),
+      );
+      const indexB = CHANNEL_ORDER.findIndex(
+        (name) => name.toLowerCase() === b.toLowerCase(),
+      );
+      return (indexA === -1 ? 99 : indexA) - (indexB === -1 ? 99 : indexB);
+    });
+  }, [rawChannels]);
+
   const toggleSort = (key: string) => {
     onSort({
       key,
@@ -99,148 +130,229 @@ const MTDSalesTable = ({ data, channels, sortConfig, onSort }: any) => {
     });
   };
 
+  // 2. Calculate Column Totals using FULL DATA
+  const columnTotals = useMemo(() => {
+    return channels.map((ch: string) => {
+      let totalSales = 0;
+      let totalTarget = 0;
+      // We iterate over the entire filtered set here
+      fullData.forEach((item: any) => {
+        const chan = item.channels.find((c: any) => c.channel_name === ch);
+        totalSales += chan?.revenue_mtd || 0;
+        totalTarget += chan?.target || 0;
+      });
+      return { totalSales, totalTarget };
+    });
+  }, [fullData, channels]);
+
+  // 3. Calculate Grand Totals using FULL DATA
+  const grandTotals = useMemo(() => {
+    const sales = fullData.reduce(
+      (acc: number, curr: any) => acc + (curr.rowTotalSales || 0),
+      0,
+    );
+    const target = fullData.reduce(
+      (acc: number, curr: any) => acc + (curr.rowTotalTarget || 0),
+      0,
+    );
+    return { sales, target };
+  }, [fullData]);
+
   return (
-    <div className="border rounded-lg overflow-hidden bg-card">
-      <div className="overflow-x-auto max-w-full no-scrollbar">
-        <table className="w-full text-sm text-left border-collapse">
+    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-sm">
+      <div className="overflow-x-auto no-scrollbar">
+        <table className="w-full text-[13px] text-left border-separate border-spacing-0">
           <thead>
-            <tr className="bg-muted/50 border-b">
-              {/* Sticky SKU Column */}
+            {/* Row 1: Header Groups */}
+            <tr className="bg-neutral-50 dark:bg-neutral-800/90 backdrop-blur-sm">
               <th
-                className="p-3 border-r sticky left-0 bg-secondary/10 backdrop-blur-sm z-20 min-w-[140px] cursor-pointer hover:bg-secondary/20"
+                className="w-[180px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50 dark:bg-neutral-800 z-50 font-bold text-neutral-900 dark:text-neutral-100 uppercase tracking-wider text-[11px] cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
                 onClick={() => toggleSort("sku")}
               >
                 SKU{" "}
                 {sortConfig.key === "sku" &&
                   (sortConfig.direction === "asc" ? "↑" : "↓")}
               </th>
-              <th
-                className="p-3 border-r min-w-[120px] cursor-pointer hover:bg-muted"
-                onClick={() => toggleSort("sales_owner")}
-              >
+              <th className="w-[140px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 font-bold text-neutral-900 dark:text-neutral-100 uppercase tracking-wider text-[11px]">
                 Owner
+              </th>
+              <th
+                colSpan={2}
+                className="p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center bg-indigo-50/50 dark:bg-indigo-500/10 font-black text-indigo-700 dark:text-indigo-400 uppercase tracking-widest text-[11px]"
+              >
+                Overall Total
               </th>
               {channels.map((ch: string) => (
                 <th
                   key={ch}
                   colSpan={2}
-                  className="p-3 border-r text-center bg-primary/5 uppercase text-[10px] font-black tracking-widest text-primary"
+                  className="p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center font-bold text-neutral-700 dark:text-neutral-300 uppercase tracking-widest text-[11px]"
                 >
                   {ch}
                 </th>
               ))}
             </tr>
-            <tr className="bg-muted/30 border-b text-[10px] font-bold uppercase tracking-tighter">
-              <th className="p-2 border-r sticky left-0 bg-muted/30 z-20">
+
+            {/* Row 2: Sub-headers */}
+            <tr className="bg-neutral-50/30 dark:bg-neutral-900 text-[10px] font-bold uppercase text-neutral-500 dark:text-neutral-400">
+              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50/30 dark:bg-neutral-900 z-50">
                 Product Name
               </th>
-              <th className="p-2 border-r">Category</th>
+              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700">
+                Category
+              </th>
+              <th
+                className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right bg-indigo-50/30 dark:bg-indigo-500/5 cursor-pointer hover:text-indigo-600 transition-colors"
+                onClick={() => toggleSort("total_sales")}
+              >
+                Sales
+              </th>
+              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right bg-indigo-50/30 dark:bg-indigo-500/5 font-medium">
+                Target
+              </th>
               {channels.map((ch: string) => (
                 <React.Fragment key={ch}>
                   <th
-                    className="p-2 border-r cursor-pointer hover:bg-muted text-right"
+                    className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
                     onClick={() => toggleSort(`${ch}_sales`)}
                   >
                     Sales
                   </th>
-                  <th
-                    className="p-2 border-r cursor-pointer hover:bg-muted text-right text-muted-foreground"
-                    onClick={() => toggleSort(`${ch}_target`)}
-                  >
+                  <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right font-medium opacity-60">
                     Target
                   </th>
                 </React.Fragment>
               ))}
             </tr>
           </thead>
-          <tbody>
-            {data.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={2 + channels.length * 2}
-                  className="p-10 text-center text-muted-foreground"
-                >
-                  No products found matching your search.
-                </td>
-              </tr>
-            ) : (
-              data.map((item: any) => (
-                <tr
-                  key={item.sku}
-                  className="border-b hover:bg-muted/20 transition-colors"
-                >
-                  <td className="p-3 border-r sticky left-0 bg-background z-30 group-hover:bg-muted/50 transition-colors">
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <div className="flex flex-col cursor-help">
-                            <span className="font-bold text-primary">
-                              {item.sku}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground truncate max-w-[130px]">
-                              {item.product_name}
-                            </span>
-                          </div>
-                        </TooltipTrigger>
-                        <TooltipContent
-                          side="right"
-                          className="p-0 border-none shadow-2xl"
-                        >
+
+          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+            {/* TOTALS ROW: Uses calculations from fullData */}
+            <tr className="bg-neutral-100 dark:bg-neutral-800 font-bold shadow-[inset_0_-1px_0_rgba(0,0,0,0.1)]">
+              <td
+                className="p-4 border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-800 z-40 text-neutral-900 dark:text-white"
+                colSpan={2}
+              >
+                <span className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                  Channel Totals (All {fullData.length} SKUs)
+                </span>
+              </td>
+              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right text-indigo-600 dark:text-indigo-400 font-mono text-sm tracking-tight bg-indigo-50 dark:bg-indigo-500/10">
+                {formatINRCompact(grandTotals.sales)}
+              </td>
+              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-500 dark:text-neutral-400 text-sm bg-indigo-50 dark:bg-indigo-500/10">
+                {formatINRCompact(grandTotals.target)}
+              </td>
+              {columnTotals.map((tot: any, i: number) => (
+                <React.Fragment key={i}>
+                  <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-sm text-neutral-900 dark:text-neutral-100">
+                    {formatINRCompact(tot.totalSales)}
+                  </td>
+                  <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-400 dark:text-neutral-500 text-sm opacity-70">
+                    {formatINRCompact(tot.totalTarget)}
+                  </td>
+                </React.Fragment>
+              ))}
+            </tr>
+
+            {/* DATA ROWS: Uses sliced 'data' for performance */}
+            {data.map((item: any) => (
+              <tr
+                key={item.sku}
+                className="hover:bg-neutral-50 dark:hover:bg-white/5 transition-colors group"
+              >
+                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 sticky left-0 bg-white dark:bg-neutral-900 z-30 group-hover:bg-neutral-50 dark:group-hover:bg-neutral-800 transition-colors">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="flex flex-col gap-0.5 cursor-help">
+                        <span className="font-bold text-neutral-900 dark:text-neutral-100 tracking-tight">
+                          {item.sku}
+                        </span>
+                        <span className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate w-[140px] leading-tight">
+                          {item.product_name}
+                        </span>
+                      </div>
+                    </TooltipTrigger>
+
+                    {/* ADD THIS PORTAL COMPONENT */}
+                    <TooltipPortal>
+                      <TooltipContent
+                        side="right"
+                        align="start"
+                        sideOffset={10} // Adds a small gap between the cell and the image
+                        className="z-[100] p-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 shadow-2xl rounded-lg overflow-hidden"
+                      >
+                        <div className="relative w-56 h-56 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
                           {item.image_url ? (
-                            <div className="relative w-48 h-48 bg-white rounded-lg overflow-hidden">
-                              <img
-                                src={item.image_url}
-                                alt={item.sku}
-                                className="object-contain w-full h-full"
-                              />
-                            </div>
+                            <img
+                              src={item.image_url}
+                              alt={item.product_name}
+                              className="w-full h-full object-contain p-2"
+                              loading="lazy"
+                            />
                           ) : (
-                            <div className="w-48 h-48 flex items-center justify-center bg-muted text-[10px]">
-                              No Image Available
+                            <div className="flex flex-col items-center gap-2 text-neutral-400">
+                              <Package className="w-8 h-8 opacity-20" />
+                              <span className="text-[10px] font-medium uppercase tracking-tighter">
+                                No Preview
+                              </span>
                             </div>
                           )}
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </td>
-                  <td className="p-3 border-r text-muted-foreground whitespace-nowrap">
-                    {item.sales_owner}
-                  </td>
-                  {channels.map((ch: string) => {
-                    const chanData = item.channels.find(
-                      (c: any) => c.channel_name === ch,
-                    );
-                    const sales = chanData?.revenue_mtd || 0;
-                    const target = chanData?.target || 0;
-                    const isMet = sales >= target && target > 0;
-                    return (
-                      <React.Fragment key={`${item.sku}_${ch}`}>
-                        <td
-                          className={cn(
-                            "p-3 border-r font-mono text-right",
-                            isMet
-                              ? "text-emerald-600 font-black"
-                              : "text-foreground",
-                          )}
-                        >
-                          {sales > 0 ? formatINRCompact(sales) : "0"}
-                        </td>
-                        <td className="p-3 border-r font-mono text-right text-muted-foreground/60 italic">
-                          {target > 0 ? formatINRCompact(target) : "0"}
-                        </td>
-                      </React.Fragment>
-                    );
-                  })}
-                </tr>
-              ))
-            )}
+                        </div>
+                        <div className="p-2 border-t border-neutral-100 dark:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-900/50">
+                          <p className="text-[10px] font-bold text-neutral-900 dark:text-neutral-100 truncate w-52">
+                            {item.product_name}
+                          </p>
+                        </div>
+                      </TooltipContent>
+                    </TooltipPortal>
+                  </Tooltip>
+                </td>
+                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 capitalize">
+                  {item.sales_owner || "—"}
+                </td>
+
+                {/* Overall Total Columns */}
+                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50/20 dark:bg-indigo-500/5 font-mono text-[14px]">
+                  {formatINRCompact(item.rowTotalSales || 0)}
+                </td>
+                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-neutral-400 dark:text-neutral-500 bg-indigo-50/20 dark:bg-indigo-500/5 text-[12px]">
+                  {formatINRCompact(item.rowTotalTarget || 0)}
+                </td>
+
+                {channels.map((ch: string) => {
+                  const chanData = item.channels.find(
+                    (c: any) => c.channel_name === ch,
+                  );
+                  const sales = chanData?.revenue_mtd || 0;
+                  const target = chanData?.target || 0;
+                  const isMet = sales >= target && target > 0;
+                  return (
+                    <React.Fragment key={`${item.sku}_${ch}`}>
+                      <td
+                        className={`p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[13px] ${
+                          isMet
+                            ? "text-emerald-600 dark:text-emerald-400 font-bold"
+                            : "text-neutral-700 dark:text-neutral-300"
+                        }`}
+                      >
+                        {sales > 0 ? formatINRCompact(sales) : "—"}
+                      </td>
+                      <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-neutral-400 dark:text-neutral-500 opacity-60 text-[12px]">
+                        {target > 0 ? formatINRCompact(target) : "0"}
+                      </td>
+                    </React.Fragment>
+                  );
+                })}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
     </div>
   );
 };
-
 const getRelativeTime = (isoString: string | undefined) => {
   if (!isoString || isoString === "Loading...") return "Loading...";
   try {
@@ -294,6 +406,8 @@ const SalesDashboardPage = () => {
   const [riskView, setRiskView] = useState<"overstock" | "low_stock">("overstock");
   const [riskPage, setRiskPage] = useState(1);
   const RISK_PER_PAGE = 50;
+  const [mtdPage, setMtdPage] = useState(1);
+  const MTD_PER_PAGE = 30;
 
   // State for what the user is currently selecting ("draft state")
   const [filterSelections, setFilterSelections] = useState({
@@ -402,8 +516,26 @@ const SalesDashboardPage = () => {
   const processedMTDData = useMemo(() => {
     if (!mtdRawData) return [];
 
-    // 1. Filter by Search Term (SKU, Owner, or Channel Name)
-    let filtered = mtdRawData.data.filter((item) => {
+    // 1. Map through data to calculate Row-wise Totals (Sales and Target)
+    let enrichedData = mtdRawData.data.map((item) => {
+      const rowTotalSales = item.channels.reduce(
+        (sum, c) => sum + (c.revenue_mtd || 0),
+        0,
+      );
+      const rowTotalTarget = item.channels.reduce(
+        (sum, c) => sum + (c.target || 0),
+        0,
+      );
+
+      return {
+        ...item,
+        rowTotalSales,
+        rowTotalTarget,
+      };
+    });
+
+    // 2. Filter by Search Term (SKU, Owner, or Channel Name)
+    let filtered = enrichedData.filter((item) => {
       const searchLower = searchTerm.toLowerCase();
       const matchesSku = item.sku.toLowerCase().includes(searchLower);
       const matchesOwner = item.sales_owner.toLowerCase().includes(searchLower);
@@ -413,19 +545,35 @@ const SalesDashboardPage = () => {
       return matchesSku || matchesOwner || matchesChannel;
     });
 
-    // 2. Sorting Logic
+    // 3. Sorting Logic
     return [...filtered].sort((a, b) => {
       const { key, direction } = mtdSortConfig;
-      let aVal: any = a[key as keyof typeof a] || "";
-      let bVal: any = b[key as keyof typeof b] || "";
 
+      let aVal: any;
+      let bVal: any;
+
+      // Handle Total Sales sorting
+      if (key === "total_sales") {
+        aVal = a.rowTotalSales;
+        bVal = b.rowTotalSales;
+      }
+      // Handle Total Target sorting
+      else if (key === "total_target") {
+        aVal = a.rowTotalTarget;
+        bVal = b.rowTotalTarget;
+      }
       // Handle nested channel sorting (e.g., "Blinkit_sales")
-      if (key.includes("_")) {
+      else if (key.includes("_")) {
         const [channel, metric] = key.split("_");
         const aChan = a.channels.find((c) => c.channel_name === channel);
         const bChan = b.channels.find((c) => c.channel_name === channel);
         aVal = metric === "sales" ? aChan?.revenue_mtd || 0 : aChan?.target || 0;
         bVal = metric === "sales" ? bChan?.revenue_mtd || 0 : bChan?.target || 0;
+      }
+      // Handle standard keys (sku, sales_owner)
+      else {
+        aVal = a[key as keyof typeof a] || "";
+        bVal = b[key as keyof typeof b] || "";
       }
 
       if (aVal < bVal) return direction === "asc" ? -1 : 1;
@@ -723,6 +871,20 @@ const SalesDashboardPage = () => {
   };
 
   const currentData = cachedPages[currentPage]?.data || [];
+  // 1. Get the visible subset of MTD data
+  const displayedMTDData = useMemo(() => {
+    return processedMTDData.slice(0, mtdPage * MTD_PER_PAGE);
+  }, [processedMTDData, mtdPage]);
+
+  // 2. Reset MTD page when searching to avoid "no results" issues
+  useEffect(() => {
+    setMtdPage(1);
+  }, [searchTerm]);
+
+  // 3. Load more handler
+  const handleMTDLoadMore = () => {
+    setMtdPage((prev) => prev + 1);
+  };
 
   return (
     <div className="p-4 md:p-6 max-w-[1600px] mx-auto text-foreground">
@@ -1266,15 +1428,35 @@ const SalesDashboardPage = () => {
 
             {isMTDLoading ? (
               <div className="h-64 flex items-center justify-center">
+                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary mr-2"></div>
                 Loading MTD Matrix...
               </div>
             ) : (
-              <MTDSalesTable
-                data={processedMTDData}
-                channels={mtdRawData?.available_channels || []}
-                sortConfig={mtdSortConfig}
-                onSort={setMtdSortConfig}
-              />
+              <>
+                <MTDSalesTable
+                  // The visible rows (e.g., 30, 60, 90...)
+                  data={displayedMTDData}
+                  // The complete filtered/sorted list for calculations
+                  fullData={processedMTDData}
+                  channels={mtdRawData?.available_channels || []}
+                  sortConfig={mtdSortConfig}
+                  onSort={setMtdSortConfig}
+                />
+
+                {/* Load More Button */}
+                {processedMTDData.length > displayedMTDData.length && (
+                  <div className="flex justify-center mt-4">
+                    <Button
+                      variant="outline"
+                      onClick={handleMTDLoadMore}
+                      className="w-full md:w-auto font-bold border-primary text-primary hover:bg-primary/5"
+                    >
+                      Load More ({processedMTDData.length - displayedMTDData.length}{" "}
+                      remaining)
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </TabsContent>
           <TabsContent value="risk_skus" className="space-y-6 outline-none">
@@ -1415,14 +1597,51 @@ const SalesDashboardPage = () => {
                               className="border-b hover:bg-muted/30 transition-colors"
                             >
                               <td className="p-3">
-                                <div className="flex flex-col">
-                                  <span className="font-black text-primary">
-                                    {item.sku}
-                                  </span>
-                                  <span className="text-[10px] text-muted-foreground truncate max-w-[150px]">
-                                    {item.name}
-                                  </span>
-                                </div>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <div className="flex flex-col cursor-help">
+                                      <span className="font-black text-primary hover:underline transition-all">
+                                        {item.sku}
+                                      </span>
+                                      <span className="text-[10px] text-muted-foreground truncate max-w-[150px]">
+                                        {item.name}
+                                      </span>
+                                    </div>
+                                  </TooltipTrigger>
+
+                                  {/* TooltipPortal ensures the image floats above the table and isn't clipped */}
+                                  <TooltipPortal>
+                                    <TooltipContent
+                                      side="right"
+                                      align="start"
+                                      sideOffset={10}
+                                      className="z-[100] p-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 shadow-2xl rounded-lg overflow-hidden"
+                                    >
+                                      <div className="relative w-52 h-52 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
+                                        {item.image_url ? (
+                                          <img
+                                            src={item.image_url}
+                                            alt={item.name}
+                                            className="w-full h-full object-contain p-2"
+                                            loading="lazy"
+                                          />
+                                        ) : (
+                                          <div className="flex flex-col items-center gap-2 text-neutral-400">
+                                            <Package className="w-8 h-8 opacity-20" />
+                                            <span className="text-[10px] font-medium uppercase tracking-tighter">
+                                              No Preview
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                      <div className="p-2 border-t border-neutral-100 dark:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-900/50">
+                                        <p className="text-[10px] font-bold text-neutral-900 dark:text-neutral-100 truncate w-48">
+                                          {item.name}
+                                        </p>
+                                      </div>
+                                    </TooltipContent>
+                                  </TooltipPortal>
+                                </Tooltip>
                               </td>
                               <td className="p-3 text-muted-foreground text-xs">
                                 {item.owner}
