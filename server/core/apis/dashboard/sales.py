@@ -479,7 +479,7 @@ def calculate_dashboard_insights(products):
 @sales_resources.route("/dashboard/risk-skus", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-@cache.cached(timeout=3600, key_prefix="mtd-matrix")
+@cache.cached(timeout=3600, key_prefix="risk-skus")
 def get_risk_dashboard(user_id, user_role):
     display_name = case(
         (or_(User.name == None, User.name == ""), func.split_part(User.email, "@", 1)),
@@ -517,7 +517,7 @@ def get_risk_dashboard(user_id, user_role):
                     "days_left": round(days_left, 1),
                     "lead_time": lt,
                     "safety_gap": round(safety_gap, 1),
-                    "live_inv": available,
+                    "available_stock": available,
                     "drr": drr,
                 }
             )

@@ -351,17 +351,17 @@ const SalesDashboardPage = () => {
 
   // 1. Filter the 6,000+ items based on the global search term
   const filteredRiskData = useMemo(() => {
-    if (!riskData) return [];
+    const list =
+      riskView === "overstock" ? riskData?.overstock : riskData?.low_inventory;
 
-    const currentList =
-      riskView === "overstock" ? riskData.overstock : riskData.low_inventory;
+    if (!Array.isArray(list)) return [];
+
     const search = searchTerm.toLowerCase();
 
-    // This filters the entire list of 6,000 items instantly
-    return currentList.filter(
+    return list.filter(
       (item) =>
-        item.sku.toLowerCase().includes(search) ||
-        item.owner.toLowerCase().includes(search),
+        item.sku?.toLowerCase().includes(search) ||
+        item.owner?.toLowerCase().includes(search),
     );
   }, [riskData, riskView, searchTerm]);
 
@@ -1452,7 +1452,7 @@ const SalesDashboardPage = () => {
                                     {item.drr}
                                   </td>
                                   <td className="p-3 text-right font-mono text-xs">
-                                    {item.live_inv}
+                                    {item.available_stock}
                                   </td>
                                   <td className="p-3 text-right font-mono text-xs">
                                     {item.lead_time}d
