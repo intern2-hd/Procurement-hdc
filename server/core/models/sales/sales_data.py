@@ -66,3 +66,48 @@ class TopSalesData(db.Model):
             name="unique_top_sales_data",
         ),
     )
+
+
+class ProductMTDSales(db.Model):
+    __tablename__ = "product_mtd_sales"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    sku = db.Column(
+        db.String(50), db.ForeignKey("products.sku"), nullable=False, index=True
+    )
+    channel_name = db.Column(db.String(100), nullable=False, index=True)
+
+    qty_mtd = db.Column(db.Float, default=0.0)
+    sale_amount_mtd = db.Column(db.Float, default=0.0)
+    target_amount = db.Column(db.Float, default=0.0)  # Target is kept here
+
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=helpers.get_ist_now,
+        onupdate=helpers.get_ist_now,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("sku", "channel_name", name="unique_sku_channel_mtd"),
+    )
+
+    @classmethod
+    def upsert_mtd(cls, sku, channel, qty, amount):
+        """
+        Logic for Upsert:
+        If SKU+Channel exists, update QTY and Amount.
+        If not, insert new with Target = 0.
+        """
+        existing = cls.query.filter_by(sku=sku, channel_name=channel).first()
+        if existing:
+            existing.qty_mtd = qty
+            existing.sale_amount_mtd = amount
+        else:
+            new_entry = cls(
+                sku=sku,
+                channel_name=channel,
+                qty_mtd=qty,
+                sale_amount_mtd=amount,
+                target_amount=0.0,
+            )
+            db.session.add(new_entry)

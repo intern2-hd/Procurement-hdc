@@ -1,12 +1,10 @@
-# File: .../endpoints/sales.py
-
-# --- Imports ---
 from flask import Blueprint, request
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required, api_key_required
 from core.libs.bulk_import_sales import (
     bulk_import_sales_data,
     bulk_import_top_80_sales_data,
+    bulk_import_mtd_sales_data,
 )
 from sqlalchemy.orm import subqueryload
 from sqlalchemy import func, case, and_, or_
@@ -23,6 +21,9 @@ from core.models.sales.sales_data import SalesData, TopSalesData
 from core.libs.response import APIResponse
 from .schemas import sales_dashboard_list_schema
 import datetime
+from core.models.sales.sales_data import ProductMTDSales
+from core.models.app_settings import AppSettings
+from core.models.user.user import User
 
 sales_resources = Blueprint("sales_resources", __name__)
 
@@ -54,6 +55,14 @@ def import_top_80_sales(user_id, user_role):
 @api_key_required
 def update_top_sales_via_api():
     return bulk_import_top_80_sales_data()
+
+
+@sales_resources.route("/import-mtd", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 7])
+def import_mtd_sales(user_id, user_role):
+    """API endpoint to upload MTD data."""
+    return bulk_import_mtd_sales_data()
 
 
 # --- REFACTORED Sales Dashboard Route ---
@@ -250,12 +259,87 @@ def get_sales_items(user_id, user_role):
     return APIResponse.respond(final_response, 200)
 
 
+# @sales_resources.route("/dashboard/top-80-matrix", methods=["GET"])
+# @check_jwt
+# @cache.cached(timeout=900, query_string=True)
+# def get_top_80_matrix(user_id, user_role):
+#     metric = request.args.get("metric", "qty")  # 'qty' or 'revenue'
+
+#     results = (
+#         db.session.query(TopSalesData, Product)
+#         .join(Product, Product.sku == TopSalesData.product_id)
+#         .all()
+#     )
+
+#     matrix = {}
+#     for row in results:
+#         top = row.TopSalesData
+#         product = row.Product
+#         ch = top.channel_name
+
+#         if ch not in matrix:
+#             matrix[ch] = {"channel": ch, "products": [], "total_metric": 0}
+
+#         # 1. Determine active value for sorting/totaling
+#         val = top.qty_yesterday if metric == "qty" else top.sale_amount_yesterday
+#         matrix[ch]["total_metric"] += val
+
+#         # 2. Build the base product data
+#         product_data = {
+#             "sku": top.product_id,
+#             "name": top.product_name,
+#             "image": product.image_url,
+#             "live_inv": product.available_stock,
+#             "min_max": f"{product.min_stock}/{product.max_stock}",
+#             "display_value": val,  # This remains for sorting logic
+#             "drr": getattr(product, "daily_run_rate", 0),
+#             "value_tag": getattr(product, "value", ""),
+#             "utilization_tag": getattr(product, "utilization", ""),
+#             "lead_time": getattr(product, "vendor_lead_time", 14) or 14,
+#         }
+
+#         # 3. Dynamically add columns based on the metric
+#         if metric == "qty":
+#             product_data.update(
+#                 {
+#                     "yesterday": top.qty_yesterday,
+#                     "period_7d": top.qty_last7d,
+#                     "period_30d": top.qty_last30d,
+#                     "type": "Quantity",
+#                 }
+#             )
+#         else:
+#             product_data.update(
+#                 {
+#                     "yesterday": top.sale_amount_yesterday,
+#                     "period_7d": top.sale_amount_last7d,  # Ensure these fields exist in your model
+#                     "period_30d": top.sale_amount_last30d,
+#                     "type": "Revenue",
+#                 }
+#             )
+
+#         matrix[ch]["products"].append(product_data)
+
+#     # Sorting logic
+#     sorted_channels = sorted(
+#         matrix.values(), key=lambda x: x["total_metric"], reverse=True
+#     )
+
+#     for ch_data in sorted_channels:
+#         ch_data["products"] = sorted(
+#             ch_data["products"],
+#             key=lambda x: x["display_value"],
+#             reverse=True,
+#         )
+
+#     return APIResponse.respond(sorted_channels, 200)
+
+
 @sales_resources.route("/dashboard/top-80-matrix", methods=["GET"])
 @check_jwt
 @cache.cached(timeout=900, query_string=True)
 def get_top_80_matrix(user_id, user_role):
-    metric = request.args.get("metric", "qty")  # 'qty' or 'revenue'
-
+    # Fetch all data in one join
     results = (
         db.session.query(TopSalesData, Product)
         .join(Product, Product.sku == TopSalesData.product_id)
@@ -263,67 +347,286 @@ def get_top_80_matrix(user_id, user_role):
     )
 
     matrix = {}
+    all_skus_for_insights = []
+
     for row in results:
         top = row.TopSalesData
         product = row.Product
         ch = top.channel_name
 
         if ch not in matrix:
-            matrix[ch] = {"channel": ch, "products": [], "total_metric": 0}
+            matrix[ch] = {
+                "channel": ch,
+                "products": [],
+                "total_revenue_yesterday": 0,
+                "total_qty_yesterday": 0,
+            }
 
-        # 1. Determine active value for sorting/totaling
-        val = top.qty_yesterday if metric == "qty" else top.sale_amount_yesterday
-        matrix[ch]["total_metric"] += val
-
-        # 2. Build the base product data
-        product_data = {
+        # Metrics for sorting/display
+        prod_metrics = {
             "sku": top.product_id,
             "name": top.product_name,
             "image": product.image_url,
             "live_inv": product.available_stock,
             "min_max": f"{product.min_stock}/{product.max_stock}",
-            "display_value": val,  # This remains for sorting logic
             "drr": getattr(product, "daily_run_rate", 0),
+            "lead_time": getattr(product, "vendor_lead_time", 14) or 14,
             "value_tag": getattr(product, "value", ""),
             "utilization_tag": getattr(product, "utilization", ""),
-            "lead_time": getattr(product, "vendor_lead_time", 14) or 14,
+            # Quantities
+            "qty_yesterday": top.qty_yesterday,
+            "qty_7d": top.qty_last7d,
+            "qty_30d": top.qty_last30d,
+            # Revenue
+            "rev_yesterday": top.sale_amount_yesterday,
+            "rev_7d": top.sale_amount_last7d,
+            "rev_30d": top.sale_amount_last30d,
+            "channel": ch,
         }
 
-        # 3. Dynamically add columns based on the metric
-        if metric == "qty":
-            product_data.update(
-                {
-                    "yesterday": top.qty_yesterday,
-                    "period_7d": top.qty_last7d,
-                    "period_30d": top.qty_last30d,
-                    "type": "Quantity",
-                }
-            )
-        else:
-            product_data.update(
-                {
-                    "yesterday": top.sale_amount_yesterday,
-                    "period_7d": top.sale_amount_last7d,  # Ensure these fields exist in your model
-                    "period_30d": top.sale_amount_last30d,
-                    "type": "Revenue",
-                }
-            )
+        matrix[ch]["products"].append(prod_metrics)
+        matrix[ch]["total_revenue_yesterday"] += top.sale_amount_yesterday
+        matrix[ch]["total_qty_yesterday"] += top.qty_yesterday
+        all_skus_for_insights.append(prod_metrics)
 
-        matrix[ch]["products"].append(product_data)
+    # --- Backend "Smart Logic" Calculation ---
+    insights = calculate_dashboard_insights(all_skus_for_insights)
 
-    # Sorting logic
+    # Convert dictionary to sorted list of channels (Default sort by yesterday's revenue)
     sorted_channels = sorted(
-        matrix.values(), key=lambda x: x["total_metric"], reverse=True
+        matrix.values(), key=lambda x: x["total_revenue_yesterday"], reverse=True
     )
 
-    for ch_data in sorted_channels:
-        ch_data["products"] = sorted(
-            ch_data["products"],
-            key=lambda x: x["display_value"],
-            reverse=True,
+    return APIResponse.respond({"channels": sorted_channels, "insights": insights}, 200)
+
+
+def calculate_dashboard_insights(products):
+    """Simplified aggregation for Top 3 SKUs by Yesterday's Volume/Value."""
+    sku_aggregator = {}
+
+    for p in products:
+        sku = p["sku"]
+        qty_yest = p.get("qty_yesterday", 0)
+        # Using revenue_yesterday or sales_yesterday depending on your schema
+        rev_yest = p.get("rev_yesterday", 0) or p.get("revenue_yesterday", 0)
+
+        if sku not in sku_aggregator:
+            sku_aggregator[sku] = {
+                "sku": sku,
+                "name": p["name"],
+                "total_qty_yesterday": 0,
+                "total_rev_yesterday": 0,
+                # Keep these for the Stock Alerts logic
+                "drr": p.get("drr", 0),
+                "lead_time": p.get("lead_time", 14),
+                "live_inv": p.get("live_inv", 0),
+                "top_channel": p.get("channel", "N/A"),
+                "max_qty": qty_yest,
+            }
+
+        sku_aggregator[sku]["total_qty_yesterday"] += qty_yest
+        sku_aggregator[sku]["total_rev_yesterday"] += rev_yest
+
+        # Track which channel is the biggest for this specific SKU (for the alert card)
+        if qty_yest > sku_aggregator[sku]["max_qty"]:
+            sku_aggregator[sku]["max_qty"] = qty_yest
+            sku_aggregator[sku]["top_channel"] = p.get("channel", "N/A")
+
+    # --- Sort to get Top 3 ---
+    all_skus = list(sku_aggregator.values())
+
+    # Sort by Qty
+    top_qty = sorted(all_skus, key=lambda x: x["total_qty_yesterday"], reverse=True)[:3]
+    # Sort by Revenue
+    top_rev = sorted(all_skus, key=lambda x: x["total_rev_yesterday"], reverse=True)[:3]
+
+    # --- Stock Alert Logic (Keep as is) ---
+    stock_alerts = []
+    for item in sku_aggregator.values():
+        days_left = item["live_inv"] / item["drr"] if item["drr"] > 0 else 999
+        safety_gap = days_left - item["lead_time"]
+        if safety_gap < 3:
+            stock_alerts.append(
+                {
+                    "sku": item["sku"],
+                    "name": item["name"],
+                    "days_left": round(days_left, 1),
+                    "lead_time": item["lead_time"],
+                    "safety_gap": round(safety_gap, 1),
+                    "live_inv": item["live_inv"],
+                    "drr": item["drr"],
+                    "channel": item["top_channel"],
+                }
+            )
+
+    return {
+        "critical_sku_count": len(stock_alerts),
+        "total_unique_skus": len(sku_aggregator),
+        "top_movers": {
+            "qty": [
+                {"sku": x["sku"], "value": x["total_qty_yesterday"]} for x in top_qty
+            ],
+            "revenue": [
+                {"sku": x["sku"], "value": x["total_rev_yesterday"]} for x in top_rev
+            ],
+        },
+        "stock_alerts": sorted(
+            stock_alerts, key=lambda x: (x["safety_gap"], -x["drr"])
+        ),
+    }
+
+
+@sales_resources.route("/dashboard/risk-skus", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+@cache.cached(timeout=3600, key_prefix="mtd-matrix")
+def get_risk_dashboard(user_id, user_role):
+    display_name = case(
+        (or_(User.name == None, User.name == ""), func.split_part(User.email, "@", 1)),
+        else_=User.name,
+    ).label("owner_name")
+
+    # Fetch all finished goods with valid max stock
+    results = (
+        db.session.query(Product, display_name)
+        .outerjoin(User, Product.sales_owner_id == User.id)
+        .all()
+    )
+
+    overstock = []
+    low_stock = []
+
+    for p, owner_name in results:
+        available = p.available_stock or 0
+        drr = float(p.daily_run_rate or 0)
+        lt = p.vendor_lead_time or 14
+        max_s = p.max_stock or 0
+        cop = float(p.cop or 0)
+        owner = owner_name if owner_name else "Unassigned"
+
+        # --- Low Stock Logic (Safety Gap) ---
+        days_left = available / drr if drr > 0 else 999
+        safety_gap = days_left - lt
+
+        if safety_gap < 3:
+            low_stock.append(
+                {
+                    "sku": p.sku,
+                    "name": p.name,
+                    "owner": owner,
+                    "days_left": round(days_left, 1),
+                    "lead_time": lt,
+                    "safety_gap": round(safety_gap, 1),
+                    "live_inv": available,
+                    "drr": drr,
+                }
+            )
+
+        # --- Overstock Logic ---
+        if available > max_s:
+            overstock.append(
+                {
+                    "sku": p.sku,
+                    "name": p.name,
+                    "owner": owner,
+                    "available_stock": available,
+                    "cop": p.cop,
+                    "max_stock": max_s,
+                    "overstock_qty": available - max_s,
+                    "stuck_capital": round((available - max_s) * cop, 2),
+                }
+            )
+
+    # Sorting logic: safety_gap ascending, then DRR descending
+    low_stock.sort(key=lambda x: (x["safety_gap"], -x["drr"]))
+    # Sorting overstock by highest capital stuck
+    overstock.sort(key=lambda x: x["stuck_capital"], reverse=True)
+
+    return APIResponse.respond(
+        {
+            "low_inventory": low_stock,
+            "overstock": overstock,
+            "total_count": len(results),
+        },
+        200,
+    )
+
+
+@sales_resources.route("/dashboard/mtd-matrix", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+@cache.cached(timeout=3600, key_prefix="mtd-matrix")
+def get_mtd_matrix(user_id, user_role):
+    """
+    Fetches MTD sales data joined with product info and owners,
+    pivoted for a grid view.
+    """
+    # 1. Fetch all MTD records with Product and Owner info
+    # We use an outer join on Product to ensure we see the owner and category
+    display_name = case(
+        (or_(User.name == None, User.name == ""), func.split_part(User.email, "@", 1)),
+        else_=User.name,
+    ).label("owner_name")
+
+    results = (
+        db.session.query(ProductMTDSales, Product, display_name)
+        .outerjoin(Product, Product.sku == ProductMTDSales.sku)
+        .outerjoin(User, Product.sales_owner_id == User.id)
+        .all()
+    )
+
+    # 2. Pivot the data in Python
+    # Structure: { sku: { sku, name, image, owner, channels: [...] } }
+    sku_map = {}
+    all_channels = set()
+
+    for mtd_record, product, owner_name in results:
+        sku = mtd_record.sku
+        all_channels.add(mtd_record.channel_name)
+
+        if sku not in sku_map:
+            final_owner = "Not assigned"
+            if (
+                product
+                and product.sales_owner_id
+                and owner_name
+                and owner_name.strip() != ""
+            ):
+                final_owner = owner_name
+            sku_map[sku] = {
+                "sku": sku,
+                "product_name": product.name if product else f"New SKU: {sku}",
+                "image_url": product.image_url if product else None,
+                # If owner_name is still None (because product has no owner_id), show Unassigned
+                "sales_owner": final_owner,
+                "channels": [],
+            }
+
+        sku_map[sku]["channels"].append(
+            {
+                "channel_name": mtd_record.channel_name,
+                "qty_mtd": mtd_record.qty_mtd,
+                "revenue_mtd": mtd_record.sale_amount_mtd,
+                "target": mtd_record.target_amount,
+            }
         )
 
-    return APIResponse.respond(sorted_channels, 200)
+    # 3. Get the last updated timestamp from AppSettings
+    last_updated_setting = AppSettings.query.filter_by(
+        setting_key="last_mtd_upload_time"
+    ).first()
+    last_updated = (
+        last_updated_setting.setting_value if last_updated_setting else "Never"
+    )
+
+    # 4. Final Response Construction
+    response_data = {
+        "data": list(sku_map.values()),
+        "available_channels": sorted(list(all_channels)),
+        "last_updated": last_updated,
+    }
+
+    return APIResponse.respond(response_data, 200)
 
 
 @sales_resources.route("/channels", methods=["GET"])

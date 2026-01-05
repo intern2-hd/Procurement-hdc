@@ -223,6 +223,10 @@ class Product(db.Model):
     nykaa_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_fashion_style_id = db.Column(db.String(50), unique=True, nullable=True)
     bin = db.Column(db.String(100), nullable=True, index=True)
+    sales_owner_id = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
+    sales_owner = db.relationship("User", foreign_keys=[sales_owner_id])
 
     # Many2many relationships remain unchanged
     fabric_links = db.relationship(
