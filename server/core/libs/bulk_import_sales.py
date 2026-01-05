@@ -8,13 +8,36 @@ from core import db, cache
 from core.models.sales.sales_data import (
     SalesData,
     TopSalesData,
+    ProductMTDSales,
 )  # Assuming your SalesData model is here
 from .response import APIResponse
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy import delete
+import pytz
+from datetime import datetime
+from core.models.app_settings import AppSettings
+from core.models.product.product import Product, ProductStatusEnum, TypeEnum
 
 # --- Logger Setup ---
 logger = logging.getLogger("hdco.bulk_import.sales")
+
+
+def update_last_upload_timestamp(key):
+    """Updates or creates a timestamp in AppSettings for a specific key."""
+    try:
+        now = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+        setting = AppSettings.query.filter_by(setting_key=key).first()
+
+        if setting:
+            setting.setting_value = now
+        else:
+            new_setting = AppSettings(setting_key=key, setting_value=now)
+            db.session.add(new_setting)
+
+        db.session.commit()
+    except Exception as e:
+        logger.error(f"Failed to update AppSetting {key}: {str(e)}")
+        db.session.rollback()
 
 
 def _audit(event: str, import_id: str = None, **kv):
@@ -274,6 +297,7 @@ def bulk_import_top_80_sales_data():
                 db.session.execute(insert(TopSalesData).values(batch))
                 db.session.commit()
                 cache.clear()
+                update_last_upload_timestamp("last_top_80_upload_time")
 
         _audit("top_80_import_complete", import_id=import_id, count=len(payload))
         return APIResponse.respond(
@@ -287,4 +311,114 @@ def bulk_import_top_80_sales_data():
     except Exception as e:
         db.session.rollback()
         logger.exception(f"Top 80 Import Failed: {str(e)}")
+        return APIResponse.respond({"message": f"Import failed: {str(e)}"}, 500)
+
+
+def bulk_import_mtd_sales_data():
+    import_id = str(uuid.uuid4())[:8]
+    _audit("mtd_import_start", import_id=import_id)
+
+    if "file" not in request.files:
+        return APIResponse.respond({"message": "No file uploaded"}, 400)
+
+    file = request.files["file"]
+    try:
+        df = _read_file_to_dataframe(file)
+        df.columns = [c.strip().upper() for c in df.columns]
+
+        # Helper for numeric cleaning
+        def clean_num(val):
+            if pd.isna(val) or val == "" or str(val).strip().lower() == "nan":
+                return 0.0
+            try:
+                return float(str(val).replace(",", "").strip())
+            except:
+                return 0.0
+
+        # 1. Standardize and Aggregate
+        df = df.dropna(subset=["PRODUCT_ID", "CHANNEL_NAME"])
+        df["QTY_MTD"] = df["QTY_MTD"].apply(clean_num)
+        df["SALE_AMOUNT_MTD (?)"] = df["SALE_AMOUNT_MTD (?)"].apply(clean_num)
+
+        df_aggregated = (
+            df.groupby(["CHANNEL_NAME", "PRODUCT_ID"])
+            .agg({"QTY_MTD": "sum", "SALE_AMOUNT_MTD (?)": "sum"})
+            .reset_index()
+        )
+
+        # 2. FIND MISSING SKUs (The Fix)
+        unique_file_skus = set(df_aggregated["PRODUCT_ID"].unique())
+
+        # Get SKUs that already exist
+        existing_skus_rows = (
+            db.session.query(Product.sku)
+            .filter(Product.sku.in_(unique_file_skus))
+            .all()
+        )
+        existing_skus = set(sku for (sku,) in existing_skus_rows)
+
+        # SKUs in file but NOT in DB
+        missing_skus = unique_file_skus - existing_skus
+
+        # 3. AUTO-CREATE MISSING PRODUCTS
+        if missing_skus:
+            new_products = []
+            for sku in missing_skus:
+                new_products.append(
+                    {
+                        "sku": sku,
+                        "name": f"Added via Sales Upload: {sku}",
+                        "status": ProductStatusEnum.active,  # Keep it active so it shows in dashboard
+                        "type": TypeEnum.finished_goods,
+                        "description": "Auto-created due to missing SKU in sales import",
+                    }
+                )
+
+            # Bulk insert new products
+            db.session.execute(insert(Product).values(new_products))
+            db.session.flush()  # Ensure they exist before we hit the FK in MTD table
+            _audit("missing_skus_created", import_id=import_id, count=len(new_products))
+
+        # 4. PREPARE MTD PAYLOAD
+        payload = []
+        for _, row in df_aggregated.iterrows():
+            payload.append(
+                {
+                    "sku": str(row["PRODUCT_ID"]),
+                    "channel_name": str(row["CHANNEL_NAME"]),
+                    "qty_mtd": float(row["QTY_MTD"]),
+                    "sale_amount_mtd": float(row["SALE_AMOUNT_MTD (?)"]),
+                    "target_amount": 0.0,
+                }
+            )
+
+        # 5. UPSERT MTD DATA
+        if payload:
+            for i in range(0, len(payload), 200):
+                batch = payload[i : i + 200]
+                stmt = insert(ProductMTDSales).values(batch)
+                update_stmt = stmt.on_conflict_do_update(
+                    constraint="unique_sku_channel_mtd",
+                    set_={
+                        "qty_mtd": stmt.excluded.qty_mtd,
+                        "sale_amount_mtd": stmt.excluded.sale_amount_mtd,
+                    },
+                )
+                db.session.execute(update_stmt)
+
+            db.session.commit()
+            update_last_upload_timestamp("last_mtd_upload_time")
+            cache.clear()
+
+        return APIResponse.respond(
+            {
+                "message": f"Updated {len(payload)} MTD records. Created {len(missing_skus)} new products.",
+                "import_id": import_id,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f"MTD Import Failed: {str(e)}")
         return APIResponse.respond({"message": f"Import failed: {str(e)}"}, 500)
