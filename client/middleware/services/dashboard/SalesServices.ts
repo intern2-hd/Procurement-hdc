@@ -31,28 +31,104 @@ export interface Top80Product {
   image: string;
   live_inv: number;
   min_max: string;
-  display_value: number;
-  // Dynamic fields from the updated API
-  type: "Quantity" | "Revenue";
-  yesterday: number;
-  period_7d: number;
-  period_30d: number;
-  // Optional: Keep these if you still send them,
-  // but 'yesterday', 'period_7d', and 'period_30d' are now the primary fields
-  qty_yesterday?: number;
-  revenue_yesterday?: number;
   drr: number;
+  lead_time: number;
   value_tag: string;
   utilization_tag: string;
-  lead_time: number;
+  // New: All metrics included in one object for instant frontend switching
+  qty_yesterday: number;
+  qty_7d: number;
+  qty_30d: number;
+  rev_yesterday: number;
+  rev_7d: number;
+  rev_30d: number;
 }
 
 export interface ChannelMatrix {
   channel: string;
   products: Top80Product[];
-  total_metric: number;
+  total_revenue_yesterday: number;
+  total_qty_yesterday: number;
 }
 
+// NEW: Interface for the pre-calculated backend insights
+export interface Top80Insights {
+  critical_sku_count: number;
+  total_unique_skus: number;
+  top_movers: {
+    qty: TopMover[];
+    revenue: TopMover[];
+  }; // Changed from a single object to a list
+  stock_alerts: StockAlert[]; // NEW: The actual list of items at risk
+}
+export interface StockAlert {
+  sku: string;
+  name: string;
+  days_left: number;
+  lead_time: number;
+  safety_gap: number;
+  live_inv: number;
+  channel?: string; // Optional: depending on if you want to show which channel triggered it
+}
+export interface TopMover {
+  sku: string;
+  value: number;
+}
+
+export interface Top80Response {
+  channels: ChannelMatrix[];
+  insights: Top80Insights;
+}
+
+export interface MTDChannelData {
+  channel_name: string;
+  qty_mtd: number;
+  revenue_mtd: number;
+  target: number;
+}
+
+export interface MTDDashboardItem {
+  sku: string;
+  product_name: string;
+  image_url?: string;
+  sales_owner: string;
+  category: string;
+  channels: MTDChannelData[]; // This list allows the frontend to map columns dynamically
+}
+
+export interface MTDResponse {
+  data: MTDDashboardItem[];
+  last_updated: string; // From AppSettings
+  available_channels: string[]; // To help build the table header
+}
+
+export interface OverstockItem {
+  sku: string;
+  image_url?: string;
+  owner: string;
+  min_stock: number;
+  max_stock: number;
+  available_stock: number;
+  overstock_qty: number;
+  cop: number;
+  stuck_capital: number;
+}
+
+export interface LowInventoryItem {
+  sku: string;
+  image_url?: string;
+  owner: string;
+  available_stock: number;
+  drr: number;
+  lead_time: number;
+  days_left: number;
+  priority: "CRITICAL" | "WARNING";
+}
+
+export interface RiskSkusResponse {
+  overstock: OverstockItem[];
+  low_inventory: LowInventoryItem[];
+}
 interface PaginationFilters extends BaseFilters {
   page?: number;
   per_page?: number;
@@ -160,11 +236,44 @@ export class SalesService {
   }
   public static getTop80Matrix(
     metric: "qty" | "revenue",
-  ): CancelablePromise<ChannelMatrix[]> {
+  ): CancelablePromise<Top80Response> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/sales/dashboard/top-80-matrix",
       query: { metric },
+    });
+  }
+
+  public static postMTDSalesBulkImport(file: File): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/sales/import-mtd`,
+      formData: {
+        file: file,
+      },
+      mediaType: "multipart/form-data",
+      errors: {
+        400: `Bad Request: Check file columns or format.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Fetch the MTD data for the grid view.
+   * @returns MTDResponse The pivoted MTD data including channels and targets.
+   * @throws ApiError
+   */
+  public static getMTDDashboardData(): CancelablePromise<MTDResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/sales/dashboard/mtd-matrix",
+    });
+  }
+  public static getRiskSkus(): CancelablePromise<RiskSkusResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/sales/dashboard/risk-skus",
     });
   }
 }

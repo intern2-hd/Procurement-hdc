@@ -1,38 +1,61 @@
-// components/Top80ProductCard.tsx
-import React from "react";
-import { useMemo } from "react";
+import React, { useMemo } from "react";
 import { Package } from "lucide-react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { Top80Product } from "@/middleware";
 
 interface ProductCardProps {
-  prod: any;
+  prod: Top80Product;
   idx: number;
   top80Metric: "qty" | "revenue";
+  top80Period: "yesterday" | "7d" | "30d";
   formatINRCompact: (v: number) => string;
 }
 
 const Top80ProductCard = React.memo(
-  ({ prod, idx, top80Metric, formatINRCompact }: ProductCardProps) => {
+  ({ prod, idx, top80Metric, top80Period, formatINRCompact }: ProductCardProps) => {
+    // 1. Determine Min Stock for alerts
     const minStock = useMemo(() => {
       if (!prod.min_max) return 0;
       const parts = prod.min_max.split("/");
       return parseInt(parts[0], 10) || 0;
     }, [prod.min_max]);
+
+    // 2. Dynamic Data Mapping based on User Selection
+    const displayMetrics = useMemo(() => {
+      const isQty = top80Metric === "qty";
+
+      // Map the main highlighted value (the one at the top)
+      const mainKey = `${
+        isQty ? "qty" : "rev"
+      }_${top80Period}` as keyof Top80Product;
+      const mainVal = prod[mainKey] as number;
+
+      // Map labels for the bottom two rows
+      const label7d = isQty ? "Last 7D Qty" : "Last 7D Rev";
+      const val7d = isQty ? prod.qty_7d : prod.rev_7d;
+
+      const label30d = isQty ? "Last 30D Qty" : "Last 30D Rev";
+      const val30d = isQty ? prod.qty_30d : prod.rev_30d;
+
+      return {
+        mainLabel: top80Period.charAt(0).toUpperCase() + top80Period.slice(1),
+        mainDisplay: isQty ? mainVal : `₹${mainVal.toLocaleString()}`,
+        row1: { label: label7d, value: isQty ? val7d : formatINRCompact(val7d) },
+        row2: { label: label30d, value: isQty ? val30d : formatINRCompact(val30d) },
+      };
+    }, [prod, top80Metric, top80Period, formatINRCompact]);
+
     return (
       <div className="min-w-[240px] max-w-[240px] bg-card border rounded-2xl p-4 shadow-sm hover:shadow-md hover:border-primary/40 transition-all flex flex-col gap-4">
+        {/* Image Section */}
         <Tooltip>
           <TooltipTrigger asChild>
             <div className="relative h-32 w-full rounded-xl overflow-hidden bg-muted group cursor-zoom-in">
               {prod.image ? (
                 <img
                   src={prod.image}
-                  loading="lazy" // Optimization: Only load images near the viewport
+                  loading="lazy"
                   className="w-full h-full object-cover transition-transform group-hover:scale-105"
                   alt={prod.name}
                 />
@@ -48,12 +71,12 @@ const Top80ProductCard = React.memo(
                 #{idx + 1}
               </div>
 
-              {/* Floating Tags */}
+              {/* Status Tags */}
               <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1.5 z-10">
                 {prod.value_tag && (
                   <span
                     className={cn(
-                      "px-2 py-0.5 rounded-full text-[8px] font-bold tracking-tight shadow-lg border",
+                      "px-2 py-0.5 rounded-full text-[8px] font-bold border shadow-lg",
                       prod.value_tag === "HIGH"
                         ? "bg-green-500 border-green-400 text-white"
                         : "bg-orange-600 border-orange-400 text-white",
@@ -65,7 +88,7 @@ const Top80ProductCard = React.memo(
                 {prod.utilization_tag && (
                   <span
                     className={cn(
-                      "px-2 py-0.5 rounded-full text-[9px] font-bold tracking-tight shadow-lg border",
+                      "px-2 py-0.5 rounded-full text-[8px] font-bold border shadow-lg",
                       prod.utilization_tag === "HIGH"
                         ? "bg-green-500 border-green-400 text-white"
                         : "bg-orange-600 border-orange-400 text-white",
@@ -86,7 +109,6 @@ const Top80ProductCard = React.memo(
               {prod.image && (
                 <img
                   src={prod.image}
-                  loading="lazy"
                   className="w-full h-full object-cover"
                   alt=""
                 />
@@ -95,6 +117,7 @@ const Top80ProductCard = React.memo(
           </TooltipContent>
         </Tooltip>
 
+        {/* Info Section */}
         <div className="space-y-1">
           <span className="text-[10px] font-black text-primary uppercase">
             {prod.sku}
@@ -102,45 +125,31 @@ const Top80ProductCard = React.memo(
           <h4 className="text-xs font-bold truncate leading-tight">{prod.name}</h4>
         </div>
 
+        {/* Metrics Grid */}
         <div className="grid grid-cols-1 gap-1">
           <div className="flex justify-between items-center bg-accent/50 p-2 rounded-md border border-accent">
             <span className="text-[10px] font-bold text-muted-foreground uppercase">
-              Yesterday
+              {displayMetrics.mainLabel}
             </span>
-            <span className="text-xs font-black">
-              {/* Use 'yesterday' key.
-         If metric is revenue, add the currency symbol and formatting
-      */}
-              {top80Metric === "qty"
-                ? prod.yesterday
-                : `₹${prod.yesterday.toLocaleString()}`}
-            </span>
+            <span className="text-xs font-black">{displayMetrics.mainDisplay}</span>
           </div>
 
           <div className="flex justify-between px-1 text-[10px] font-medium pt-1">
-            {/* Change label dynamically */}
             <span className="text-muted-foreground">
-              {top80Metric === "qty" ? "Last 7D Qty" : "Last 7D Rev"}
+              {displayMetrics.row1.label}
             </span>
-            <span>
-              {top80Metric === "qty"
-                ? prod.period_7d
-                : formatINRCompact(prod.period_7d)}
-            </span>
+            <span>{displayMetrics.row1.value}</span>
           </div>
 
           <div className="flex justify-between px-1 text-[10px] font-medium">
-            {/* Change label dynamically */}
             <span className="text-muted-foreground">
-              {top80Metric === "qty" ? "Last 30D Qty" : "Last 30D Rev"}
+              {displayMetrics.row2.label}
             </span>
-            <span>
-              {top80Metric === "qty"
-                ? prod.period_30d
-                : formatINRCompact(prod.period_30d)}
-            </span>
+            <span>{displayMetrics.row2.value}</span>
           </div>
         </div>
+
+        {/* Inventory Status Bar */}
         <div className="mt-auto pt-3 border-t flex items-center justify-between">
           <div className="flex flex-col">
             <span className="text-[9px] text-muted-foreground uppercase font-bold">
@@ -157,7 +166,7 @@ const Top80ProductCard = React.memo(
               {prod.live_inv}
             </span>
           </div>
-          <div className="h-6 w-[1px] bg-border mx-2" /> {/* Vertical Divider */}
+          <div className="h-6 w-[1px] bg-border mx-2" />
           <div className="flex flex-col items-center">
             <span className="text-[9px] text-muted-foreground uppercase font-bold">
               DRR
@@ -166,7 +175,7 @@ const Top80ProductCard = React.memo(
               {prod.drr?.toFixed(1) || 0}
             </span>
           </div>
-          <div className="h-6 w-[1px] bg-border mx-2" /> {/* Vertical Divider */}
+          <div className="h-6 w-[1px] bg-border mx-2" />
           <div className="flex flex-col items-end">
             <span className="text-[9px] text-muted-foreground uppercase font-bold">
               Min/Max
