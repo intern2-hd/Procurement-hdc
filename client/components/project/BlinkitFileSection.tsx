@@ -55,7 +55,7 @@ export default function BlinkitSection({
 
   useEffect(() => {
     loadBlinkitFile();
-  }, []);
+  }, [ticketId]);
 
   // ---------------- UPLOAD BLINKIT EXCEL ----------------
   const handleExcelUpload = async (e: any) => {

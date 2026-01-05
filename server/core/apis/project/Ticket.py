@@ -285,6 +285,7 @@ def list_all(user_id, user_role):
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
                 "completion_date": t.completion_date,
+                "follow_on_remarks":t.follow_on_remarks,
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
                 "parent_id": t.parent_id,  # Must include for recursion logic
@@ -2067,3 +2068,38 @@ def print_ticket_skus():
 
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
+
+@ticket_resources.route("/ticket-add-follow-on/<int:ticket_id>",methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def ticket_review(user_id,user_role, ticket_id):
+    data = request.get_json()
+    print("data remarks",data)
+    remark_text = data.get("follow_on_remarks")
+    new_status = data.get("status") # e.g., "Reviewed", "Approved", or "Rejected"
+
+    if not remark_text:
+        return APIResponse.respond({"message": "Remarks are required for review"}, 400)
+
+    try:
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        user = User.query.get(user_id)
+        
+        # 1. Update the remarks using the helper
+        ticket.add_follow_on_remarks(user.email, remark_text)
+        
+        # 2. Update status if provided
+        if new_status:
+            ticket.status = new_status
+            
+        ticket.updated_by = user_id
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Review added successfully"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=False,error=e)
