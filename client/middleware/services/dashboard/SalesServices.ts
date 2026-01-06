@@ -49,6 +49,16 @@ export interface ChannelMatrix {
   products: Top80Product[];
   total_revenue_yesterday: number;
   total_qty_yesterday: number;
+  gmv: number;
+  sale_amount: number;
+  aov: number;
+  asp: number;
+  units_sold: number;
+  total_orders: number;
+  basket_size: number;
+  marketing?: {
+    [key: string]: number;
+  };
 }
 
 // NEW: Interface for the pre-calculated backend insights
@@ -68,6 +78,7 @@ export interface StockAlert {
   lead_time: number;
   safety_gap: number;
   live_inv: number;
+  drr: number;
   channel?: string; // Optional: depending on if you want to show which channel triggered it
 }
 export interface TopMover {
