@@ -87,7 +87,7 @@ const formatINRCompact = (value: number) => {
   if (value >= 1e7) return `₹${trim(value / 1e7)}Cr`;
   if (value >= 1e5) return `₹${trim(value / 1e5)}L`;
   if (value >= 1e3) return `₹${trim(value / 1e3, 1)}k`;
-  return `₹${value}`;
+  return `₹${trim(value)}`;
 };
 
 // --- UPDATED COMPONENT: MTD Sales Table ---
@@ -1388,12 +1388,105 @@ const SalesDashboardPage = () => {
                     <div className="flex items-center gap-3 px-1">
                       <h3 className="text-lg font-bold">{row.channel}</h3>
                       <div className="h-[1px] flex-grow bg-border"></div>
-                      <span className="text-[10px] font-bold bg-secondary px-2 py-1 rounded">
-                        TOTAL:{" "}
-                        {top80Metric === "revenue"
-                          ? formatINRCompact(row.activeTotal)
-                          : row.activeTotal.toLocaleString()}
-                      </span>
+                      <div className="flex items-center gap-0 bg-secondary/50 dark:bg-secondary/20 py-2 rounded-xl border border-border/50 shadow-sm overflow-x-auto no-scrollbar">
+                        {/* 1. Standard Operational Metrics */}
+                        <div className="flex items-center">
+                          <div className="flex flex-col items-end px-4">
+                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                              No. of Orders
+                            </span>
+                            <span className="text-[11px] font-bold">
+                              {row.total_orders?.toLocaleString() || 0}
+                            </span>
+                          </div>
+                          <div className="h-5 w-[1px] bg-border/60"></div>
+
+                          <div className="flex flex-col items-end px-4">
+                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                              AOV
+                            </span>
+                            <span className="text-[11px] font-bold">
+                              {formatINRCompact(row.aov || 0)}
+                            </span>
+                          </div>
+                          <div className="h-5 w-[1px] bg-border/60"></div>
+
+                          <div className="flex flex-col items-end px-4">
+                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                              GMV
+                            </span>
+                            <span className="text-[11px] font-bold text-foreground">
+                              {formatINRCompact(row.gmv || 0)}
+                            </span>
+                          </div>
+                          <div className="h-5 w-[1px] bg-border/60"></div>
+
+                          <div className="flex flex-col items-end px-4">
+                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                              Basket
+                            </span>
+                            <span className="text-[11px] font-bold">
+                              {row.basket_size?.toFixed(1) || 0}
+                            </span>
+                          </div>
+                          <div className="h-5 w-[1px] bg-border/60"></div>
+
+                          <div className="flex flex-col items-end px-4">
+                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                              ASP
+                            </span>
+                            <span className="text-[11px] font-bold">
+                              {formatINRCompact(row.asp || 0)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* 2. Marketing Metrics (Now with same spacing and color) */}
+                        {row.marketing && (
+                          <div className="flex items-center">
+                            {/* Stronger divider to separate standard from marketing */}
+                            <div className="h-8 w-[2px] bg-border mx-2"></div>
+                            {Object.entries(row.marketing).map(
+                              ([key, val], idx, arr) => (
+                                <React.Fragment key={key}>
+                                  <div className="flex flex-col items-end px-4">
+                                    <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5 whitespace-nowrap">
+                                      {key
+                                        .replace("revenue", "rev")
+                                        .replace("spend", "spnt")
+                                        .replace("_", " ")}
+                                    </span>
+                                    <span className="text-[11px] font-bold text-foreground">
+                                      {key.includes("roas")
+                                        ? `${Number(val).toFixed(2)}x`
+                                        : formatINRCompact(Number(val))}
+                                    </span>
+                                  </div>
+                                  {/* Subtle divider between marketing items */}
+                                  {idx < arr.length - 1 && (
+                                    <div className="h-5 w-[1px] bg-border/60"></div>
+                                  )}
+                                </React.Fragment>
+                              ),
+                            )}
+                          </div>
+                        )}
+
+                        {/* 3. Final Dynamic Total - Separated with extra padding */}
+                        <div className="h-8 w-[1px] bg-border/60 mx-2"></div>
+                        <div className="flex flex-col items-end px-5">
+                          <span className="text-[10px] uppercase text-primary font-black whitespace-nowrap mb-0.5">
+                            {top80Metric === "revenue"
+                              ? "Period Revenue"
+                              : "Period Qty"}
+                          </span>
+                          <span className="text-[13px] font-black text-primary">
+                            {top80Metric === "revenue"
+                              ? formatINRCompact(row.activeTotal)
+                              : row.activeTotal.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                     <div className="flex gap-4 overflow-x-auto pb-4 px-1 no-scrollbar">
                       {row.products.map((prod, idx) => (

@@ -995,7 +995,7 @@ const InventoryDashboardPage = () => {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Subcategories</SelectItem>
-                  {subcategories.map((subcat) => (
+                  {subcategories?.map((subcat) => (
                     <SelectItem key={subcat.id} value={String(subcat.id)}>
                       {subcat.code}
                     </SelectItem>
