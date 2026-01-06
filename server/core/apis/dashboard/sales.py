@@ -5,6 +5,7 @@ from core.libs.bulk_import_sales import (
     bulk_import_sales_data,
     bulk_import_top_80_sales_data,
     bulk_import_mtd_sales_data,
+    bulk_import_combined_sales_data,
 )
 from sqlalchemy.orm import subqueryload
 from sqlalchemy import func, case, and_, or_
@@ -17,7 +18,7 @@ from core.models.product.product import (
     ProductUtilizationEnum,
 )
 from core.models.product.tag import Tag
-from core.models.sales.sales_data import SalesData, TopSalesData
+from core.models.sales.sales_data import SalesData, TopSalesData, ChannelKPIData
 from core.libs.response import APIResponse
 from .schemas import sales_dashboard_list_schema
 import datetime
@@ -54,7 +55,7 @@ def import_top_80_sales(user_id, user_role):
 @sales_resources.route("/direct-import-top-80", methods=["POST"], strict_slashes=False)
 @api_key_required
 def update_top_sales_via_api():
-    return bulk_import_top_80_sales_data()
+    return bulk_import_combined_sales_data()
 
 
 @sales_resources.route("/import-mtd", methods=["POST"], strict_slashes=False)
@@ -346,6 +347,9 @@ def get_top_80_matrix(user_id, user_role):
         .all()
     )
 
+    kpi_records = ChannelKPIData.query.all()
+    kpi_lookup = {k.channel_name: k for k in kpi_records}
+
     matrix = {}
     all_skus_for_insights = []
 
@@ -355,12 +359,49 @@ def get_top_80_matrix(user_id, user_role):
         ch = top.channel_name
 
         if ch not in matrix:
+            is_shopify = ch.lower() == "shopify"
+            lookup_key = "HDC" if is_shopify else ch
+            kpi = kpi_lookup.get(lookup_key)
             matrix[ch] = {
                 "channel": ch,
                 "products": [],
                 "total_revenue_yesterday": 0,
                 "total_qty_yesterday": 0,
+                "gmv": kpi.gmv if kpi else 0,
+                "sale_amount": kpi.sale_amount if kpi else 0,
+                "aov": kpi.aov if kpi else 0,
+                "asp": kpi.asp if kpi else 0,
+                "units_sold": kpi.units_sold if kpi else 0,
+                "total_orders": kpi.total_orders if kpi else 0,
+                "basket_size": kpi.basket_size if kpi else 0,
             }
+
+            marketing_data = {}
+            if is_shopify:
+                # Aggregate from Meta and Google rows
+                meta = kpi_lookup.get("Meta")
+                google = kpi_lookup.get("Google Ads")
+
+                # We only add these keys if values are > 0
+                if meta and (meta.marketing_spend or meta.marketing_revenue):
+                    marketing_data["fb_spend"] = meta.marketing_spend
+                    marketing_data["fb_revenue"] = meta.marketing_revenue
+                    marketing_data["fb_roas"] = meta.roas
+
+                if google and (google.marketing_spend or google.marketing_revenue):
+                    marketing_data["google_spend"] = google.marketing_spend
+                    marketing_data["google_revenue"] = google.marketing_revenue
+                    marketing_data["google_roas"] = google.roas
+            else:
+                # Standard channel marketing (Blinkit, Myntra, etc.)
+                if kpi and (kpi.marketing_spend > 0 or kpi.marketing_revenue > 0):
+                    marketing_data["marketing_spend"] = kpi.marketing_spend
+                    marketing_data["marketing_revenue"] = kpi.marketing_revenue
+                    marketing_data["marketing_roas"] = kpi.roas
+
+            # Only merge marketing_data if it's not empty
+            if marketing_data:
+                matrix[ch]["marketing"] = marketing_data
 
         # Metrics for sorting/display
         prod_metrics = {

@@ -9,6 +9,7 @@ from core.models.sales.sales_data import (
     SalesData,
     TopSalesData,
     ProductMTDSales,
+    ChannelKPIData,
 )  # Assuming your SalesData model is here
 from .response import APIResponse
 from sqlalchemy.dialects.postgresql import insert
@@ -98,12 +99,12 @@ def bulk_import_sales_data():
 # --- Helper Functions ---
 
 
-def _read_file_to_dataframe(file):
+def _read_file_to_dataframe(file, sheet_name=0):
     """Reads an uploaded .csv or .xlsx file into a DataFrame with encoding fallback."""
     filename = file.filename.lower()
 
     if filename.endswith(".xlsx"):
-        return pd.read_excel(file)
+        return pd.read_excel(file, sheet_name=sheet_name)
 
     if filename.endswith(".csv"):
         try:
@@ -214,9 +215,24 @@ def bulk_import_top_80_sales_data():
         return APIResponse.respond({"message": "No file uploaded"}, 400)
 
     file = request.files["file"]
+    filename = file.filename.lower()
     try:
         # 1. Read and Clean Column Names
-        df = _read_file_to_dataframe(file)
+        target_sheet = "Top n Products by channel"
+        df = None
+
+        # Logic to decide which sheet to read
+        if filename.endswith(".xlsx"):
+            # Load the Excel structure to check sheet names
+            xl = pd.ExcelFile(file)
+            if target_sheet in xl.sheet_names:
+                df = xl.parse(target_sheet)
+            else:
+                # Fallback: If target sheet isn't found, read the first sheet
+                df = xl.parse(0)
+        else:
+            # It's a CSV, use the standard helper (which ignores sheet names)
+            df = _read_file_to_dataframe(file)
         df.columns = (
             df.columns.str.strip()
             .str.upper()
@@ -322,8 +338,28 @@ def bulk_import_mtd_sales_data():
         return APIResponse.respond({"message": "No file uploaded"}, 400)
 
     file = request.files["file"]
+    filename = file.filename.lower()
     try:
-        df = _read_file_to_dataframe(file)
+        target_sheet = "Top n Products by MTD"
+        if filename.endswith(".xlsx"):
+            xl = pd.ExcelFile(file)
+            df = (
+                xl.parse(target_sheet)
+                if target_sheet in xl.sheet_names
+                else xl.parse(0)
+            )
+        else:
+            df = _read_file_to_dataframe(file)
+
+        # 2. Aggressive Column Cleaning (Same as Top 80)
+        df.columns = (
+            df.columns.str.strip()
+            .str.upper()
+            .str.replace(r"\(.*?\)", "", regex=True)  # removes (?) or (₹)
+            .str.replace(" ", "_")
+            .str.replace(r"_+", "_", regex=True)
+            .str.strip("_")
+        )
         df.columns = [c.strip().upper() for c in df.columns]
 
         # Helper for numeric cleaning
@@ -337,12 +373,23 @@ def bulk_import_mtd_sales_data():
 
         # 1. Standardize and Aggregate
         df = df.dropna(subset=["PRODUCT_ID", "CHANNEL_NAME"])
-        df["QTY_MTD"] = df["QTY_MTD"].apply(clean_num)
-        df["SALE_AMOUNT_MTD (?)"] = df["SALE_AMOUNT_MTD (?)"].apply(clean_num)
+        if "QTY_MTD" in df.columns:
+            df["QTY_MTD"] = df["QTY_MTD"].apply(clean_num)
+
+        # Check for the cleaned version of the amount column
+        amt_col = "SALE_AMOUNT_MTD"
+        if amt_col in df.columns:
+            df[amt_col] = df[amt_col].apply(clean_num)
+        else:
+            # Fallback check if the column name is different
+            found_amt_col = [c for c in df.columns if "SALE_AMOUNT" in c and "MTD" in c]
+            if found_amt_col:
+                amt_col = found_amt_col[0]
+                df[amt_col] = df[amt_col].apply(clean_num)
 
         df_aggregated = (
             df.groupby(["CHANNEL_NAME", "PRODUCT_ID"])
-            .agg({"QTY_MTD": "sum", "SALE_AMOUNT_MTD (?)": "sum"})
+            .agg({"QTY_MTD": "sum", amt_col: "sum"})
             .reset_index()
         )
 
@@ -387,7 +434,7 @@ def bulk_import_mtd_sales_data():
                     "sku": str(row["PRODUCT_ID"]),
                     "channel_name": str(row["CHANNEL_NAME"]),
                     "qty_mtd": float(row["QTY_MTD"]),
-                    "sale_amount_mtd": float(row["SALE_AMOUNT_MTD (?)"]),
+                    "sale_amount_mtd": float(row[amt_col]),
                     "target_amount": 0.0,
                 }
             )
@@ -422,3 +469,303 @@ def bulk_import_mtd_sales_data():
         db.session.rollback()
         logger.exception(f"MTD Import Failed: {str(e)}")
         return APIResponse.respond({"message": f"Import failed: {str(e)}"}, 500)
+
+
+def _internal_process_top_80(df, import_id):
+    # Standardize columns
+    df.columns = (
+        df.columns.str.strip()
+        .str.upper()
+        .str.replace(r"\(.*?\)", "", regex=True)
+        .str.replace(" ", "_")
+        .str.replace(r"_+", "_", regex=True)
+        .str.strip("_")
+    )
+
+    def clean_num(val):
+        if pd.isna(val) or val == "" or val == "NaN":
+            return 0
+        try:
+            return float(str(val).replace(",", ""))
+        except:
+            return 0
+
+    numeric_cols = [
+        "QTY_YESTERDAY",
+        "SALE_AMOUNT_YESTERDAY",
+        "QTY_LAST7D",
+        "SALE_AMOUNT_LAST7D",
+        "QTY_LAST30D",
+        "SALE_AMOUNT_LAST30D",
+    ]
+
+    for col in numeric_cols:
+        if col in df.columns:
+            df[col] = df[col].apply(clean_num)
+
+    df = df.dropna(subset=["PRODUCT_ID"])
+    agg_map = {
+        "PRODUCT_NAME": "first",
+        "CATEGORY": "first",
+        "QTY_YESTERDAY": "sum",
+        "SALE_AMOUNT_YESTERDAY": "sum",
+        "QTY_LAST7D": "sum",
+        "SALE_AMOUNT_LAST7D": "sum",
+        "QTY_LAST30D": "sum",
+        "SALE_AMOUNT_LAST30D": "sum",
+    }
+    df_aggregated = (
+        df.groupby(["CHANNEL_NAME", "PRODUCT_ID"]).agg(agg_map).reset_index()
+    )
+
+    # Clear Table
+    db.session.execute(delete(TopSalesData))
+    db.session.flush()
+
+    # Prepare and Insert
+    payload = []
+    for _, row in df_aggregated.iterrows():
+        payload.append(
+            {
+                "channel_name": row["CHANNEL_NAME"],
+                "product_id": str(row["PRODUCT_ID"]),
+                "product_name": row["PRODUCT_NAME"],
+                "qty_yesterday": int(row.get("QTY_YESTERDAY", 0)),
+                "sale_amount_yesterday": row.get("SALE_AMOUNT_YESTERDAY", 0),
+                "qty_last7d": int(row.get("QTY_LAST7D", 0)),
+                "sale_amount_last7d": row.get("SALE_AMOUNT_LAST7D", 0),
+                "qty_last30d": int(row.get("QTY_LAST30D", 0)),
+                "sale_amount_last30d": row.get("SALE_AMOUNT_LAST30D", 0),
+                "category": row.get("CATEGORY"),
+            }
+        )
+
+    if payload:
+        for i in range(0, len(payload), 200):
+            db.session.execute(insert(TopSalesData).values(payload[i : i + 200]))
+
+    # NOTE: No commit here!
+
+
+def _internal_process_mtd(df, import_id):
+    # Standardize columns
+    df.columns = (
+        df.columns.str.strip()
+        .str.upper()
+        .str.replace(r"\(.*?\)", "", regex=True)
+        .str.replace(" ", "_")
+        .str.replace(r"_+", "_", regex=True)
+        .str.strip("_")
+    )
+
+    def clean_num(val):
+        if pd.isna(val) or val == "" or str(val).strip().lower() == "nan":
+            return 0.0
+        try:
+            return float(str(val).replace(",", "").strip())
+        except:
+            return 0.0
+
+    df = df.dropna(subset=["PRODUCT_ID", "CHANNEL_NAME"])
+    df["QTY_MTD"] = df["QTY_MTD"].apply(clean_num)
+
+    # Dynamically find the sale amount column since it was "SALE_AMOUNT_MTD (?)"
+    amt_col = (
+        "SALE_AMOUNT_MTD" if "SALE_AMOUNT_MTD" in df.columns else "SALE_AMOUNT_MTD"
+    )
+    df[amt_col] = df[amt_col].apply(clean_num)
+
+    df_aggregated = (
+        df.groupby(["CHANNEL_NAME", "PRODUCT_ID"])
+        .agg({"QTY_MTD": "sum", amt_col: "sum"})
+        .reset_index()
+    )
+
+    # Missing SKU Logic
+    unique_file_skus = set(df_aggregated["PRODUCT_ID"].astype(str).unique())
+    existing_skus_rows = (
+        db.session.query(Product.sku).filter(Product.sku.in_(unique_file_skus)).all()
+    )
+    existing_skus = set(sku for (sku,) in existing_skus_rows)
+    missing_skus = unique_file_skus - existing_skus
+
+    if missing_skus:
+        new_prods = [
+            {
+                "sku": sku,
+                "name": f"Added via Sales Upload: {sku}",
+                "status": ProductStatusEnum.active,
+                "type": TypeEnum.finished_goods,
+                "description": "Auto-created due to missing SKU",
+            }
+            for sku in missing_skus
+        ]
+        db.session.execute(insert(Product).values(new_prods))
+        db.session.flush()  # Sync but don't commit
+
+    # Upsert
+    payload = []
+    for _, row in df_aggregated.iterrows():
+        payload.append(
+            {
+                "sku": str(row["PRODUCT_ID"]),
+                "channel_name": str(row["CHANNEL_NAME"]),
+                "qty_mtd": float(row["QTY_MTD"]),
+                "sale_amount_mtd": float(row[amt_col]),
+                "target_amount": 0.0,
+            }
+        )
+
+    if payload:
+        for i in range(0, len(payload), 200):
+            batch = payload[i : i + 200]
+            stmt = insert(ProductMTDSales).values(batch)
+            update_stmt = stmt.on_conflict_do_update(
+                constraint="unique_sku_channel_mtd",
+                set_={
+                    "qty_mtd": stmt.excluded.qty_mtd,
+                    "sale_amount_mtd": stmt.excluded.sale_amount_mtd,
+                },
+            )
+            db.session.execute(update_stmt)
+
+    # NOTE: No commit here!
+
+
+def _internal_process_kpis(df, import_id):
+    """
+    Parses 'KPIs by channel' sheet.
+    Reads the 'Daily' column section and maps metrics to the database.
+    """
+    # 1. Identify Channels from Row 0 (Section 'Daily')
+    # According to the sheet structure, Daily channels are in cols 1-16
+    channels = df.iloc[0, 1:17].tolist()
+
+    # 2. Map sheet row labels to Database Column Names
+    kpi_map = {
+        "GMV": "gmv",
+        "UNITS_SOLD": "units_sold",
+        "TOTAL_ORDERS": "total_orders",
+        "AVERAGE_ORDER_VALUE": "aov",
+        "AVERAGE_SELLING_PRICE": "asp",
+        "BASKET_SIZE": "basket_size",
+        "MARKETING_SPEND": "marketing_spend",
+        "MARKETING_ORDERS": "marketing_orders",
+        "MARKETING_REVENUE": "marketing_revenue",
+        "ROAS": "roas",
+    }
+
+    # 3. Initialize data structure
+    # We skip NA channels or the 'Total' column if you don't want to store aggregated data
+    channel_data_map = {
+        ch: {"channel_name": ch, "import_id": import_id}
+        for ch in channels
+        if pd.notna(ch) and str(ch).lower() != "total"
+    }
+    import re
+
+    # 4. Iterate through rows to extract metrics
+    for i in range(len(df)):
+        raw_label = str(df.iloc[i, 0]).strip()
+
+        # Apply the exact same logic as your column cleaning:
+        # 1. Remove anything in brackets (₹), (Qty), etc.
+        # 2. Convert to Upper
+        # 3. Replace spaces with underscores
+        clean_label = (
+            re.sub(r"\(.*?\)", "", raw_label).strip().upper().replace(" ", "_")
+        )
+        # Collapse multiple underscores if they exist
+        metric_label = re.sub(r"_+", "_", clean_label).strip("_")
+
+        if metric_label in kpi_map:
+            db_field = kpi_map[metric_label]
+
+            # Values for this metric across channels
+            for col_idx, channel_name in enumerate(channels):
+                if channel_name not in channel_data_map:
+                    continue
+
+                val = df.iloc[i, col_idx + 1]
+
+                # Numeric cleaning (same logic as other sheets)
+                if pd.isna(val) or val == "" or str(val).lower() == "nan":
+                    val = 0.0
+                else:
+                    try:
+                        val = float(str(val).replace(",", "").strip())
+                    except:
+                        val = 0.0
+
+                channel_data_map[channel_name][db_field] = val
+
+    payload = list(channel_data_map.values())
+
+    # 5. Delete and Insert (Atomic)
+    db.session.execute(delete(ChannelKPIData))
+    db.session.flush()
+
+    if payload:
+        db.session.execute(insert(ChannelKPIData).values(payload))
+
+
+def bulk_import_combined_sales_data():
+    import_id = str(uuid.uuid4())[:8]
+    _audit("combined_import_start", import_id=import_id)
+
+    if "file" not in request.files:
+        return APIResponse.respond({"message": "No file uploaded"}, 400)
+
+    file = request.files["file"]
+    filename = file.filename.lower()
+
+    if not filename.endswith(".xlsx"):
+        return APIResponse.respond(
+            {"message": "Combined import requires an Excel (.xlsx) file"}, 400
+        )
+
+    try:
+        xl = pd.ExcelFile(file)
+
+        # Define required sheets
+        req_top_80 = "Top n Products by channel"
+        req_mtd = "Top n Products by MTD"
+        req_kpi = "KPIs by channel"
+
+        # 1. Execute Top 80 Logic
+        if req_top_80 in xl.sheet_names:
+            _internal_process_top_80(xl.parse(req_top_80), import_id)
+
+        # 2. Execute MTD Logic
+        if req_mtd in xl.sheet_names:
+            _internal_process_mtd(xl.parse(req_mtd), import_id)
+
+        # 3. Execute KPI Logic (The new part)
+        if req_kpi in xl.sheet_names:
+            # We pass header=0 to capture the 'Channel' and 'Metric' rows for parsing
+            _internal_process_kpis(xl.parse(req_kpi, header=0), import_id)
+
+        # 4. Atomic Commit
+        db.session.commit()
+
+        # Clean up
+        cache.clear()
+        update_last_upload_timestamp("last_top_80_upload_time")
+        update_last_upload_timestamp("last_mtd_upload_time")
+        update_last_upload_timestamp("last_kpi_upload_time")  # New timestamp
+
+        _audit("combined_import_complete", import_id=import_id)
+        return APIResponse.respond(
+            {
+                "message": "Combined import successful. Top 80, MTD, and KPI tables updated.",
+                "import_id": import_id,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f"Combined Import Failed: {str(e)}")
+        return APIResponse.respond(
+            {"message": f"Combined import failed: {str(e)}"}, 500
+        )

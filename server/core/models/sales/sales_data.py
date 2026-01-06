@@ -111,3 +111,42 @@ class ProductMTDSales(db.Model):
                 target_amount=0.0,
             )
             db.session.add(new_entry)
+
+
+class ChannelKPIData(db.Model):
+    __tablename__ = "channel_kpi_data"
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    channel_name = db.Column(db.Text, nullable=False, index=True)
+
+    # Financial Metrics
+    gmv = db.Column(db.Float, default=0.0)
+    sale_amount = db.Column(db.Float, default=0.0)  # Net sales
+    aov = db.Column(db.Float, default=0.0)  # Average Order Value
+    asp = db.Column(db.Float, default=0.0)  # Average Selling Price
+
+    # Quantity Metrics
+    units_sold = db.Column(db.Integer, default=0)
+    total_orders = db.Column(db.Integer, default=0)
+    basket_size = db.Column(db.Float, default=0.0)
+
+    # Marketing Metrics
+    marketing_spend = db.Column(db.Float, default=0.0)
+    marketing_orders = db.Column(db.Integer, default=0)
+    marketing_revenue = db.Column(db.Float, default=0.0)
+    roas = db.Column(db.Float, default=0.0)
+
+    import_id = db.Column(db.Text)
+    created_at = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "channel_name",
+            "import_id",
+            name="unique_channel_kpi_data",
+        ),
+    )
+
+    @classmethod
+    def get_by_channel(cls, channel):
+        return cls.query.filter_by(channel_name=channel).first()
