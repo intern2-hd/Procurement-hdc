@@ -42,6 +42,8 @@ from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
 from core.models.Project.Ticket import Ticket
+from core.models.Project.Hamleys_Vinculam import HamleysVinculumInvoice,HamleysVinculumInvoiceData
+from core.models.Project.Hamleys_eway_bill import HamleysEWayBill,HamleysEWayBillData
 
 from difflib import SequenceMatcher
 
@@ -249,6 +251,10 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                 "uploaded_by": file_record.uploaded_by,
                 "generated_excel_url":file_record.generated_excel_url,
                 "generated_excel_filename":file_record.generated_excel_filename,
+                "is_dispatched_approved":file_record.is_dispatched_approved,
+                "approval_remarks":file_record.approval_remarks,
+                "approval_at":file_record.dispatched_approved_at.isoformat() if file_record.dispatched_approved_at else None,
+                
                 "items_count": len(item_list),
                 "items": item_list
             })
@@ -264,22 +270,33 @@ def clean_hamleys_address(address_raw):
     if not address_raw:
         return ""
     
-    # regex to remove "TOTAL BASIC VALUE INR ..." and "TOTAL IGST INR ..."
-    # This looks for the keywords and matches everything until it hits the first quote or the actual address start
+    # 1. Convert to uppercase for consistent comparison
+    cleaned = address_raw.upper()
+    
+    # 2. List of prefixes and noise to remove
+    # Added "RELIANCE BRANDS LIMITED" without requiring numbers after it
     patterns_to_remove = [
         r"TOTAL BASIC VALUE INR [\d,.]+",
         r"TOTAL IGST INR [\d,.]+",
-        r"TOTAL GST INR [\d,.]+"
+        r"TOTAL GST INR [\d,.]+",
+        r"RELIANCE BRANDS LIMITED",
+        r"RLHL HAMLEYS",
+        r"RBL HAMLEYS",
+        r"DELIVERY ADDRESS\s*:"
     ]
     
-    cleaned_address = address_raw
     for pattern in patterns_to_remove:
-        cleaned_address = re.sub(pattern, "", cleaned_address, flags=re.IGNORECASE)
+        cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
     
-    # Remove leading/trailing commas, quotes, and extra whitespace
-    cleaned_address = cleaned_address.strip().strip(',').strip('"').strip()
+    # 3. Standardize formatting
+    # Replace newlines with spaces, remove specific punctuation, strip whitespace
+    cleaned = cleaned.replace('\n', ' ')
+    cleaned = re.sub(r'[,"\'\.]', '', cleaned) # Remove commas, quotes, dots
     
-    return cleaned_address
+    # 4. Collapse multiple spaces into one single space
+    cleaned = " ".join(cleaned.split())
+    
+    return cleaned.strip()
     
 
 
@@ -414,4 +431,517 @@ def generate_hamleys_excel(user_id, user_role, file_id):
 
 
 
+@Hamleys_file_processing_resources.route(
+    "/vinculum/process/<int:hamleys_file_id>", 
+    methods=["POST"]
+)
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
+    """
+    Handles Hamleys Vinculum PDF upload, OCR extraction, 
+    and comparison with PO items.
+    """
+    try:
+        pdf_file = request.files.get("file")
+        if not pdf_file or not pdf_file.filename.lower().endswith(".pdf"):
+            return APIResponse.respond({"message": "Valid PDF file required"}, 400)
 
+        # Fetch the original Hamleys File (PO) record
+        h_file = HamleysFile.query.get(hamleys_file_id)
+        if not h_file:
+            return APIResponse.respond({"message": "Hamleys File ID not found"}, 404)
+
+        # ---------------- 1. TEMP SAVE & EXTRACT ----------------
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_path = os.path.join(temp_dir, f"hamleys_vinc_{uuid4().hex}.pdf")
+        pdf_file.save(temp_path)
+
+        # Using your OCR helper for Hamleys Invoices
+        extracted = extract_vinculum_invoice_fields(temp_path) 
+        print("Extracted_vinculum",extracted)
+        
+        # ---------------- 2. UPLOAD TO ONEDRIVE ----------------
+        token = get_token()
+        folder_id = ensure_multi_folder(
+            token,
+            "Hamleys_file_upload",
+            f"ticket_{h_file.ticket_id}",
+            "vinculum_invoices"
+        )
+        onedrive_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=pdf_file.filename
+        )
+        view_url = get_public_link(token, onedrive_id)["link"]["webUrl"].split("?")[0]
+
+        try: os.remove(temp_path)
+        except: pass
+
+        # ---------------- 3. SAVE TO DATABASE ----------------
+        invoice = HamleysVinculumInvoice(
+            hamleys_file_id=hamleys_file_id,
+            invoice_filename=pdf_file.filename,
+            invoice_url=view_url,
+            invoice_onedrive_id=onedrive_id,
+            uploaded_by=user_id
+        )
+        db.session.add(invoice)
+        db.session.flush()
+
+        invoice_data = HamleysVinculumInvoiceData(
+            vinculum_invoice_id=invoice.id,
+            ro_number=extracted.get("ro_number"),
+            gst_no=extracted.get("gst_no"),
+            ship_address=extracted.get("ship_address"),
+            total_net_amount=extracted.get("net_amount"),
+            raw_extracted=extracted
+        )
+        db.session.add(invoice_data)
+        db.session.flush()
+
+        # ---------------- 4. COMPARISON LOGIC ----------------
+        # Get PO data (PO data is in HamleysFileItem)
+        po_item = HamleysFileItem.query.filter_by(file_id=hamleys_file_id).first()
+
+        clean_po_addr = clean_hamleys_address(po_item.ship_address)
+        clean_vinc_addr = clean_hamleys_address(invoice_data.ship_address)
+
+# Calculate match
+# Option A: Strict (Now more likely to pass because punctuation/company name is gone)
+        is_match = clean_po_addr == clean_vinc_addr
+
+# Option B: Partial (Better for OCR) 
+# Checks if the main parts of the address exist in both
+        is_match = (clean_po_addr in clean_vinc_addr) or (clean_vinc_addr in clean_po_addr)
+
+        
+        comparison = None
+        if po_item:
+            comparison = {
+                "ro_number": {
+                    "po": po_item.external_order_number,
+                    "invoice": invoice_data.ro_number,
+                    "match": str(po_item.external_order_number).strip() == str(invoice_data.ro_number).strip()
+                },
+                "gst_no": {
+                    "po": po_item.gst_no,
+                    "invoice": invoice_data.gst_no,
+                    "match": po_item.gst_no == invoice_data.gst_no
+                },
+                "net_amount": {
+                    "po": po_item.net_amount,
+                    "invoice": invoice_data.total_net_amount,
+                    "match": abs((po_item.net_amount or 0) - (invoice_data.total_net_amount or 0)) < 1.0
+                },
+                "ship_address":{
+                    "po": clean_po_addr,
+                    "invoice": clean_vinc_addr,
+                    "match": is_match
+                },
+
+            }
+            invoice_data.comparison_result = comparison
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Hamleys Vinculum invoice processed successfully",
+            "invoice_id": invoice.id,
+            "comparison": comparison,
+            "pdf": {"view_url": view_url}
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Hamleys_file_processing_resources.route(
+    "/vinculum/compare/<int:hamleys_file_id>",
+    methods=["GET"]
+)
+@check_jwt
+def get_hamleys_vinculum_comparison(user_id, user_role, hamleys_file_id):
+    try:
+        record = (
+            db.session.query(HamleysVinculumInvoiceData, HamleysVinculumInvoice)
+            .join(HamleysVinculumInvoice, HamleysVinculumInvoice.id == HamleysVinculumInvoiceData.vinculum_invoice_id)
+            .filter(HamleysVinculumInvoice.hamleys_file_id == hamleys_file_id)
+            .order_by(HamleysVinculumInvoice.uploaded_at.desc())
+            .first()
+        )
+
+        if not record:
+            return APIResponse.respond({"message": "No Vinculum invoice found"}, 404)
+
+        invoice_data, invoice = record
+
+        return APIResponse.respond({
+            "hamleys_file_id": hamleys_file_id,
+            "comparison": invoice_data.comparison_result,
+            "uploaded_at": invoice.uploaded_at,
+            "pdf": {
+                "view_url": invoice.invoice_url,
+                "filename": invoice.invoice_filename
+            }
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+    
+ADDRESS_PREFIXES = [
+    r"\bdelivered\s*to\b",
+    r"\bdeliver\s*to\b",
+    r"\bship\s*to\b",
+    r"\bbill\s*to\b",
+]    
+
+def normalize_address(address: str) -> str:
+    if not address:
+        return ""
+
+    addr = address.lower()
+    addr = addr.replace(":", " ")
+    for prefix in ADDRESS_PREFIXES:
+        addr = re.sub(prefix, "", addr, flags=re.IGNORECASE)
+
+    # Remove country & contact noise
+    addr = re.sub(r"\bindia\b", "", addr)
+    addr = re.sub(r"\bcontact\b.*", "", addr)
+
+    # Remove non-alphanumeric characters
+    addr = re.sub(r"[^a-z0-9\s]", " ", addr)
+    addr = re.sub(r"\s+", " ", addr)
+
+    return addr.strip()
+
+def address_match(blinkit_addr: str, vinculum_addr: str) -> bool:
+    b = normalize_address(blinkit_addr)
+    v = normalize_address(vinculum_addr)
+
+    if not b or not v:
+        return False
+
+    # Core logic: containment match
+    return v in b or b in v
+    
+def normalize_gstin(gstin: str | None) -> str | None:
+    if not gstin:
+        return None
+    gstin = str(gstin).upper().replace(" ", "")
+    # Common OCR character corrections
+    replacements = {"Z": "7", "O": "0", "I": "1"}
+    for char, replacement in replacements.items():
+        gstin = gstin.replace(char, replacement)
+    return gstin
+
+def compare_eway_with_hamleys(hamleys_invoice, eway_data):
+    """
+    Compares Hamleys Invoice Data against E-Way Bill Data.
+    """
+    # Normalize GSTINs
+    # Note: Using your model field names like gstin_recipient
+    inv_recipient_gstin = normalize_gstin(hamleys_invoice.gst_no)
+    eway_recipient_gstin = normalize_gstin(eway_data.gstin_of_recipient)
+    
+    # We assume supplier GST might be coming from a config or a specific field
+     # if added to model
+    eway_supplier_gstin = normalize_gstin(eway_data.gstin_of_supplier)
+
+    return {
+        "gstin_of_supplier": {
+            "hamleys": "24AAGCH4798B1ZK",
+            "eway": eway_supplier_gstin,
+            "match": bool("24AAGCH4798B1ZK" and eway_supplier_gstin and "24AAGCH4798B1ZK" == eway_supplier_gstin)
+        },
+        "gstin_of_recipient": {
+            "hamleys": inv_recipient_gstin,
+            "eway": eway_recipient_gstin,
+            "match": bool(inv_recipient_gstin and eway_recipient_gstin and inv_recipient_gstin == eway_recipient_gstin)
+        },
+        "net_amount": {
+            "hamleys": hamleys_invoice.net_amount,
+            "eway": eway_data.net_amount,
+            "match": abs((hamleys_invoice.net_amount or 0) - (eway_data.net_amount or 0)) < 1.0
+        },
+        "pincode_of_delivery": {
+            "hamleys": hamleys_invoice.ship_pincode,
+            "eway": eway_data.pincode_of_delivery,
+            "match": str(hamleys_invoice.ship_pincode) == str(eway_data.pincode_of_delivery)
+        },
+        "place_of_delivery": {
+            "hamleys": hamleys_invoice.ship_address, # or ship_address if available
+            "eway": eway_data.place_of_delivery,
+            "match": address_match(hamleys_invoice.ship_address, eway_data.place_of_delivery)
+        }
+    }
+
+    
+
+
+@Hamleys_file_processing_resources.route("/upload-ewaybill/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
+    try:
+        uploaded_file = request.files.get("file")
+        if not uploaded_file:
+            return APIResponse.respond({"message": "File not provided"}, 400)
+
+        hamleys_file = HamleysFile.query.get(file_id)
+        if not hamleys_file:
+            return APIResponse.respond({"message": "Invalid hamleys_file_id"}, 404)
+
+        ticket = hamleys_file.ticket 
+        
+        # 1. OCR Extraction
+        temp_path = os.path.join(os.getcwd(), "upload", f"{uuid4().hex}.pdf")
+        uploaded_file.save(temp_path)
+        extracted = extract_eway_bill_fields(temp_path)
+
+        # 2. Storage (OneDrive)
+        token = get_token()
+        folder_id = ensure_multi_folder(token, "hamleys_files", f"ticket_{ticket.project_id}", "eway_bills")
+        uploaded_item_id = upload_file_by_id(token, folder_id, temp_path, uploaded_file.filename)
+        view_url = get_public_link(token, uploaded_item_id)["link"]["webUrl"].split("?")[0]
+        os.remove(temp_path)
+
+        # 3. Database Entry
+        eway_bill = HamleysEWayBill(
+            hamleys_file_id=file_id,
+            eway_bill_no=extracted.get("eway_bill_no"),
+            bill_filename=uploaded_file.filename,
+            bill_url=view_url,
+            bill_onedrive_id=uploaded_item_id,
+            uploaded_by=user_id
+        )
+        db.session.add(eway_bill)
+        db.session.flush()
+
+        eway_data = HamleysEWayBillData(
+            eway_bill_id=eway_bill.id,
+            place_of_delivery=extracted.get("place_of_delivery"),
+            pincode_of_delivery=extracted.get("pincode_of_delivery"),
+            gstin_of_supplier=extracted.get("gstin_of_suppliar"),
+            gstin_of_recipient=extracted.get("gstin_of_recipient"),
+            net_amount=extracted.get("net_amount"),
+            raw_extracted=extracted
+        )
+        db.session.add(eway_data)
+
+        # 4. PERFORM COMPARISON (Blinkit-style)
+        hamleys_invoice = HamleysFileItem.query.filter_by(file_id=file_id).first()
+        comparison = None
+        if hamleys_invoice:
+            comparison = compare_eway_with_hamleys(hamleys_invoice, eway_data)
+            eway_data.comparison_result = comparison
+
+        # 5. CONDITIONAL EMAIL TRIGGER
+        # Condition: only send if net_amount > 49,999
+        net_amt = float(extracted.get("net_amount") or 0)
+        recipient_email = ticket.requester.email if ticket.requester else None
+        
+        if net_amt > 49999 and recipient_email:
+            email_subject = f"🚚 Action Required: Hamleys E-Way Bill Approval | Ticket #{ticket.project_id}"
+            email_html = send_ewaybill_dispatch_approval_mail(
+                user_name="modiutsav2003@gmail.com",
+                ticket_id=ticket.project_id,
+                project_name=ticket.project_name,
+                eway_bill_no=extracted.get("eway_bill_no"),
+                view_url=view_url,
+                deadline_date=ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else "N/A"
+            )
+            send_approval_mail_async(
+                subject=email_subject,
+                recipients=["modiutsav2003@gmail.com"],
+                html_body=email_html
+            )
+
+        db.session.commit()
+        return APIResponse.respond({
+            "message": "Hamleys E-Way Bill processed successfully",
+            "eway_bill_id": eway_bill.id,
+            "comparison": comparison
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+
+
+@Hamleys_file_processing_resources.route(
+    "/ewaybill/compare/<int:file_id>",
+    methods=["GET"]
+)
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def get_hamleys_ewaybill_comparison(user_id, user_role, file_id):
+    """
+    Retrieves the comparison result between Hamleys Invoice and E-Way Bill.
+    """
+    try:
+        # Join HamleysEWayBillData with HamleysEWayBill to filter by hamleys_file_id
+        record = (
+            db.session.query(HamleysEWayBillData, HamleysEWayBill)
+            .join(HamleysEWayBill, HamleysEWayBill.id == HamleysEWayBillData.eway_bill_id)
+            .filter(HamleysEWayBill.hamleys_file_id == file_id)
+            .order_by(HamleysEWayBill.uploaded_at.desc())
+            .first()
+        )
+
+        if not record:
+            return APIResponse.respond(
+                {"message": "No Hamleys E-Way Bill found for this file"}, 404
+            )
+
+        eway_data, eway_bill = record
+
+        # Check if OCR/Comparison has been performed
+        if not eway_data.comparison_result:
+            return APIResponse.respond(
+                {"message": "Comparison result not yet generated"}, 404
+            )
+
+        return APIResponse.respond({
+            "file_id": file_id,
+            "eway_bill_no": eway_bill.eway_bill_no,
+            "comparison": eway_data.comparison_result,
+            "uploaded_at": eway_bill.uploaded_at,
+            "file": {
+                "view_url": eway_bill.bill_url,
+                "filename": eway_bill.bill_filename
+            },
+            "raw_extracted": eway_data.raw_extracted
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )    
+
+def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
+    """
+    Checks if two strings are similar based on a threshold (0 to 1).
+    0.7 (70%) is usually good for addresses.
+    """
+    if not str1 or not str2:
+        return False
+    
+    # Normalize strings: lowercase and strip extra whitespace
+    s1 = str(str1).lower().strip()
+    s2 = str(str2).lower().strip()
+    
+    # Calculate similarity ratio
+    ratio = SequenceMatcher(None, s1, s2).ratio()
+    return ratio >= threshold
+
+@Hamleys_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def approve_hamleys_dispatch(user_id, user_role, file_id):
+    try:
+        data = request.get_json()
+        force_approve = data.get("force_approve", False)
+        user_remarks = data.get("remarks", "")
+        delay_remark = data.get("delay_remark", "")
+
+        # 1. FETCH RECORDS
+        hamleys_file = HamleysFile.query.get_or_404(file_id)
+        ticket = Ticket.query.get(hamleys_file.ticket_id)
+        
+        errors = []
+        warnings = []
+        full_now = get_ist_now()
+        
+        # Date conversion for deadline check
+        if isinstance(full_now, str):
+            current_date = datetime.strptime(full_now.split(' ')[0], "%Y-%m-%d").date()
+        else:
+            current_date = full_now.date()
+
+        # 2. VALIDATE DEADLINE
+        is_delayed = False
+        if ticket.deadline_date and current_date > ticket.deadline_date:
+            is_delayed = True
+            if not delay_remark and not force_approve:
+                errors.append(f"Ticket is delayed. Deadline was {ticket.deadline_date}. Please provide a delay remark.")
+
+        # 3. DATA COMPARISON (Hamleys Vinculum & E-Way)
+        # Fetching Hamleys specific Vinculum and E-Way data
+        vinc_data = HamleysVinculumInvoiceData.query.join(HamleysVinculumInvoice).filter(
+            HamleysVinculumInvoice.hamleys_file_id == file_id
+        ).first()
+        
+        eway_data = HamleysEWayBillData.query.join(HamleysEWayBill).filter(
+            HamleysEWayBill.hamleys_file_id == file_id
+        ).first()
+
+        # Validate Vinculum Extraction Match
+        if vinc_data and vinc_data.comparison_result:
+            v_comp = vinc_data.comparison_result
+            if v_comp.get("net_amount", {}).get("match") is False:
+                errors.append("Vinculum Amount Mismatch with PO")
+            if v_comp.get("ro_number", {}).get("match") is False:
+                errors.append("RO Number Mismatch")
+            
+            # Address Check
+            if v_comp.get("ship_address", {}).get("match") is False:
+                # Assuming is_similar helper exists to ignore minor formatting diffs
+                if not is_similar(v_comp['ship_address']['po'], v_comp['ship_address']['invoice']):
+                    warnings.append("Shipping Address formatting differs significantly.")
+
+        # Validate E-Way Bill (Mandatory for high value)
+        invoice_amount = float(vinc_data.comparison_result.get("net_amount", {}).get("invoice", 0)) if vinc_data else 0
+        
+        if invoice_amount > 49999 and not eway_data:
+            errors.append("E-Way Bill is mandatory for invoices above ₹49,999.")
+
+        if eway_data and eway_data.comparison_result:
+            e_comp = eway_data.comparison_result
+            if e_comp.get("net_amount", {}).get("match") is False:
+                errors.append("E-Way Bill Amount does not match Invoice Amount")
+            if e_comp.get("gstin_of_recipient", {}).get("match") is False:
+                errors.append("E-Way Recipient GST Mismatch")
+
+        # 4. LOGIC DECISION
+        if errors and not force_approve:
+            return APIResponse.respond({
+                "status": "error",
+                "message": "Validation Failed",
+                "details": errors,
+                "is_delayed": is_delayed
+            }, 400)
+
+        # 5. EXECUTE APPROVAL & STATUS UPDATE
+        hamleys_file.is_dispatched_approved = True
+        hamleys_file.dispatched_approved_at = full_now
+        hamleys_file.dispatched_approved_by = user_id
+        hamleys_file.approval_remarks = user_remarks
+
+        # Update Ticket to Completed
+        ticket.status = "Completed"
+        ticket.state = "completed"
+        ticket.completion_date = full_now
+        
+        # Build combined remark
+        final_status_remark = f"Hamleys Dispatch Approved. {user_remarks}"
+        if delay_remark:
+            final_status_remark += f" | Delay Reason: {delay_remark}"
+        
+        ticket.status_remarks = final_status_remark
+
+        db.session.commit()
+        return APIResponse.respond({
+            "status": "success",
+            "message": "Hamleys Dispatch Approved & Ticket Completed",
+            "warnings": warnings
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)

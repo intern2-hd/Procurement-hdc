@@ -27,6 +27,10 @@ from core.models.Project.Hamleys_file import HamleysFile,HamleysFileItem
 
 from core.models.Project.HamleysStores import HamleysStore
 
+from core.models.Project.Hamleys_Vinculam import HamleysVinculumInvoice,HamleysVinculumInvoiceData
+from core.models.Project.Hamleys_eway_bill import HamleysEWayBill,HamleysEWayBillData
+
+
 
 
 

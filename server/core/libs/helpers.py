@@ -1228,6 +1228,8 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     Extract required fields from Vinculum invoice PDF
     """
 
+    our_gst = our_gst = "24AAGCH4798B1ZK"
+
     reader = PdfReader(pdf_path)
     text = ""
     for page in reader.pages:
@@ -1235,13 +1237,15 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
 
     text = text.replace("\xa0", " ").strip()
 
+    gst_pattern = r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[A-Z0-9]\b"
+    all_gst_matches = re.findall(gst_pattern, text)
+    
+    # 2. Filter out our_gst and take the first different one found
+    client_gst = next((g for g in all_gst_matches if g != our_gst), None)
+
     extracted = {
         "ro_number": _extract_ro_number(text),
-        "gst_no": (
-            re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text).group(0)
-            if re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
-            else None
-        ),
+        "gst_no": client_gst,
         "net_amount": _extract_amount(text),
         "ship_address": _extract_billing_address(text),
         "raw_text": text[:5000],  # optional debug
@@ -1250,35 +1254,7 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     return extracted
 
 
-# ---------------------------------------------------------
-# Main Vinculum Extractor
-# ---------------------------------------------------------
-def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
-    """
-    Extract required fields from Vinculum invoice PDF
-    """
 
-    reader = PdfReader(pdf_path)
-    text = ""
-    for page in reader.pages:
-        text += (page.extract_text() or "") + "\n"
-
-    text = text.replace("\xa0", " ").strip()
-    print("Extracting Vinculum invoice fields...", text)
-
-    extracted = {
-        "ro_number": _extract_ro_number(text),
-        "gst_no": (
-            re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text).group(0)
-            if re.search(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b", text)
-            else None
-        ),
-        "net_amount": _extract_amount(text),
-        "ship_address": _extract_billing_address(text),
-        "raw_text": text[:5000],  # optional debug
-    }
-
-    return extracted
 
 
 # amazon file section
@@ -1838,17 +1814,26 @@ def extract_hamleys_po_data(pdf_source):
             po_match = re.search(r"PO NO\.:\s*(\d+)", page1_text)
             extracted_data["header"]["external_no"] = po_match.group(1) if po_match else None
             
-            gst_match = re.search(r"GSTN No\s*:\s*([A-Z0-9]+)", page1_text)
-            extracted_data["header"]["gst_no"] = gst_match.group(1) if gst_match else None
+            OUR_GST = "24AAGCH4798B1ZK"
+
+            gst_pattern = r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}"
+            all_gst_found = re.findall(gst_pattern, page1_text)
+
+            extracted_data["header"]["gst_no"] = next((g for g in all_gst_found if g != OUR_GST), None)
             
 
             store_match = re.search(r"(RBL Hamleys [^\n]+)", page1_text)
             extracted_data["header"]["store_name"] = store_match.group(1).strip() if store_match else None
 
 
-            val_match = re.search(r"Total Order Value:\s*INR\s*([\d,.]+)", page1_text)
+            val_match = re.search(r"Total Order Value\s*:\s*INR\s*([\d,.]+)", page1_text)
             if val_match:
                 extracted_data["header"]["net_amount"] = float(val_match.group(1).replace(',', ''))
+            else:
+        # Fallback: Sometimes it might just say "TOTAL" at the bottom of a table
+                alt_val_match = re.search(r"TOTAL\s*INR\s*([\d,.]+)", page1_text)
+                if alt_val_match:
+                    extracted_data["header"]["net_amount"] = float(alt_val_match.group(1).replace(',', ''))
 
             # Extract Store Name and Address
             # Usually found after "Delivery Address :"
