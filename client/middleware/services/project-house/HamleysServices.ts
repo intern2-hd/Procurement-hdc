@@ -55,7 +55,94 @@ export class HamleysServices{
             400: "No items found to generate Excel",
         },
     });
-}   
+}  
 
+public static uploadHamleysVinculumFile(
+        hamleys_file_id: number,
+        file: File
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/hamleys/vinculum/process/${hamleys_file_id}`,
+            formData: {
+                file: file, // ✅ MUST match backend "file"
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                500: "Internal Server Error",
+                404: "Details not found for this order number",
+                400: "Bad Request",
+            },
+        });
+    }
+
+    public static getHamleysVinculumComparison(
+  hamleys_file_id: number
+): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: `/project/hamleys/vinculum/compare/${hamleys_file_id}`,
+    errors: {
+      404: "Comparison not found",
+      500: "Internal Server Error",
+    },
+  });
+}
+
+public static uploadHamleysEwayBill(
+        file_id:string,
+        pdf:File
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/hamleys/upload-ewaybill/${file_id}`,
+            formData: {
+                file: pdf, // ✅ MUST match backend "file"  
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                500: "Internal Server Error",
+                404: "Details not found for this order number",
+                400: "Bad Request",
+            },
+        });
+    }
+
+
+    public static getHamleysEwayBillComparison(
+  file_id: number
+): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: `/project/hamleys/ewaybill/compare/${file_id}`,
+    errors: {
+      404: `Not found ${file_id}`,
+      500: "Internal server error",
+    },
+  });
+}
+
+
+public static approveHamleysDispatch(
+    file_id: number,
+    force_approve: boolean = false,
+    remarks: string = "",
+    delay_remark: string = ""
+): CancelablePromise<{ status: string; message: string; details?: string[] }> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/hamleys/approve-dispatch/${file_id}`,
+        body: {
+            force_approve: force_approve,
+            remarks: remarks,
+            delay_remark:delay_remark
+        },
+        errors: {
+            400: "Critical Mismatches Found",
+            404: "Record Not Found",
+            500: "Internal Server Error",
+        },
+    });
+}
 
 }
