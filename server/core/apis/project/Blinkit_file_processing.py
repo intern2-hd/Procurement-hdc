@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now,send_ewaybill_dispatch_approval_mail,send_approval_mail_async
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now,send_ewaybill_dispatch_approval_mail,send_approval_mail_async,send_Vinculum_dispatch_approval_mail,normalize_gstin
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
@@ -740,11 +740,12 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                 "vinculum": invoice_data.ro_number,
                 "match": blinkit_item.ro_number == invoice_data.ro_number
             },
-            "gst_no": {
-                "blinkit": blinkit_item.delivered_to_gst_no,
-                "vinculum": invoice_data.gst_no,
-                "match": blinkit_item.gst_no == invoice_data.gst_no
-            },
+           "gst_no": {
+    "blinkit": blinkit_item.delivered_to_gst_no,
+    "vinculum": invoice_data.gst_no,
+    # Normalize both sides before comparing
+    "match": normalize_gstin(blinkit_item.delivered_to_gst_no) == normalize_gstin(invoice_data.gst_no)
+},
             "net_amount": {
                 "blinkit": blinkit_item.net_amount,
                 "vinculum": invoice_data.net_amount,
@@ -781,7 +782,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                 email_subject = f"🚚 Action Required: Invoice Approval (E-Way Not Required) | Ticket #{t_id}"
                 
                 # Reusing the existing mail template helper
-                email_html = send_ewaybill_dispatch_approval_mail(
+                email_html = send_Vinculum_dispatch_approval_mail(
                     user_name=recipient_email,
                     ticket_id=t_id,
                     project_name=t_name,
@@ -863,18 +864,7 @@ def get_vinculum_comparison(user_id, user_role, file_id):
 
 
 
-def normalize_gstin(gstin: str | None) -> str | None:
-    if not gstin:
-        return None
 
-    gstin = gstin.upper().replace(" ", "")
-
-    # OCR normalizations
-    gstin = gstin.replace("Z", "7")  # common OCR error
-    gstin = gstin.replace("O", "0")
-    gstin = gstin.replace("I", "1")
-
-    return gstin
 
 
 def compare_eway_with_blinkit(blinkit_item, eway_data):

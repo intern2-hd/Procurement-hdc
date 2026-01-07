@@ -27,13 +27,13 @@ export type SubTicketFormProps = {
 const TICKET_TYPES = [
   { label: "Bulk", value: "Bulk" },
   { label: "Inventory", value: "Inventory" },
-  {label:"Pendency",value:"Pendency"},
+  { label: "Pendency", value: "Pendency" },
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
+  {label: "PMN-Customer-Query", value:"PMN-Customer-Query"},
   { label: "Customization", value: "Customization" },
-  {label:"Gate-Pass",value:"Gate-Pass"},
-  {label:"Order",value:"Order"},
-
+  { label: "Gate-Pass", value: "Gate-Pass" },
+  { label: "Order", value: "Order" },
 ];
 
 const DEPARTMENTS_TYPES = [
