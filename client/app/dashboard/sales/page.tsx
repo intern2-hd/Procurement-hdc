@@ -391,6 +391,8 @@ const SalesDashboardPage = () => {
   );
   const [top80RawData, setTop80RawData] = useState<Top80Response | null>(null);
   const [isTop80Loading, setIsTop80Loading] = useState(false);
+  const [top80Dates, setTop80Dates] = useState<string[]>([]);
+  const [selectedTop80Date, setSelectedTop80Date] = useState<string | null>(null);
   const [uploadMTDDialogOpen, setUploadMTDDialogOpen] = useState(false);
   const [mtdRawData, setMtdRawData] = useState<MTDResponse | null>(null);
   const [isMTDLoading, setIsMTDLoading] = useState(false);
@@ -427,23 +429,39 @@ const SalesDashboardPage = () => {
     end_date: format(filterSelections.end_date, "yyyy-MM-dd"),
   });
 
-  const fetchTop80Matrix = async () => {
+  const fetchTop80Matrix = async (date?: string) => {
     setIsTop80Loading(true);
     try {
-      const response = await SalesService.getTop80Matrix(top80Metric);
-      setTop80RawData(response); // Store the whole object { channels, insights }
-    } catch (error) {
+      const response = await SalesService.getTop80Matrix("revenue", date);
+      setTop80RawData(response);
+    } catch {
       toast.error("Failed to load Top 80% data");
     } finally {
       setIsTop80Loading(false);
     }
   };
 
+  const fetchTop80Dates = async () => {
+    try {
+      const res = await SalesService.getTop80AvailableDates();
+      setTop80Dates(res.dates);
+      setSelectedTop80Date(res.dates[0] || null); // latest first
+    } catch {
+      toast.error("Failed to load Top-80 dates");
+    }
+  };
+
   useEffect(() => {
     if (activeTab === "top_80" && !top80RawData) {
-      fetchTop80Matrix();
+      fetchTop80Dates();
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab === "top_80" && selectedTop80Date) {
+      fetchTop80Matrix(selectedTop80Date);
+    }
+  }, [selectedTop80Date]);
 
   const fetchRiskData = async () => {
     setIsRiskLoading(true);
@@ -594,27 +612,47 @@ const SalesDashboardPage = () => {
 
   const processedTop80Data = useMemo(() => {
     if (!top80RawData) return [];
+
     const metricPrefix = top80Metric === "qty" ? "qty" : "rev";
     const periodSuffix = top80Period === "yesterday" ? "yesterday" : top80Period;
     const sortKey = `${metricPrefix}_${periodSuffix}` as keyof Top80Product;
 
-    return [...top80RawData.channels]
-      .map((channel) => {
-        const sortedProducts = [...channel.products].sort(
-          (a, b) => (b[sortKey] as number) - (a[sortKey] as number),
-        );
-        const totalForPeriod = sortedProducts.reduce(
-          (sum, p) => sum + (p[sortKey] as number),
-          0,
-        );
-        return {
-          ...channel,
-          products: sortedProducts,
-          activeTotal: totalForPeriod,
-        };
-      })
-      .sort((a, b) => b.activeTotal - a.activeTotal);
-  }, [top80RawData, top80Metric, top80Period]);
+    const search = searchTerm.trim().toLowerCase();
+
+    return (
+      top80RawData.channels
+        .map((channel) => {
+          // 1. Sort products by selected metric
+          let products = [...channel.products]
+            .sort((a, b) => (b[sortKey] as number) - (a[sortKey] as number))
+            .map((p, index) => ({
+              ...p,
+              original_rank: index + 1,
+            }));
+
+          // 2. FILTER BY SKU ONLY (Top Sellers rule)
+          if (search) {
+            products = products.filter((p) => p.sku.toLowerCase().includes(search));
+          }
+
+          // 3. Recalculate totals AFTER filtering
+          const totalForPeriod = products.reduce(
+            (sum, p) => sum + (p[sortKey] as number),
+            0,
+          );
+
+          return {
+            ...channel,
+            products,
+            activeTotal: totalForPeriod,
+          };
+        })
+        // 4. Remove empty channels
+        .filter((c) => c.products.length > 0)
+        // 5. Sort channels again by filtered total
+        .sort((a, b) => b.activeTotal - a.activeTotal)
+    );
+  }, [top80RawData, top80Metric, top80Period, searchTerm]);
 
   const topMovers = useMemo(() => {
     if (!top80RawData?.insights) return [];
@@ -658,7 +696,9 @@ const SalesDashboardPage = () => {
     try {
       const res = await SalesService.postTop80SalesBulkImport(file);
       toast.success(res.message || "Top 80% data imported successfully.");
-      if (activeTab === "top_80") fetchTop80Matrix();
+      if (activeTab === "top_80") {
+        await Promise.all([fetchTop80Matrix(), fetchTop80Dates()]);
+      }
     } catch (error: any) {
       toast.error(error.body?.message || "Error uploading Top 80% data.");
     }
@@ -1337,6 +1377,22 @@ const SalesDashboardPage = () => {
               </div>
               <div className="flex items-center gap-3">
                 <Select
+                  value={selectedTop80Date || ""}
+                  onValueChange={(v) => setSelectedTop80Date(v)}
+                >
+                  <SelectTrigger className="w-[160px] h-8 text-xs font-bold">
+                    <SelectValue placeholder="Select Date" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {top80Dates.map((d) => (
+                      <SelectItem key={d} value={d}>
+                        {format(new Date(d), "dd MMM yyyy")}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select
                   value={top80Period}
                   onValueChange={(v: any) => setTop80Period(v)}
                 >
@@ -1433,6 +1489,16 @@ const SalesDashboardPage = () => {
 
                           <div className="flex flex-col items-end px-4">
                             <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                              Total pcs
+                            </span>
+                            <span className="text-[11px] font-bold">
+                              {row.units_sold?.toLocaleString() || 0}
+                            </span>
+                          </div>
+                          <div className="h-5 w-[1px] bg-border/60"></div>
+
+                          <div className="flex flex-col items-end px-4">
+                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
                               ASP
                             </span>
                             <span className="text-[11px] font-bold">
@@ -1493,7 +1559,6 @@ const SalesDashboardPage = () => {
                         <Top80ProductCard
                           key={`${row.channel}-${prod.sku}`}
                           prod={prod}
-                          idx={idx}
                           top80Metric={top80Metric}
                           top80Period={top80Period}
                           formatINRCompact={formatINRCompact}

@@ -245,13 +245,26 @@ export class SalesService {
       },
     });
   }
+
+  public static getTop80AvailableDates(): CancelablePromise<{
+    dates: string[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/sales/dashboard/top-80-dates",
+    });
+  }
+
   public static getTop80Matrix(
     metric: "qty" | "revenue",
+    date?: string,
   ): CancelablePromise<Top80Response> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/sales/dashboard/top-80-matrix",
-      query: { metric },
+      query: {
+        date: date || undefined, // backend defaults to latest
+      },
     });
   }
 

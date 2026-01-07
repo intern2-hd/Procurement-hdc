@@ -5,15 +5,14 @@ import { cn } from "@/lib/utils";
 import { Top80Product } from "@/middleware";
 
 interface ProductCardProps {
-  prod: Top80Product;
-  idx: number;
+  prod: Top80Product & { original_rank: number };
   top80Metric: "qty" | "revenue";
   top80Period: "yesterday" | "7d" | "30d";
   formatINRCompact: (v: number) => string;
 }
 
 const Top80ProductCard = React.memo(
-  ({ prod, idx, top80Metric, top80Period, formatINRCompact }: ProductCardProps) => {
+  ({ prod, top80Metric, top80Period, formatINRCompact }: ProductCardProps) => {
     // 1. Determine Min Stock for alerts
     const minStock = useMemo(() => {
       if (!prod.min_max) return 0;
@@ -23,26 +22,42 @@ const Top80ProductCard = React.memo(
 
     // 2. Dynamic Data Mapping based on User Selection
     const displayMetrics = useMemo(() => {
-      const isQty = top80Metric === "qty";
+      const formatRev = (v: number) => formatINRCompact(v);
 
-      // Map the main highlighted value (the one at the top)
-      const mainKey = `${
-        isQty ? "qty" : "rev"
-      }_${top80Period}` as keyof Top80Product;
-      const mainVal = prod[mainKey] as number;
+      const periodMap = {
+        yesterday: {
+          key: "yesterday",
+          label: "Yesterday",
+          qty: prod.qty_yesterday,
+          rev: prod.rev_yesterday,
+        },
+        "7d": {
+          key: "7d",
+          label: "Last 7D",
+          qty: prod.qty_7d,
+          rev: prod.rev_7d,
+        },
+        "30d": {
+          key: "30d",
+          label: "Last 30D",
+          qty: prod.qty_30d,
+          rev: prod.rev_30d,
+        },
+      };
 
-      // Map labels for the bottom two rows
-      const label7d = isQty ? "Last 7D Qty" : "Last 7D Rev";
-      const val7d = isQty ? prod.qty_7d : prod.rev_7d;
+      const selected = periodMap[top80Period];
 
-      const label30d = isQty ? "Last 30D Qty" : "Last 30D Rev";
-      const val30d = isQty ? prod.qty_30d : prod.rev_30d;
+      const otherRows = Object.values(periodMap)
+        .filter((p) => p.key !== top80Period)
+        .map((p) => ({
+          label: p.label,
+          value: `${formatRev(p.rev)} | ${p.qty}`,
+        }));
 
       return {
-        mainLabel: top80Period.charAt(0).toUpperCase() + top80Period.slice(1),
-        mainDisplay: isQty ? mainVal : `₹${mainVal.toLocaleString()}`,
-        row1: { label: label7d, value: isQty ? val7d : formatINRCompact(val7d) },
-        row2: { label: label30d, value: isQty ? val30d : formatINRCompact(val30d) },
+        mainLabel: selected.label,
+        mainValue: `${formatRev(selected.rev)} | ${selected.qty}`,
+        rows: otherRows,
       };
     }, [prod, top80Metric, top80Period, formatINRCompact]);
 
@@ -68,7 +83,7 @@ const Top80ProductCard = React.memo(
                 </div>
               )}
               <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-md text-white px-2 py-1 rounded-lg text-[10px] font-black border border-white/20 z-10">
-                #{idx + 1}
+                #{prod.original_rank}
               </div>
 
               {/* Status Tags */}
@@ -126,27 +141,23 @@ const Top80ProductCard = React.memo(
         </div>
 
         {/* Metrics Grid */}
-        <div className="grid grid-cols-1 gap-1">
+        <div className="grid grid-cols-1 gap-2">
           <div className="flex justify-between items-center bg-accent/50 p-2 rounded-md border border-accent">
             <span className="text-[10px] font-bold text-muted-foreground uppercase">
               {displayMetrics.mainLabel}
             </span>
-            <span className="text-xs font-black">{displayMetrics.mainDisplay}</span>
+            <span className="text-xs font-black">{displayMetrics.mainValue}</span>
           </div>
 
-          <div className="flex justify-between px-1 text-[10px] font-medium pt-1">
-            <span className="text-muted-foreground">
-              {displayMetrics.row1.label}
-            </span>
-            <span>{displayMetrics.row1.value}</span>
-          </div>
-
-          <div className="flex justify-between px-1 text-[10px] font-medium">
-            <span className="text-muted-foreground">
-              {displayMetrics.row2.label}
-            </span>
-            <span>{displayMetrics.row2.value}</span>
-          </div>
+          {displayMetrics.rows.map((row) => (
+            <div
+              key={row.label}
+              className="flex justify-between px-1 text-[10px] font-medium"
+            >
+              <span className="text-muted-foreground">{row.label}</span>
+              <span className="font-semibold">{row.value}</span>
+            </div>
+          ))}
         </div>
 
         {/* Inventory Status Bar */}
