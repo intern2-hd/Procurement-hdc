@@ -2,7 +2,7 @@ from core import db
 from core.libs import helpers
 
 # from core.models.whatever import Whatever  # Import other models if needed
-from sqlalchemy import text
+from sqlalchemy import text, distinct, desc
 
 
 class SalesData(db.Model):
@@ -47,6 +47,7 @@ class TopSalesData(db.Model):
     __tablename__ = "top_sales_data"
 
     id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    metric_date = db.Column(db.Date, nullable=False, index=True)
     channel_name = db.Column(db.Text, index=True)
     product_id = db.Column(db.Text, index=True)  # SKU
     product_name = db.Column(db.Text)
@@ -61,11 +62,25 @@ class TopSalesData(db.Model):
 
     __table_args__ = (
         db.UniqueConstraint(
+            "metric_date",
             "channel_name",
             "product_id",
-            name="unique_top_sales_data",
+            name="unique_top_sales_day",
         ),
     )
+
+    @classmethod
+    def get_available_dates(cls, limit=30):
+        """
+        Returns distinct metric dates (latest first).
+        Used to power the single date dropdown in frontend.
+        """
+        return (
+            db.session.query(distinct(cls.metric_date))
+            .order_by(desc(cls.metric_date))
+            .limit(limit)
+            .all()
+        )
 
 
 class ProductMTDSales(db.Model):
@@ -117,6 +132,7 @@ class ChannelKPIData(db.Model):
     __tablename__ = "channel_kpi_data"
 
     id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    metric_date = db.Column(db.Date, nullable=False, index=True)
     channel_name = db.Column(db.Text, nullable=False, index=True)
 
     # Financial Metrics
@@ -136,14 +152,13 @@ class ChannelKPIData(db.Model):
     marketing_revenue = db.Column(db.Float, default=0.0)
     roas = db.Column(db.Float, default=0.0)
 
-    import_id = db.Column(db.Text)
     created_at = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
 
     __table_args__ = (
         db.UniqueConstraint(
+            "metric_date",
             "channel_name",
-            "import_id",
-            name="unique_channel_kpi_data",
+            name="unique_channel_kpi_day",
         ),
     )
 
