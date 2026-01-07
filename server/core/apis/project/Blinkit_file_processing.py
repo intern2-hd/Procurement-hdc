@@ -512,8 +512,8 @@ def generate_blinkit_excel(user_id, user_role, file_id):
                 ship_city,                                 # Ship City
                 ship_pincode,                              # Ship Pincode
                 "YES", "", "", "", "",                      # Bill related and empty fields
-                "", "", "", "", "", "", "", "", "", "", "",
-                "Gujarat-Bulk","","","",""
+                "", "", "", "", "", "", "", "", "", "", "Gujarat-Bulk",
+                "","","","",""
                 "Confirmed",                               # Status
                 order_date,                                # Order Date
                 sku,                                       # SKU
@@ -741,7 +741,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                 "match": blinkit_item.ro_number == invoice_data.ro_number
             },
             "gst_no": {
-                "blinkit": blinkit_item.gst_no,
+                "blinkit": blinkit_item.delivered_to_gst_no,
                 "vinculum": invoice_data.gst_no,
                 "match": blinkit_item.gst_no == invoice_data.gst_no
             },
@@ -760,6 +760,41 @@ def process_vinculum_invoice(user_id, user_role, file_id):
         # Save comparison result
         invoice_data.comparison_result = comparison
         db.session.commit()
+
+        raw_net_amt = extracted.get("net_amount", 0)
+        try:
+            net_amount_val = float(str(raw_net_amt).replace(',', ''))
+        except:
+            net_amount_val = 0
+
+
+        if net_amount_val <= 49999:
+            ticket = blinkit_file.ticket  # Assuming relationship exists
+            recipient_email = ticket.requester.email if ticket and ticket.requester else None
+            
+            if recipient_email:
+                t_id = blinkit_file.ticket_id
+                t_name = ticket.project_name if ticket else "Project"
+                deadline_str = ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else \
+                       (datetime.utcnow() + timedelta(hours=48)).strftime('%Y-%m-%d')
+
+                email_subject = f"🚚 Action Required: Invoice Approval (E-Way Not Required) | Ticket #{t_id}"
+                
+                # Reusing the existing mail template helper
+                email_html = send_ewaybill_dispatch_approval_mail(
+                    user_name=recipient_email,
+                    ticket_id=t_id,
+                    project_name=t_name,
+                    eway_bill_no="N/A (Below Threshold)", # Informing user E-Way is skipped
+                    view_url=view_url,
+                    deadline_date=deadline_str
+                )
+
+                send_approval_mail_async(
+                    subject=email_subject,
+                    recipients=[recipient_email],
+                    html_body=email_html
+                )    
 
         # ---------------- 5. FINAL RESPONSE ----------------
         return APIResponse.respond({

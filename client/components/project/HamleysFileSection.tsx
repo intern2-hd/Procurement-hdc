@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { HamleysServices } from "@/middleware/services/project-house/HamleysServices";
+import HamleysChecklist from "./HamleysCheckList";
 
 export default function HamleysSection({
   ticketId,
@@ -43,6 +44,8 @@ export default function HamleysSection({
   useEffect(() => {
     loadHamleysFile();
   }, [ticketId]);
+
+  
 
   // ---------------- UPLOAD FILE ----------------
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -190,6 +193,19 @@ export default function HamleysSection({
              <strong>Shipping To:</strong> {fileData.items?.[0]?.store_name} — {fileData.items?.[0]?.ship_address}
           </div>
         </div>
+      )}
+
+      {fileData && (
+        <HamleysChecklist 
+          fileId={fileData.file_id} 
+          ticketId={ticketId}
+          items={fileData.items}
+
+          approval = {fileData.is_dispatched_approved}
+          approvalAt = {fileData.approval_at}
+          approvalRemarks = {fileData.approval_remarks}
+          ticketDeadline={ticketDeadline}
+        />
       )}
     </div>
   );

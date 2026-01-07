@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import { toast } from "sonner";
-import { Eye } from "lucide-react"; // Optional: if you have lucide-react, otherwise use text
+import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2 } from "lucide-react";
 
 const TICKET_REMARKS = [
   "Vendor delayed procurement",
@@ -13,95 +13,15 @@ const TICKET_REMARKS = [
   "In-House dispatch delay",
 ];
 
-/* ===================================================== */
-/* Reusable Checklist Component */
-/* ===================================================== */
-function Checklist({
-  title,
-  comparison,
-  leftLabel,
-  rightLabel,
-}: {
-  title: string;
-  comparison: any;
-  leftLabel: string;
-  rightLabel: string;
-}) {
-  return (
-    <div className="space-y-4">
-      <h4 className="text-md font-semibold text-gray-900 dark:text-gray-100">
-        {title}
-      </h4>
-
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-1">
-        {Object.entries(comparison).map(([field, data]: any) => (
-          <div
-            key={field}
-            className="rounded-lg border p-4 bg-gray-50 dark:bg-gray-800"
-          >
-            <div className="flex justify-between mb-2">
-              <span className="font-semibold capitalize text-sm">
-                {field.replace(/_/g, " ")}
-              </span>
-
-              <span
-                className={
-                  data.match
-                    ? "text-green-600 text-xs font-bold"
-                    : "text-red-600 text-xs font-bold"
-                }
-              >
-                {data.match ? "MATCH" : "MISMATCH"}
-              </span>
-            </div>
-
-            <div className="space-y-1 text-xs">
-              <div className="flex justify-between gap-4">
-                <span className="text-gray-500 shrink-0">{leftLabel}</span>
-                <span className="font-mono break-words text-right">
-                  {String(data.blinkit ?? "—")}
-                </span>
-              </div>
-
-              <div className="flex justify-between gap-4">
-                <span className="text-gray-500 shrink-0">{rightLabel}</span>
-                <span className="font-mono break-words text-right">
-                  {String(data.vinculum ?? data.eway ?? "—")}
-                </span>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-
-
-const ViewFileButton = ({ url, label }: { url?: string; label: string }) => {
-  if (!url) return null;
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors shadow-sm"
-    >
-      <Eye size={14} /> View {label}
-    </a>
-  );
-};
-
-/* ===================================================== */
-/* Main Component */
-/* ===================================================== */
-export default function BlinkitCheckList({ fileId,initialApproved,approvalRemarks,apporavedAt,ticketDeadline }: { fileId: number,
-  initialApproved:boolean,
-  approvalRemarks:string,
-  apporavedAt:string | null | Date
+export default function BlinkitCheckList({ 
+  fileId, initialApproved, approvalRemarks, apporavedAt, ticketDeadline 
+}: { 
+  fileId: number,
+  initialApproved: boolean,
+  approvalRemarks: string,
+  apporavedAt: string | null | Date,
   ticketDeadline: string | null | Date
- }) {
+}) {
   const [uploadingVinculum, setUploadingVinculum] = useState(false);
   const [uploadingEway, setUploadingEway] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -113,98 +33,40 @@ export default function BlinkitCheckList({ fileId,initialApproved,approvalRemark
   const [showWarning, setShowWarning] = useState(false);
   const [warningDetails, setWarningDetails] = useState<string[]>([]);
   const [remarks, setRemarks] = useState("");
-
   const [hardErrors, setHardErrors] = useState<string[]>([]);
-
   const [delayRemark, setDelayRemark] = useState("");
+
   const isPastDeadline = ticketDeadline ? new Date() > new Date(ticketDeadline) : false;
 
-  /* ===================================================== */
-  /* Fetch Existing Comparisons */
-  /* ===================================================== */
+  // --- Logic: Determine if E-Way is needed ---
+  const invoiceAmount = useMemo(() => {
+    const val = vinculumResult?.comparison?.net_amount?.vinculum;
+    return val ? parseFloat(String(val).replace(/,/g, "")) : 0;
+  }, [vinculumResult]);
 
+  const needsEwayBill = invoiceAmount > 49999;
 
-
-  useEffect(() => {
-  if (initialApproved) {
-    setApprovalData("Approved");
-  }
-  
-  const fetchAll = async () => {
-    try {
-      const v = await BlinkitServices.getVinculumComparison(fileId);
-      // Map the backend structure to what your UI expects
-      setVinculumResult({
-        ...v,
-        file_url: v.pdf?.view_url // Extract nested URL
-      });
-    } catch {}
-
-    try {
-      const e = await BlinkitServices.getEwayBillComparison(fileId);
-      setEwayResult({
-        ...e,
-        file_url: e.file?.view_url // Do the same for E-way if structure is similar
-      });
-    } catch {}
-  };
-
-  fetchAll();
-}, [fileId, initialApproved]);
-
-  const handleApprove = async (force: boolean = false) => {
-
-    if (isPastDeadline && !delayRemark) {
-      toast.error("Please select a reason for the delay");
-      return;
-    }
-    setApproving(true);
-    setHardErrors([]);
-    try {
-      const res = await BlinkitServices.approveBlinkitDispatch(fileId, force, remarks,delayRemark);
-
-      console.log("checking response", res)
-
-      if (res.status === "warning" && !force) {
-        setWarningDetails(res.details || []);
-        setShowWarning(true);
-        toast.error("Minor discrepancies found. Please review.");
-      } else {
-        setApprovalData("Approved");
-        setShowWarning(false);
-        toast.success("Dispatch Approved Successfully!");
-      }
-    } catch (err: any) {
-  // 1. Get the base error object
-  const errorObj = err.body || err.response?.data || err;
-  
-  // 2. Unwrap the "data" key if it exists (Blinkit API specific)
-  const errorData = errorObj.data || errorObj;
-
-  console.log("Extracted Data:", errorData);
-
-  if (errorData?.status === "error" && errorData?.details) {
-    // This will now correctly find the "details" array
-    setHardErrors(errorData.details);
-    setShowWarning(false);
-    toast.error("Critical Mismatch: Cannot Approve");
-  } else if (errorData?.message || errorObj.message) {
-    toast.error(errorData?.message || errorObj.message);
-  } else {
-    toast.error("An unexpected error occurred during approval");
-  }
-    } finally {
-      setApproving(false);
-    }
-  };
-
+  // --- Logic: Can the user proceed to final approval? ---
+  const canApprove = useMemo(() => {
+    if (!vinculumResult) return false;
+    if (needsEwayBill && !ewayResult) return false; // Block if high value but no E-way
+    return true;
+  }, [vinculumResult, needsEwayBill, ewayResult]);
 
   useEffect(() => {
-  if (hardErrors.length > 0) {
-    const errorSection = document.getElementById("hard-error-display");
-    errorSection?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-}, [hardErrors]);
+    if (initialApproved) setApprovalData("Approved");
+    const fetchAll = async () => {
+      try {
+        const v = await BlinkitServices.getVinculumComparison(fileId);
+        setVinculumResult({ ...v, file_url: v.pdf?.view_url });
+      } catch {}
+      try {
+        const e = await BlinkitServices.getEwayBillComparison(fileId);
+        setEwayResult({ ...e, file_url: e.file?.view_url });
+      } catch {}
+    };
+    fetchAll();
+  }, [fileId, initialApproved]);
 
   const handleVinculumUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -229,7 +91,7 @@ export default function BlinkitCheckList({ fileId,initialApproved,approvalRemark
       await BlinkitServices.uploadEwayBill(String(fileId), file);
       const res = await BlinkitServices.getEwayBillComparison(fileId);
       setEwayResult(res);
-      toast.success("E-Way Bill processed successfully");
+      toast.success("E-Way Bill processed");
     } catch (err) {
       toast.error("E-Way upload failed");
     } finally {
@@ -237,218 +99,203 @@ export default function BlinkitCheckList({ fileId,initialApproved,approvalRemark
     }
   };
 
+  const handleApprove = async (force: boolean = false) => {
+    if (isPastDeadline && !delayRemark) {
+      toast.error("Please select a reason for the delay");
+      return;
+    }
+    setApproving(true);
+    setHardErrors([]);
+    try {
+      const res = await BlinkitServices.approveBlinkitDispatch(fileId, force, remarks, delayRemark);
+      if (res.status === "warning" && !force) {
+        setWarningDetails(res.details || []);
+        setShowWarning(true);
+      } else {
+        setApprovalData("Approved");
+        setShowWarning(false);
+        toast.success("Dispatch Approved!");
+      }
+    } catch (err: any) {
+      const errorData = err.body?.data || err.response?.data?.data || err;
+      if (errorData?.details) {
+        setHardErrors(errorData.details);
+      } else {
+        toast.error("Approval failed");
+      }
+    } finally {
+      setApproving(false);
+    }
+  };
+
   return (
-    <div className="mt-6 p-5 rounded-xl border bg-white dark:bg-gray-900 dark:border-gray-700 space-y-8">
+    <div className="mt-8 space-y-6 max-w-5xl mx-auto">
       
-      {/* 1️⃣ VINCULUM SECTION */}
-      <div className="space-y-4">
-        <div className="flex justify-between items-center">
-          <div className="flex items-center gap-4">
-            <h3 className="text-lg font-semibold">Vinculum Invoice</h3>
-           <ViewFileButton url={vinculumResult?.file_url} label="Invoice" />
+      {/* 1. VINCULUM CARD */}
+      <section className="bg-white dark:bg-gray-900 border rounded-2xl shadow-sm overflow-hidden">
+        <div className="p-4 border-b flex justify-between items-center bg-gray-50/50">
+          <div className="flex items-center gap-3">
+            <FileText className="text-indigo-600" size={20} />
+            <h3 className="font-bold text-gray-800 dark:text-gray-100">Step 1: Vinculum Invoice</h3>
           </div>
-
-          <input
-            type="file"
-            accept=".pdf"
-            onChange={handleVinculumUpload}
-            disabled={uploadingVinculum}
-            className="text-xs border rounded p-1"
-          />
+          <div className="flex gap-2">
+            <ViewFileButton url={vinculumResult?.file_url} label="Invoice" />
+            <label className="cursor-pointer bg-indigo-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-2">
+              <Upload size={14} /> {vinculumResult ? "Replace" : "Upload PDF"}
+              <input type="file" className="hidden" accept=".pdf" onChange={handleVinculumUpload} />
+            </label>
+          </div>
         </div>
+        <div className="p-5">
+          {uploadingVinculum ? <LoadingState msg="Processing Invoice..." /> : 
+           vinculumResult?.comparison && <ChecklistGrid comparison={vinculumResult.comparison} left="Blinkit" right="Vinculum" />}
+        </div>
+      </section>
 
-        {uploadingVinculum && <p className="text-sm text-blue-500 animate-pulse font-medium">Processing Vinculum...</p>}
-
-        {vinculumResult?.comparison && (
-          <Checklist
-            title="Vinculum vs Blinkit Comparison"
-            comparison={vinculumResult.comparison}
-            leftLabel="Blinkit"
-            rightLabel="Vinculum"
-          />
-        )}
-      </div>
-
-      {/* 2️⃣ E-WAY SECTION */}
-      {vinculumResult?.comparison && (
-        <div className="pt-6 border-t space-y-4">
-          <div className="flex justify-between items-center">
-            <div className="flex items-center gap-4">
-              <h3 className="text-lg font-semibold">E-Way Bill</h3>
-             <ViewFileButton url={ewayResult?.file_url} label="E-Way Bill" />
+      {/* 2. E-WAY BILL CARD (Conditional) */}
+      {vinculumResult && needsEwayBill && (
+        <section className="bg-white dark:bg-gray-900 border-2 border-blue-100 dark:border-blue-900/30 rounded-2xl shadow-sm overflow-hidden animate-in fade-in slide-in-from-top-4">
+          <div className="p-4 border-b flex justify-between items-center bg-blue-50/50">
+            <div className="flex items-center gap-3">
+              <Truck className="text-blue-600" size={20} />
+              <div>
+                <h3 className="font-bold text-blue-900 dark:text-blue-100">Step 2: E-Way Bill Verification</h3>
+                <p className="text-[10px] text-blue-600 font-bold uppercase">Required for amount {'>'} ₹49,999</p>
+              </div>
             </div>
-
-            <input
-              type="file"
-              accept=".pdf,.png,.jpg,.jpeg"
-              onChange={handleEwayUpload}
-              disabled={uploadingEway}
-              className="text-xs border rounded p-1"
-            />
+            <div className="flex gap-2">
+              <ViewFileButton url={ewayResult?.file_url} label="E-Way" />
+              <label className="cursor-pointer bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-700 transition flex items-center gap-2 shadow-md">
+                <Upload size={14} /> Upload E-Way
+                <input type="file" className="hidden" accept=".pdf,.png,.jpg" onChange={handleEwayUpload} />
+              </label>
+            </div>
           </div>
-
-          {uploadingEway && <p className="text-sm text-blue-500 animate-pulse font-medium">Processing E-Way Bill...</p>}
-
-          {ewayResult?.comparison && (
-            <Checklist
-              title="E-Way vs Blinkit Comparison"
-              comparison={ewayResult.comparison}
-              leftLabel="Blinkit"
-              rightLabel="E-Way"
-            />
-          )}
-        </div>
+          <div className="p-5">
+            {uploadingEway ? <LoadingState msg="Processing E-Way Bill..." /> : 
+             ewayResult?.comparison ? <ChecklistGrid comparison={ewayResult.comparison} left="Blinkit" right="E-Way" /> :
+             <div className="text-center py-6 text-blue-600/60 font-medium text-sm italic">
+                Invoice value is ₹{invoiceAmount.toLocaleString()}. Please upload the E-Way bill to continue.
+             </div>}
+          </div>
+        </section>
       )}
 
-      {/* 3️⃣ APPROVAL ACTIONS */}
-      {ewayResult?.comparison && (
-  <div className="pt-6 border-t flex flex-col items-center gap-4">
-    
-    {/* 🔴 CRITICAL ERRORS - Move this to the TOP of the section so it's always seen */}
-    {hardErrors.length > 0 && (
-      <div id="hard-error-display" className="w-full p-4 bg-red-50 border-l-4 border-red-500 rounded-lg shadow-sm animate-in fade-in slide-in-from-top-2">
-        <div className="flex items-center mb-2 gap-2">
-          <span className="text-red-700 font-bold text-sm uppercase flex items-center gap-1">
-            ⚠️ Critical Blocking Errors:
-          </span>
-        </div>
-        <ul className="list-disc ml-5 text-xs text-red-600 space-y-1">
-          {hardErrors.map((err, idx) => (
-            <li key={idx} className="font-bold">{err}</li>
-          ))}
-        </ul>
-        <p className="mt-3 text-[10px] text-red-500 italic bg-red-100/50 p-1 px-2 rounded w-fit">
-          Action Required: The amounts do not match. Please fix the Invoice/E-Way and re-upload.
-        </p>
-      </div>
-    )}
+      {/* 3. FINAL APPROVAL SECTION */}
+      {canApprove && (
+        <section className="bg-gray-50 dark:bg-gray-800/50 border border-dashed rounded-2xl p-6 space-y-6">
+          <div className="flex items-center gap-2 mb-2">
+            <ShieldCheck className="text-emerald-600" />
+            <h3 className="font-bold text-lg">Final Dispatch Authorization</h3>
+          </div>
 
-    {approvalData === "Approved" ? (
-            <div className="w-full flex flex-col items-center gap-3 animate-in fade-in zoom-in duration-300">
-              {/* SUCCESS BADGE */}
-              <div className="flex items-center gap-2 text-green-600 font-bold bg-green-50 dark:bg-green-900/20 px-10 py-4 rounded-full border border-green-200 shadow-sm">
-                <span className="text-xl">✓</span>
-                <span className="text-lg">Dispatch Approved</span>
-              </div>
-
-              {/* HISTORY DETAILS CARD */}
-              <div className="w-full max-w-md p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-dashed border-gray-300 dark:border-gray-600">
-                <div className="flex justify-between text-xs mb-3">
-                  <span className="text-gray-500 uppercase font-bold tracking-tight">Approval Timestamp</span>
-                  <span className="text-gray-900 dark:text-gray-100 font-mono">
-                    {apporavedAt ? new Date(apporavedAt).toLocaleString() : "—"}
-                  </span>
-                </div>
-
-                {approvalRemarks && (
-                  <div className="space-y-1">
-                    <span className="text-[10px] text-gray-400 uppercase font-bold">Reviewer Remarks</span>
-                    <p className="text-sm text-gray-700 dark:text-gray-300 italic bg-white dark:bg-gray-900 p-2 rounded border leading-relaxed">
-                      "{approvalRemarks}"
-                    </p>
-                  </div>
-                )}
-                
-                <p className="mt-3 text-center text-[10px] text-gray-400">
-                  This transaction is locked and completed.
-                </p>
-              </div>
+          {/* Hard Errors */}
+          {hardErrors.length > 0 && (
+            <div className="bg-red-50 border border-red-200 p-4 rounded-xl space-y-2">
+              <p className="text-sm font-bold text-red-700 flex items-center gap-2"><AlertCircle size={16}/> Critical Mismatches Found:</p>
+              <ul className="text-xs text-red-600 list-disc ml-5">{hardErrors.map((err, i) => <li key={i}>{err}</li>)}</ul>
             </div>
-          ) : showWarning ? (
-      <div className="w-full p-5 bg-amber-50 dark:bg-amber-900/10 border border-amber-200 rounded-xl space-y-4 shadow-sm">
-        <div className="flex items-center gap-2">
-          <span className="text-xl">⚠️</span>
-          <h4 className="text-amber-800 dark:text-amber-400 font-bold uppercase tracking-wide text-sm">Discrepancy Warning</h4>
-        </div>
-        <ul className="text-xs text-amber-700 dark:text-amber-300 list-disc ml-5 space-y-1">
-          {warningDetails.map((d, i) => <li key={i}>{d}</li>)}
-        </ul>
-        <div className="space-y-2">
-          <label className="text-[10px] font-bold text-amber-800 dark:text-amber-400 uppercase">Approval Remarks (Required)</label>
-          <textarea 
-            placeholder="Explain why this mismatch is being ignored..."
-            className="w-full p-3 text-sm border-amber-200 border rounded-lg dark:bg-gray-800 focus:ring-2 ring-amber-500 outline-none"
-            rows={2}
-            value={remarks}
-            onChange={(e) => setRemarks(e.target.value)}
-          />
-        </div>
-        <div className="flex gap-3">
-          <button 
-            onClick={() => handleApprove(true)}
-            disabled={!remarks || approving}
-            className="flex-1 bg-amber-600 text-white py-3 rounded-lg text-sm font-bold hover:bg-amber-700 transition-colors disabled:opacity-50"
-          >
-            {approving ? "Approving..." : "Confirm & Approve Dispatch"}
-          </button>
-          <button 
-            onClick={() => setShowWarning(false)}
-            className="px-6 bg-white dark:bg-gray-700 border py-3 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    ) : (
-      <>
-      {/* 🕒 DEADLINE INDICATOR - Placed here to be highly visible */}
+          )}
+
+          {/* Logic: Deadline & Delay Remarks */}
+          {approvalData !== "Approved" && (
+            <div className="grid gap-4 md:grid-cols-2 items-end">
               {ticketDeadline && (
-                <div className={`w-full max-w-md p-3 rounded-lg flex justify-between items-center border ${
-                  isPastDeadline 
-                    ? "bg-red-50 border-red-200 text-red-700" 
-                    : "bg-emerald-50 border-emerald-200 text-emerald-700"
-                }`}>
-                  <div className="flex flex-col">
-                    <span className="text-[10px] uppercase font-bold opacity-70">Ticket Deadline</span>
-                    <span className="text-sm font-semibold">{new Date(ticketDeadline).toLocaleString()}</span>
+                <div className={`p-3 rounded-xl border flex justify-between items-center ${isPastDeadline ? 'bg-red-50 border-red-100' : 'bg-emerald-50 border-emerald-100'}`}>
+                  <div>
+                    <p className="text-[10px] uppercase font-black opacity-50">Ticket Deadline</p>
+                    <p className="text-sm font-bold">{new Date(ticketDeadline).toLocaleString()}</p>
                   </div>
-                  <div className="text-right">
-                    {isPastDeadline ? (
-                      <span className="bg-red-600 text-white text-[10px] px-2 py-1 rounded-full font-bold">DELAYED</span>
-                    ) : (
-                      <span className="bg-emerald-600 text-white text-[10px] px-2 py-1 rounded-full font-bold">ON TIME</span>
-                    )}
-                  </div>
+                  {isPastDeadline && <span className="bg-red-600 text-white text-[10px] px-2 py-1 rounded-md font-bold">DELAYED</span>}
                 </div>
               )}
 
-              {/* 📋 DELAY REMARKS DROPDOWN - Only shows if past deadline */}
               {isPastDeadline && (
-                <div className="w-full max-w-md p-4 bg-gray-50 dark:bg-gray-800 border rounded-xl space-y-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-red-500">⚠</span>
-                    <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
-                      Select Reason for Delay
-                    </label>
-                  </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-gray-500">Reason for Delay</label>
                   <select 
-                    value={delayRemark}
-                    onChange={(e) => setDelayRemark(e.target.value)}
-                    className="w-full p-2.5 text-sm border rounded-lg bg-white dark:bg-gray-700 focus:ring-2 ring-indigo-500 outline-none"
+                    value={delayRemark} onChange={(e) => setDelayRemark(e.target.value)}
+                    className="w-full p-2 text-sm border rounded-lg bg-white outline-none ring-indigo-500 focus:ring-2"
                   >
-                    <option value="">-- Choose one --</option>
-                    {TICKET_REMARKS.map((remark) => (
-                      <option key={remark} value={remark}>{remark}</option>
-                    ))}
+                    <option value="">-- Choose Reason --</option>
+                    {TICKET_REMARKS.map(r => <option key={r} value={r}>{r}</option>)}
                   </select>
                 </div>
               )}
-        <p className="text-sm text-gray-500 dark:text-gray-400 text-center italic">
-          All documents uploaded. Please verify comparisons before final approval.
-        </p>
-        
-        <button
-          onClick={() => handleApprove(false)}
-          disabled={approving}
-          className={`w-full max-w-md px-8 py-4 rounded-xl font-bold text-white shadow-lg transition-all transform active:scale-95
-            ${approving ? "bg-gray-400 cursor-not-allowed" : "bg-indigo-600 hover:bg-indigo-700 hover:shadow-indigo-500/20"}`}
-        >
-          {approving ? "Verifying Data..." : "Finalize Dispatch Approval"}
-        </button>
-      </>
-    )}
-  </div>
-)}
+            </div>
+          )}
+
+          {/* Final Approval States */}
+          {approvalData === "Approved" ? (
+             <div className="bg-emerald-600 text-white p-6 rounded-2xl text-center space-y-2 animate-in zoom-in">
+                <CheckCircle className="mx-auto" size={40} />
+                <h4 className="font-bold text-xl">Dispatch Approved</h4>
+                <p className="text-xs opacity-80 font-mono">{apporavedAt ? `Timestamp: ${new Date(apporavedAt).toLocaleString()}` : ""}</p>
+                {approvalRemarks && <p className="mt-2 text-sm italic bg-black/10 p-2 rounded">"{approvalRemarks}"</p>}
+             </div>
+          ) : showWarning ? (
+             <div className="bg-amber-50 border border-amber-200 p-5 rounded-2xl space-y-4 shadow-lg shadow-amber-500/10">
+                <p className="text-amber-800 text-sm font-bold">⚠️ Minor mismatches found. You must provide a reason to override:</p>
+                <textarea 
+                  className="w-full p-3 text-sm border-amber-200 border rounded-xl" 
+                  rows={2} placeholder="Explain why this is acceptable..."
+                  value={remarks} onChange={(e) => setRemarks(e.target.value)}
+                />
+                <div className="flex gap-2">
+                  <button onClick={() => handleApprove(true)} disabled={!remarks || approving} className="flex-1 bg-amber-600 text-white font-bold py-3 rounded-xl text-sm">Force Approve</button>
+                  <button onClick={() => setShowWarning(false)} className="px-6 bg-white border py-3 rounded-xl text-sm">Cancel</button>
+                </div>
+             </div>
+          ) : (
+             <button 
+               onClick={() => handleApprove(false)} 
+               disabled={approving || (isPastDeadline && !delayRemark)}
+               className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
+             >
+               {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
+             </button>
+          )}
+        </section>
+      )}
     </div>
   );
 }
+
+// --- Internal Helper Components ---
+
+function ChecklistGrid({ comparison, left, right }: { comparison: any, left: string, right: string }) {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+      {Object.entries(comparison).map(([field, data]: any) => (
+        <div key={field} className={`p-3 rounded-xl border transition-all ${data.match ? 'border-green-100 bg-green-50/30' : 'border-red-100 bg-red-50/30'}`}>
+          <div className="flex justify-between items-start mb-2">
+            <span className="text-[10px] font-bold uppercase text-gray-500 tracking-tight">{field.replace(/_/g, " ")}</span>
+            <span className={`text-[9px] px-1.5 py-0.5 rounded font-black ${data.match ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+              {data.match ? "MATCH" : "MISMATCH"}
+            </span>
+          </div>
+          <div className="space-y-1">
+             <div className="flex justify-between text-xs"><span className="opacity-60">{left}:</span> <span className="font-mono font-medium">{String(data.blinkit ?? "—")}</span></div>
+             <div className="flex justify-between text-xs"><span className="opacity-60">{right}:</span> <span className={`font-mono font-bold ${data.match ? '' : 'text-red-600'}`}>{String(data.vinculum ?? data.eway ?? "—")}</span></div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const LoadingState = ({ msg }: { msg: string }) => (
+  <div className="flex flex-col items-center justify-center py-10 space-y-3">
+    <Loader2 className="animate-spin text-indigo-600" size={32} />
+    <p className="text-sm font-bold text-gray-500 animate-pulse">{msg}</p>
+  </div>
+);
+
+const ViewFileButton = ({ url, label }: { url?: string; label: string }) => {
+  if (!url) return null;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-black uppercase text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg hover:bg-indigo-100 transition">
+      <Eye size={12} /> View {label}
+    </a>
+  );
+};
