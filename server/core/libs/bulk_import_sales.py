@@ -18,6 +18,8 @@ import pytz
 from datetime import datetime
 from core.models.app_settings import AppSettings
 from core.models.product.product import Product, ProductStatusEnum, TypeEnum
+import re
+from datetime import datetime, timedelta
 
 # --- Logger Setup ---
 logger = logging.getLogger("hdco.bulk_import.sales")
@@ -210,124 +212,84 @@ def bulk_import_top_80_sales_data():
     import_id = str(uuid.uuid4())[:8]
     _audit("top_80_import_start", import_id=import_id)
 
+    # 1. File presence check
     if "file" not in request.files:
         _audit("import_abort", import_id=import_id, reason="file_missing")
         return APIResponse.respond({"message": "No file uploaded"}, 400)
 
     file = request.files["file"]
     filename = file.filename.lower()
+
+    # 2. Enforce XLSX only
+    if not filename.endswith(".xlsx"):
+        return APIResponse.respond(
+            {"message": "This import accepts only .xlsx files (Top 80 + KPI required)"},
+            400,
+        )
+
+    # 3. Extract date from filename
+    match = re.search(r"\d{4}-\d{2}-\d{2}", filename)
+    if not match:
+        return APIResponse.respond(
+            {"message": "Filename must contain date like YYYY-MM-DD"},
+            400,
+        )
+
+    file_date = datetime.strptime(match.group(), "%Y-%m-%d").date()
+
     try:
-        # 1. Read and Clean Column Names
-        target_sheet = "Top n Products by channel"
-        df = None
+        # 4. Load Excel
+        xl = pd.ExcelFile(file)
 
-        # Logic to decide which sheet to read
-        if filename.endswith(".xlsx"):
-            # Load the Excel structure to check sheet names
-            xl = pd.ExcelFile(file)
-            if target_sheet in xl.sheet_names:
-                df = xl.parse(target_sheet)
-            else:
-                # Fallback: If target sheet isn't found, read the first sheet
-                df = xl.parse(0)
-        else:
-            # It's a CSV, use the standard helper (which ignores sheet names)
-            df = _read_file_to_dataframe(file)
-        df.columns = (
-            df.columns.str.strip()
-            .str.upper()
-            .str.replace(r"\(.*?\)", "", regex=True)  # remove (₹)
-            .str.replace(" ", "_")
-            .str.replace(r"_+", "_", regex=True)  # collapse multiple _
-            .str.strip("_")  # remove leading/trailing _
-        )
+        target_top_80 = "Top n Products by channel"
+        target_kpi = "KPIs by channel"
 
-        # 2. Pre-process Numeric Columns for aggregation
-        def clean_num(val):
-            if pd.isna(val) or val == "" or val == "NaN":
-                return 0
-            try:
-                return float(str(val).replace(",", ""))
-            except:
-                return 0
-
-        numeric_cols = [
-            "QTY_YESTERDAY",
-            "SALE_AMOUNT_YESTERDAY",
-            "QTY_LAST7D",
-            "SALE_AMOUNT_LAST7D",
-            "QTY_LAST30D",
-            "SALE_AMOUNT_LAST30D",
-        ]
-
-        for col in numeric_cols:
-            if col in df.columns:
-                df[col] = df[col].apply(clean_num)
-
-        # 3. Aggregation Logic (Sum duplicates in the file)
-        agg_map = {
-            "PRODUCT_NAME": "first",
-            "CATEGORY": "first",
-            "QTY_YESTERDAY": "sum",
-            "SALE_AMOUNT_YESTERDAY": "sum",
-            "QTY_LAST7D": "sum",
-            "SALE_AMOUNT_LAST7D": "sum",
-            "QTY_LAST30D": "sum",
-            "SALE_AMOUNT_LAST30D": "sum",
-        }
-
-        df = df.dropna(subset=["PRODUCT_ID"])
-        df_aggregated = (
-            df.groupby(["CHANNEL_NAME", "PRODUCT_ID"]).agg(agg_map).reset_index()
-        )
-
-        # 4. EMPTY THE TABLE BEFORE INSERTING NEW DATA
-        # This removes all existing rows to ensure a fresh start
-        db.session.execute(delete(TopSalesData))
-        db.session.flush()  # Sync the deletion with the transaction
-        _audit("top_80_table_cleared", import_id=import_id)
-
-        # 5. Prepare Payload
-        payload = []
-        for _, row in df_aggregated.iterrows():
-            payload.append(
+        # 5. Validate required sheets
+        if target_top_80 not in xl.sheet_names or target_kpi not in xl.sheet_names:
+            return APIResponse.respond(
                 {
-                    "channel_name": row["CHANNEL_NAME"],
-                    "product_id": str(row["PRODUCT_ID"]),
-                    "product_name": row["PRODUCT_NAME"],
-                    "qty_yesterday": int(row.get("QTY_YESTERDAY", 0)),
-                    "sale_amount_yesterday": row.get("SALE_AMOUNT_YESTERDAY", 0),
-                    "qty_last7d": int(row.get("QTY_LAST7D", 0)),
-                    "sale_amount_last7d": row.get("SALE_AMOUNT_LAST7D", 0),
-                    "qty_last30d": int(row.get("QTY_LAST30D", 0)),
-                    "sale_amount_last30d": row.get("SALE_AMOUNT_LAST30D", 0),
-                    "category": row.get("CATEGORY"),
-                }
+                    "message": (
+                        "Excel must contain both sheets: "
+                        "'Top n Products by channel' and 'KPIs by channel'"
+                    )
+                },
+                400,
             )
 
-        # 6. Batch Insert
-        if payload:
-            for i in range(0, len(payload), 200):
-                batch = payload[i : i + 200]
-                # Simple insert since table is now empty
-                db.session.execute(insert(TopSalesData).values(batch))
-                db.session.commit()
-                cache.clear()
-                update_last_upload_timestamp("last_top_80_upload_time")
+        # 6. Parse sheets
+        df_top_80 = xl.parse(target_top_80)
+        df_kpi = xl.parse(target_kpi, header=0)
 
-        _audit("top_80_import_complete", import_id=import_id, count=len(payload))
+        # 7. Process BOTH inside same transaction
+        _internal_process_top_80(df_top_80, file_date)
+        _internal_process_kpis(df_kpi, file_date)
+
+        # 8. Single atomic commit
+        db.session.commit()
+
+        # 9. Cleanup
+        cache.clear()
+        update_last_upload_timestamp("last_top_80_upload_time")
+        update_last_upload_timestamp("last_kpi_upload_time")
+
+        _audit("top_80_import_complete", import_id=import_id, date=str(file_date))
+
         return APIResponse.respond(
             {
-                "message": f"Table cleared and {len(payload)} aggregated records imported",
+                "message": "Top 80 and KPI imported successfully",
                 "import_id": import_id,
+                "metric_date": str(file_date),
             },
             200,
         )
 
     except Exception as e:
         db.session.rollback()
-        logger.exception(f"Top 80 Import Failed: {str(e)}")
-        return APIResponse.respond({"message": f"Import failed: {str(e)}"}, 500)
+        logger.exception(f"Top 80 + KPI Import Failed: {str(e)}")
+        return APIResponse.respond(
+            {"message": f"Import failed: {str(e)}"},
+            500,
+        )
 
 
 def bulk_import_mtd_sales_data():
@@ -471,7 +433,7 @@ def bulk_import_mtd_sales_data():
         return APIResponse.respond({"message": f"Import failed: {str(e)}"}, 500)
 
 
-def _internal_process_top_80(df, import_id):
+def _internal_process_top_80(df, file_date):
     # Standardize columns
     df.columns = (
         df.columns.str.strip()
@@ -518,8 +480,11 @@ def _internal_process_top_80(df, import_id):
         df.groupby(["CHANNEL_NAME", "PRODUCT_ID"]).agg(agg_map).reset_index()
     )
 
-    # Clear Table
-    db.session.execute(delete(TopSalesData))
+    cutoff_date = file_date - timedelta(days=7)
+
+    db.session.execute(
+        delete(TopSalesData).where(TopSalesData.metric_date < cutoff_date)
+    )
     db.session.flush()
 
     # Prepare and Insert
@@ -527,6 +492,7 @@ def _internal_process_top_80(df, import_id):
     for _, row in df_aggregated.iterrows():
         payload.append(
             {
+                "metric_date": file_date,
                 "channel_name": row["CHANNEL_NAME"],
                 "product_id": str(row["PRODUCT_ID"]),
                 "product_name": row["PRODUCT_NAME"],
@@ -542,9 +508,25 @@ def _internal_process_top_80(df, import_id):
 
     if payload:
         for i in range(0, len(payload), 200):
-            db.session.execute(insert(TopSalesData).values(payload[i : i + 200]))
+            batch = payload[i : i + 200]
 
-    # NOTE: No commit here!
+            stmt = insert(TopSalesData).values(batch)
+
+            upsert_stmt = stmt.on_conflict_do_update(
+                constraint="unique_top_sales_day",
+                set_={
+                    "product_name": stmt.excluded.product_name,
+                    "qty_yesterday": stmt.excluded.qty_yesterday,
+                    "sale_amount_yesterday": stmt.excluded.sale_amount_yesterday,
+                    "qty_last7d": stmt.excluded.qty_last7d,
+                    "sale_amount_last7d": stmt.excluded.sale_amount_last7d,
+                    "qty_last30d": stmt.excluded.qty_last30d,
+                    "sale_amount_last30d": stmt.excluded.sale_amount_last30d,
+                    "category": stmt.excluded.category,
+                },
+            )
+
+            db.session.execute(upsert_stmt)
 
 
 def _internal_process_mtd(df, import_id):
@@ -632,7 +614,7 @@ def _internal_process_mtd(df, import_id):
     # NOTE: No commit here!
 
 
-def _internal_process_kpis(df, import_id):
+def _internal_process_kpis(df, file_date):
     """
     Parses 'KPIs by channel' sheet.
     Reads the 'Daily' column section and maps metrics to the database.
@@ -658,11 +640,13 @@ def _internal_process_kpis(df, import_id):
     # 3. Initialize data structure
     # We skip NA channels or the 'Total' column if you don't want to store aggregated data
     channel_data_map = {
-        ch: {"channel_name": ch, "import_id": import_id}
+        ch: {
+            "channel_name": ch,
+            "metric_date": file_date,
+        }
         for ch in channels
         if pd.notna(ch) and str(ch).lower() != "total"
     }
-    import re
 
     # 4. Iterate through rows to extract metrics
     for i in range(len(df)):
@@ -702,11 +686,33 @@ def _internal_process_kpis(df, import_id):
     payload = list(channel_data_map.values())
 
     # 5. Delete and Insert (Atomic)
-    db.session.execute(delete(ChannelKPIData))
+    cutoff_date = file_date - timedelta(days=7)
+
+    db.session.execute(
+        delete(ChannelKPIData).where(ChannelKPIData.metric_date < cutoff_date)
+    )
     db.session.flush()
 
     if payload:
-        db.session.execute(insert(ChannelKPIData).values(payload))
+        stmt = insert(ChannelKPIData).values(payload)
+
+        upsert_stmt = stmt.on_conflict_do_update(
+            constraint="unique_channel_kpi_day",  # ⚠️ must exist
+            set_={
+                "gmv": stmt.excluded.gmv,
+                "units_sold": stmt.excluded.units_sold,
+                "total_orders": stmt.excluded.total_orders,
+                "aov": stmt.excluded.aov,
+                "asp": stmt.excluded.asp,
+                "basket_size": stmt.excluded.basket_size,
+                "marketing_spend": stmt.excluded.marketing_spend,
+                "marketing_orders": stmt.excluded.marketing_orders,
+                "marketing_revenue": stmt.excluded.marketing_revenue,
+                "roas": stmt.excluded.roas,
+            },
+        )
+
+        db.session.execute(upsert_stmt)
 
 
 def bulk_import_combined_sales_data():
@@ -723,6 +729,13 @@ def bulk_import_combined_sales_data():
         return APIResponse.respond(
             {"message": "Combined import requires an Excel (.xlsx) file"}, 400
         )
+    match = re.search(r"\d{4}-\d{2}-\d{2}", filename)
+    if not match:
+        return APIResponse.respond(
+            {"message": "Filename must contain date like YYYY-MM-DD"}, 400
+        )
+
+    file_date = datetime.strptime(match.group(), "%Y-%m-%d").date()
 
     try:
         xl = pd.ExcelFile(file)
@@ -734,7 +747,7 @@ def bulk_import_combined_sales_data():
 
         # 1. Execute Top 80 Logic
         if req_top_80 in xl.sheet_names:
-            _internal_process_top_80(xl.parse(req_top_80), import_id)
+            _internal_process_top_80(xl.parse(req_top_80), file_date)
 
         # 2. Execute MTD Logic
         if req_mtd in xl.sheet_names:
@@ -743,7 +756,7 @@ def bulk_import_combined_sales_data():
         # 3. Execute KPI Logic (The new part)
         if req_kpi in xl.sheet_names:
             # We pass header=0 to capture the 'Channel' and 'Metric' rows for parsing
-            _internal_process_kpis(xl.parse(req_kpi, header=0), import_id)
+            _internal_process_kpis(xl.parse(req_kpi, header=0), file_date)
 
         # 4. Atomic Commit
         db.session.commit()

@@ -336,18 +336,45 @@ def get_sales_items(user_id, user_role):
 #     return APIResponse.respond(sorted_channels, 200)
 
 
+@sales_resources.route("/dashboard/top-80-dates", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+def get_top_80_available_dates(user_id, user_role):
+    dates = (
+        db.session.query(func.distinct(TopSalesData.metric_date))
+        .order_by(TopSalesData.metric_date.desc())
+        .all()
+    )
+
+    return APIResponse.respond(
+        {"dates": [d[0].isoformat() for d in dates]},
+        200,
+    )
+
+
 @sales_resources.route("/dashboard/top-80-matrix", methods=["GET"])
 @check_jwt
 @cache.cached(timeout=900, query_string=True)
 def get_top_80_matrix(user_id, user_role):
+    date_str = request.args.get("date")
+
+    if date_str:
+        selected_date = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
+    else:
+        # Default to latest available date
+        selected_date = db.session.query(func.max(TopSalesData.metric_date)).scalar()
+
     # Fetch all data in one join
     results = (
         db.session.query(TopSalesData, Product)
         .join(Product, Product.sku == TopSalesData.product_id)
+        .filter(TopSalesData.metric_date == selected_date)
         .all()
     )
 
-    kpi_records = ChannelKPIData.query.all()
+    kpi_records = ChannelKPIData.query.filter(
+        ChannelKPIData.metric_date == selected_date
+    ).all()
     kpi_lookup = {k.channel_name: k for k in kpi_records}
 
     matrix = {}
