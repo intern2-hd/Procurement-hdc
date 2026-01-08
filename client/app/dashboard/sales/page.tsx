@@ -126,7 +126,7 @@ const MTDSalesTable = ({
     onSort({
       key,
       direction:
-        sortConfig.key === key && sortConfig.direction === "asc" ? "desc" : "asc",
+        sortConfig.key === key && sortConfig.direction === "desc" ? "asc" : "desc",
     });
   };
 
@@ -158,79 +158,130 @@ const MTDSalesTable = ({
     return { sales, target };
   }, [fullData]);
 
+  const SortIcon = ({ columnKey }: { columnKey: string }) => {
+    return (
+      // Use an inline-flex container to keep the arrow and text on the same line
+      <span className="inline-flex items-center justify-center h-full ml-1">
+        {sortConfig.key !== columnKey ? (
+          <span className="opacity-30">↕</span>
+        ) : (
+          <span className="text-primary">
+            {sortConfig.direction === "asc" ? "↑" : "↓"}
+          </span>
+        )}
+      </span>
+    );
+  };
+
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-sm">
-      <div className="overflow-x-auto no-scrollbar">
+      <div className="overflow-x-auto no-scrollbar max-h-[700px]">
         <table className="w-full text-[13px] text-left border-separate border-spacing-0">
-          <thead>
-            {/* Row 1: Header Groups */}
-            <tr className="bg-neutral-50 dark:bg-neutral-800/90 backdrop-blur-sm">
+          <thead className="sticky top-0 z-30">
+            <tr className="sticky top-0 z-30 bg-neutral-50 dark:bg-neutral-800/95 backdrop-blur-sm">
               <th
-                className="w-[180px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50 dark:bg-neutral-800 z-50 font-bold text-neutral-900 dark:text-neutral-100 uppercase tracking-wider text-[11px] cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+                className="w-[180px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px] cursor-pointer "
                 onClick={() => toggleSort("sku")}
               >
-                SKU{" "}
-                {sortConfig.key === "sku" &&
-                  (sortConfig.direction === "asc" ? "↑" : "↓")}
+                SKU <SortIcon columnKey="sku" />
               </th>
-              <th className="w-[140px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 font-bold text-neutral-900 dark:text-neutral-100 uppercase tracking-wider text-[11px]">
+              <th className="w-[140px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px]">
                 Owner
               </th>
+              {/* Overall Total Header Group */}
               <th
                 colSpan={2}
                 className="p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center bg-indigo-50/50 dark:bg-indigo-500/10 font-black text-indigo-700 dark:text-indigo-400 uppercase tracking-widest text-[11px]"
               >
                 Overall Total
               </th>
-              {channels.map((ch: string) => (
+              {channels.map((ch: string, idx: number) => (
                 <th
                   key={ch}
                   colSpan={2}
-                  className="p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center font-bold text-neutral-700 dark:text-neutral-300 uppercase tracking-widest text-[11px]"
+                  className={cn(
+                    "p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center font-bold uppercase tracking-widest text-[11px]",
+                    idx % 2 === 0
+                      ? "bg-neutral-100/50 dark:bg-white/5"
+                      : "bg-transparent", // Visual Channel Difference
+                  )}
                 >
                   {ch}
                 </th>
               ))}
             </tr>
 
-            {/* Row 2: Sub-headers */}
-            <tr className="bg-neutral-50/30 dark:bg-neutral-900 text-[10px] font-bold uppercase text-neutral-500 dark:text-neutral-400">
-              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50/30 dark:bg-neutral-900 z-50">
+            <tr className="sticky top-[50px] z-30 bg-neutral-100 dark:bg-neutral-900 text-[10px] font-bold uppercase text-neutral-500">
+              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-900 z-30">
                 Product Name
               </th>
-              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700">
+              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-100 dark:bg-neutral-900 z-30">
                 Category
               </th>
+
+              {/* Sortable Sales Header */}
               <th
-                className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right bg-indigo-50/30 dark:bg-indigo-500/5 cursor-pointer hover:text-indigo-600 transition-colors"
+                className={cn(
+                  "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-indigo-600 transition-colors bg-indigo-50/30 dark:bg-indigo-500/5",
+                  sortConfig.key === "total_sales" &&
+                    "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50 dark:bg-indigo-500/20",
+                )}
                 onClick={() => toggleSort("total_sales")}
               >
-                Sales
+                <div className="flex items-center justify-end gap-1">
+                  Sales <SortIcon columnKey="total_sales" />
+                </div>
               </th>
-              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right bg-indigo-50/30 dark:bg-indigo-500/5 font-medium">
-                Target
+
+              {/* Sortable Target Header */}
+              <th
+                className={cn(
+                  "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-indigo-600 transition-colors bg-indigo-50/30 dark:bg-indigo-500/5",
+                  sortConfig.key === "total_target" &&
+                    "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50 dark:bg-indigo-500/20",
+                )}
+                onClick={() => toggleSort("total_target")}
+              >
+                <div className="flex items-center justify-end gap-1">
+                  Target <SortIcon columnKey="total_target" />
+                </div>
               </th>
-              {channels.map((ch: string) => (
+
+              {channels.map((ch: string, idx: number) => (
                 <React.Fragment key={ch}>
                   <th
-                    className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
+                    className={cn(
+                      "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
+                      idx % 2 === 0 && "bg-neutral-100/50 dark:bg-white/5",
+                      sortConfig.key === `${ch}_sales` &&
+                        "bg-primary/10 text-primary",
+                    )}
                     onClick={() => toggleSort(`${ch}_sales`)}
                   >
-                    Sales
+                    <div className="flex items-center justify-end gap-1">
+                      Sales <SortIcon columnKey={`${ch}_sales`} />
+                    </div>
                   </th>
-                  <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right font-medium opacity-60">
-                    Target
+                  <th
+                    className={cn(
+                      "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
+                      idx % 2 === 0 && "bg-neutral-100/50 dark:bg-white/5",
+                      sortConfig.key === `${ch}_target` &&
+                        "bg-primary/10 text-primary",
+                    )}
+                    onClick={() => toggleSort(`${ch}_target`)}
+                  >
+                    <div className="flex items-center justify-end gap-1">
+                      Target <SortIcon columnKey={`${ch}_target`} />
+                    </div>
                   </th>
                 </React.Fragment>
               ))}
             </tr>
-          </thead>
-
-          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-            {/* TOTALS ROW: Uses calculations from fullData */}
-            <tr className="bg-neutral-100 dark:bg-neutral-800 font-bold shadow-[inset_0_-1px_0_rgba(0,0,0,0.1)]">
+            <tr className="sticky top-[88px] z-20 bg-neutral-100 dark:bg-neutral-800 font-bold border-b-2 border-neutral-300 dark:border-neutral-600 shadow-[0_2px_5px_-2px_rgba(0,0,0,0.1)]">
               <td
-                className="p-4 border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-800 z-40 text-neutral-900 dark:text-white"
+                // Increase z-index here too so it stays above the SKU column when scrolling right
+                className="p-4 border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-800 z-25 text-neutral-900 dark:text-white"
                 colSpan={2}
               >
                 <span className="flex items-center gap-2">
@@ -238,10 +289,10 @@ const MTDSalesTable = ({
                   Channel Totals (All {fullData.length} SKUs)
                 </span>
               </td>
-              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right text-indigo-600 dark:text-indigo-400 font-mono text-sm tracking-tight bg-indigo-50 dark:bg-indigo-500/10">
+              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right text-indigo-600 dark:text-indigo-400 font-mono text-sm tracking-tight bg-indigo-50/80 dark:bg-indigo-500/10">
                 {formatINRCompact(grandTotals.sales)}
               </td>
-              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-500 dark:text-neutral-400 text-sm bg-indigo-50 dark:bg-indigo-500/10">
+              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-600 dark:text-neutral-300 text-sm bg-indigo-50/80 dark:bg-indigo-500/10">
                 {formatINRCompact(grandTotals.target)}
               </td>
               {columnTotals.map((tot: any, i: number) => (
@@ -255,21 +306,17 @@ const MTDSalesTable = ({
                 </React.Fragment>
               ))}
             </tr>
+          </thead>
 
-            {/* DATA ROWS: Uses sliced 'data' for performance */}
+          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
             {data.map((item: any) => (
-              <tr
-                key={item.sku}
-                className="hover:bg-neutral-50 dark:hover:bg-white/5 transition-colors group"
-              >
-                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 sticky left-0 bg-white dark:bg-neutral-900 z-30 group-hover:bg-neutral-50 dark:group-hover:bg-neutral-800 transition-colors">
+              <tr key={item.sku} className=" transition-colors group">
+                <td className="p-4 bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-0 bg-white dark:bg-neutral-900 z-10  transition-colors">
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <div className="flex flex-col gap-0.5 cursor-help">
-                        <span className="font-bold text-neutral-900 dark:text-neutral-100 tracking-tight">
-                          {item.sku}
-                        </span>
-                        <span className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate w-[140px] leading-tight">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-bold">{item.sku}</span>
+                        <span className="text-[11px] text-neutral-500 truncate w-[140px]">
                           {item.product_name}
                         </span>
                       </div>
@@ -309,37 +356,62 @@ const MTDSalesTable = ({
                     </TooltipPortal>
                   </Tooltip>
                 </td>
-                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 capitalize">
+                <td className="p-4  bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-[180px] bg-white dark:bg-neutral-900 z-10 transition-colors text-neutral-600">
                   {item.sales_owner || "—"}
                 </td>
 
-                {/* Overall Total Columns */}
-                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50/20 dark:bg-indigo-500/5 font-mono text-[14px]">
+                {/* Overall Total Cells */}
+                <td
+                  className={cn(
+                    "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50/20 dark:bg-indigo-500/5 font-mono text-[14px]",
+                    sortConfig.key === "total_sales" &&
+                      "bg-indigo-100 dark:bg-indigo-500/20",
+                  )}
+                >
                   {formatINRCompact(item.rowTotalSales || 0)}
                 </td>
-                <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-neutral-400 dark:text-neutral-500 bg-indigo-50/20 dark:bg-indigo-500/5 text-[12px]">
+                <td
+                  className={cn(
+                    "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-neutral-600 dark:text-neutral-300 bg-indigo-50/20 dark:bg-indigo-500/5 text-[12px] font-semibold", // Darkened color and added semi-bold
+                    sortConfig.key === "total_target" &&
+                      "bg-indigo-100 dark:bg-indigo-500/20",
+                  )}
+                >
                   {formatINRCompact(item.rowTotalTarget || 0)}
                 </td>
 
-                {channels.map((ch: string) => {
+                {channels.map((ch: string, idx: number) => {
                   const chanData = item.channels.find(
                     (c: any) => c.channel_name === ch,
                   );
                   const sales = chanData?.revenue_mtd || 0;
                   const target = chanData?.target || 0;
                   const isMet = sales >= target && target > 0;
+                  const isAlt = idx % 2 === 0;
+
                   return (
                     <React.Fragment key={`${item.sku}_${ch}`}>
                       <td
-                        className={`p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[13px] ${
+                        className={cn(
+                          "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[13px]",
+                          isAlt && "bg-neutral-100/30 dark:bg-white/5",
                           isMet
                             ? "text-emerald-600 dark:text-emerald-400 font-bold"
-                            : "text-neutral-700 dark:text-neutral-300"
-                        }`}
+                            : "text-neutral-700 dark:text-neutral-300",
+                          sortConfig.key === `${ch}_sales` &&
+                            "bg-primary/5 ring-1 ring-inset ring-primary/20",
+                        )}
                       >
                         {sales > 0 ? formatINRCompact(sales) : "—"}
                       </td>
-                      <td className="p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-neutral-400 dark:text-neutral-500 opacity-60 text-[12px]">
+                      <td
+                        className={cn(
+                          "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[12px] font-semibold text-neutral-600 dark:text-neutral-300", // Darkened Target Visibility
+                          isAlt && "bg-neutral-100/30 dark:bg-white/5",
+                          sortConfig.key === `${ch}_target` &&
+                            "bg-primary/5 ring-1 ring-inset ring-primary/20",
+                        )}
+                      >
                         {target > 0 ? formatINRCompact(target) : "0"}
                       </td>
                     </React.Fragment>
@@ -353,6 +425,7 @@ const MTDSalesTable = ({
     </div>
   );
 };
+
 const getRelativeTime = (isoString: string | undefined) => {
   if (!isoString || isoString === "Loading...") return "Loading...";
   try {
@@ -400,8 +473,8 @@ const SalesDashboardPage = () => {
     key: string;
     direction: "asc" | "desc";
   }>({
-    key: "sku",
-    direction: "asc",
+    key: "total_target",
+    direction: "desc",
   });
   const [riskData, setRiskData] = useState<RiskSkusResponse | null>(null);
   const [isRiskLoading, setIsRiskLoading] = useState(false);
