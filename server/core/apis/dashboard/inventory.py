@@ -545,7 +545,15 @@ def get_inventory_items(user_id, user_role):
         .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
         # Select the Product object and external fields
         .with_entities(
-            Product,  # Select the ORM object
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.value,
+            Product.utilization,
+            Product.available_stock,
+            Product.min_stock,
+            Product.max_stock,
             avg_rate_subquery.c.average_run_rate,
             highest_rate_subquery.c.highest_run_rate,
             highest_rate_subquery.c.highest_run_rate_date,
@@ -553,6 +561,7 @@ def get_inventory_items(user_id, user_role):
             productCategory.code.label("category_code"),
             productSubCategory.code.label("subcategory_code"),
             procurement_types_subquery.c.procurement_types_list,
+            Product,
         )
         .group_by(
             Product.id,
@@ -591,23 +600,37 @@ def get_inventory_items(user_id, user_role):
 
     # 7. Process the results into the final format.
     data_for_schema = []
-    for (
-        product,  # ORM Object
-        avg_rate,
-        highest_run_rate,
-        highest_run_rate_date,
-        daily_metrics_json,
-        category_code,
-        subcategory_code,
-        procurement_types_list,
-    ) in paginated_results.items:
+    for row in paginated_results.items:
+        # Unpack based on the order in .with_entities() above
+        (
+            p_id,
+            p_sku,
+            p_name,
+            p_img,
+            p_val,
+            p_util,
+            p_avail,
+            p_min,
+            p_max,
+            avg_rate,
+            highest_run_rate,
+            highest_run_rate_date,
+            daily_metrics_json,
+            category_code,
+            subcategory_code,
+            procurement_types_list,
+            product_obj,
+        ) = row
 
         # --- NEW LOGIC: Extract the FIRST Owner/Collection from the ORM object ---
-        tag_link = product.tag_links[0] if product.tag_links else None
+        tag_link = product_obj.tag_links[0] if product_obj.tag_links else None
         tag = tag_link.tag if tag_link else None
-
         owner_name = tag.owners if tag and tag.owners else "N/A"
         collection_name = tag.name if tag and tag.name else "N/A"
+
+        proc_types = (
+            procurement_types_list.split(", ") if procurement_types_list else []
+        )
 
         # NEW LOGIC: Extract ALL Procurement Types and join them
         # proc_types = [
@@ -621,14 +644,12 @@ def get_inventory_items(user_id, user_role):
 
         data_for_schema.append(
             {
-                "id": product.id,
-                "sku": product.sku,
-                "image_url": product.image_url,
-                "value": product.value.value if product.value else None,
-                "utilization": (
-                    product.utilization.value if product.utilization else None
-                ),
-                # Use the ORM extracted fields (Owner, Collection)
+                "id": p_id,
+                "sku": p_sku,
+                "name": p_name,  # HoverCard needs this
+                "image_url": p_img,
+                "value": p_val.value if p_val else None,
+                "utilization": p_util.value if p_util else None,
                 "owner_name": owner_name,
                 "collection_name": collection_name,
                 "average_run_rate": float(avg_rate) if avg_rate is not None else 0.0,
@@ -641,8 +662,10 @@ def get_inventory_items(user_id, user_role):
                 ),
                 "category_code": category_code or "N/A",
                 "subcategory_code": subcategory_code or "N/A",
-                "procurement_types": proc_types,  # Sending as a Python list
-                "live_available_stock": product.available_stock,
+                "procurement_types": proc_types,
+                "live_available_stock": p_avail,
+                "min_stock": p_min,  # Required for table status icons
+                "max_stock": p_max,  # Required for table status icons
             }
         )
     final_response = {

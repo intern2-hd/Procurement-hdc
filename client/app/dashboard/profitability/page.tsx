@@ -281,38 +281,38 @@ const ProfitabilityDashboardPage = () => {
     }
   }, [appliedFilters, currentPage, isLoadingFilters, searchTerm]);
 
-  useEffect(() => {
-    const prefetchAdjacentPages = async () => {
-      const prefetchPage = async (pageToFetch: number) => {
-        if (!pageToFetch || cachedPages[pageToFetch]) return;
-        const queryParams = {
-          ...appliedFilters,
-          search_term: searchTerm,
-          per_page: PER_PAGE,
-          page: pageToFetch,
-          collection_id: appliedFilters.collection_id
-            ? Number(appliedFilters.collection_id)
-            : undefined,
-        };
-        try {
-          const result = await DashboardService.getProfitabilityItems(queryParams);
-          setCachedPages((prev) => ({
-            ...prev,
-            [pageToFetch]: { data: result.data, pagination: result.pagination },
-          }));
-        } catch (error) {
-          console.error(`Failed to prefetch page ${pageToFetch}:`, error);
-        }
-      };
-      if (pagination?.has_next) {
-        prefetchPage(currentPage + 1);
-      }
-      if (pagination?.has_prev) {
-        prefetchPage(currentPage - 1);
-      }
-    };
-    prefetchAdjacentPages();
-  }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
+  // useEffect(() => {
+  //   const prefetchAdjacentPages = async () => {
+  //     const prefetchPage = async (pageToFetch: number) => {
+  //       if (!pageToFetch || cachedPages[pageToFetch]) return;
+  //       const queryParams = {
+  //         ...appliedFilters,
+  //         search_term: searchTerm,
+  //         per_page: PER_PAGE,
+  //         page: pageToFetch,
+  //         collection_id: appliedFilters.collection_id
+  //           ? Number(appliedFilters.collection_id)
+  //           : undefined,
+  //       };
+  //       try {
+  //         const result = await DashboardService.getProfitabilityItems(queryParams);
+  //         setCachedPages((prev) => ({
+  //           ...prev,
+  //           [pageToFetch]: { data: result.data, pagination: result.pagination },
+  //         }));
+  //       } catch (error) {
+  //         console.error(`Failed to prefetch page ${pageToFetch}:`, error);
+  //       }
+  //     };
+  //     if (pagination?.has_next) {
+  //       prefetchPage(currentPage + 1);
+  //     }
+  //     if (pagination?.has_prev) {
+  //       prefetchPage(currentPage - 1);
+  //     }
+  //   };
+  //   prefetchAdjacentPages();
+  // }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
 
   useEffect(() => {
     setPageInput(currentPage.toString());

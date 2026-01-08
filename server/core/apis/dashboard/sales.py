@@ -161,9 +161,19 @@ def get_sales_items(user_id, user_role):
     # 4. --- Paginate the QUALIFYING products ---
     # (The rest of the function remains exactly the same as before)
 
-    paginated_query = Product.query.filter(
-        Product.id.in_(select(qualifying_products_query.subquery()))
-    ).options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
+    paginated_query = (
+        db.session.query(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.value,
+            Product.utilization,
+            Product,  # Reference for tags
+        )
+        .filter(Product.id.in_(select(qualifying_products_query.subquery())))
+        .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
+    )
 
     paginated_query = paginated_query.order_by(
         case(
@@ -220,10 +230,12 @@ def get_sales_items(user_id, user_role):
 
     # 6. --- Format the final response ---
     data_for_schema = []
-    for product in products_on_page:
-        tag = product.tag_links[0].tag if product.tag_links else None
+    for row in products_on_page:
+        # Unpack the tuple based on the query above
+        p_id, p_sku, p_name, p_img, p_val, p_util, product_obj = row
 
-        product_sales_data = sales_by_product.get(product.id, {})
+        tag = product_obj.tag_links[0].tag if product_obj.tag_links else None
+        product_sales_data = sales_by_product.get(p_id, {})
 
         daily_metrics = [
             {"date": date, "total_quantity": qty}
@@ -232,20 +244,17 @@ def get_sales_items(user_id, user_role):
 
         data_for_schema.append(
             {
-                "id": product.id,
-                "sku": product.sku,
-                "image_url": product.image_url,
-                "value": product.value.value if product.value else None,
-                "utilization": (
-                    product.utilization.value if product.utilization else None
-                ),
+                "id": p_id,
+                "sku": p_sku,
+                "image_url": p_img,
+                "value": p_val.value if p_val else None,
+                "utilization": p_util.value if p_util else None,
                 "owner_name": tag.owners if tag else "N/A",
                 "collection_name": tag.name if tag else "N/A",
                 "channel": channels_str if channels_str else "All Channels",
                 "daily_metrics": sorted(daily_metrics, key=lambda x: x["date"]),
             }
         )
-
     final_response = {
         "data": sales_dashboard_list_schema.dump(data_for_schema),
         "pagination": {
@@ -366,7 +375,17 @@ def get_top_80_matrix(user_id, user_role):
 
     # Fetch all data in one join
     results = (
-        db.session.query(TopSalesData, Product)
+        db.session.query(
+            TopSalesData,  # We keep this as it's a small table of metrics
+            Product.image_url,
+            Product.available_stock,
+            Product.min_stock,
+            Product.max_stock,
+            Product.daily_run_rate,
+            Product.vendor_lead_time,
+            Product.value,
+            Product.utilization,
+        )
         .join(Product, Product.sku == TopSalesData.product_id)
         .filter(TopSalesData.metric_date == selected_date)
         .all()
@@ -382,7 +401,6 @@ def get_top_80_matrix(user_id, user_role):
 
     for row in results:
         top = row.TopSalesData
-        product = row.Product
         ch = top.channel_name
 
         if ch not in matrix:
@@ -434,13 +452,13 @@ def get_top_80_matrix(user_id, user_role):
         prod_metrics = {
             "sku": top.product_id,
             "name": top.product_name,
-            "image": product.image_url,
-            "live_inv": product.available_stock,
-            "min_max": f"{product.min_stock}/{product.max_stock}",
-            "drr": getattr(product, "daily_run_rate", 0),
-            "lead_time": getattr(product, "vendor_lead_time", 14) or 14,
-            "value_tag": getattr(product, "value", ""),
-            "utilization_tag": getattr(product, "utilization", ""),
+            "image": row.image_url,
+            "live_inv": row.available_stock,
+            "min_max": f"{row.min_stock}/{row.max_stock}",
+            "drr": float(row.daily_run_rate or 0),
+            "lead_time": row.vendor_lead_time or 14,
+            "value_tag": row.value.value if row.value else "",
+            "utilization_tag": row.utilization.value if row.utilization else "",
             # Quantities
             "qty_yesterday": top.qty_yesterday,
             "qty_7d": top.qty_last7d,
@@ -556,7 +574,17 @@ def get_risk_dashboard(user_id, user_role):
 
     # Fetch all finished goods with valid max stock
     results = (
-        db.session.query(Product, display_name)
+        db.session.query(
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.available_stock,
+            Product.daily_run_rate,
+            Product.vendor_lead_time,
+            Product.max_stock,
+            Product.cop,
+            display_name,
+        )
         .outerjoin(User, Product.sales_owner_id == User.id)
         .all()
     )
@@ -564,47 +592,48 @@ def get_risk_dashboard(user_id, user_role):
     overstock = []
     low_stock = []
 
-    for p, owner_name in results:
-        available = p.available_stock or 0
-        drr = float(p.daily_run_rate or 0)
-        lt = p.vendor_lead_time or 14
-        max_s = p.max_stock or 0
-        cop = float(p.cop or 0)
+    for sku, name, img, avail, drr, lt, max_s, cop, owner_name in results:
+        available = avail or 0
+        drr_val = float(drr or 0)
+        lt_val = lt or 14
+        max_val = max_s or 0
+        cop_val = float(cop or 0)
         owner = owner_name if owner_name else "Unassigned"
-        image_url = p.image_url
 
         # --- Low Stock Logic (Safety Gap) ---
-        days_left = available / drr if drr > 0 else 999
-        safety_gap = days_left - lt
+        days_left = available / drr_val if drr_val > 0 else 999
+        safety_gap = days_left - lt_val
 
         if safety_gap < 3:
             low_stock.append(
                 {
-                    "sku": p.sku,
-                    "name": p.name,
-                    "image_url": image_url,
+                    "sku": sku,  # Use variable, not p.sku
+                    "name": name,
+                    "image_url": img,
                     "owner": owner,
                     "days_left": round(days_left, 1),
-                    "lead_time": lt,
+                    "lead_time": lt_val,
                     "safety_gap": round(safety_gap, 1),
                     "available_stock": available,
-                    "drr": drr,
+                    "drr": drr_val,
                 }
             )
 
         # --- Overstock Logic ---
-        if available > max_s:
+        # Added check: max_val > 0 to avoid false overstock alerts
+        if max_val > 0 and available > max_val:
+            overstock_qty = available - max_val
             overstock.append(
                 {
-                    "sku": p.sku,
-                    "name": p.name,
-                    "image_url": image_url,
+                    "sku": sku,
+                    "name": name,
+                    "image_url": img,
                     "owner": owner,
                     "available_stock": available,
-                    "cop": p.cop,
-                    "max_stock": max_s,
-                    "overstock_qty": available - max_s,
-                    "stuck_capital": round((available - max_s) * cop, 2),
+                    "cop": cop_val,
+                    "max_stock": max_val,
+                    "overstock_qty": overstock_qty,
+                    "stuck_capital": round(overstock_qty * cop_val, 2),
                 }
             )
 
@@ -640,7 +669,17 @@ def get_mtd_matrix(user_id, user_role):
     ).label("owner_name")
 
     results = (
-        db.session.query(ProductMTDSales, Product, display_name)
+        db.session.query(
+            ProductMTDSales.sku,
+            ProductMTDSales.channel_name,
+            ProductMTDSales.qty_mtd,
+            ProductMTDSales.sale_amount_mtd,
+            ProductMTDSales.target_amount,
+            Product.name,
+            Product.image_url,
+            Product.sales_owner_id,
+            display_name,
+        )
         .outerjoin(Product, Product.sku == ProductMTDSales.sku)
         .outerjoin(User, Product.sales_owner_id == User.id)
         .all()
@@ -651,34 +690,28 @@ def get_mtd_matrix(user_id, user_role):
     sku_map = {}
     all_channels = set()
 
-    for mtd_record, product, owner_name in results:
-        sku = mtd_record.sku
-        all_channels.add(mtd_record.channel_name)
+    for sku, ch, qty, sale, target, p_name, p_img, p_owner_id, owner_name in results:
+        all_channels.add(ch)
 
         if sku not in sku_map:
             final_owner = "Not assigned"
-            if (
-                product
-                and product.sales_owner_id
-                and owner_name
-                and owner_name.strip() != ""
-            ):
+            if p_owner_id and owner_name and owner_name.strip() != "":
                 final_owner = owner_name
+
             sku_map[sku] = {
                 "sku": sku,
-                "product_name": product.name if product else f"New SKU: {sku}",
-                "image_url": product.image_url if product else None,
-                # If owner_name is still None (because product has no owner_id), show Unassigned
+                "product_name": p_name if p_name else f"New SKU: {sku}",
+                "image_url": p_img,
                 "sales_owner": final_owner,
                 "channels": [],
             }
 
         sku_map[sku]["channels"].append(
             {
-                "channel_name": mtd_record.channel_name,
-                "qty_mtd": mtd_record.qty_mtd,
-                "revenue_mtd": mtd_record.sale_amount_mtd,
-                "target": mtd_record.target_amount,
+                "channel_name": ch,
+                "qty_mtd": qty,
+                "revenue_mtd": sale,
+                "target": target,
             }
         )
 
