@@ -644,72 +644,72 @@ const InventoryDashboardPage = () => {
   }, [appliedFilters, currentPage, isLoadingFilters, searchTerm]);
 
   // Prefetching effect remains the same
-  useEffect(() => {
-    const prefetchAdjacentPages = async () => {
-      if (pagination?.has_next && !cachedPages[currentPage + 1]) {
-        const queryParams = {
-          ...appliedFilters,
-          search_term: searchTerm,
-          per_page: PER_PAGE,
-          page: currentPage + 1,
-          collection_id: appliedFilters.collection_id
-            ? Number(appliedFilters.collection_id)
-            : undefined,
-          procurement_type_ids: appliedFilters.procurement_type_ids,
-          category_id: appliedFilters.category_id
-            ? Number(appliedFilters.category_id)
-            : undefined,
-          subcategory_id: appliedFilters.subcategory_id
-            ? Number(appliedFilters.subcategory_id)
-            : undefined,
-        };
-        try {
-          const result = await DashboardService.getInventoryItems(queryParams);
-          setCachedPages((prev) => ({
-            ...prev,
-            [currentPage + 1]: { data: result.data, pagination: result.pagination },
-          }));
-        } catch (error) {
-          console.error(`Failed to prefetch page ${currentPage + 1}:`, error);
-        }
-      }
-      if (
-        pagination?.has_prev &&
-        currentPage > 1 &&
-        !cachedPages[currentPage - 1]
-      ) {
-        const queryParams = {
-          ...appliedFilters,
-          search_term: searchTerm,
-          per_page: PER_PAGE,
-          page: currentPage - 1, // Fetch the previous page
-          collection_id: appliedFilters.collection_id
-            ? Number(appliedFilters.collection_id)
-            : undefined,
-          procurement_type_ids: appliedFilters.procurement_type_ids,
-          category_id: appliedFilters.category_id
-            ? Number(appliedFilters.category_id)
-            : undefined,
-          subcategory_id: appliedFilters.subcategory_id
-            ? Number(appliedFilters.subcategory_id)
-            : undefined,
-        };
-        try {
-          const result = await DashboardService.getInventoryItems(queryParams);
-          setCachedPages((prev) => ({
-            ...prev,
-            [currentPage - 1]: { data: result.data, pagination: result.pagination },
-          }));
-        } catch (error) {
-          console.error(`Failed to prefetch page ${currentPage - 1}:`, error);
-        }
-      }
-    };
+  // useEffect(() => {
+  //   const prefetchAdjacentPages = async () => {
+  //     if (pagination?.has_next && !cachedPages[currentPage + 1]) {
+  //       const queryParams = {
+  //         ...appliedFilters,
+  //         search_term: searchTerm,
+  //         per_page: PER_PAGE,
+  //         page: currentPage + 1,
+  //         collection_id: appliedFilters.collection_id
+  //           ? Number(appliedFilters.collection_id)
+  //           : undefined,
+  //         procurement_type_ids: appliedFilters.procurement_type_ids,
+  //         category_id: appliedFilters.category_id
+  //           ? Number(appliedFilters.category_id)
+  //           : undefined,
+  //         subcategory_id: appliedFilters.subcategory_id
+  //           ? Number(appliedFilters.subcategory_id)
+  //           : undefined,
+  //       };
+  //       try {
+  //         const result = await DashboardService.getInventoryItems(queryParams);
+  //         setCachedPages((prev) => ({
+  //           ...prev,
+  //           [currentPage + 1]: { data: result.data, pagination: result.pagination },
+  //         }));
+  //       } catch (error) {
+  //         console.error(`Failed to prefetch page ${currentPage + 1}:`, error);
+  //       }
+  //     }
+  //     if (
+  //       pagination?.has_prev &&
+  //       currentPage > 1 &&
+  //       !cachedPages[currentPage - 1]
+  //     ) {
+  //       const queryParams = {
+  //         ...appliedFilters,
+  //         search_term: searchTerm,
+  //         per_page: PER_PAGE,
+  //         page: currentPage - 1, // Fetch the previous page
+  //         collection_id: appliedFilters.collection_id
+  //           ? Number(appliedFilters.collection_id)
+  //           : undefined,
+  //         procurement_type_ids: appliedFilters.procurement_type_ids,
+  //         category_id: appliedFilters.category_id
+  //           ? Number(appliedFilters.category_id)
+  //           : undefined,
+  //         subcategory_id: appliedFilters.subcategory_id
+  //           ? Number(appliedFilters.subcategory_id)
+  //           : undefined,
+  //       };
+  //       try {
+  //         const result = await DashboardService.getInventoryItems(queryParams);
+  //         setCachedPages((prev) => ({
+  //           ...prev,
+  //           [currentPage - 1]: { data: result.data, pagination: result.pagination },
+  //         }));
+  //       } catch (error) {
+  //         console.error(`Failed to prefetch page ${currentPage - 1}:`, error);
+  //       }
+  //     }
+  //   };
 
-    prefetchAdjacentPages();
+  //   prefetchAdjacentPages();
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
+  //   // eslint-disable-next-line react-hooks/exhaustive-deps
+  // }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
   useEffect(() => {
     setPageInput(currentPage.toString());
   }, [currentPage]);

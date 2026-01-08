@@ -207,7 +207,14 @@ def get_profitability_items(user_id, user_role):
         .options(
             subqueryload(Product.tag_links).joinedload(ProductTag.tag)
         ).with_entities(
-            Product,
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.value,
+            Product.utilization,
+            Product.cop,
+            Product.asp,
             avg_rate_subquery.c.average_run_rate,
             # Removed highest_run_rate and its date
             case(
@@ -231,6 +238,7 @@ def get_profitability_items(user_id, user_role):
                 ),
                 else_=False,
             ).label("x_factor_status"),
+            Product,
             # func.coalesce(vendor_info_subquery.c.vendor_count, 0).label("vendor_count"),
             # vendor_info_subquery.c.vendor_names,
             # case((func.coalesce(vendor_info_subquery.c.vendor_count, 0) == 3, True), else_=False).label("reliability_status"),
@@ -259,30 +267,37 @@ def get_profitability_items(user_id, user_role):
 
     data_for_schema = []
     # MODIFIED: Fewer loop variables
-    for product, avg_rate, x_factor_value, x_factor_status in results:
-        tag = product.tag_links[0].tag if product.tag_links else None
+    for row in paginated_results.items:
+        (
+            p_id,
+            p_sku,
+            p_name,
+            p_img,
+            p_val,
+            p_util,
+            p_cop,
+            p_asp,
+            avg_rate,
+            x_val,
+            x_status,
+            product_obj,
+        ) = row
+
+        tag = product_obj.tag_links[0].tag if product_obj.tag_links else None
         data_for_schema.append(
             {
-                "id": product.id,
-                "sku": product.sku,
-                "image_url": product.image_url,
-                "value": product.value.value if product.value else None,
-                "utilization": (
-                    product.utilization.value if product.utilization else None
-                ),
+                "id": p_id,
+                "sku": p_sku,
+                "image_url": p_img,
+                "value": p_val.value if p_val else None,
+                "utilization": p_util.value if p_util else None,
                 "owner_name": tag.owners if tag else "N/A",
                 "collection_name": tag.name if tag else "N/A",
                 "average_run_rate": float(avg_rate) if avg_rate is not None else 0.0,
-                "cop": product.cop,
-                "asp": product.asp,
-                "x_factor_status": x_factor_status,
-                # Removed highest_run_rate and its date
-                "x_factor_value": (
-                    float(x_factor_value) if x_factor_value is not None else None
-                ),
-                # "vendor_count": vendor_count,
-                # "vendor_names": vendor_names,
-                # "reliability_status": reliability_status
+                "cop": p_cop,
+                "asp": p_asp,
+                "x_factor_status": x_status,
+                "x_factor_value": float(x_val) if x_val is not None else None,
             }
         )
 
