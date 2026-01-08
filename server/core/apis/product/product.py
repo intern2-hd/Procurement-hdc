@@ -129,7 +129,7 @@ def create(user_id, user_role):
 def edit(user_id, user_role):
     """Edit an existing product, using id."""
     payload = request.get_json()
-    print("Product payload",payload)
+    print("Product payload", payload)
     product_id = payload.get("id")
     if not product_id:
         return APIResponse.respond({"message": "Product ID is required"}, 400)
@@ -307,26 +307,19 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
-# @cache.cached(timeout=900, key_prefix="all_products_v2")  # 🔥 Enable later
+@cache.cached(timeout=1800, key_prefix="all_products_v2")  # 🔥 Enable later
 def list_all_products(user_id, user_role):
-    
+
     try:
         products = Product.get_all_sku_uom_fast()
 
         if not products:
-            return APIResponse.respond(
-                {"message": "No Products in Database"},
-                204
-            )
+            return APIResponse.respond({"message": "No Products in Database"}, 204)
 
         return APIResponse.respond(products, 200)
 
     except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=False,
-            error=e
-        )
-
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
@@ -506,11 +499,8 @@ def get_product_types(user_id, user_role):
         HDCoError.server_error(rollback_db=False, error=e)
 
 
-
 @product_resources.route(
-    "/upload-techfile/<int:product_id>",
-    methods=["POST"],
-    strict_slashes=False
+    "/upload-techfile/<int:product_id>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
@@ -524,24 +514,18 @@ def upload_product_file(user_id, user_role, product_id):
         print("DEBUG file:", file)
         print("DEBUG filename:", file.filename if file else None)
         if not file:
-            return APIResponse.respond(
-                {"message": "File not provided"}, 400
-            )
+            return APIResponse.respond({"message": "File not provided"}, 400)
 
         allowed_extensions = ("jpg", "jpeg", "png", "pdf", "webp")
         if not file.filename.lower().endswith(allowed_extensions):
-            return APIResponse.respond(
-                {"message": "Invalid file type"}, 400
-            )
+            return APIResponse.respond({"message": "Invalid file type"}, 400)
 
         # -------------------------------------------------
         # 2️⃣ Fetch Product
         # -------------------------------------------------
         product = Product.query.get(product_id)
         if not product:
-            return APIResponse.respond(
-                {"message": "Invalid product_id"}, 404
-            )
+            return APIResponse.respond({"message": "Invalid product_id"}, 404)
 
         # -------------------------------------------------
         # 3️⃣ TEMP SAVE FILE
@@ -558,11 +542,7 @@ def upload_product_file(user_id, user_role, product_id):
         # -------------------------------------------------
         token = get_token()
 
-        folder_id = ensure_multi_folder(
-            token,
-            "products",
-            f"product_{product_id}"
-        )
+        folder_id = ensure_multi_folder(token, "products", f"product_{product_id}")
 
         uploaded_item_id = upload_file_by_id(
             access_token=token,
@@ -587,7 +567,7 @@ def upload_product_file(user_id, user_role, product_id):
         # 6️⃣ Update Product
         # -------------------------------------------------
         product.techpack_pdf_url = view_url
-        product.techpack_pdf_filename= file.filename
+        product.techpack_pdf_filename = file.filename
         product.techpack_pdf_onedrive_id = uploaded_item_id
         product.updated_by = user_id
 
@@ -611,9 +591,4 @@ def upload_product_file(user_id, user_role, product_id):
         )
 
     except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
-
-
+        return HDCoError.server_error(rollback_db=True, error=e)

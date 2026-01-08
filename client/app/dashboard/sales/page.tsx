@@ -903,53 +903,53 @@ const SalesDashboardPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, cachedPages, isLoadingFilters, activeTab]);
 
-  // Prefetching useEffect
-  useEffect(() => {
-    const prefetchAdjacentPages = async () => {
-      const queryParams = {
-        ...appliedFilters,
-        search_term: searchTerm,
-        per_page: PER_PAGE,
-        collection_id: appliedFilters.collection_id
-          ? Number(appliedFilters.collection_id)
-          : undefined,
-      };
-      if (pagination?.has_next && !cachedPages[currentPage + 1]) {
-        try {
-          const result = await SalesService.getSalesDashboardItems({
-            ...queryParams,
-            page: currentPage + 1,
-          });
-          setCachedPages((prev) => ({
-            ...prev,
-            [currentPage + 1]: { data: result.data, pagination: result.pagination },
-          }));
-        } catch (error) {
-          console.error(`Failed to prefetch page ${currentPage + 1}:`, error);
-        }
-      }
-      if (
-        pagination?.has_prev &&
-        currentPage > 1 &&
-        !cachedPages[currentPage - 1]
-      ) {
-        try {
-          const result = await SalesService.getSalesDashboardItems({
-            ...queryParams,
-            page: currentPage - 1,
-          });
-          setCachedPages((prev) => ({
-            ...prev,
-            [currentPage - 1]: { data: result.data, pagination: result.pagination },
-          }));
-        } catch (error) {
-          console.error(`Failed to prefetch page ${currentPage - 1}:`, error);
-        }
-      }
-    };
-    prefetchAdjacentPages();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
+  // // Prefetching useEffect
+  // useEffect(() => {
+  //   const prefetchAdjacentPages = async () => {
+  //     const queryParams = {
+  //       ...appliedFilters,
+  //       search_term: searchTerm,
+  //       per_page: PER_PAGE,
+  //       collection_id: appliedFilters.collection_id
+  //         ? Number(appliedFilters.collection_id)
+  //         : undefined,
+  //     };
+  //     if (pagination?.has_next && !cachedPages[currentPage + 1]) {
+  //       try {
+  //         const result = await SalesService.getSalesDashboardItems({
+  //           ...queryParams,
+  //           page: currentPage + 1,
+  //         });
+  //         setCachedPages((prev) => ({
+  //           ...prev,
+  //           [currentPage + 1]: { data: result.data, pagination: result.pagination },
+  //         }));
+  //       } catch (error) {
+  //         console.error(`Failed to prefetch page ${currentPage + 1}:`, error);
+  //       }
+  //     }
+  //     if (
+  //       pagination?.has_prev &&
+  //       currentPage > 1 &&
+  //       !cachedPages[currentPage - 1]
+  //     ) {
+  //       try {
+  //         const result = await SalesService.getSalesDashboardItems({
+  //           ...queryParams,
+  //           page: currentPage - 1,
+  //         });
+  //         setCachedPages((prev) => ({
+  //           ...prev,
+  //           [currentPage - 1]: { data: result.data, pagination: result.pagination },
+  //         }));
+  //       } catch (error) {
+  //         console.error(`Failed to prefetch page ${currentPage - 1}:`, error);
+  //       }
+  //     }
+  //   };
+  //   prefetchAdjacentPages();
+  //   // eslint-disable-next-line react-hooks/exhaustive-deps
+  // }, [pagination, currentPage, appliedFilters, searchTerm, cachedPages]);
 
   useEffect(() => {
     setPageInput(currentPage.toString());
