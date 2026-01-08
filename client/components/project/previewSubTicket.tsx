@@ -132,8 +132,8 @@ export default function PreviewSubTicket({
   });
 
   const [activeFilter, setActiveFilter] = useState<
-    "bulk" | "closed" | "inventory" | "All" | "marketing"
-  >("bulk");
+      "bulk" | "closed" | "inventory" | "All" | "marketing" | "customer-query"
+    >("bulk");
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [viewRemarks, setViewRemarks] = useState<string | null>(null);
@@ -229,7 +229,17 @@ export default function PreviewSubTicket({
 
     // ✅ MARKETING TAB
     else if (activeFilter === "marketing") {
-      const marketingTypes = ["NPD", "PMN", "Customization", "Order", "Gate-Pass"];
+      const marketingTypes = ["NPD", "PMN","Gate-Pass" ,];
+
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) &&
+          marketingTypes.includes(ticket.ticket_type),
+      );
+    }
+
+    else if (activeFilter === "customer-query") {
+      const marketingTypes = ["PMN-Customer-Query","Customization", "Order", ];
 
       workingTickets = workingTickets.filter(
         (ticket) =>
@@ -595,35 +605,37 @@ export default function PreviewSubTicket({
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(["Bulk", "Inventory", "Marketing", "Closed"] as const).map((filter) => (
-          <button
-            key={filter} // Ensure the filter value is lowercase 'open' or 'closed' for state consistency
-            onClick={() =>
-              setActiveFilter(
-                filter.toLowerCase() as
-                  | "bulk"
-                  | "inventory"
-                  | "closed"
-                  | "marketing",
-              )
-            }
-            className={`
-              py-2 px-4 text-sm font-medium transition-colors duration-200
-              ${
-              activeFilter === filter.toLowerCase()
-                ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
-                : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-            }
-            `}
-          >
-                        {filter} Tickets          {" "}
-          </button>
-        ))}
-        <div className="flex-grow"></div>
-        <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
-          Sorted by: **Deadline (Earliest)**
-        </div>
-      </div>
+  {(["Bulk", "Inventory", "Marketing", "Customer-Query", "Closed"] as const).map((filter) => (
+    <button
+      key={filter}
+      onClick={() =>
+        // Fixed: Removed trailing commas and pipe errors inside the cast
+        setActiveFilter(
+          filter.toLowerCase() as 
+            | "bulk"
+            | "inventory"
+            | "closed"
+            | "customer-query"
+            | "marketing"
+        )
+      }
+      className={`
+        py-2 px-4 text-sm font-medium transition-colors duration-200
+        ${
+          activeFilter === filter.toLowerCase()
+            ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
+            : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+        }
+      `}
+    >
+      {filter} Tickets
+    </button>
+  ))}
+  <div className="flex-grow"></div>
+  <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
+    Total Tickets: {filteredTickets.length}
+  </div>
+</div>
 
       {/* Stats */}
       <div className="mb-6 flex items-center gap-3 text-sm text-gray-400">

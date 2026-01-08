@@ -239,6 +239,7 @@ export default function ProjectReview({
   const [showMatrix, setShowMatrix] = useState<boolean>(true);
   const [selectedStatus, setSelectedStatus] = useState<string>("Default");
   const [selectedDepartment, setSelectedDepartment] = useState<string>("");
+  const [selectedTicketType, setSelectedTicketType] = useState<string>("All");
 
   useEffect(() => {
     const loadData = async () => {
@@ -342,12 +343,24 @@ export default function ProjectReview({
     return diff > 0 ? `${diff} days` : "Today";
   };
 
+ const channelTypes = [
+  { label: "Blinkit", value: "Blinkit" },
+  { label: "Amazon-Fba", value: "Amazon-Fba" },
+  { label: "Retails-Stores", value: "Retails-Stores" },
+  {label: "Hamleys-Stores", value:"Hamleys-Stores"},
+  { label: "Other", value: "Other" },
+];
+
+const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores", "Hamleys-Stores", "Other"];
+
   // 1. 🛠️ MODIFIED `userTickets` MEMO
   const userTickets = useMemo(() => {
     const isUserSelected = selectedUserId !== null;
     const isExplicitDepartmentSelected =
       selectedDepartment !== "" && selectedDepartment !== "All";
     const isTargetSelected = isUserSelected || isExplicitDepartmentSelected;
+
+    const isTypeSelected = selectedTicketType !== "All";
 
     // **Guard Clause Change**: Only filter if *either* user or department is selected.
     if (!isUserSelected && !isExplicitDepartmentSelected) {
@@ -375,6 +388,8 @@ export default function ProjectReview({
         // NOTE: Using 't.assigned_department' based on the prop definition in your code
         if (t.assigned_department !== selectedDepartment) return false;
       }
+      // 🟢 Filter 5: NEW: By Ticket Type
+      if (isTypeSelected && t.channel!== selectedTicketType) return false;
 
       // Filter 3: By Date Range (using deadline_date)
       const deadlineTimestamp = new Date(t.deadline_date).getTime();
@@ -390,8 +405,13 @@ export default function ProjectReview({
       } else {
         return t.status.toLowerCase() === selectedStatus.toLowerCase();
       }
+
+       
+    ;
+
     };
 
+   
     // Recursive check for main tickets and sub-tickets
     const checkTicketAndSubs = (ticket: TicketBifurcation) => {
       // Check the ticket itself
@@ -438,54 +458,49 @@ export default function ProjectReview({
     endDate,
     selectedStatus,
     selectedDepartment,
+    selectedTicketType
   ]);
 
   const selectedUser = allUsers.find((u) => u.id === selectedUserId);
 
   // 2. 🎯 NEW `displayTarget` MEMO for dynamic title/visibility
   const displayTarget = useMemo(() => {
-    const isUserSelected = selectedUserId !== null;
-    // 🟢 NEW LOGIC: Department is considered selected only if it is NOT the placeholder ("")
-    const isDepartmentSelected = selectedDepartment !== "";
+  const isUserSelected = selectedUserId !== null;
+  const isDeptSelected = selectedDepartment !== "" && selectedDepartment !== "All";
+  const isTypeSelected = selectedTicketType !== "All";
 
-    if (
-      isUserSelected &&
-      selectedDepartment !== "" &&
-      selectedDepartment !== "All"
-    ) {
-      return {
-        title: `${selectedUser?.name} (${selectedDepartment} Dept.)`,
-        subtext: `Metrics for this Assignee within the ${selectedDepartment} Department.`,
-        isTargetSelected: true,
-      };
-    } else if (isUserSelected) {
-      return {
-        title: selectedUser?.name || "Selected Assignee",
-        subtext: `Metrics for all tickets assigned to this user across all departments.`,
-        isTargetSelected: true,
-      };
-    } else if (selectedDepartment === "All") {
-      return {
-        title: "All Departments Review",
-        subtext: `Metrics for all tickets across the entire organization.`,
-        isTargetSelected: true,
-      };
-    } else if (selectedDepartment !== "") {
-      // Explicit Department selected
-      return {
-        title: `${selectedDepartment} Department`,
-        subtext: `Metrics for all tickets assigned to the ${selectedDepartment} department, regardless of assignee.`,
-        isTargetSelected: true,
-      };
-    }
+  // Build a dynamic suffix based on filters
+  let filterContext = "";
+  if (isDeptSelected && isTypeSelected) filterContext = `${selectedDepartment} - ${selectedTicketType}`;
+  else if (isDeptSelected) filterContext = selectedDepartment;
+  else if (isTypeSelected) filterContext = selectedTicketType;
 
-    // Default (Placeholder "" is selected and no user is selected)
+  if (isUserSelected) {
     return {
-      title: "Performance Review Dashboard",
-      subtext: "Please select an **Assignee** or a **Department** to view metrics.",
-      isTargetSelected: false,
+      title: `${selectedUser?.name}${filterContext ? ` (${filterContext})` : ""}`,
+      subtext: `Metrics for ${selectedUser?.name} filtered by ${filterContext || 'all categories'}.`,
+      isTargetSelected: true,
     };
-  }, [selectedUserId, selectedDepartment, allUsers, selectedUser]);
+  } else if (selectedDepartment === "All") {
+    return {
+      title: `All Departments ${isTypeSelected ? `(${selectedTicketType})` : ""}`,
+      subtext: `Organization-wide performance review.`,
+      isTargetSelected: true,
+    };
+  } else if (isDeptSelected || isTypeSelected) {
+    return {
+      title: filterContext || "Filtered View",
+      subtext: `Viewing tickets for ${filterContext}.`,
+      isTargetSelected: true,
+    };
+  }
+
+  return {
+    title: "Performance Review Dashboard",
+    subtext: "Please select an **Assignee**, **Department**, or **Ticket Type** to view metrics.",
+    isTargetSelected: false,
+  };
+}, [selectedUserId, selectedDepartment, selectedTicketType, allUsers, selectedUser]);
 
   const stats = useMemo(() => {
     const now = new Date().getTime();
@@ -542,6 +557,7 @@ export default function ProjectReview({
     setStartDate("");
     setEndDate("");
     setSelectedStatus("Default");
+    setSelectedTicketType("All");
   };
 
   const departmentOptions = useMemo(() => {
@@ -625,32 +641,36 @@ export default function ProjectReview({
       </div>
 
       {/* Filters */}
-      <div className="bg-white dark:bg-gray-800 p-5 rounded-xl shadow flex flex-wrap items-center gap-4 border dark:border-gray-700">
-        <label className="font-semibold text-gray-700 dark:text-gray-300">
-          Select Assignee:
+      <div className="bg-white dark:bg-gray-800 p-5 rounded-xl shadow flex flex-wrap items-center gap-6 border dark:border-gray-700">
+      
+      {/* **ASSIGNEE FILTER** */}
+      <div className="flex flex-col gap-1">
+        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+          Assignee
         </label>
         <select
           value={selectedUserId || ""}
-          // Set to null if value is empty string, otherwise convert to number
           onChange={(e) => setSelectedUserId(Number(e.target.value) || null)}
-          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500"
+          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
         >
-          <option value="">-- Select User --</option>
+          <option value="">-- All Users --</option>
           {allUsers.map((user) => (
             <option key={user.id} value={user.id}>
               {user.name} ({getEmailPrefix(user.email)})
             </option>
           ))}
         </select>
+      </div>
 
-        {/* **STATUS FILTER** */}
-        <label className="font-semibold text-gray-700 dark:text-gray-300">
-          Status:
+      {/* **STATUS FILTER** */}
+      <div className="flex flex-col gap-1">
+        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+          Status
         </label>
         <select
           value={selectedStatus}
           onChange={(e) => setSelectedStatus(e.target.value)}
-          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500"
+          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
         >
           {STATUS_OPTIONS.map((status) => (
             <option key={status} value={status}>
@@ -658,68 +678,84 @@ export default function ProjectReview({
             </option>
           ))}
         </select>
+      </div>
 
-        <label className="font-semibold text-gray-700 dark:text-gray-300">
-          Department:
+      {/* **NEW: TICKET TYPE FILTER** */}
+      <div className="flex flex-col gap-1">
+        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+          Ticket Channel
+        </label>
+        <select
+          value={selectedTicketType}
+          onChange={(e) => setSelectedTicketType(e.target.value)}
+          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
+        >
+          {TICKET_CHANNEL_OPTIONS.map((type) => (
+            <option key={type} value={type}>
+              {type}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* **DEPARTMENT FILTER** */}
+      <div className="flex flex-col gap-1">
+        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+          Department
         </label>
         <select
           value={selectedDepartment}
           onChange={(e) => setSelectedDepartment(e.target.value)}
-          className={`border dark:border-gray-800 dark:bg-gray-900 p-2 rounded-md focus:ring-2 focus:ring-blue-500
-                        ${
-                          isPlaceholderActive
-                            ? "text-gray-700"
-                            : "text-gray-500 dark:text-gray-600"
-                        }`}
+          className={`border dark:border-gray-800 dark:bg-gray-900 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none
+            ${isPlaceholderActive ? "text-gray-700" : "text-gray-500 dark:text-gray-400"}`}
         >
-          {/* 🟢 NEW: Placeholder Option */}
-          <option value="" disabled>
-            Select Department
-          </option>
-
+          <option value="" disabled>Select Department</option>
           {departmentOptions.map((dept) => (
-            <option
-              key={dept}
-              value={dept}
-              className="text-gray-600 dark:text-gray-200"
-            >
-              {/* "All" is explicitly available for filtering all data */}
+            <option key={dept} value={dept} className="text-gray-600 dark:text-gray-200">
               {dept}
             </option>
           ))}
         </select>
+      </div>
 
-        {/* Date Filters */}
-        <div className="flex flex-wrap items-center gap-3 ml-auto">
-          <label className="text-sm text-gray-600 dark:text-gray-400">From:</label>
+      {/* **DATE FILTERS** */}
+      <div className="flex flex-wrap items-center gap-3 ml-auto pt-4 md:pt-0">
+        <div className="flex flex-col gap-1">
+          <label className="text-[10px] font-bold text-gray-400 uppercase">From</label>
           <input
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm"
+            className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm outline-none"
           />
-          <label className="text-sm text-gray-600 dark:text-gray-400">To:</label>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label className="text-[10px] font-bold text-gray-400 uppercase">To</label>
           <input
             type="date"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
-            className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm"
+            className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm outline-none"
           />
-          {(startDate ||
-            endDate ||
-            selectedStatus !== "Default" ||
-            selectedDepartment !== "All" ||
-            selectedUserId !== null) && (
-            <button
-              onClick={resetFilters}
-              className="px-3 py-1 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-md text-sm hover:bg-gray-300 dark:hover:bg-gray-600 transition flex items-center gap-1"
-              title="Clear all filters, including User and Department"
-            >
-              <RotateCcw className="w-3 h-3" /> Reset All
-            </button>
-          )}
         </div>
+
+        {/* **RESET BUTTON** */}
+        {(startDate ||
+          endDate ||
+          selectedStatus !== "Default" ||
+          selectedDepartment !== "All" ||
+          selectedTicketType !== "All" || // Now tracks Ticket Type too
+          selectedUserId !== null) && (
+          <button
+            onClick={resetFilters}
+            className="mt-4 px-4 py-2 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-lg text-sm font-bold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition flex items-center gap-2 border border-rose-100 dark:border-rose-900/30"
+            title="Clear all filters"
+          >
+            <RotateCcw className="w-4 h-4" /> Reset
+          </button>
+        )}
       </div>
+    </div>
 
       {/* Metrics */}
       <AnimatePresence>

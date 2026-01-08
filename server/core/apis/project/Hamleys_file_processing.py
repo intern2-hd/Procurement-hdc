@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now,send_ewaybill_dispatch_approval_mail,send_approval_mail_async,extract_hamleys_po_data
+from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now,send_ewaybill_dispatch_approval_mail,send_approval_mail_async,extract_hamleys_po_data,send_Vinculum_dispatch_approval_mail
 from core.models.Project.States     import State
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill,EWayBillData
@@ -458,6 +458,8 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
         temp_path = os.path.join(temp_dir, f"hamleys_vinc_{uuid4().hex}.pdf")
         pdf_file.save(temp_path)
 
+        ticket = h_file.ticket
+
         # Using your OCR helper for Hamleys Invoices
         extracted = extract_vinculum_invoice_fields(temp_path) 
         print("Extracted_vinculum",extracted)
@@ -545,6 +547,26 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
 
             }
             invoice_data.comparison_result = comparison
+
+
+        net_amt = float(extracted.get("net_amount") or 0)
+        recipient_email = ticket.requester.email if ticket.requester else None
+        
+        if net_amt <= 49999 and recipient_email:
+            email_subject = f"🚚 Action Required: Hamleys Vinculam File Bill Approval | Ticket #{ticket.project_id}"
+            email_html = send_Vinculum_dispatch_approval_mail(
+                user_name=recipient_email,
+                ticket_id=ticket.project_id,
+                project_name=ticket.project_name,
+                eway_bill_no=extracted.get("ro_number"),
+                view_url=view_url,
+                deadline_date=ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else "N/A"
+            )
+            send_approval_mail_async(
+                subject=email_subject,
+                recipients=[recipient_email],
+                html_body=email_html
+            )    
 
         db.session.commit()
 
@@ -748,7 +770,7 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
         if net_amt > 49999 and recipient_email:
             email_subject = f"🚚 Action Required: Hamleys E-Way Bill Approval | Ticket #{ticket.project_id}"
             email_html = send_ewaybill_dispatch_approval_mail(
-                user_name="modiutsav2003@gmail.com",
+                user_name=recipient_email,
                 ticket_id=ticket.project_id,
                 project_name=ticket.project_name,
                 eway_bill_no=extracted.get("eway_bill_no"),
@@ -757,7 +779,7 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
             )
             send_approval_mail_async(
                 subject=email_subject,
-                recipients=["modiutsav2003@gmail.com"],
+                recipients=[recipient_email],
                 html_body=email_html
             )
 
