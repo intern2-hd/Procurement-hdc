@@ -55,6 +55,7 @@ interface FormFieldConfig {
   label: string;
   type: string;
   initialValue: any;
+  options?: string[];
 }
 
 interface ProductFormState {
@@ -572,17 +573,33 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   .map((fieldConfig) => (
                     <div className="space-y-2" key={fieldConfig.name}>
                       <Label htmlFor={fieldConfig.name}>{fieldConfig.label}</Label>
-                      <Input
-                        id={fieldConfig.name}
-                        type={fieldConfig.type === "number" ? "number" : "text"}
-                        value={formState[fieldConfig.name] ?? ""}
-                        onChange={(e) => {
-                          let v = e.target.value;
-                          // if sku -> auto uppercase
-                          if (fieldConfig.name === "sku") v = v.toUpperCase();
-                          handleFormChange(fieldConfig.name, v);
-                        }}
-                      />
+                      {fieldConfig.type === "select" ? (
+                        <Combobox
+                          options={(fieldConfig as any).options.map(
+                            (opt: string) => ({
+                              value: opt,
+                              label: opt,
+                            }),
+                          )}
+                          value={formState[fieldConfig.name] ?? ""}
+                          onChange={(value) =>
+                            handleFormChange(fieldConfig.name, value)
+                          }
+                          placeholder={`Select ${fieldConfig.label}`}
+                          widthClass="w-full"
+                        />
+                      ) : (
+                        <Input
+                          id={fieldConfig.name}
+                          type={fieldConfig.type === "number" ? "number" : "text"}
+                          value={formState[fieldConfig.name] ?? ""}
+                          onChange={(e) => {
+                            let v = e.target.value;
+                            if (fieldConfig.name === "sku") v = v.toUpperCase();
+                            handleFormChange(fieldConfig.name, v);
+                          }}
+                        />
+                      )}
                     </div>
                   ))}
               </div>

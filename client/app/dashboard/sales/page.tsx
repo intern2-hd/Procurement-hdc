@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState, useRef, useMemo } from "react";
+import { motion, useMotionValue, useTransform } from "framer-motion";
 import { format } from "date-fns";
 import React from "react";
 import {
@@ -12,7 +13,8 @@ import {
   Trophy,
 } from "lucide-react";
 import formatDistanceToNow from "date-fns/formatDistanceToNow";
-import Top80ProductCard from "@/components/Top80ProductCard";
+// import Top80ProductCard from "@/components/Top80ProductCard";
+import VirtualizedProductRow from "@/components/VirtualizedProductRow";
 import { SalesService, ProductTagsService } from "@/middleware";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import {
@@ -1627,17 +1629,12 @@ const SalesDashboardPage = () => {
                         </div>
                       </div>
                     </div>
-                    <div className="flex gap-4 overflow-x-auto pb-4 px-1 no-scrollbar">
-                      {row.products.map((prod, idx) => (
-                        <Top80ProductCard
-                          key={`${row.channel}-${prod.sku}`}
-                          prod={prod}
-                          top80Metric={top80Metric}
-                          top80Period={top80Period}
-                          formatINRCompact={formatINRCompact}
-                        />
-                      ))}
-                    </div>
+                    <VirtualizedProductRow
+                      products={row.products}
+                      top80Metric={top80Metric}
+                      top80Period={top80Period}
+                      formatINRCompact={formatINRCompact}
+                    />
                   </div>
                 ))}
               </div>

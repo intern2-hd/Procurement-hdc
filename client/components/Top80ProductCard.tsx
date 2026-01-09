@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { Package } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,7 @@ interface ProductCardProps {
 const Top80ProductCard = React.memo(
   ({ prod, top80Metric, top80Period, formatINRCompact }: ProductCardProps) => {
     // 1. Determine Min Stock for alerts
+    const [showPreview, setShowPreview] = useState(false);
     const minStock = useMemo(() => {
       if (!prod.min_max) return 0;
       const parts = prod.min_max.split("/");
@@ -64,73 +65,57 @@ const Top80ProductCard = React.memo(
     return (
       <div className="min-w-[240px] max-w-[240px] bg-card border rounded-2xl p-4 shadow-sm hover:shadow-md hover:border-primary/40 transition-all flex flex-col gap-4">
         {/* Image Section */}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className="relative h-32 w-full rounded-xl overflow-hidden bg-muted group cursor-zoom-in">
-              {prod.image ? (
-                <img
-                  src={prod.image}
-                  loading="lazy"
-                  className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                  alt={prod.name}
-                />
-              ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center bg-muted text-muted-foreground">
-                  <Package className="w-8 h-8 opacity-20" />
-                  <span className="text-[10px] mt-1 font-medium opacity-40">
-                    No Image
-                  </span>
-                </div>
-              )}
-              <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-md text-white px-2 py-1 rounded-lg text-[10px] font-black border border-white/20 z-10">
-                #{prod.original_rank}
-              </div>
+        <div
+          onClick={() => setShowPreview(true)}
+          className="relative h-32 w-full rounded-xl overflow-hidden bg-muted group cursor-zoom-in"
+        >
+          {prod.image ? (
+            <img
+              src={prod.image}
+              loading="lazy"
+              className="w-full h-full object-cover transition-transform group-hover:scale-105"
+              alt={prod.name}
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center bg-muted text-muted-foreground">
+              <Package className="w-8 h-8 opacity-20" />
+              <span className="text-[10px] mt-1 font-medium opacity-40">
+                No Image
+              </span>
+            </div>
+          )}
+          <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-md text-white px-2 py-1 rounded-lg text-[10px] font-black border border-white/20 z-10">
+            #{prod.original_rank}
+          </div>
 
-              {/* Status Tags */}
-              <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1.5 z-10">
-                {prod.value_tag && (
-                  <span
-                    className={cn(
-                      "px-2 py-0.5 rounded-full text-[8px] font-bold border shadow-lg",
-                      prod.value_tag === "HIGH"
-                        ? "bg-green-500 border-green-400 text-white"
-                        : "bg-orange-600 border-orange-400 text-white",
-                    )}
-                  >
-                    {prod.value_tag} VALUE
-                  </span>
+          {/* Status Tags */}
+          <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1.5 z-10">
+            {prod.value_tag && (
+              <span
+                className={cn(
+                  "px-2 py-0.5 rounded-full text-[8px] font-bold border shadow-lg",
+                  prod.value_tag === "HIGH"
+                    ? "bg-green-500 border-green-400 text-white"
+                    : "bg-orange-600 border-orange-400 text-white",
                 )}
-                {prod.utilization_tag && (
-                  <span
-                    className={cn(
-                      "px-2 py-0.5 rounded-full text-[8px] font-bold border shadow-lg",
-                      prod.utilization_tag === "HIGH"
-                        ? "bg-green-500 border-green-400 text-white"
-                        : "bg-orange-600 border-orange-400 text-white",
-                    )}
-                  >
-                    {prod.utilization_tag} UTIL
-                  </span>
+              >
+                {prod.value_tag} VALUE
+              </span>
+            )}
+            {prod.utilization_tag && (
+              <span
+                className={cn(
+                  "px-2 py-0.5 rounded-full text-[8px] font-bold border shadow-lg",
+                  prod.utilization_tag === "HIGH"
+                    ? "bg-green-500 border-green-400 text-white"
+                    : "bg-orange-600 border-orange-400 text-white",
                 )}
-              </div>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent
-            side="right"
-            align="start"
-            className="p-0 border-none bg-transparent shadow-2xl"
-          >
-            <div className="relative w-64 h-64 overflow-hidden rounded-lg border-2 border-border bg-card">
-              {prod.image && (
-                <img
-                  src={prod.image}
-                  className="w-full h-full object-cover"
-                  alt=""
-                />
-              )}
-            </div>
-          </TooltipContent>
-        </Tooltip>
+              >
+                {prod.utilization_tag} UTIL
+              </span>
+            )}
+          </div>
+        </div>
 
         {/* Info Section */}
         <div className="space-y-1">
@@ -196,6 +181,19 @@ const Top80ProductCard = React.memo(
             </span>
           </div>
         </div>
+        {showPreview && (
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center">
+            <div className="bg-card p-4 rounded-lg max-w-md">
+              <img src={prod.image} className="w-full h-full object-contain" />
+              <button
+                onClick={() => setShowPreview(false)}
+                className="mt-3 w-full text-sm font-bold text-primary"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   },
