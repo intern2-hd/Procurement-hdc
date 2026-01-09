@@ -96,7 +96,7 @@ type MessageState = {
 const productSchema = z.object({
   sku: z.string().min(1, "SKU is required"),
   id: z.number().optional(),
-  name:z.string().nullable().optional(),
+  name: z.string().nullable().optional(),
 
   // Required fields
   // name: z.string().min(1, "Name is required"),
@@ -115,7 +115,7 @@ const productSchema = z.object({
   barcode: z.string().nullable().optional(),
   fnsku: z.string().nullable().optional(),
   asin: z.string().nullable().optional(),
-  blinkit_item_code:z.string().nullable().optional(),
+  blinkit_item_code: z.string().nullable().optional(),
   myntra_style_id: z.string().nullable().optional(),
   nykaa_style_id: z.string().nullable().optional(),
   nykaa_fashion_style_id: z.string().nullable().optional(),
@@ -311,11 +311,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [editSaving, setEditSaving] = useState(false);
 
   const [productFiles, setProductFiles] = useState<
-  { filename: string; url: string; onedrive_id: string }[]
->([]);
+    { filename: string; url: string; onedrive_id: string }[]
+  >([]);
 
-const [isUploadingFile, setIsUploadingFile] = useState(false);
-
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
 
   useEffect(() => {
     const loadSkus = async () => {
@@ -390,9 +389,6 @@ const [isUploadingFile, setIsUploadingFile] = useState(false);
       }
     });
 
-   
-
-
     // Call the original handler to update the form state with the new array
     const handleBombingFormChange = (field: string, value: any) => {
       if (field === "bombingData") {
@@ -418,7 +414,7 @@ const [isUploadingFile, setIsUploadingFile] = useState(false);
     { name: "description", label: "Description", type: "text" },
     { name: "barcode", label: "EAN(barcode)", type: "text" },
     { name: "asin", label: "ASIN(Amazon)", type: "text" },
-    { name: "blinkit_item_code", label: "Blinkit Item Code", type: "text"},
+    { name: "blinkit_item_code", label: "Blinkit Item Code", type: "text" },
     { name: "myntra_style_id", label: "Myntra Style Code", type: "text" },
     { name: "nykaa_style_id", label: "Nykaa Style Code", type: "text" },
     {
@@ -433,7 +429,12 @@ const [isUploadingFile, setIsUploadingFile] = useState(false);
     { name: "landing_price", label: "Langing Price", type: "number" },
     { name: "cogs", label: "Cogs", type: "number" },
     { name: "asp", label: "ASP", type: "number" },
-    { name: "unit_of_measure", label: "Unit of Measure", type: "text" },
+    {
+      name: "unit_of_measure",
+      label: "Unit of Measure",
+      type: "select",
+      options: ["Grms", "kg", "Mtr", "Nos", "PCS", "Set"],
+    },
     { name: "material", label: "Material", type: "text" },
     { name: "weight", label: "Weight", type: "number" },
     { name: "height_dimension", label: "Height", type: "number" },
@@ -941,8 +942,6 @@ const [isUploadingFile, setIsUploadingFile] = useState(false);
     );
   }
 
-  
-
   // useEffect(() => {
   //   if (!id) return;
   //   setLoading(true);
@@ -1119,44 +1118,43 @@ const [isUploadingFile, setIsUploadingFile] = useState(false);
     loadProductBombingData(id); // reset BOM data too
   };
 
+  const handleFileUpload = async (file: File) => {
+    if (!file) return;
 
-   const handleFileUpload = async (file: File) => {
-  if (!file) return;
+    setIsUploadingFile(true);
 
-  setIsUploadingFile(true);
+    try {
+      const res = await ProductsService.uploadTechFile(
+        product.id,
+        file, // ✅ PASS FILE DIRECTLY
+      );
 
-  try {
-    const res = await ProductsService.uploadTechFile(
-      product.id,
-      file // ✅ PASS FILE DIRECTLY
-    );
+      setProductFiles((prev) => [
+        ...prev,
+        {
+          filename: res.file.filename,
+          url: res.file.view_url,
+          onedrive_id: res.file.onedrive_id,
+        },
+      ]);
+    } catch (e) {
+      toast.error("Failed to upload file");
+    } finally {
+      setIsUploadingFile(false);
+    }
+  };
 
-    setProductFiles((prev) => [
-      ...prev,
-      {
-        filename: res.file.filename,
-        url: res.file.view_url,
-        onedrive_id: res.file.onedrive_id,
-      },
-    ]);
-  } catch (e) {
-    toast.error("Failed to upload file");
-  } finally {
-    setIsUploadingFile(false);
-  }
-};
-
-
-useEffect(()=>{
-  if(product?.techpack_pdf_url){
-    setProductFiles([
-      {filename: product.techpack_pdf_filename,
-      url: product.techpack_pdf_url,
-      onedrive_id: product.techpack_pdf_onedrive_id,}
-    ])
-  }
-},[product])
-
+  useEffect(() => {
+    if (product?.techpack_pdf_url) {
+      setProductFiles([
+        {
+          filename: product.techpack_pdf_filename,
+          url: product.techpack_pdf_url,
+          onedrive_id: product.techpack_pdf_onedrive_id,
+        },
+      ]);
+    }
+  }, [product]);
 
   const handleSave = async () => {
     try {
@@ -1350,18 +1348,33 @@ useEffect(()=>{
               <div key={field.name} className="space-y-2">
                 <Label className="font-semibold">{field.label}:</Label>
                 {isEditing ? (
-                  <Input
-                    type={field.type}
-                    value={formState?.[field.name] ?? ""}
-                    onChange={(e) =>
-                      handleChange(
-                        field.name as keyof ProductForm,
-                        field.type === "number"
-                          ? Number(e.target.value)
-                          : e.target.value,
-                      )
-                    }
-                  />
+                  // CHECK FOR SELECT TYPE HERE
+                  field.type === "select" ? (
+                    <Combobox
+                      options={(field as any).options.map((opt: string) => ({
+                        label: opt,
+                        value: opt,
+                      }))}
+                      value={formState?.[field.name as keyof ProductForm] || ""}
+                      onChange={(value) =>
+                        handleChange(field.name as keyof ProductForm, value)
+                      }
+                      placeholder={`Select ${field.label}`}
+                    />
+                  ) : (
+                    <Input
+                      type={field.type}
+                      value={formState?.[field.name as keyof ProductForm] ?? ""}
+                      onChange={(e) =>
+                        handleChange(
+                          field.name as keyof ProductForm,
+                          field.type === "number"
+                            ? Number(e.target.value)
+                            : e.target.value,
+                        )
+                      }
+                    />
+                  )
                 ) : (
                   <p className="text-muted-foreground">
                     {product?.[field.name] !== "" && product?.[field.name] !== 0
@@ -2138,94 +2151,86 @@ useEffect(()=>{
       )}
 
       {/* ---------------- PRODUCT FILES SECTION ---------------- */}
-<div className="mt-6 space-y-4">
-  {/* Header */}
-  <div className="flex items-center justify-between">
-    <Label className="text-base font-semibold">Product TechPack File</Label>
+      <div className="mt-6 space-y-4">
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <Label className="text-base font-semibold">Product TechPack File</Label>
+        </div>
 
-    
-  </div>
-
-  {/* Upload Section (only when no file) */}
-  {productFiles.length === 0 && (
-    <label
-      htmlFor="product-file-upload"
-      className="flex flex-col items-center justify-center gap-2
+        {/* Upload Section (only when no file) */}
+        {productFiles.length === 0 && (
+          <label
+            htmlFor="product-file-upload"
+            className="flex flex-col items-center justify-center gap-2
         border-2 border-dashed rounded-lg p-6 cursor-pointer
         hover:border-primary hover:bg-primary/5 transition"
-    >
-      <Upload className="w-6 h-6 text-muted-foreground" />
-      <p className="text-sm font-medium">
-        Click to upload or drag & drop
-      </p>
-      <p className="text-xs text-muted-foreground">
-        PDF, DOC, DOCX, XLS, XLSX (Max 10MB)
-      </p>
-
-      <input
-        id="product-file-upload"
-        type="file"
-        accept=".pdf,.doc,.docx,.xls,.xlsx"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) handleFileUpload(file);
-        }}
-        disabled={isUploadingFile}
-      />
-    </label>
-  )}
-
-  {/* Uploading State */}
-  {isUploadingFile && (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-      <RefreshCw className="w-4 h-4 animate-spin" />
-      Uploading file...
-    </div>
-  )}
-
-  {/* Uploaded Files */}
-  {productFiles.length > 0 && (
-    <div className="space-y-2">
-      {productFiles.map((file, index) => (
-        <div
-          key={index}
-          className="flex items-center justify-between
-            rounded-lg border p-3 bg-muted/40"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <FileText className="w-5 h-5 text-primary shrink-0" />
-            <div className="min-w-0">
-              <p className="text-sm font-medium truncate">
-                {file.filename}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Stored in OneDrive
-              </p>
-            </div>
-          </div>
-
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => window.open(file.url, "_blank")}
           >
-            View
-          </Button>
-        </div>
-      ))}
-    </div>
-  )}
+            <Upload className="w-6 h-6 text-muted-foreground" />
+            <p className="text-sm font-medium">Click to upload or drag & drop</p>
+            <p className="text-xs text-muted-foreground">
+              PDF, DOC, DOCX, XLS, XLSX (Max 10MB)
+            </p>
 
-  {/* Empty State */}
-  {productFiles.length === 0 && !isUploadingFile && (
-    <p className="text-xs text-muted-foreground text-center">
-      No product files uploaded yet
-    </p>
-  )}
-</div>
+            <input
+              id="product-file-upload"
+              type="file"
+              accept=".pdf,.doc,.docx,.xls,.xlsx"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleFileUpload(file);
+              }}
+              disabled={isUploadingFile}
+            />
+          </label>
+        )}
 
+        {/* Uploading State */}
+        {isUploadingFile && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <RefreshCw className="w-4 h-4 animate-spin" />
+            Uploading file...
+          </div>
+        )}
 
+        {/* Uploaded Files */}
+        {productFiles.length > 0 && (
+          <div className="space-y-2">
+            {productFiles.map((file, index) => (
+              <div
+                key={index}
+                className="flex items-center justify-between
+            rounded-lg border p-3 bg-muted/40"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <FileText className="w-5 h-5 text-primary shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{file.filename}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Stored in OneDrive
+                    </p>
+                  </div>
+                </div>
+
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => window.open(file.url, "_blank")}
+                >
+                  View
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Empty State */}
+        {productFiles.length === 0 && !isUploadingFile && (
+          <p className="text-xs text-muted-foreground text-center">
+            No product files uploaded yet
+          </p>
+        )}
+      </div>
 
       {/* New BOM Data Table Section */}
       <Card className="mt-6 relative">

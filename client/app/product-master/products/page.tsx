@@ -239,8 +239,9 @@ function ProductsPage() {
     {
       name: "unit_of_measure",
       label: "Unit of Measure",
-      type: "text",
+      type: "select",
       initialValue: "",
+      options: ["Grms", "kg", "Mtr", "Nos", "PCS", "Set"],
     },
     { name: "material", label: "Material", type: "text", initialValue: "" },
     { name: "weight", label: "Weight", type: "number", initialValue: 0 },
