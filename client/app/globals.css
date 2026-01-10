@@ -65,6 +65,26 @@
     --ring: 240 4.9% 83.9%;
   }
 }
+@layer utilities {
+  /* Snap alignment for horizontal lists */
+  .snap-x {
+    scroll-snap-type: x mandatory;
+  }
+
+  .snap-start {
+    scroll-snap-align: start;
+  }
+
+  /* Smooth scrolling specifically for JS-triggered movements */
+  .scroll-smooth {
+    scroll-behavior: smooth;
+  }
+
+  /* Optimize for GPU - reduces jank during fast scrolls */
+  .will-change-transform {
+    will-change: transform;
+  }
+}
 
 @layer base {
   * {
@@ -127,6 +147,15 @@
     /* IE and Edge */
     scrollbar-width: none;
     /* Firefox */
+  }
+  .scroll-mask {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 40px,
+      black calc(100% - 40px),
+      transparent
+    );
   }
 }
 .card-unroll {

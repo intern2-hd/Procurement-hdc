@@ -73,7 +73,7 @@ const Top80ProductCard = React.memo(
             <img
               src={prod.image}
               loading="lazy"
-              className="w-full h-full object-cover transition-transform group-hover:scale-105"
+              className="w-full h-full object-cover transition-transform hover:scale-105"
               alt={prod.name}
             />
           ) : (
