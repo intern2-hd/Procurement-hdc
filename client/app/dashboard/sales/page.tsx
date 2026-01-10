@@ -1,9 +1,9 @@
 "use client";
 
 import { FormEvent, useEffect, useState, useRef, useMemo } from "react";
-import { motion, useMotionValue, useTransform } from "framer-motion";
 import { format } from "date-fns";
 import React from "react";
+import { useTransition } from "react";
 import {
   Calendar as CalendarIcon,
   TrendingUp,
@@ -105,328 +105,470 @@ const CHANNEL_ORDER = [
   "Myntraa",
 ];
 
-const MTDSalesTable = ({
-  data,
-  fullData,
-  channels: rawChannels,
-  sortConfig,
-  onSort,
-}: any) => {
-  const channels = useMemo(() => {
-    return [...rawChannels].sort((a, b) => {
-      const indexA = CHANNEL_ORDER.findIndex(
-        (name) => name.toLowerCase() === a.toLowerCase(),
-      );
-      const indexB = CHANNEL_ORDER.findIndex(
-        (name) => name.toLowerCase() === b.toLowerCase(),
-      );
-      return (indexA === -1 ? 99 : indexA) - (indexB === -1 ? 99 : indexB);
-    });
-  }, [rawChannels]);
-
-  const toggleSort = (key: string) => {
-    onSort({
-      key,
-      direction:
-        sortConfig.key === key && sortConfig.direction === "desc" ? "asc" : "desc",
-    });
-  };
-
-  // 2. Calculate Column Totals using FULL DATA
-  const columnTotals = useMemo(() => {
-    return channels.map((ch: string) => {
-      let totalSales = 0;
-      let totalTarget = 0;
-      // We iterate over the entire filtered set here
-      fullData.forEach((item: any) => {
-        const chan = item.channels.find((c: any) => c.channel_name === ch);
-        totalSales += chan?.revenue_mtd || 0;
-        totalTarget += chan?.target || 0;
+const MTDSalesTable = React.memo(
+  ({
+    data,
+    fullData,
+    channels: rawChannels,
+    sortConfig,
+    onSort,
+    progressDate,
+  }: any) => {
+    const channels = useMemo(() => {
+      return [...rawChannels].sort((a, b) => {
+        const indexA = CHANNEL_ORDER.findIndex(
+          (name) => name.toLowerCase() === a.toLowerCase(),
+        );
+        const indexB = CHANNEL_ORDER.findIndex(
+          (name) => name.toLowerCase() === b.toLowerCase(),
+        );
+        return (indexA === -1 ? 99 : indexA) - (indexB === -1 ? 99 : indexB);
       });
-      return { totalSales, totalTarget };
-    });
-  }, [fullData, channels]);
+    }, [rawChannels]);
 
-  // 3. Calculate Grand Totals using FULL DATA
-  const grandTotals = useMemo(() => {
-    const sales = fullData.reduce(
-      (acc: number, curr: any) => acc + (curr.rowTotalSales || 0),
-      0,
-    );
-    const target = fullData.reduce(
-      (acc: number, curr: any) => acc + (curr.rowTotalTarget || 0),
-      0,
-    );
-    return { sales, target };
-  }, [fullData]);
+    const toggleSort = (key: string) => {
+      onSort({
+        key,
+        direction:
+          sortConfig.key === key && sortConfig.direction === "desc"
+            ? "asc"
+            : "desc",
+      });
+    };
 
-  const SortIcon = ({ columnKey }: { columnKey: string }) => {
-    return (
-      // Use an inline-flex container to keep the arrow and text on the same line
-      <span className="inline-flex items-center justify-center h-full ml-1">
-        {sortConfig.key !== columnKey ? (
-          <span className="opacity-30">↕</span>
-        ) : (
-          <span className="text-primary">
-            {sortConfig.direction === "asc" ? "↑" : "↓"}
-          </span>
-        )}
-      </span>
-    );
-  };
+    // 2. Calculate Column Totals using FULL DATA
+    const columnTotals = useMemo(() => {
+      return channels.map((ch: string) => {
+        let totalSales = 0;
+        let totalTarget = 0;
+        // We iterate over the entire filtered set here
+        fullData.forEach((item: any) => {
+          const chan = item.channels.find((c: any) => c.channel_name === ch);
+          totalSales += chan?.revenue_mtd || 0;
+          totalTarget += chan?.target || 0;
+        });
+        return { totalSales, totalTarget };
+      });
+    }, [fullData, channels]);
 
-  return (
-    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-sm">
-      <div className="overflow-x-auto no-scrollbar max-h-[700px]">
-        <table className="w-full text-[13px] text-left border-separate border-spacing-0">
-          <thead className="sticky top-0 z-30">
-            <tr className="sticky top-0 z-30 bg-neutral-50 dark:bg-neutral-800/95 backdrop-blur-sm">
-              <th
-                className="w-[180px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px] cursor-pointer "
-                onClick={() => toggleSort("sku")}
-              >
-                SKU <SortIcon columnKey="sku" />
-              </th>
-              <th className="w-[140px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px]">
-                Owner
-              </th>
-              {/* Overall Total Header Group */}
-              <th
-                colSpan={2}
-                className="p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center bg-indigo-50/50 dark:bg-indigo-500/10 font-black text-indigo-700 dark:text-indigo-400 uppercase tracking-widest text-[11px]"
-              >
-                Overall Total
-              </th>
-              {channels.map((ch: string, idx: number) => (
-                <th
-                  key={ch}
-                  colSpan={2}
+    // 3. Calculate Grand Totals using FULL DATA
+    const grandTotals = useMemo(() => {
+      const sales = fullData.reduce(
+        (acc: number, curr: any) => acc + (curr.rowTotalSales || 0),
+        0,
+      );
+      const target = fullData.reduce(
+        (acc: number, curr: any) => acc + (curr.rowTotalTarget || 0),
+        0,
+      );
+      return { sales, target };
+    }, [fullData]);
+
+    const ProgressCircle = React.memo(
+      ({
+        target,
+        sales,
+        progressDate,
+      }: {
+        target: number;
+        sales: number;
+        progressDate: string;
+      }) => {
+        const metrics = useMemo(() => {
+          if (!target || target <= 0) return null;
+
+          const date = new Date(progressDate);
+          const dayOfMonth = date.getDate();
+          const daysInMonth = new Date(
+            date.getFullYear(),
+            date.getMonth() + 1,
+            0,
+          ).getDate();
+
+          const paceTarget = (target / daysInMonth) * dayOfMonth;
+          const percentage = paceTarget > 0 ? (sales / paceTarget) * 100 : 0;
+
+          let colorClass = "text-rose-500";
+          if (percentage >= 100) colorClass = "text-emerald-500";
+          else if (percentage >= 85) colorClass = "text-amber-500";
+
+          return { percentage, paceTarget, colorClass };
+        }, [target, sales, progressDate]);
+
+        if (!metrics)
+          return <span className="text-[9px] text-neutral-400">No Target</span>;
+
+        const radius = 23; // Slightly larger for better visibility
+        const circumference = 2 * Math.PI * radius;
+        const strokeDashoffset =
+          circumference - (Math.min(metrics.percentage, 100) / 100) * circumference;
+
+        return (
+          <div className="flex flex-col items-center gap-1 group p-2">
+            <div className="relative flex items-center justify-center w-14 h-14">
+              {/* Progress Ring */}
+              <svg className="absolute inset-0 w-full h-full -rotate-90">
+                <circle
+                  cx="28"
+                  cy="28"
+                  r={radius}
+                  stroke="currentColor"
+                  strokeWidth="4"
+                  fill="transparent"
+                  className="text-neutral-100 dark:text-neutral-800"
+                />
+                <circle
+                  cx="28"
+                  cy="28"
+                  r={radius}
+                  stroke="currentColor"
+                  strokeWidth="4"
+                  fill="transparent"
+                  strokeDasharray={circumference}
+                  style={{ strokeDashoffset }}
+                  strokeLinecap="round"
                   className={cn(
-                    "p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center font-bold uppercase tracking-widest text-[11px]",
-                    idx % 2 === 0
-                      ? "bg-neutral-100/50 dark:bg-white/5"
-                      : "bg-transparent", // Visual Channel Difference
+                    "transition-all duration-700 ease-in-out",
+                    metrics.colorClass,
                   )}
-                >
-                  {ch}
-                </th>
-              ))}
-            </tr>
+                />
+              </svg>
 
-            <tr className="sticky top-[50px] z-30 bg-neutral-100 dark:bg-neutral-900 text-[10px] font-bold uppercase text-neutral-500">
-              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-900 z-30">
-                Product Name
-              </th>
-              <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-100 dark:bg-neutral-900 z-30">
-                Category
-              </th>
-
-              {/* Sortable Sales Header */}
-              <th
-                className={cn(
-                  "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-indigo-600 transition-colors bg-indigo-50/30 dark:bg-indigo-500/5",
-                  sortConfig.key === "total_sales" &&
-                    "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50 dark:bg-indigo-500/20",
-                )}
-                onClick={() => toggleSort("total_sales")}
-              >
-                <div className="flex items-center justify-end gap-1">
-                  Sales <SortIcon columnKey="total_sales" />
-                </div>
-              </th>
-
-              {/* Sortable Target Header */}
-              <th
-                className={cn(
-                  "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-indigo-600 transition-colors bg-indigo-50/30 dark:bg-indigo-500/5",
-                  sortConfig.key === "total_target" &&
-                    "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50 dark:bg-indigo-500/20",
-                )}
-                onClick={() => toggleSort("total_target")}
-              >
-                <div className="flex items-center justify-end gap-1">
-                  Target <SortIcon columnKey="total_target" />
-                </div>
-              </th>
-
-              {channels.map((ch: string, idx: number) => (
-                <React.Fragment key={ch}>
-                  <th
-                    className={cn(
-                      "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
-                      idx % 2 === 0 && "bg-neutral-100/50 dark:bg-white/5",
-                      sortConfig.key === `${ch}_sales` &&
-                        "bg-primary/10 text-primary",
-                    )}
-                    onClick={() => toggleSort(`${ch}_sales`)}
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      Sales <SortIcon columnKey={`${ch}_sales`} />
-                    </div>
-                  </th>
-                  <th
-                    className={cn(
-                      "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
-                      idx % 2 === 0 && "bg-neutral-100/50 dark:bg-white/5",
-                      sortConfig.key === `${ch}_target` &&
-                        "bg-primary/10 text-primary",
-                    )}
-                    onClick={() => toggleSort(`${ch}_target`)}
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      Target <SortIcon columnKey={`${ch}_target`} />
-                    </div>
-                  </th>
-                </React.Fragment>
-              ))}
-            </tr>
-            <tr className="sticky top-[88px] z-20 bg-neutral-100 dark:bg-neutral-800 font-bold border-b-2 border-neutral-300 dark:border-neutral-600 shadow-[0_2px_5px_-2px_rgba(0,0,0,0.1)]">
-              <td
-                // Increase z-index here too so it stays above the SKU column when scrolling right
-                className="p-4 border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-800 z-25 text-neutral-900 dark:text-white"
-                colSpan={2}
-              >
-                <span className="flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
-                  Channel Totals (All {fullData.length} SKUs)
+              {/* Center Content: Current Sales */}
+              <div className="z-10 flex flex-col items-center justify-center text-center">
+                <span className="text-[10px] font-bold leading-none tracking-tighter">
+                  {formatINRCompact(sales)}
                 </span>
-              </td>
-              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right text-indigo-600 dark:text-indigo-400 font-mono text-sm tracking-tight bg-indigo-50/80 dark:bg-indigo-500/10">
-                {formatINRCompact(grandTotals.sales)}
-              </td>
-              <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-600 dark:text-neutral-300 text-sm bg-indigo-50/80 dark:bg-indigo-500/10">
-                {formatINRCompact(grandTotals.target)}
-              </td>
-              {columnTotals.map((tot: any, i: number) => (
-                <React.Fragment key={i}>
-                  <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-sm text-neutral-900 dark:text-neutral-100">
-                    {formatINRCompact(tot.totalSales)}
-                  </td>
-                  <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-400 dark:text-neutral-500 text-sm opacity-70">
-                    {formatINRCompact(tot.totalTarget)}
-                  </td>
-                </React.Fragment>
-              ))}
-            </tr>
-          </thead>
+                <div className="h-[1px] w-6 bg-neutral-300 my-0.5" />
+                <span className="text-[8px] font-medium opacity-60 leading-none tracking-tighter">
+                  {formatINRCompact(metrics.paceTarget)}
+                </span>
+              </div>
 
-          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-            {data.map((item: any) => (
-              <tr key={item.sku} className=" transition-colors group">
-                <td className="p-4 bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-0 bg-white dark:bg-neutral-900 z-10  transition-colors">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-bold">{item.sku}</span>
-                        <span className="text-[11px] text-neutral-500 truncate w-[140px]">
-                          {item.product_name}
-                        </span>
-                      </div>
-                    </TooltipTrigger>
+              {/* Tooltip on Hover */}
+              {/* <span className="absolute invisible group-hover:visible z-50 bg-neutral-900 text-white text-[10px] py-1 px-2 rounded -top-8 whitespace-nowrap shadow-xl">
+          MTD Target: {formatINRCompact(target)}
+        </span> */}
+            </div>
 
-                    {/* ADD THIS PORTAL COMPONENT */}
-                    <TooltipPortal>
-                      <TooltipContent
-                        side="right"
-                        align="start"
-                        sideOffset={10} // Adds a small gap between the cell and the image
-                        className="z-[100] p-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 shadow-2xl rounded-lg overflow-hidden"
-                      >
-                        <div className="relative w-56 h-56 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
-                          {item.image_url ? (
-                            <img
-                              src={item.image_url}
-                              alt={item.product_name}
-                              className="w-full h-full object-contain p-2"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="flex flex-col items-center gap-2 text-neutral-400">
-                              <Package className="w-8 h-8 opacity-20" />
-                              <span className="text-[10px] font-medium uppercase tracking-tighter">
-                                No Preview
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                        <div className="p-2 border-t border-neutral-100 dark:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-900/50">
-                          <p className="text-[10px] font-bold text-neutral-900 dark:text-neutral-100 truncate w-52">
-                            {item.product_name}
-                          </p>
-                        </div>
-                      </TooltipContent>
-                    </TooltipPortal>
-                  </Tooltip>
-                </td>
-                <td className="p-4  bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-[180px] bg-white dark:bg-neutral-900 z-10 transition-colors text-neutral-600">
-                  {item.sales_owner || "—"}
-                </td>
+            {/* Percentage Label Below Circle */}
+            <span
+              className={cn(
+                "text-[10px] font-black tracking-widest leading-none",
+                metrics.colorClass,
+              )}
+            >
+              {metrics.percentage.toFixed(0)}%
+            </span>
+          </div>
+        );
+      },
+    );
 
-                {/* Overall Total Cells */}
-                <td
-                  className={cn(
-                    "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50/20 dark:bg-indigo-500/5 font-mono text-[14px]",
-                    sortConfig.key === "total_sales" &&
-                      "bg-indigo-100 dark:bg-indigo-500/20",
-                  )}
+    const SortIcon = ({ columnKey }: { columnKey: string }) => {
+      return (
+        // Use an inline-flex container to keep the arrow and text on the same line
+        <span className="inline-flex items-center justify-center h-full ml-1">
+          {sortConfig.key !== columnKey ? (
+            <span className="opacity-30">↕</span>
+          ) : (
+            <span className="text-primary">
+              {sortConfig.direction === "asc" ? "↑" : "↓"}
+            </span>
+          )}
+        </span>
+      );
+    };
+
+    return (
+      <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-sm">
+        <div className="overflow-x-auto no-scrollbar max-h-[700px]">
+          <table className="w-full text-[13px] text-left border-separate border-spacing-0">
+            <thead className="sticky top-0 z-30">
+              <tr className="sticky top-0 z-30 bg-neutral-50 dark:bg-neutral-800/95 backdrop-blur-sm">
+                <th
+                  className="w-[180px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px] cursor-pointer "
+                  onClick={() => toggleSort("sku")}
                 >
-                  {formatINRCompact(item.rowTotalSales || 0)}
-                </td>
-                <td
-                  className={cn(
-                    "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-neutral-600 dark:text-neutral-300 bg-indigo-50/20 dark:bg-indigo-500/5 text-[12px] font-semibold", // Darkened color and added semi-bold
-                    sortConfig.key === "total_target" &&
-                      "bg-indigo-100 dark:bg-indigo-500/20",
-                  )}
+                  SKU <SortIcon columnKey="sku" />
+                </th>
+                <th className="w-[140px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px]">
+                  Owner
+                </th>
+                {/* Overall Total Header Group */}
+                <th
+                  colSpan={2}
+                  className="p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center bg-indigo-50/50 dark:bg-indigo-500/10 font-black text-indigo-700 dark:text-indigo-400 uppercase tracking-widest text-[11px]"
                 >
-                  {formatINRCompact(item.rowTotalTarget || 0)}
-                </td>
-
-                {channels.map((ch: string, idx: number) => {
-                  const chanData = item.channels.find(
-                    (c: any) => c.channel_name === ch,
-                  );
-                  const sales = chanData?.revenue_mtd || 0;
-                  const target = chanData?.target || 0;
-                  const isMet = sales >= target && target > 0;
-                  const isAlt = idx % 2 === 0;
-
-                  return (
-                    <React.Fragment key={`${item.sku}_${ch}`}>
-                      <td
-                        className={cn(
-                          "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[13px]",
-                          isAlt && "bg-neutral-100/30 dark:bg-white/5",
-                          isMet
-                            ? "text-emerald-600 dark:text-emerald-400 font-bold"
-                            : "text-neutral-700 dark:text-neutral-300",
-                          sortConfig.key === `${ch}_sales` &&
-                            "bg-primary/5 ring-1 ring-inset ring-primary/20",
-                        )}
-                      >
-                        {sales > 0 ? formatINRCompact(sales) : "—"}
-                      </td>
-                      <td
-                        className={cn(
-                          "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[12px] font-semibold text-neutral-600 dark:text-neutral-300", // Darkened Target Visibility
-                          isAlt && "bg-neutral-100/30 dark:bg-white/5",
-                          sortConfig.key === `${ch}_target` &&
-                            "bg-primary/5 ring-1 ring-inset ring-primary/20",
-                        )}
-                      >
-                        {target > 0 ? formatINRCompact(target) : "0"}
-                      </td>
-                    </React.Fragment>
-                  );
-                })}
+                  Overall Total
+                </th>
+                {channels.map((ch: string, idx: number) => (
+                  <th
+                    key={ch}
+                    colSpan={2}
+                    className={cn(
+                      "p-4 border-b border-r border-neutral-200 dark:border-neutral-700 text-center font-bold uppercase tracking-widest text-[11px]",
+                      idx % 2 === 0
+                        ? "bg-neutral-100/50 dark:bg-white/5"
+                        : "bg-transparent", // Visual Channel Difference
+                    )}
+                  >
+                    {ch}
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+
+              <tr className="sticky top-[50px] z-30 bg-neutral-100 dark:bg-neutral-900 text-[10px] font-bold uppercase text-neutral-500">
+                <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-900 z-30">
+                  Product Name
+                </th>
+                <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-100 dark:bg-neutral-900 z-30">
+                  Category
+                </th>
+
+                {/* Sortable Sales Header */}
+                <th
+                  className={cn(
+                    "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-indigo-600 transition-colors bg-indigo-50/30 dark:bg-indigo-500/5",
+                    sortConfig.key === "total_sales" &&
+                      "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50 dark:bg-indigo-500/20",
+                  )}
+                  onClick={() => toggleSort("total_sales")}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Sales <SortIcon columnKey="total_sales" />
+                  </div>
+                </th>
+
+                {/* Sortable Target Header */}
+                <th
+                  className={cn(
+                    "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-indigo-600 transition-colors bg-indigo-50/30 dark:bg-indigo-500/5",
+                    sortConfig.key === "total_target" &&
+                      "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50 dark:bg-indigo-500/20",
+                  )}
+                  onClick={() => toggleSort("total_target")}
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Target <SortIcon columnKey="total_target" />
+                  </div>
+                </th>
+
+                {channels.map((ch: string, idx: number) => (
+                  <React.Fragment key={ch}>
+                    <th
+                      className={cn(
+                        "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
+                        idx % 2 === 0 && "bg-neutral-100/50 dark:bg-white/5",
+                        sortConfig.key === `${ch}_sales` &&
+                          "bg-primary/10 text-primary",
+                      )}
+                      onClick={() => toggleSort(`${ch}_sales`)}
+                    >
+                      <div className="flex items-center justify-end gap-1">
+                        Sales <SortIcon columnKey={`${ch}_sales`} />
+                      </div>
+                    </th>
+                    <th
+                      className={cn(
+                        "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
+                        idx % 2 === 0 && "bg-neutral-100/50 dark:bg-white/5",
+                        sortConfig.key === `${ch}_target` &&
+                          "bg-primary/10 text-primary",
+                      )}
+                      onClick={() => toggleSort(`${ch}_target`)}
+                    >
+                      <div className="flex items-center justify-end gap-1">
+                        Target <SortIcon columnKey={`${ch}_target`} />
+                      </div>
+                    </th>
+                  </React.Fragment>
+                ))}
+              </tr>
+              <tr className="sticky top-[88px] z-20 bg-neutral-100 dark:bg-neutral-800 font-bold border-b-2 border-neutral-300 dark:border-neutral-600 shadow-[0_2px_5px_-2px_rgba(0,0,0,0.1)]">
+                <td
+                  // Increase z-index here too so it stays above the SKU column when scrolling right
+                  className="p-4 border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-800 z-25 text-neutral-900 dark:text-white"
+                  colSpan={2}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                    Channel Totals (All {fullData.length} SKUs)
+                  </span>
+                </td>
+                <td className="p-2 border-r border-neutral-200 dark:border-neutral-700 bg-indigo-50/80 dark:bg-indigo-500/20">
+                  <ProgressCircle
+                    target={grandTotals.target}
+                    sales={grandTotals.sales}
+                    progressDate={progressDate || new Date().toISOString()}
+                  />
+                </td>
+                <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-600 dark:text-neutral-300 text-sm bg-indigo-50/80 dark:bg-indigo-500/10">
+                  {formatINRCompact(grandTotals.target)}
+                </td>
+                {columnTotals.map((tot: any, i: number) => (
+                  <React.Fragment key={i}>
+                    <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-sm text-neutral-900 dark:text-neutral-100">
+                      {formatINRCompact(tot.totalSales)}
+                    </td>
+                    <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-400 dark:text-neutral-500 text-sm opacity-70">
+                      {formatINRCompact(tot.totalTarget)}
+                    </td>
+                  </React.Fragment>
+                ))}
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+              {data.map((item: any) => (
+                <tr key={item.sku} className=" transition-colors group">
+                  <td className="p-4 bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-0 bg-white dark:bg-neutral-900 z-10  transition-colors">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold">{item.sku}</span>
+                            {/* 1. Added Tags */}
+                            {item.value_tag && (
+                              <span
+                                className={cn(
+                                  "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm",
+                                  item.value_tag === "HIGH"
+                                    ? "bg-green-500 border-green-400 text-white"
+                                    : "bg-orange-600 border-orange-400 text-white",
+                                )}
+                              >
+                                {item.value_tag}
+                              </span>
+                            )}
+                            {item.utilization_tag && (
+                              <span
+                                className={cn(
+                                  "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm",
+                                  item.utilization_tag === "HIGH"
+                                    ? "bg-green-500 border-green-400 text-white"
+                                    : "bg-orange-600 border-orange-400 text-white",
+                                )}
+                              >
+                                {item.utilization_tag}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-neutral-500 truncate w-[140px]">
+                            {item.product_name}
+                          </span>
+                        </div>
+                      </TooltipTrigger>
+
+                      {/* ADD THIS PORTAL COMPONENT */}
+                      <TooltipPortal>
+                        <TooltipContent
+                          side="right"
+                          align="start"
+                          sideOffset={10} // Adds a small gap between the cell and the image
+                          className="z-[100] p-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 shadow-2xl rounded-lg overflow-hidden"
+                        >
+                          <div className="relative w-56 h-56 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
+                            {item.image_url ? (
+                              <img
+                                src={item.image_url}
+                                alt={item.product_name}
+                                className="w-full h-full object-contain p-2"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <div className="flex flex-col items-center gap-2 text-neutral-400">
+                                <Package className="w-8 h-8 opacity-20" />
+                                <span className="text-[10px] font-medium uppercase tracking-tighter">
+                                  No Preview
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          <div className="p-2 border-t border-neutral-100 dark:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-900/50">
+                            <p className="text-[10px] font-bold text-neutral-900 dark:text-neutral-100 truncate w-52">
+                              {item.product_name}
+                            </p>
+                          </div>
+                        </TooltipContent>
+                      </TooltipPortal>
+                    </Tooltip>
+                  </td>
+                  <td className="p-4  bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-[180px] bg-white dark:bg-neutral-900 z-10 transition-colors text-neutral-600">
+                    {item.sales_owner || "—"}
+                  </td>
+
+                  {/* Overall Total Cells */}
+                  <td
+                    className={cn(
+                      "p-2 border-r border-neutral-200 dark:border-neutral-800 bg-indigo-50/10 dark:bg-indigo-500/5",
+                      sortConfig.key === "total_sales" &&
+                        "bg-indigo-100/50 dark:bg-indigo-500/20",
+                    )}
+                  >
+                    <ProgressCircle
+                      target={item.rowTotalTarget}
+                      sales={item.rowTotalSales}
+                      progressDate={progressDate || new Date().toISOString()}
+                    />
+                  </td>
+                  <td
+                    className={cn(
+                      "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-neutral-600 dark:text-neutral-300 bg-indigo-50/20 dark:bg-indigo-500/5 text-[12px] font-semibold", // Darkened color and added semi-bold
+                      sortConfig.key === "total_target" &&
+                        "bg-indigo-100 dark:bg-indigo-500/20",
+                    )}
+                  >
+                    {formatINRCompact(item.rowTotalTarget || 0)}
+                  </td>
+
+                  {channels.map((ch: string, idx: number) => {
+                    const chanData = item.channels.find(
+                      (c: any) => c.channel_name === ch,
+                    );
+                    const sales = chanData?.revenue_mtd || 0;
+                    const target = chanData?.target || 0;
+                    const isMet = sales >= target && target > 0;
+                    const isAlt = idx % 2 === 0;
+
+                    return (
+                      <React.Fragment key={`${item.sku}_${ch}`}>
+                        <td
+                          className={cn(
+                            "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[13px]",
+                            isAlt && "bg-neutral-100/30 dark:bg-white/5",
+                            isMet
+                              ? "text-emerald-600 dark:text-emerald-400 font-bold"
+                              : "text-neutral-700 dark:text-neutral-300",
+                            sortConfig.key === `${ch}_sales` &&
+                              "bg-primary/5 ring-1 ring-inset ring-primary/20",
+                          )}
+                        >
+                          {sales > 0 ? formatINRCompact(sales) : "—"}
+                        </td>
+                        <td
+                          className={cn(
+                            "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[12px] font-semibold text-neutral-600 dark:text-neutral-300", // Darkened Target Visibility
+                            isAlt && "bg-neutral-100/30 dark:bg-white/5",
+                            sortConfig.key === `${ch}_target` &&
+                              "bg-primary/5 ring-1 ring-inset ring-primary/20",
+                          )}
+                        >
+                          {target > 0 ? formatINRCompact(target) : "0"}
+                        </td>
+                      </React.Fragment>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
-  );
-};
+    );
+  },
+);
+MTDSalesTable.displayName = "MTDSalesTable";
 
 const getRelativeTime = (isoString: string | undefined) => {
   if (!isoString || isoString === "Loading...") return "Loading...";
@@ -485,6 +627,7 @@ const SalesDashboardPage = () => {
   const RISK_PER_PAGE = 50;
   const [mtdPage, setMtdPage] = useState(1);
   const MTD_PER_PAGE = 30;
+  const [isPending, startTransition] = useTransition();
 
   // State for what the user is currently selecting ("draft state")
   const [filterSelections, setFilterSelections] = useState({
@@ -555,6 +698,12 @@ const SalesDashboardPage = () => {
       fetchRiskData();
     }
   }, [activeTab]);
+
+  const handleTabChange = (val: string) => {
+    startTransition(() => {
+      setActiveTab(val);
+    });
+  };
 
   // 1. Filter the 6,000+ items based on the global search term
   const filteredRiskData = useMemo(() => {
@@ -728,6 +877,132 @@ const SalesDashboardPage = () => {
         .sort((a, b) => b.activeTotal - a.activeTotal)
     );
   }, [top80RawData, top80Metric, top80Period, searchTerm]);
+
+  // Find the part where you render processedTop80Data and wrap it:
+  const top80Content = useMemo(() => {
+    if (isTop80Loading) return null; // Handle loading state inside memo
+
+    return processedTop80Data.map((row) => (
+      <div key={row.channel} className="space-y-4">
+        <div className="flex items-center gap-3 px-1">
+          <h3 className="text-lg font-bold">{row.channel}</h3>
+          <div className="h-[1px] flex-grow bg-border"></div>
+          <div className="flex items-center gap-0 bg-secondary/50 dark:bg-secondary/20 py-2 rounded-xl border border-border/50 shadow-sm overflow-x-auto no-scrollbar">
+            {/* 1. Standard Operational Metrics */}
+            <div className="flex items-center">
+              <div className="flex flex-col items-end px-4">
+                <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                  No. of Orders
+                </span>
+                <span className="text-[11px] font-bold">
+                  {row.total_orders?.toLocaleString() || 0}
+                </span>
+              </div>
+              <div className="h-5 w-[1px] bg-border/60"></div>
+
+              <div className="flex flex-col items-end px-4">
+                <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                  AOV
+                </span>
+                <span className="text-[11px] font-bold">
+                  {formatINRCompact(row.aov || 0)}
+                </span>
+              </div>
+              <div className="h-5 w-[1px] bg-border/60"></div>
+
+              <div className="flex flex-col items-end px-4">
+                <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                  GMV
+                </span>
+                <span className="text-[11px] font-bold text-foreground">
+                  {formatINRCompact(row.gmv || 0)}
+                </span>
+              </div>
+              <div className="h-5 w-[1px] bg-border/60"></div>
+
+              <div className="flex flex-col items-end px-4">
+                <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                  Basket
+                </span>
+                <span className="text-[11px] font-bold">
+                  {row.basket_size?.toFixed(1) || 0}
+                </span>
+              </div>
+              <div className="h-5 w-[1px] bg-border/60"></div>
+
+              <div className="flex flex-col items-end px-4">
+                <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                  Total pcs
+                </span>
+                <span className="text-[11px] font-bold">
+                  {row.units_sold?.toLocaleString() || 0}
+                </span>
+              </div>
+              <div className="h-5 w-[1px] bg-border/60"></div>
+
+              <div className="flex flex-col items-end px-4">
+                <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
+                  ASP
+                </span>
+                <span className="text-[11px] font-bold">
+                  {formatINRCompact(row.asp || 0)}
+                </span>
+              </div>
+            </div>
+
+            {/* 2. Marketing Metrics (Now with same spacing and color) */}
+            {row.marketing && (
+              <div className="flex items-center">
+                {/* Stronger divider to separate standard from marketing */}
+                <div className="h-8 w-[2px] bg-border mx-2"></div>
+                {Object.entries(row.marketing).map(([key, val], idx, arr) => (
+                  <React.Fragment key={key}>
+                    <div className="flex flex-col items-end px-4">
+                      <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5 whitespace-nowrap">
+                        {key
+                          .replace("revenue", "rev")
+                          .replace("spend", "spnt")
+                          .replace("_", " ")}
+                      </span>
+                      <span className="text-[11px] font-bold text-foreground">
+                        {key.includes("roas")
+                          ? `${Number(val).toFixed(2)}x`
+                          : formatINRCompact(Number(val))}
+                      </span>
+                    </div>
+                    {/* Subtle divider between marketing items */}
+                    {idx < arr.length - 1 && (
+                      <div className="h-5 w-[1px] bg-border/60"></div>
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+
+            {/* 3. Final Dynamic Total - Separated with extra padding */}
+            <div className="h-8 w-[1px] bg-border/60 mx-2"></div>
+            <div className="flex flex-col items-end px-5">
+              <span className="text-[10px] uppercase text-primary font-black whitespace-nowrap mb-0.5">
+                {top80Metric === "revenue" ? "Period Revenue" : "Period Qty"}
+              </span>
+              <span className="text-[13px] font-black text-primary">
+                {top80Metric === "revenue"
+                  ? formatINRCompact(row.activeTotal)
+                  : row.activeTotal.toLocaleString()}
+              </span>
+            </div>
+          </div>
+        </div>
+        <VirtualizedProductRow
+          products={row.products}
+          top80Metric={top80Metric}
+          top80Period={top80Period}
+          formatINRCompact={formatINRCompact}
+        />
+      </div>
+    ));
+  }, [processedTop80Data, top80Metric, top80Period, isTop80Loading]);
+  // This ONLY re-runs if the filtered data or metrics change, NOT when a dialog opens/closes
 
   const topMovers = useMemo(() => {
     if (!top80RawData?.insights) return [];
@@ -1053,7 +1328,7 @@ const SalesDashboardPage = () => {
         </div>
 
         {/* Tabs */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+        <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
           <TabsList className="mb-6">
             <TabsTrigger value="daily_sales">Daily Sales View</TabsTrigger>
             <TabsTrigger value="top_80">Top Sellers</TabsTrigger>
@@ -1061,894 +1336,816 @@ const SalesDashboardPage = () => {
             <TabsTrigger value="risk_skus">Risk SKUs</TabsTrigger>
           </TabsList>
 
-          {/* ---------------- DAILY SALES TAB ---------------- */}
-          <TabsContent value="daily_sales" className="space-y-4">
-            <form
-              onSubmit={handleApplyFilters}
-              className="flex items-end flex-wrap gap-4 mb-4 p-4 border rounded-lg bg-card"
-            >
-              {/* End Date */}
-              <div className="flex flex-col space-y-2">
-                <Label>End Date</Label>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      className={cn(
-                        "w-[180px] justify-start text-left font-normal",
-                        !filterSelections.end_date && "text-muted-foreground",
-                      )}
-                    >
-                      <CalendarIcon className="mr-2 h-4 w-4" />
-                      {filterSelections.end_date ? (
-                        format(filterSelections.end_date, "MMM d, yyyy")
-                      ) : (
-                        <span>Pick a date</span>
-                      )}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0">
-                    <Calendar
-                      mode="single"
-                      selected={filterSelections.end_date}
-                      disabled={{ after: new Date() }}
-                      onSelect={handleDateChange}
-                      initialFocus
-                    />
-                  </PopoverContent>
-                </Popover>
-              </div>
-
-              {/* Product Type */}
-              <div className="flex flex-col space-y-2">
-                <Label>Product Type</Label>
-                <Select
-                  value={filterSelections.product_type || "all"}
-                  onValueChange={(v) => handleFilterChange("product_type", v)}
-                >
-                  <SelectTrigger className="w-[180px]">
-                    <SelectValue placeholder="All Types" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Types</SelectItem>
-                    {productTypes.map((type) => (
-                      <SelectItem key={type} value={type}>
-                        {type.replace("_", " ").toUpperCase()}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Value */}
-              <div className="flex flex-col space-y-2">
-                <Label>Value</Label>
-                <Select
-                  value={filterSelections.value || "all"}
-                  onValueChange={(v) => handleFilterChange("value", v)}
-                >
-                  <SelectTrigger className="w-[180px]">
-                    <SelectValue placeholder="All Values" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Values</SelectItem>
-                    {productValues.map((v) => (
-                      <SelectItem key={v} value={v}>
-                        {v}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Utilization */}
-              <div className="flex flex-col space-y-2">
-                <Label>Utilization</Label>
-                <Select
-                  value={filterSelections.utilization || "all"}
-                  onValueChange={(v) => handleFilterChange("utilization", v)}
-                >
-                  <SelectTrigger className="w-[180px]">
-                    <SelectValue placeholder="All Utilizations" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Utilizations</SelectItem>
-                    {productUtilizations.map((u) => (
-                      <SelectItem key={u} value={u}>
-                        {u}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Owner */}
-              <div className="flex flex-col space-y-2">
-                <Label>Owner</Label>
-                <Select
-                  value={filterSelections.owner_name || "all"}
-                  onValueChange={(v) => handleFilterChange("owner_name", v)}
-                >
-                  <SelectTrigger className="w-[180px]">
-                    <SelectValue placeholder="All Owners" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Owners</SelectItem>
-                    {owners.map((o) => (
-                      <SelectItem key={o} value={o}>
-                        {o}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Collection */}
-              <div className="flex flex-col space-y-2">
-                <Label>Collection</Label>
-                <Select
-                  value={filterSelections.collection_id || "all"}
-                  onValueChange={(v) => handleFilterChange("collection_id", v)}
-                >
-                  <SelectTrigger className="w-[180px]">
-                    <SelectValue placeholder="All Collections" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-[250px]">
-                    <SelectItem value="all">All Collections</SelectItem>
-                    {collections.map((c) => (
-                      <SelectItem key={c.id} value={String(c.id)}>
-                        {c.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Channels */}
-              <div className="flex flex-col space-y-2">
-                <Label>Channels</Label>
-                <MultiSelect
-                  options={channelOptions}
-                  selected={filterSelections.channels}
-                  onChange={handleChannelChange}
-                  placeholder={
-                    isLoadingChannels ? "Loading channels..." : "All Channels"
-                  }
-                  className="w-[350px]"
-                  disabled={isLoadingChannels}
-                />
-              </div>
-
-              <Button type="submit" disabled={isLoading}>
-                Apply Filters
-              </Button>
-            </form>
-
-            {/* Data */}
-            {isLoading && currentData.length === 0 ? (
-              <div className="flex justify-center items-center h-64">
-                Loading...
-              </div>
-            ) : currentData.length > 0 ? (
-              <>
-                <SalesDashboardTable
-                  data={currentData}
-                  endDate={filterSelections.end_date}
-                />
-
-                {pagination && (
-                  <div className="flex items-center justify-between mt-4">
-                    <p className="text-sm text-muted-foreground">
-                      Showing{" "}
-                      {pagination.per_page * (pagination.current_page - 1) + 1}-
-                      {Math.min(
-                        pagination.per_page * pagination.current_page,
-                        pagination.total_items,
-                      )}{" "}
-                      of {pagination.total_items}
-                    </p>
-
-                    <div className="flex items-center space-x-2">
-                      <Button
-                        variant="outline"
-                        onClick={() => setCurrentPage((p) => p - 1)}
-                        disabled={!pagination.has_prev}
-                      >
-                        Previous
-                      </Button>
-
-                      <Input
-                        value={pageInput}
-                        onChange={(e) => setPageInput(e.target.value)}
-                        onBlur={handleGoToPage}
-                        className="h-8 w-12 text-center"
-                      />
-
-                      <Button
-                        variant="outline"
-                        onClick={() => setCurrentPage((p) => p + 1)}
-                        disabled={!pagination.has_next}
-                      >
-                        Next
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="flex justify-center items-center h-64 text-muted-foreground">
-                No data found for the selected filters.
-              </div>
+          <div
+            className={cn(
+              "transition-opactiy",
+              isPending ? "opacity-50" : "opacity-100",
             )}
-          </TabsContent>
-
-          {/* ---------------- TOP 80 TAB ---------------- */}
-          <TabsContent value="top_80" className="space-y-6 outline-none">
-            {top80RawData?.insights && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* MARKET LEADER */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div className="bg-emerald-500/10 border border-emerald-500/20 p-4 rounded-xl flex items-center gap-4 cursor-help">
-                      <div className="p-3 bg-emerald-500 rounded-lg text-white shadow-lg shadow-emerald-500/20">
-                        <Trophy className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-emerald-600 font-bold uppercase tracking-wider">
-                          Market Leader
-                        </p>
-                        <p className="text-base font-black truncate max-w-[150px]">
-                          {processedTop80Data[0]?.channel || "N/A"}
-                        </p>
-                      </div>
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent className="p-3 bg-card border shadow-xl">
-                    <p className="text-xs font-bold mb-2 border-b pb-1">
-                      Top 3 Channels ({top80Period})
-                    </p>
-                    {processedTop80Data.slice(0, 3).map((c, i) => (
-                      <div
-                        key={i}
-                        className="flex justify-between gap-8 text-xs py-1"
+          >
+            <TabsContent value="daily_sales" className="space-y-4">
+              <form
+                onSubmit={handleApplyFilters}
+                className="flex items-end flex-wrap gap-4 mb-4 p-4 border rounded-lg bg-card"
+              >
+                {/* End Date */}
+                <div className="flex flex-col space-y-2">
+                  <Label>End Date</Label>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        className={cn(
+                          "w-[180px] justify-start text-left font-normal",
+                          !filterSelections.end_date && "text-muted-foreground",
+                        )}
                       >
-                        <span className="text-muted-foreground">
-                          {i + 1}. {c.channel}
-                        </span>
-                        <span className="font-mono font-bold">
-                          {top80Metric === "revenue"
-                            ? formatINRCompact(c.activeTotal)
-                            : c.activeTotal}
-                        </span>
-                      </div>
-                    ))}
-                  </TooltipContent>
-                </Tooltip>
+                        <CalendarIcon className="mr-2 h-4 w-4" />
+                        {filterSelections.end_date ? (
+                          format(filterSelections.end_date, "MMM d, yyyy")
+                        ) : (
+                          <span>Pick a date</span>
+                        )}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0">
+                      <Calendar
+                        mode="single"
+                        selected={filterSelections.end_date}
+                        disabled={{ after: new Date() }}
+                        onSelect={handleDateChange}
+                        initialFocus
+                      />
+                    </PopoverContent>
+                  </Popover>
+                </div>
 
-                {/* TOP MOVERS */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div className="bg-blue-500/10 border border-blue-500/20 p-4 rounded-xl flex items-center gap-4 cursor-help">
-                      <div className="p-3 bg-blue-500 rounded-lg text-white shadow-lg shadow-blue-500/20">
-                        <TrendingUp className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-blue-600 font-bold uppercase tracking-wider">
-                          Top Seller (
-                          {top80Metric === "revenue" ? "Revenue" : "Qty"})
-                        </p>
-                        <p className="text-base font-black truncate max-w-[150px]">
-                          {topMovers.length > 0 ? topMovers[0].sku : "No Data"}
-                        </p>
+                {/* Product Type */}
+                <div className="flex flex-col space-y-2">
+                  <Label>Product Type</Label>
+                  <Select
+                    value={filterSelections.product_type || "all"}
+                    onValueChange={(v) => handleFilterChange("product_type", v)}
+                  >
+                    <SelectTrigger className="w-[180px]">
+                      <SelectValue placeholder="All Types" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Types</SelectItem>
+                      {productTypes.map((type) => (
+                        <SelectItem key={type} value={type}>
+                          {type.replace("_", " ").toUpperCase()}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Value */}
+                <div className="flex flex-col space-y-2">
+                  <Label>Value</Label>
+                  <Select
+                    value={filterSelections.value || "all"}
+                    onValueChange={(v) => handleFilterChange("value", v)}
+                  >
+                    <SelectTrigger className="w-[180px]">
+                      <SelectValue placeholder="All Values" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Values</SelectItem>
+                      {productValues.map((v) => (
+                        <SelectItem key={v} value={v}>
+                          {v}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Utilization */}
+                <div className="flex flex-col space-y-2">
+                  <Label>Utilization</Label>
+                  <Select
+                    value={filterSelections.utilization || "all"}
+                    onValueChange={(v) => handleFilterChange("utilization", v)}
+                  >
+                    <SelectTrigger className="w-[180px]">
+                      <SelectValue placeholder="All Utilizations" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Utilizations</SelectItem>
+                      {productUtilizations.map((u) => (
+                        <SelectItem key={u} value={u}>
+                          {u}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Owner */}
+                <div className="flex flex-col space-y-2">
+                  <Label>Owner</Label>
+                  <Select
+                    value={filterSelections.owner_name || "all"}
+                    onValueChange={(v) => handleFilterChange("owner_name", v)}
+                  >
+                    <SelectTrigger className="w-[180px]">
+                      <SelectValue placeholder="All Owners" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Owners</SelectItem>
+                      {owners.map((o) => (
+                        <SelectItem key={o} value={o}>
+                          {o}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Collection */}
+                <div className="flex flex-col space-y-2">
+                  <Label>Collection</Label>
+                  <Select
+                    value={filterSelections.collection_id || "all"}
+                    onValueChange={(v) => handleFilterChange("collection_id", v)}
+                  >
+                    <SelectTrigger className="w-[180px]">
+                      <SelectValue placeholder="All Collections" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-[250px]">
+                      <SelectItem value="all">All Collections</SelectItem>
+                      {collections.map((c) => (
+                        <SelectItem key={c.id} value={String(c.id)}>
+                          {c.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Channels */}
+                <div className="flex flex-col space-y-2">
+                  <Label>Channels</Label>
+                  <MultiSelect
+                    options={channelOptions}
+                    selected={filterSelections.channels}
+                    onChange={handleChannelChange}
+                    placeholder={
+                      isLoadingChannels ? "Loading channels..." : "All Channels"
+                    }
+                    className="w-[350px]"
+                    disabled={isLoadingChannels}
+                  />
+                </div>
+
+                <Button type="submit" disabled={isLoading}>
+                  Apply Filters
+                </Button>
+              </form>
+
+              {/* Data */}
+              {isLoading && currentData.length === 0 ? (
+                <div className="flex justify-center items-center h-64">
+                  Loading...
+                </div>
+              ) : currentData.length > 0 ? (
+                <>
+                  <SalesDashboardTable
+                    data={currentData}
+                    endDate={filterSelections.end_date}
+                  />
+
+                  {pagination && (
+                    <div className="flex items-center justify-between mt-4">
+                      <p className="text-sm text-muted-foreground">
+                        Showing{" "}
+                        {pagination.per_page * (pagination.current_page - 1) + 1}-
+                        {Math.min(
+                          pagination.per_page * pagination.current_page,
+                          pagination.total_items,
+                        )}{" "}
+                        of {pagination.total_items}
+                      </p>
+
+                      <div className="flex items-center space-x-2">
+                        <Button
+                          variant="outline"
+                          onClick={() => setCurrentPage((p) => p - 1)}
+                          disabled={!pagination.has_prev}
+                        >
+                          Previous
+                        </Button>
+
+                        <Input
+                          value={pageInput}
+                          onChange={(e) => setPageInput(e.target.value)}
+                          onBlur={handleGoToPage}
+                          className="h-8 w-12 text-center"
+                        />
+
+                        <Button
+                          variant="outline"
+                          onClick={() => setCurrentPage((p) => p + 1)}
+                          disabled={!pagination.has_next}
+                        >
+                          Next
+                        </Button>
                       </div>
                     </div>
-                  </TooltipTrigger>
-                  <TooltipContent className="p-3 bg-card border shadow-xl">
-                    <p className="text-xs font-bold mb-2 border-b pb-1">
-                      Top 3 Yesterday (
-                      {top80Metric === "revenue" ? "Value" : "Units"})
-                    </p>
-                    {topMovers.length === 0 ? (
-                      <p className="text-xs text-muted-foreground py-2">
-                        No sales data available
+                  )}
+                </>
+              ) : (
+                <div className="flex justify-center items-center h-64 text-muted-foreground">
+                  No data found for the selected filters.
+                </div>
+              )}
+            </TabsContent>
+
+            {/* ---------------- TOP 80 TAB ---------------- */}
+            <TabsContent value="top_80" className="space-y-6 outline-none">
+              {top80RawData?.insights && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* MARKET LEADER */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="bg-emerald-500/10 border border-emerald-500/20 p-4 rounded-xl flex items-center gap-4 cursor-help">
+                        <div className="p-3 bg-emerald-500 rounded-lg text-white shadow-lg shadow-emerald-500/20">
+                          <Trophy className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-emerald-600 font-bold uppercase tracking-wider">
+                            Market Leader
+                          </p>
+                          <p className="text-base font-black truncate max-w-[150px]">
+                            {processedTop80Data[0]?.channel || "N/A"}
+                          </p>
+                        </div>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent className="p-3 bg-card border shadow-xl">
+                      <p className="text-xs font-bold mb-2 border-b pb-1">
+                        Top 3 Channels ({top80Period})
                       </p>
-                    ) : (
-                      topMovers.map((s, i) => (
+                      {processedTop80Data.slice(0, 3).map((c, i) => (
                         <div
                           key={i}
                           className="flex justify-between gap-8 text-xs py-1"
                         >
-                          <span className="text-muted-foreground">{s.sku}</span>
-                          <span className="font-bold text-blue-500">
-                            {/* Displaying the raw total value/qty instead of growth % */}
-                            {top80Metric === "revenue"
-                              ? formatINRCompact(s.value)
-                              : s.value}
+                          <span className="text-muted-foreground">
+                            {i + 1}. {c.channel}
                           </span>
-                        </div>
-                      ))
-                    )}
-                  </TooltipContent>
-                </Tooltip>
-
-                {/* CRITICAL STOCK - RESTORED LIST VIEW */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div className="bg-orange-500/10 border border-orange-500/20 p-4 rounded-xl flex items-center gap-4 cursor-help transition-all hover:bg-orange-500/15">
-                      <div className="p-3 bg-orange-500 rounded-lg text-white shadow-lg shadow-orange-500/20">
-                        <AlertTriangle className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-orange-600 font-bold uppercase tracking-wider">
-                          Critical Stock
-                        </p>
-                        <p className="text-base font-black">
-                          {top80RawData.insights.critical_sku_count} out of{" "}
-                          {top80RawData.insights.total_unique_skus} SKUs at Risk
-                        </p>
-                      </div>
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent className="p-0 bg-card border shadow-xl w-80">
-                    <div className="p-3 border-b bg-orange-500/5">
-                      <p className="text-xs font-bold text-orange-600 uppercase tracking-tighter">
-                        Production Risk Priority
-                      </p>
-                      <p className="text-[10px] text-muted-foreground">
-                        SKUs with stock less than Lead Time
-                      </p>
-                    </div>
-                    <div className="max-h-[350px] overflow-y-auto p-2 space-y-1 no-scrollbar">
-                      {top80RawData.insights.stock_alerts.map((s, i) => (
-                        <div
-                          key={i}
-                          className="flex flex-col py-2 border-b border-muted last:border-0 px-1"
-                        >
-                          <div className="flex justify-between items-start">
-                            <div>
-                              <span className="font-bold text-sm block">
-                                {s.sku}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">
-                                Stock: {s.live_inv} | LT: {s.lead_time}d |{" "}
-                                {s.channel}
-                              </span>
-                            </div>
-                            <div className="text-right">
-                              <span
-                                className={cn(
-                                  "text-[10px] font-bold px-1.5 py-0.5 rounded uppercase",
-                                  s.safety_gap < 0
-                                    ? "bg-destructive/10 text-destructive"
-                                    : "bg-orange-500/10 text-orange-600",
-                                )}
-                              >
-                                {s.safety_gap < 0
-                                  ? `Late by ${Math.abs(s.safety_gap)}d`
-                                  : `Order in ${s.safety_gap}d`}
-                              </span>
-                              <span className="block text-[10px] font-black mt-1">
-                                {s.days_left} Days Left
-                              </span>
-                            </div>
-                          </div>
+                          <span className="font-mono font-bold">
+                            {top80Metric === "revenue"
+                              ? formatINRCompact(c.activeTotal)
+                              : c.activeTotal}
+                          </span>
                         </div>
                       ))}
-                    </div>
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-            )}
+                    </TooltipContent>
+                  </Tooltip>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-card p-4 rounded-xl border shadow-sm gap-4">
-              <div className="flex items-center gap-3">
-                <BarChart3 className="w-5 h-5 text-primary" />
-                <div>
-                  <h2 className="text-sm font-bold uppercase">Rankings</h2>
-                  <p className="text-[11px] text-muted-foreground">
-                    Re-ranked by current selection
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <Select
-                  value={selectedTop80Date || ""}
-                  onValueChange={(v) => setSelectedTop80Date(v)}
-                >
-                  <SelectTrigger className="w-[160px] h-8 text-xs font-bold">
-                    <SelectValue placeholder="Select Date" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {top80Dates.map((d) => (
-                      <SelectItem key={d} value={d}>
-                        {format(new Date(d), "dd MMM yyyy")}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Select
-                  value={top80Period}
-                  onValueChange={(v: any) => setTop80Period(v)}
-                >
-                  <SelectTrigger className="w-[140px] h-8 text-xs font-bold">
-                    <SelectValue placeholder="Period" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="yesterday">Yesterday</SelectItem>
-                    <SelectItem value="7d">Last 7 Days</SelectItem>
-                    <SelectItem value="30d">Last 30 Days</SelectItem>
-                  </SelectContent>
-                </Select>
-                <div className="flex items-center gap-2 bg-muted p-1 rounded-lg">
-                  <Button
-                    variant={top80Metric === "qty" ? "secondary" : "ghost"}
-                    size="sm"
-                    className={cn(
-                      "h-7 px-4 text-xs font-bold",
-                      top80Metric === "qty" && "bg-background",
-                    )}
-                    onClick={() => setTop80Metric("qty")}
-                  >
-                    By Qty
-                  </Button>
-                  <Button
-                    variant={top80Metric === "revenue" ? "secondary" : "ghost"}
-                    size="sm"
-                    className={cn(
-                      "h-7 px-4 text-xs font-bold",
-                      top80Metric === "revenue" && "bg-background",
-                    )}
-                    onClick={() => setTop80Metric("revenue")}
-                  >
-                    By Revenue
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            {isTop80Loading ? (
-              <div className="h-64 flex flex-col items-center justify-center gap-2 text-muted-foreground">
-                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary"></div>
-                <p className="text-sm">Calculating...</p>
-              </div>
-            ) : (
-              <div className="space-y-10">
-                {processedTop80Data.map((row) => (
-                  <div key={row.channel} className="space-y-4">
-                    <div className="flex items-center gap-3 px-1">
-                      <h3 className="text-lg font-bold">{row.channel}</h3>
-                      <div className="h-[1px] flex-grow bg-border"></div>
-                      <div className="flex items-center gap-0 bg-secondary/50 dark:bg-secondary/20 py-2 rounded-xl border border-border/50 shadow-sm overflow-x-auto no-scrollbar">
-                        {/* 1. Standard Operational Metrics */}
-                        <div className="flex items-center">
-                          <div className="flex flex-col items-end px-4">
-                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
-                              No. of Orders
-                            </span>
-                            <span className="text-[11px] font-bold">
-                              {row.total_orders?.toLocaleString() || 0}
-                            </span>
-                          </div>
-                          <div className="h-5 w-[1px] bg-border/60"></div>
-
-                          <div className="flex flex-col items-end px-4">
-                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
-                              AOV
-                            </span>
-                            <span className="text-[11px] font-bold">
-                              {formatINRCompact(row.aov || 0)}
-                            </span>
-                          </div>
-                          <div className="h-5 w-[1px] bg-border/60"></div>
-
-                          <div className="flex flex-col items-end px-4">
-                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
-                              GMV
-                            </span>
-                            <span className="text-[11px] font-bold text-foreground">
-                              {formatINRCompact(row.gmv || 0)}
-                            </span>
-                          </div>
-                          <div className="h-5 w-[1px] bg-border/60"></div>
-
-                          <div className="flex flex-col items-end px-4">
-                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
-                              Basket
-                            </span>
-                            <span className="text-[11px] font-bold">
-                              {row.basket_size?.toFixed(1) || 0}
-                            </span>
-                          </div>
-                          <div className="h-5 w-[1px] bg-border/60"></div>
-
-                          <div className="flex flex-col items-end px-4">
-                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
-                              Total pcs
-                            </span>
-                            <span className="text-[11px] font-bold">
-                              {row.units_sold?.toLocaleString() || 0}
-                            </span>
-                          </div>
-                          <div className="h-5 w-[1px] bg-border/60"></div>
-
-                          <div className="flex flex-col items-end px-4">
-                            <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5">
-                              ASP
-                            </span>
-                            <span className="text-[11px] font-bold">
-                              {formatINRCompact(row.asp || 0)}
-                            </span>
-                          </div>
+                  {/* TOP MOVERS */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="bg-blue-500/10 border border-blue-500/20 p-4 rounded-xl flex items-center gap-4 cursor-help">
+                        <div className="p-3 bg-blue-500 rounded-lg text-white shadow-lg shadow-blue-500/20">
+                          <TrendingUp className="w-5 h-5" />
                         </div>
-
-                        {/* 2. Marketing Metrics (Now with same spacing and color) */}
-                        {row.marketing && (
-                          <div className="flex items-center">
-                            {/* Stronger divider to separate standard from marketing */}
-                            <div className="h-8 w-[2px] bg-border mx-2"></div>
-                            {Object.entries(row.marketing).map(
-                              ([key, val], idx, arr) => (
-                                <React.Fragment key={key}>
-                                  <div className="flex flex-col items-end px-4">
-                                    <span className="text-[9px] uppercase text-muted-foreground font-medium mb-0.5 whitespace-nowrap">
-                                      {key
-                                        .replace("revenue", "rev")
-                                        .replace("spend", "spnt")
-                                        .replace("_", " ")}
-                                    </span>
-                                    <span className="text-[11px] font-bold text-foreground">
-                                      {key.includes("roas")
-                                        ? `${Number(val).toFixed(2)}x`
-                                        : formatINRCompact(Number(val))}
-                                    </span>
-                                  </div>
-                                  {/* Subtle divider between marketing items */}
-                                  {idx < arr.length - 1 && (
-                                    <div className="h-5 w-[1px] bg-border/60"></div>
-                                  )}
-                                </React.Fragment>
-                              ),
-                            )}
-                          </div>
-                        )}
-
-                        {/* 3. Final Dynamic Total - Separated with extra padding */}
-                        <div className="h-8 w-[1px] bg-border/60 mx-2"></div>
-                        <div className="flex flex-col items-end px-5">
-                          <span className="text-[10px] uppercase text-primary font-black whitespace-nowrap mb-0.5">
-                            {top80Metric === "revenue"
-                              ? "Period Revenue"
-                              : "Period Qty"}
-                          </span>
-                          <span className="text-[13px] font-black text-primary">
-                            {top80Metric === "revenue"
-                              ? formatINRCompact(row.activeTotal)
-                              : row.activeTotal.toLocaleString()}
-                          </span>
+                        <div>
+                          <p className="text-[10px] text-blue-600 font-bold uppercase tracking-wider">
+                            Top Seller (
+                            {top80Metric === "revenue" ? "Revenue" : "Qty"})
+                          </p>
+                          <p className="text-base font-black truncate max-w-[150px]">
+                            {topMovers.length > 0 ? topMovers[0].sku : "No Data"}
+                          </p>
                         </div>
                       </div>
-                    </div>
-                    <VirtualizedProductRow
-                      products={row.products}
-                      top80Metric={top80Metric}
-                      top80Period={top80Period}
-                      formatINRCompact={formatINRCompact}
-                    />
+                    </TooltipTrigger>
+                    <TooltipContent className="p-3 bg-card border shadow-xl">
+                      <p className="text-xs font-bold mb-2 border-b pb-1">
+                        Top 3 Yesterday (
+                        {top80Metric === "revenue" ? "Value" : "Units"})
+                      </p>
+                      {topMovers.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-2">
+                          No sales data available
+                        </p>
+                      ) : (
+                        topMovers.map((s, i) => (
+                          <div
+                            key={i}
+                            className="flex justify-between gap-8 text-xs py-1"
+                          >
+                            <span className="text-muted-foreground">{s.sku}</span>
+                            <span className="font-bold text-blue-500">
+                              {/* Displaying the raw total value/qty instead of growth % */}
+                              {top80Metric === "revenue"
+                                ? formatINRCompact(s.value)
+                                : s.value}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+
+                  {/* CRITICAL STOCK - RESTORED LIST VIEW */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="bg-orange-500/10 border border-orange-500/20 p-4 rounded-xl flex items-center gap-4 cursor-help transition-all hover:bg-orange-500/15">
+                        <div className="p-3 bg-orange-500 rounded-lg text-white shadow-lg shadow-orange-500/20">
+                          <AlertTriangle className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-orange-600 font-bold uppercase tracking-wider">
+                            Critical Stock
+                          </p>
+                          <p className="text-base font-black">
+                            {top80RawData.insights.critical_sku_count} out of{" "}
+                            {top80RawData.insights.total_unique_skus} SKUs at Risk
+                          </p>
+                        </div>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent className="p-0 bg-card border shadow-xl w-80">
+                      <div className="p-3 border-b bg-orange-500/5">
+                        <p className="text-xs font-bold text-orange-600 uppercase tracking-tighter">
+                          Production Risk Priority
+                        </p>
+                        <p className="text-[10px] text-muted-foreground">
+                          SKUs with stock less than Lead Time
+                        </p>
+                      </div>
+                      <div className="max-h-[350px] overflow-y-auto p-2 space-y-1 no-scrollbar">
+                        {top80RawData.insights.stock_alerts.map((s, i) => (
+                          <div
+                            key={i}
+                            className="flex flex-col py-2 border-b border-muted last:border-0 px-1"
+                          >
+                            <div className="flex justify-between items-start">
+                              <div>
+                                <span className="font-bold text-sm block">
+                                  {s.sku}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground">
+                                  Stock: {s.live_inv} | LT: {s.lead_time}d |{" "}
+                                  {s.channel}
+                                </span>
+                              </div>
+                              <div className="text-right">
+                                <span
+                                  className={cn(
+                                    "text-[10px] font-bold px-1.5 py-0.5 rounded uppercase",
+                                    s.safety_gap < 0
+                                      ? "bg-destructive/10 text-destructive"
+                                      : "bg-orange-500/10 text-orange-600",
+                                  )}
+                                >
+                                  {s.safety_gap < 0
+                                    ? `Late by ${Math.abs(s.safety_gap)}d`
+                                    : `Order in ${s.safety_gap}d`}
+                                </span>
+                                <span className="block text-[10px] font-black mt-1">
+                                  {s.days_left} Days Left
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-card p-4 rounded-xl border shadow-sm gap-4">
+                <div className="flex items-center gap-3">
+                  <BarChart3 className="w-5 h-5 text-primary" />
+                  <div>
+                    <h2 className="text-sm font-bold uppercase">Rankings</h2>
+                    <p className="text-[11px] text-muted-foreground">
+                      Re-ranked by current selection
+                    </p>
                   </div>
-                ))}
-              </div>
-            )}
-          </TabsContent>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Select
+                    value={selectedTop80Date || ""}
+                    onValueChange={(v) => setSelectedTop80Date(v)}
+                  >
+                    <SelectTrigger className="w-[160px] h-8 text-xs font-bold">
+                      <SelectValue placeholder="Select Date" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {top80Dates.map((d) => (
+                        <SelectItem key={d} value={d}>
+                          {format(new Date(d), "dd MMM yyyy")}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
 
-          <TabsContent value="mtd_view" className="space-y-4">
-            <div className="flex justify-between items-center bg-card p-3 border rounded-lg">
-              <p className="text-xs text-muted-foreground">
-                MTD Updated:{" "}
-                <span className="font-bold text-foreground">
-                  {getRelativeTime(mtdRawData?.last_updated)}
-                </span>
-              </p>
-              <div className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">
-                MTD Performance Matrix
-              </div>
-            </div>
-
-            {isMTDLoading ? (
-              <div className="h-64 flex items-center justify-center">
-                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary mr-2"></div>
-                Loading MTD Matrix...
-              </div>
-            ) : (
-              <>
-                <MTDSalesTable
-                  // The visible rows (e.g., 30, 60, 90...)
-                  data={displayedMTDData}
-                  // The complete filtered/sorted list for calculations
-                  fullData={processedMTDData}
-                  channels={mtdRawData?.available_channels || []}
-                  sortConfig={mtdSortConfig}
-                  onSort={setMtdSortConfig}
-                />
-
-                {/* Load More Button */}
-                {processedMTDData.length > displayedMTDData.length && (
-                  <div className="flex justify-center mt-4">
+                  <Select
+                    value={top80Period}
+                    onValueChange={(v: any) => setTop80Period(v)}
+                  >
+                    <SelectTrigger className="w-[140px] h-8 text-xs font-bold">
+                      <SelectValue placeholder="Period" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="yesterday">Yesterday</SelectItem>
+                      <SelectItem value="7d">Last 7 Days</SelectItem>
+                      <SelectItem value="30d">Last 30 Days</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <div className="flex items-center gap-2 bg-muted p-1 rounded-lg">
                     <Button
-                      variant="outline"
-                      onClick={handleMTDLoadMore}
-                      className="w-full md:w-auto font-bold border-primary text-primary hover:bg-primary/5"
+                      variant={top80Metric === "qty" ? "secondary" : "ghost"}
+                      size="sm"
+                      className={cn(
+                        "h-7 px-4 text-xs font-bold",
+                        top80Metric === "qty" && "bg-background",
+                      )}
+                      onClick={() => setTop80Metric("qty")}
                     >
-                      Load More ({processedMTDData.length - displayedMTDData.length}{" "}
-                      remaining)
+                      By Qty
+                    </Button>
+                    <Button
+                      variant={top80Metric === "revenue" ? "secondary" : "ghost"}
+                      size="sm"
+                      className={cn(
+                        "h-7 px-4 text-xs font-bold",
+                        top80Metric === "revenue" && "bg-background",
+                      )}
+                      onClick={() => setTop80Metric("revenue")}
+                    >
+                      By Revenue
                     </Button>
                   </div>
-                )}
-              </>
-            )}
-          </TabsContent>
-          <TabsContent value="risk_skus" className="space-y-6 outline-none">
-            {riskData && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* CARD 1: BLOCKED CAPITAL */}
-                <div className="bg-destructive/10 border border-destructive/20 p-4 rounded-xl flex items-center gap-4">
-                  <div className="p-3 bg-destructive rounded-lg text-white shadow-lg shadow-destructive/20">
-                    <Package className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-destructive font-bold uppercase tracking-wider">
-                      Blocked Capital
-                    </p>
-                    <p className="text-base font-black">
-                      {formatINRCompact(
-                        riskData.overstock.reduce(
-                          (sum, i) => sum + i.stuck_capital,
-                          0,
-                        ),
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                {/* CARD 2: OVERSTOCK COUNT */}
-                <div className="bg-orange-500/10 border border-orange-500/20 p-4 rounded-xl flex items-center gap-4">
-                  <div className="p-3 bg-orange-500 rounded-lg text-white shadow-lg shadow-orange-500/20">
-                    <TrendingUp className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-orange-600 font-bold uppercase tracking-wider">
-                      Overstock SKUs
-                    </p>
-                    <p className="text-base font-black">
-                      {riskData.overstock.length} Items Above Max
-                    </p>
-                  </div>
-                </div>
-
-                {/* CARD 3: CRITICAL STOCK */}
-                <div className="bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl flex items-center gap-4">
-                  <div className="p-3 bg-amber-500 rounded-lg text-white shadow-lg shadow-amber-500/20">
-                    <AlertTriangle className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-amber-600 font-bold uppercase tracking-wider">
-                      Inventory Risk
-                    </p>
-                    <p className="text-base font-black">
-                      {riskData.low_inventory.length} SKUs Below Lead Time
-                    </p>
-                  </div>
                 </div>
               </div>
-            )}
 
-            {/* RANKINGS CONTROL BAR (Matching your image) */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-card p-4 rounded-xl border shadow-sm gap-4">
-              <div className="flex items-center gap-3">
-                <BarChart3 className="w-5 h-5 text-primary" />
-                <div>
-                  <h2 className="text-sm font-bold uppercase">Risk Analysis</h2>
-                  <p className="text-[11px] text-muted-foreground">
-                    Identify capital leaks and stockouts
-                  </p>
+              {isTop80Loading ? (
+                <div className="h-64 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary"></div>
+                  <p className="text-sm">Calculating...</p>
+                </div>
+              ) : (
+                <div className="space-y-10">{top80Content}</div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="mtd_view" className="space-y-4">
+              <div className="flex justify-between items-center bg-card p-3 border rounded-lg">
+                <p className="text-xs text-muted-foreground">
+                  MTD Updated:{" "}
+                  <span className="font-bold text-foreground">
+                    {getRelativeTime(mtdRawData?.last_updated)}
+                  </span>{" "}
+                  <span>|</span>{" "}
+                  <span className="font-bold text-foreground">
+                    {mtdRawData?.progress_date}{" "}
+                  </span>
+                </p>
+                <div className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">
+                  MTD Performance Matrix
                 </div>
               </div>
-              <div className="flex items-center gap-2 bg-muted p-1 rounded-lg">
-                <Button
-                  variant={riskView === "overstock" ? "secondary" : "ghost"}
-                  size="sm"
-                  className={cn(
-                    "h-7 px-4 text-xs font-bold",
-                    riskView === "overstock" && "bg-background shadow-sm",
+
+              {isMTDLoading ? (
+                <div className="h-64 flex items-center justify-center">
+                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary mr-2"></div>
+                  Loading MTD Matrix...
+                </div>
+              ) : (
+                <>
+                  <MTDSalesTable
+                    // The visible rows (e.g., 30, 60, 90...)
+                    data={displayedMTDData}
+                    // The complete filtered/sorted list for calculations
+                    fullData={processedMTDData}
+                    channels={mtdRawData?.available_channels || []}
+                    sortConfig={mtdSortConfig}
+                    onSort={setMtdSortConfig}
+                    progressDate={mtdRawData?.progress_date}
+                  />
+
+                  {/* Load More Button */}
+                  {processedMTDData.length > displayedMTDData.length && (
+                    <div className="flex justify-center mt-4">
+                      <Button
+                        variant="outline"
+                        onClick={handleMTDLoadMore}
+                        className="w-full md:w-auto font-bold border-primary text-primary hover:bg-primary/5"
+                      >
+                        Load More (
+                        {processedMTDData.length - displayedMTDData.length}{" "}
+                        remaining)
+                      </Button>
+                    </div>
                   )}
-                  onClick={() => setRiskView("overstock")}
-                >
-                  Overstock
-                </Button>
-                <Button
-                  variant={riskView === "low_stock" ? "secondary" : "ghost"}
-                  size="sm"
-                  className={cn(
-                    "h-7 px-4 text-xs font-bold",
-                    riskView === "low_stock" && "bg-background shadow-sm",
-                  )}
-                  onClick={() => setRiskView("low_stock")}
-                >
-                  Low Inventory
-                </Button>
-              </div>
-            </div>
+                </>
+              )}
+            </TabsContent>
 
-            {/* TABLE DATA (Same as previous implementation) */}
-            {isRiskLoading ? (
-              <div className="h-64 flex justify-center items-center">
-                Loading Risk Analysis...
+            <TabsContent value="risk_skus" className="space-y-6 outline-none">
+              {riskData && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* CARD 1: BLOCKED CAPITAL */}
+                  <div className="bg-destructive/10 border border-destructive/20 p-4 rounded-xl flex items-center gap-4">
+                    <div className="p-3 bg-destructive rounded-lg text-white shadow-lg shadow-destructive/20">
+                      <Package className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-destructive font-bold uppercase tracking-wider">
+                        Blocked Capital
+                      </p>
+                      <p className="text-base font-black">
+                        {formatINRCompact(
+                          riskData.overstock.reduce(
+                            (sum, i) => sum + i.stuck_capital,
+                            0,
+                          ),
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* CARD 2: OVERSTOCK COUNT */}
+                  <div className="bg-orange-500/10 border border-orange-500/20 p-4 rounded-xl flex items-center gap-4">
+                    <div className="p-3 bg-orange-500 rounded-lg text-white shadow-lg shadow-orange-500/20">
+                      <TrendingUp className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-orange-600 font-bold uppercase tracking-wider">
+                        Overstock SKUs
+                      </p>
+                      <p className="text-base font-black">
+                        {riskData.overstock.length} Items Above Max
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* CARD 3: CRITICAL STOCK */}
+                  <div className="bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl flex items-center gap-4">
+                    <div className="p-3 bg-amber-500 rounded-lg text-white shadow-lg shadow-amber-500/20">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-amber-600 font-bold uppercase tracking-wider">
+                        Inventory Risk
+                      </p>
+                      <p className="text-base font-black">
+                        {riskData.low_inventory.length} SKUs Below Lead Time
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* RANKINGS CONTROL BAR (Matching your image) */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-card p-4 rounded-xl border shadow-sm gap-4">
+                <div className="flex items-center gap-3">
+                  <BarChart3 className="w-5 h-5 text-primary" />
+                  <div>
+                    <h2 className="text-sm font-bold uppercase">Risk Analysis</h2>
+                    <p className="text-[11px] text-muted-foreground">
+                      Identify capital leaks and stockouts
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 bg-muted p-1 rounded-lg">
+                  <Button
+                    variant={riskView === "overstock" ? "secondary" : "ghost"}
+                    size="sm"
+                    className={cn(
+                      "h-7 px-4 text-xs font-bold",
+                      riskView === "overstock" && "bg-background shadow-sm",
+                    )}
+                    onClick={() => setRiskView("overstock")}
+                  >
+                    Overstock
+                  </Button>
+                  <Button
+                    variant={riskView === "low_stock" ? "secondary" : "ghost"}
+                    size="sm"
+                    className={cn(
+                      "h-7 px-4 text-xs font-bold",
+                      riskView === "low_stock" && "bg-background shadow-sm",
+                    )}
+                    onClick={() => setRiskView("low_stock")}
+                  >
+                    Low Inventory
+                  </Button>
+                </div>
               </div>
-            ) : (
-              <div className="border rounded-lg overflow-hidden bg-card">
+
+              {/* TABLE DATA (Same as previous implementation) */}
+              {isRiskLoading ? (
+                <div className="h-64 flex justify-center items-center">
+                  Loading Risk Analysis...
+                </div>
+              ) : (
                 <div className="border rounded-lg overflow-hidden bg-card">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm text-left border-collapse">
-                      <thead className="bg-muted/50 border-b text-[10px] uppercase font-bold tracking-tighter">
-                        {riskView === "overstock" ? (
-                          <tr>
-                            <th className="p-3">SKU Info</th>
-                            <th className="p-3">Owner</th>
-                            <th className="p-3 text-right">Max Stock</th>
-                            <th className="p-3 text-right">Live Stock</th>
-                            <th className="p-3 text-right">Over Qty</th>
-                            <th className="p-3 text-right">COP</th>
-                            <th className="p-3 text-right">Capital Stuck</th>
-                          </tr>
-                        ) : (
-                          <tr>
-                            <th className="p-3">SKU Info</th>
-                            <th className="p-3">Owner</th>
-                            <th className="p-3 text-right">DRR</th>
-                            <th className="p-3 text-right">Live Stock</th>
-                            <th className="p-3 text-right">Lead Time</th>
-                            <th className="p-3 text-right">Days Left</th>
-                          </tr>
-                        )}
-                      </thead>
-                      <tbody>
-                        {isRiskLoading ? (
-                          <tr>
-                            <td colSpan={6} className="p-10 text-center">
-                              Analyzing Inventory...
-                            </td>
-                          </tr>
-                        ) : (
-                          displayedRisks.map((item: any) => (
-                            <tr
-                              key={item.sku}
-                              className="border-b hover:bg-muted/30 transition-colors"
-                            >
-                              <td className="p-3">
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <div className="flex flex-col cursor-help">
-                                      <span className="font-black text-primary hover:underline transition-all">
-                                        {item.sku}
-                                      </span>
-                                      <span className="text-[10px] text-muted-foreground truncate max-w-[150px]">
-                                        {item.name}
-                                      </span>
-                                    </div>
-                                  </TooltipTrigger>
-
-                                  {/* TooltipPortal ensures the image floats above the table and isn't clipped */}
-                                  <TooltipPortal>
-                                    <TooltipContent
-                                      side="right"
-                                      align="start"
-                                      sideOffset={10}
-                                      className="z-[100] p-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 shadow-2xl rounded-lg overflow-hidden"
-                                    >
-                                      <div className="relative w-52 h-52 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
-                                        {item.image_url ? (
-                                          <img
-                                            src={item.image_url}
-                                            alt={item.name}
-                                            className="w-full h-full object-contain p-2"
-                                            loading="lazy"
-                                          />
-                                        ) : (
-                                          <div className="flex flex-col items-center gap-2 text-neutral-400">
-                                            <Package className="w-8 h-8 opacity-20" />
-                                            <span className="text-[10px] font-medium uppercase tracking-tighter">
-                                              No Preview
-                                            </span>
-                                          </div>
-                                        )}
-                                      </div>
-                                      <div className="p-2 border-t border-neutral-100 dark:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-900/50">
-                                        <p className="text-[10px] font-bold text-neutral-900 dark:text-neutral-100 truncate w-48">
-                                          {item.name}
-                                        </p>
-                                      </div>
-                                    </TooltipContent>
-                                  </TooltipPortal>
-                                </Tooltip>
-                              </td>
-                              <td className="p-3 text-muted-foreground text-xs">
-                                {item.owner}
-                              </td>
-
-                              {riskView === "overstock" ? (
-                                <>
-                                  <td className="p-3 text-right font-mono text-xs">
-                                    {item.max_stock}
-                                  </td>
-                                  <td className="p-3 text-right font-mono text-xs font-bold">
-                                    {item.available_stock}
-                                  </td>
-                                  <td className="p-3 text-right font-mono text-xs text-orange-600 font-bold">
-                                    +{item.overstock_qty}
-                                  </td>
-                                  <td className="p-3 text-right font-mono text-xs">
-                                    {item.cop}
-                                  </td>
-                                  <td className="p-3 text-right font-mono text-sm font-black text-destructive">
-                                    {formatINRCompact(item.stuck_capital)}
-                                  </td>
-                                </>
-                              ) : (
-                                <>
-                                  <td className="p-3 text-right font-mono text-xs text-primary font-bold">
-                                    {item.drr}
-                                  </td>
-                                  <td className="p-3 text-right font-mono text-xs">
-                                    {item.available_stock}
-                                  </td>
-                                  <td className="p-3 text-right font-mono text-xs">
-                                    {item.lead_time}d
-                                  </td>
-                                  <td className="p-3 text-right">
-                                    <div className="flex flex-col items-end gap-1">
-                                      {/* Badge style from your image */}
-                                      <span
-                                        className={cn(
-                                          "px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-tighter",
-                                          item.safety_gap < 0
-                                            ? "bg-destructive/10 text-destructive"
-                                            : "bg-orange-500/10 text-orange-600",
-                                        )}
-                                      >
-                                        {item.safety_gap < 0
-                                          ? `LATE BY ${Math.abs(item.safety_gap)}D`
-                                          : `SAFE: ${item.safety_gap}D`}
-                                      </span>
-                                      <span className="text-xs font-black">
-                                        {item.days_left} Days Left
-                                      </span>
-                                    </div>
-                                  </td>
-                                </>
-                              )}
+                  <div className="border rounded-lg overflow-hidden bg-card">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left border-collapse">
+                        <thead className="bg-muted/50 border-b text-[10px] uppercase font-bold tracking-tighter">
+                          {riskView === "overstock" ? (
+                            <tr>
+                              <th className="p-3">SKU Info</th>
+                              <th className="p-3">Owner</th>
+                              <th className="p-3 text-right">Max Stock</th>
+                              <th className="p-3 text-right">Live Stock</th>
+                              <th className="p-3 text-right">Over Qty</th>
+                              <th className="p-3 text-right">COP</th>
+                              <th className="p-3 text-right">Capital Stuck</th>
                             </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
+                          ) : (
+                            <tr>
+                              <th className="p-3">SKU Info</th>
+                              <th className="p-3">Owner</th>
+                              <th className="p-3 text-right">DRR</th>
+                              <th className="p-3 text-right">Live Stock</th>
+                              <th className="p-3 text-right">Lead Time</th>
+                              <th className="p-3 text-right">Days Left</th>
+                            </tr>
+                          )}
+                        </thead>
+                        <tbody>
+                          {isRiskLoading ? (
+                            <tr>
+                              <td colSpan={6} className="p-10 text-center">
+                                Analyzing Inventory...
+                              </td>
+                            </tr>
+                          ) : (
+                            displayedRisks.map((item: any) => (
+                              <tr
+                                key={item.sku}
+                                className="border-b hover:bg-muted/30 transition-colors"
+                              >
+                                <td className="p-3">
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <div className="flex flex-col cursor-help">
+                                        <div className="flex items-center gap-2">
+                                          <span className="font-black text-primary hover:underline transition-all">
+                                            {item.sku}
+                                          </span>
+
+                                          {/* Dynamic Value Tag with your specific colors */}
+                                          {item.value_tag && (
+                                            <span
+                                              className={cn(
+                                                "px-1 py-0.2 rounded text-[8px] font-bold uppercase border shadow-sm",
+                                                item.value_tag === "HIGH"
+                                                  ? "bg-green-500 border-green-400 text-white"
+                                                  : "bg-orange-600 border-orange-400 text-white",
+                                              )}
+                                            >
+                                              {item.value_tag}
+                                            </span>
+                                          )}
+
+                                          {/* Dynamic Utilization Tag with your specific colors */}
+                                          {item.utilization_tag && (
+                                            <span
+                                              className={cn(
+                                                "px-1 py-0.2 rounded text-[8px] font-bold uppercase border shadow-sm",
+                                                item.utilization_tag === "HIGH"
+                                                  ? "bg-green-500 border-green-400 text-white"
+                                                  : "bg-orange-600 border-orange-400 text-white",
+                                              )}
+                                            >
+                                              {item.utilization_tag}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <span className="text-[10px] text-muted-foreground truncate max-w-[150px]">
+                                          {item.name}
+                                        </span>
+                                      </div>
+                                    </TooltipTrigger>
+
+                                    {/* TooltipPortal ensures the image floats above the table and isn't clipped */}
+                                    <TooltipPortal>
+                                      <TooltipContent
+                                        side="right"
+                                        align="start"
+                                        sideOffset={10}
+                                        className="z-[100] p-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 shadow-2xl rounded-lg overflow-hidden"
+                                      >
+                                        <div className="relative w-52 h-52 bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
+                                          {item.image_url ? (
+                                            <img
+                                              src={item.image_url}
+                                              alt={item.name}
+                                              className="w-full h-full object-contain p-2"
+                                              loading="lazy"
+                                            />
+                                          ) : (
+                                            <div className="flex flex-col items-center gap-2 text-neutral-400">
+                                              <Package className="w-8 h-8 opacity-20" />
+                                              <span className="text-[10px] font-medium uppercase tracking-tighter">
+                                                No Preview
+                                              </span>
+                                            </div>
+                                          )}
+                                        </div>
+                                        <div className="p-2 border-t border-neutral-100 dark:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-900/50">
+                                          <p className="text-[10px] font-bold text-neutral-900 dark:text-neutral-100 truncate w-48">
+                                            {item.name}
+                                          </p>
+                                        </div>
+                                      </TooltipContent>
+                                    </TooltipPortal>
+                                  </Tooltip>
+                                </td>
+                                <td className="p-3 text-muted-foreground text-xs">
+                                  {item.owner}
+                                </td>
+
+                                {riskView === "overstock" ? (
+                                  <>
+                                    <td className="p-3 text-right font-mono text-xs">
+                                      {item.max_stock}
+                                    </td>
+                                    <td className="p-3 text-right font-mono text-xs font-bold">
+                                      {item.available_stock}
+                                    </td>
+                                    <td className="p-3 text-right font-mono text-xs text-orange-600 font-bold">
+                                      +{item.overstock_qty}
+                                    </td>
+                                    <td className="p-3 text-right font-mono text-xs">
+                                      {item.cop}
+                                    </td>
+                                    <td className="p-3 text-right font-mono text-sm font-black text-destructive">
+                                      {formatINRCompact(item.stuck_capital)}
+                                    </td>
+                                  </>
+                                ) : (
+                                  <>
+                                    <td className="p-3 text-right font-mono text-xs text-primary font-bold">
+                                      {item.drr}
+                                    </td>
+                                    <td className="p-3 text-right font-mono text-xs">
+                                      {item.available_stock}
+                                    </td>
+                                    <td className="p-3 text-right font-mono text-xs">
+                                      {item.lead_time}d
+                                    </td>
+                                    <td className="p-3 text-right">
+                                      <div className="flex flex-col items-end gap-1">
+                                        {/* Badge style from your image */}
+                                        <span
+                                          className={cn(
+                                            "px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-tighter",
+                                            item.safety_gap < 0
+                                              ? "bg-destructive/10 text-destructive"
+                                              : "bg-orange-500/10 text-orange-600",
+                                          )}
+                                        >
+                                          {item.safety_gap < 0
+                                            ? `LATE BY ${Math.abs(
+                                                item.safety_gap,
+                                              )}D`
+                                            : `SAFE: ${item.safety_gap}D`}
+                                        </span>
+                                        <span className="text-xs font-black">
+                                          {item.days_left} Days Left
+                                        </span>
+                                      </div>
+                                    </td>
+                                  </>
+                                )}
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-            {/* Load More Button - Only shows if there are more items to display */}
-            {filteredRiskData.length > displayedRisks.length && (
-              <div className="flex justify-center mt-4">
-                <Button
-                  variant="outline"
-                  onClick={handleLoadMore}
-                  className="w-full md:w-auto font-bold border-primary text-primary hover:bg-primary/5"
-                >
-                  Load More ({filteredRiskData.length - displayedRisks.length}{" "}
-                  remaining)
-                </Button>
-              </div>
-            )}
-          </TabsContent>
+              )}
+              {/* Load More Button - Only shows if there are more items to display */}
+              {filteredRiskData.length > displayedRisks.length && (
+                <div className="flex justify-center mt-4">
+                  <Button
+                    variant="outline"
+                    onClick={handleLoadMore}
+                    className="w-full md:w-auto font-bold border-primary text-primary hover:bg-primary/5"
+                  >
+                    Load More ({filteredRiskData.length - displayedRisks.length}{" "}
+                    remaining)
+                  </Button>
+                </div>
+              )}
+            </TabsContent>
+          </div>
         </Tabs>
       </TooltipProvider>
     </div>
