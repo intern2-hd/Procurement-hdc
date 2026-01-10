@@ -22,6 +22,7 @@ from core.models.sales.sales_data import SalesData, TopSalesData, ChannelKPIData
 from core.libs.response import APIResponse
 from .schemas import sales_dashboard_list_schema
 import datetime
+import calendar
 from core.models.sales.sales_data import ProductMTDSales
 from core.models.app_settings import AppSettings
 from core.models.user.user import User
@@ -584,6 +585,8 @@ def get_risk_dashboard(user_id, user_role):
             Product.max_stock,
             Product.cop,
             display_name,
+            Product.value,
+            Product.utilization,
         )
         .outerjoin(User, Product.sales_owner_id == User.id)
         .all()
@@ -592,7 +595,7 @@ def get_risk_dashboard(user_id, user_role):
     overstock = []
     low_stock = []
 
-    for sku, name, img, avail, drr, lt, max_s, cop, owner_name in results:
+    for sku, name, img, avail, drr, lt, max_s, cop, owner_name, v_tag, u_tag in results:
         available = avail or 0
         drr_val = float(drr or 0)
         lt_val = lt or 14
@@ -611,6 +614,8 @@ def get_risk_dashboard(user_id, user_role):
                     "name": name,
                     "image_url": img,
                     "owner": owner,
+                    "value_tag": v_tag,
+                    "utilization_tag": u_tag,
                     "days_left": round(days_left, 1),
                     "lead_time": lt_val,
                     "safety_gap": round(safety_gap, 1),
@@ -629,6 +634,8 @@ def get_risk_dashboard(user_id, user_role):
                     "name": name,
                     "image_url": img,
                     "owner": owner,
+                    "value_tag": v_tag,
+                    "utilization_tag": u_tag,
                     "available_stock": available,
                     "cop": cop_val,
                     "max_stock": max_val,
@@ -668,6 +675,13 @@ def get_mtd_matrix(user_id, user_role):
         else_=User.name,
     ).label("owner_name")
 
+    latest_date_row = (
+        db.session.query(TopSalesData.metric_date)
+        .order_by(TopSalesData.metric_date.desc())
+        .first()
+    )
+    progress_date = latest_date_row[0] if latest_date_row else datetime.now().date()
+
     results = (
         db.session.query(
             ProductMTDSales.sku,
@@ -679,6 +693,8 @@ def get_mtd_matrix(user_id, user_role):
             Product.image_url,
             Product.sales_owner_id,
             display_name,
+            Product.value,
+            Product.utilization,
         )
         .outerjoin(Product, Product.sku == ProductMTDSales.sku)
         .outerjoin(User, Product.sales_owner_id == User.id)
@@ -690,7 +706,19 @@ def get_mtd_matrix(user_id, user_role):
     sku_map = {}
     all_channels = set()
 
-    for sku, ch, qty, sale, target, p_name, p_img, p_owner_id, owner_name in results:
+    for (
+        sku,
+        ch,
+        qty,
+        sale,
+        target,
+        p_name,
+        p_img,
+        p_owner_id,
+        owner_name,
+        v_tag,
+        u_tag,
+    ) in results:
         all_channels.add(ch)
 
         if sku not in sku_map:
@@ -703,6 +731,8 @@ def get_mtd_matrix(user_id, user_role):
                 "product_name": p_name if p_name else f"New SKU: {sku}",
                 "image_url": p_img,
                 "sales_owner": final_owner,
+                "value_tag": v_tag,
+                "utilization_tag": u_tag,
                 "channels": [],
             }
 
@@ -728,6 +758,7 @@ def get_mtd_matrix(user_id, user_role):
         "data": list(sku_map.values()),
         "available_channels": sorted(list(all_channels)),
         "last_updated": last_updated,
+        "progress_date": progress_date.isoformat(),
     }
 
     return APIResponse.respond(response_data, 200)
