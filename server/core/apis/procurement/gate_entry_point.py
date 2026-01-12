@@ -564,10 +564,26 @@ def update_gate_entry_status(user_id, user_role, id):
         # Update status only if both process is assigned AND physical check is done
         if entry.process_type in ["document", "free_sample"]:
             entry.status = "closed"
-        elif entry.is_physical_invoice_checked:
-            entry.status = "processed"
-        else:
-            entry.status = "pending_verification"
+        
+        # 2. Handle Purchase / Job Work procurement flow
+        elif entry.process_type in ["purchase_goods", "job_work"]:
+            
+            # Check for Purchase Booking (Highest priority/Final step)
+            if entry.purchase_booking_number and entry.purchase_booking_number.strip():
+                entry.status = "closed"
+            
+            # Check for GRN (Middle step)
+            elif entry.grn_number and entry.grn_number.strip():
+                entry.status = "grn_done"
+            
+            # Check for Physical Verification (Initial step)
+            elif entry.is_physical_invoice_checked:
+                entry.status = "processed"
+            
+            # Default fallback
+            else:
+                entry.status = "pending_verification"
+                
 
         db.session.commit()
 
@@ -614,12 +630,12 @@ def update_gate_entry_extra(user_id, user_role, id):
         # Update only the provided fields
         if grn_number is not None:
             entry.grn_number = grn_number
-            entry.status = "Grn_done"
+            
 
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
 
-            entry.status = "closed"
+            
 
 
         entry.updated_by = user_id
