@@ -687,7 +687,7 @@ const handleGrnSuccess = async (grnNumber) => {
       grn_number: grnNumber
     }));
 
-    setIsVerified(false);
+    
 
     toast.success("GRN added to Gate Entry");
 

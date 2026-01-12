@@ -70,5 +70,38 @@ public static getGeneratedExcel(
     });
 }
 
+public static bulkUpdateCogs(
+        file: File
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/pmn/bulk-update-cogs`, // Adjust this URL to match your Flask blueprint
+            formData: {
+                file: file, 
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                400: "Invalid file or missing columns (sku/cogs)",
+                401: "Unauthorized - Please login again",
+                403: "Forbidden - You do not have permission to update COGS",
+                500: "Internal Server Error during bulk update",
+            },
+        });
+    }
+
+    /**
+     * Optional: Get a template for the COGS update
+     * Useful for the user to download before they upload
+     */
+    public static downloadCogsTemplate(): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/pmn/cogs-update`,
+            errors: {
+                500: "Failed to download template",
+            },
+        });
+    }
+
 
 }

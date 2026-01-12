@@ -121,13 +121,20 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
 BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code", "category"]
 
 
-def validate_product_for_blinkit(product: Product):
+def validate_product_for_blinkit(product: Product,is_pmn=False):
     missing = []
 
     for field in BLINKIT_REQUIRED_FIELDS:
         value = getattr(product, field, None)
         if value is None or value == "":
             missing.append(field)
+    
+
+    # PMN Checks (COGS)
+    if is_pmn:
+        if product.cogs is None or product.cogs <= 0:
+            missing.append("COGS value is missing or zero")
+
 
     return missing
 
@@ -856,11 +863,15 @@ def update_ticket_status(user_id, user_role, ticket_id):
             # Fetch User objects to get emails
             updater_user = db.session.get(User, user_id)
             owner_user = db.session.get(User, ticket.owner_id)
+            requester_user = db.session.get(User,ticket.requester_id)
 
             if updater_user and updater_user.email:
                 recipient_emails.append(updater_user.email)
             if owner_user and owner_user.email:
                 recipient_emails.append(owner_user.email)
+            # Add requester email (You fetched it, now add it!)
+            if requester_user and requester_user.email:
+                recipient_emails.append(requester_user.email)    
 
             # 2. Add Placeholder if Inventory + Production
             if (

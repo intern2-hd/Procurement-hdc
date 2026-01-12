@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { HamleysServices } from "@/middleware/services/project-house/HamleysServices";
 import HamleysChecklist from "./HamleysCheckList";
+import HamleysPrintLabelDialog from "./HamleysPrintLabel";
 
 export default function HamleysSection({
   ticketId,
@@ -205,6 +206,15 @@ export default function HamleysSection({
           approvalAt = {fileData.approval_at}
           approvalRemarks = {fileData.approval_remarks}
           ticketDeadline={ticketDeadline}
+        />
+      )}
+
+      {fileData && (
+        <HamleysPrintLabelDialog
+          open={showPrintDialog}
+          onClose={setShowPrintDialog}
+          items={fileData.items || []}
+          allSkus={allSkus}
         />
       )}
     </div>

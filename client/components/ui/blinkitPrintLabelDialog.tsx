@@ -27,6 +27,8 @@ import { Product, ProductCategoriesService } from "@/middleware";
 import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { toast } from "sonner";
 
+
+
 type BlinkitPrintLabelDialogProps = {
   open: boolean;
   onClose: (v: boolean) => void;
@@ -290,6 +292,13 @@ valid.push({
           </Button>
         </DialogFooter>
       </DialogContent>
+      
     </Dialog>
+
+    
+
+    
   );
+
+  
 }

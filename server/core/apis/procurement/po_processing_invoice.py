@@ -140,7 +140,7 @@ def upload_po_invoice(user_id, user_role, order_number):
                 "file_name": invoice.file_name,
                 "invoice_id": invoice.id,
                 "po_number": invoice.order_number,
-                "invoice_uploaded_by_email": user_id,
+                
             },
         )
 

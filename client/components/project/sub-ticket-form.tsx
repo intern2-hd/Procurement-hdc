@@ -66,10 +66,10 @@ const createSubTicketItemSchema = (parentDeadline?: string) => {
       (data) => {
         const subTicketDeadline = new Date(data.deadline_date);
         // Ensure sub-ticket deadline is strictly before the parent's.
-        return subTicketDeadline < parentDeadlineDate;
+        return subTicketDeadline <= parentDeadlineDate;
       },
       {
-        message: `Deadline must be BEFORE parent's deadline (${parentDeadline}).`,
+        message: `Deadline must be BEFORE or equal to parent's deadline (${parentDeadline}).`,
         path: ["deadline_date"],
       },
     );
