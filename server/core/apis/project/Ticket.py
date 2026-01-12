@@ -183,7 +183,7 @@ def ticket_creation(user_id, user_role):
                 channel=channel,
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
-                hamleys_store_id=hamleys_store_id
+                hamleys_store_id=hamleys_store_id,
             )
 
             db.session.add(ticket)
@@ -285,7 +285,7 @@ def list_all(user_id, user_role):
                 "updated_at": t.updated_at,
                 "start_date": t.start_date,
                 "completion_date": t.completion_date,
-                "follow_on_remarks":t.follow_on_remarks,
+                "follow_on_remarks": t.follow_on_remarks,
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
                 "parent_id": t.parent_id,  # Must include for recursion logic
@@ -343,7 +343,15 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         # ⭐ NEW — Combined Validation Logic
         is_blinkit = ticket.channel == "Blinkit"
         is_production = (
-            ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+            ticket.ticket_type
+            in [
+                "Inventory",
+                "Pendency",
+                "Bulk",
+                "PMN",
+                "PMN-Customer-Query",
+                "Customization",
+            ]
             and ticket.assigned_department == "Production"
         )
 
@@ -822,13 +830,12 @@ def update_ticket_status(user_id, user_role, ticket_id):
             ticket.is_locked = True
             print(ticket.completion_date)
 
-
         if new_status in ["Completed", "Cancelled"]:
             # Find all sub-tickets of this ticket
             sub_tickets = Ticket.query.filter_by(parent_id=ticket.project_id).all()
-            
+
             ist_now = helpers.get_ist_now()
-            
+
             for sub in sub_tickets:
                 # Only update sub-tickets that aren't already closed
                 if sub.status not in ["Completed", "Cancelled"]:
@@ -836,7 +843,9 @@ def update_ticket_status(user_id, user_role, ticket_id):
                     sub.updated_by = user_id
                     sub.completion_date = ist_now
                     sub.is_locked = True
-                    sub.status_remarks = f"Automatically {new_status} due to Parent Ticket closure."    
+                    sub.status_remarks = (
+                        f"Automatically {new_status} due to Parent Ticket closure."
+                    )
 
         # 5. Commit the changes to the database
         db.session.commit()
@@ -855,7 +864,15 @@ def update_ticket_status(user_id, user_role, ticket_id):
 
             # 2. Add Placeholder if Inventory + Production
             if (
-                ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+                ticket.ticket_type
+                in [
+                    "Inventory",
+                    "Pendency",
+                    "Bulk",
+                    "PMN",
+                    "PMN-Customer-Query",
+                    "Customization",
+                ]
                 and ticket.assigned_department == "Production"
                 and new_status in ["Completed", "Cancelled"]
             ):
@@ -1053,7 +1070,15 @@ def direct_update_status():
                 recipients.add(owner.email)
 
             if (
-                ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+                ticket.ticket_type
+                in [
+                    "Inventory",
+                    "Pendency",
+                    "Bulk",
+                    "PMN",
+                    "Customization",
+                    "PMN-Customer-Query",
+                ]
                 and ticket.assigned_department == "Production"
             ):
                 recipients.add("nagji@hairdramacompany.com")
@@ -1139,7 +1164,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         updated_count = 0
         email_sku_list = []
         is_completion_production = (
-            ticket.ticket_type in ["Inventory", "Pendency"]
+            ticket.ticket_type
+            in ["Inventory", "Pendency", "PMN", "PMN-Customer-Query", "Customization"]
             and ticket.assigned_department == "Production"
         )
 
@@ -1160,7 +1186,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             ticket_sku_item = existing_sku_map[sku_id]
             should_lock_ticket = (
                 ticket.assigned_department == "Production"
-                and ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+                and ticket.ticket_type
+                in [
+                    "Inventory",
+                    "Pendency",
+                    "Bulk",
+                    "PMN",
+                    "PMN-Customer-Query",
+                    "Customization",
+                ]
             )
 
             # ---- Update completion qty ----
@@ -1205,7 +1239,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         db.session.commit()
         should_send_mail = (
             ticket.assigned_department == "Production"
-            and ticket.ticket_type in ["Inventory", "Pendency", "Bulk"]
+            and ticket.ticket_type
+            in [
+                "Inventory",
+                "Pendency",
+                "Bulk",
+                "PMN",
+                "Customization",
+                "PMN-Customer-Query",
+            ]
             and ticket.status not in ["Completed", "Cancelled"]
             and len(email_sku_list) > 0
         )
@@ -1335,6 +1377,7 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         ]
 
         cc_list = ["bhaskar@hairdramacompany.com"]
+        # cc_list=["shiva@hairdramacompany.com"]
 
         owner = db.session.get(User, ticket.owner_id)
         updater = db.session.get(User, user_id)
@@ -1475,7 +1518,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "channel": t.channel,
                 "state": t.state,
                 "status": t.status,
-                "status_remarks":t.status_remarks,
+                "status_remarks": t.status_remarks,
                 "is_locked": t.is_locked,
                 "is_final": t.is_final,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
@@ -1588,7 +1631,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "shipped_to_state_id": root.shipped_to_state_id,
                 "state": root.state,
                 "status": root.status,
-                "status_remarks":root.status_remarks,
+                "status_remarks": root.status_remarks,
                 "is_locked": root.is_locked,
                 "is_final": root.is_final,
                 "created_at": root.created_at,
@@ -2069,14 +2112,17 @@ def print_ticket_skus():
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
 
-@ticket_resources.route("/ticket-add-follow-on/<int:ticket_id>",methods=["POST"], strict_slashes=False)
+
+@ticket_resources.route(
+    "/ticket-add-follow-on/<int:ticket_id>", methods=["POST"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
-def ticket_review(user_id,user_role, ticket_id):
+def ticket_review(user_id, user_role, ticket_id):
     data = request.get_json()
-    print("data remarks",data)
+    print("data remarks", data)
     remark_text = data.get("follow_on_remarks")
-    new_status = data.get("status") # e.g., "Reviewed", "Approved", or "Rejected"
+    new_status = data.get("status")  # e.g., "Reviewed", "Approved", or "Rejected"
 
     if not remark_text:
         return APIResponse.respond({"message": "Remarks are required for review"}, 400)
@@ -2087,14 +2133,14 @@ def ticket_review(user_id,user_role, ticket_id):
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
         user = User.query.get(user_id)
-        
+
         # 1. Update the remarks using the helper
         ticket.add_follow_on_remarks(user.email, remark_text)
-        
+
         # 2. Update status if provided
         if new_status:
             ticket.status = new_status
-            
+
         ticket.updated_by = user_id
         db.session.commit()
 
@@ -2102,4 +2148,4 @@ def ticket_review(user_id,user_role, ticket_id):
 
     except Exception as e:
         db.session.rollback()
-        return HDCoError.server_error(rollback_db=False,error=e)
+        return HDCoError.server_error(rollback_db=False, error=e)

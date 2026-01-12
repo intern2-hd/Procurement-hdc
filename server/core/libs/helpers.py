@@ -11,9 +11,7 @@ import os
 import pytz
 
 
-
 import io
-
 
 
 import threading
@@ -64,20 +62,22 @@ def setup_mail():
     return mail
 
 
-
 def async_task(func):
     """Decorator to run function in background thread with app context"""
+
     def wrapper(*args, **kwargs):
         # Capture the actual app object from the proxy
         app = current_app._get_current_object()
         thread = threading.Thread(
-            target=func, 
-            args=(app, *args), # Pass app as the first argument
-            kwargs=kwargs, 
-            daemon=True
+            target=func,
+            args=(app, *args),  # Pass app as the first argument
+            kwargs=kwargs,
+            daemon=True,
         )
         thread.start()
+
     return wrapper
+
 
 def get_ist_now():
     """Returns the current IST time as a datetime object."""
@@ -403,7 +403,6 @@ def build_reminder_html(tickets_list):
 from itsdangerous import URLSafeTimedSerializer
 
 
-
 def generate_email_action_token(ticket_id, action, email):
     serializer = URLSafeTimedSerializer(current_app.secret_key)
     return serializer.dumps(
@@ -457,10 +456,10 @@ def send_inventory_update_email(
             email=main_recipient,
         )
 
-        action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
-        # action_url = (
-        #     f"http://127.0.0.1:8000/project/ticket/direct-update-status?token={token}"
-        # )
+        # action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
+        action_url = (
+            f"http://127.0.0.1:8000/project/ticket/direct-update-status?token={token}"
+        )
 
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
@@ -697,15 +696,6 @@ def send_ticket_reminder_email(owner_email, tickets_list):
         return False
 
 
-
-
-
-
-
-
-
-
-
 # Ticket-created email system
 
 
@@ -726,8 +716,7 @@ def send_ticket_email_async(subject, recipients, body=None, html=None, sender=No
                 sender=sender,
             )
 
-    
-    print("ticket mail creation runned..")    
+    print("ticket mail creation runned..")
 
     thread = threading.Thread(target=task)
     thread.daemon = True
@@ -770,12 +759,6 @@ def ticket_created_email(ticket, created_by_name):
       </body>
     </html>
     """
-
-
-
-
-
-
 
 
 def extract_blinkit_rows(file_url):
@@ -850,7 +833,6 @@ def _norm(s: str) -> str:
 GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
 
 
-
 def extract_delivered_to_gstin(text: str) -> Optional[str]:
     """
     Extract GSTIN that appears AFTER Delivered To / Ship To section
@@ -865,12 +847,10 @@ def extract_delivered_to_gstin(text: str) -> Optional[str]:
     start_idx = m.end()
 
     # Look ahead only in the next reasonable block (e.g. 1500 chars)
-    delivered_section = text[start_idx:start_idx + 1500]
+    delivered_section = text[start_idx : start_idx + 1500]
 
     gst_match = re.search(GST_REGEX, delivered_section)
     return gst_match.group(0) if gst_match else None
-
-
 
 
 def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
@@ -883,8 +863,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     for page in reader.pages:
         text += (page.extract_text() or "") + "\n"
 
-
-    print("Extracting Blinkit PDF fields...", text)    
+    print("Extracting Blinkit PDF fields...", text)
 
     text = text.replace("\xa0", " ").strip()
     raw_lines = text.splitlines()
@@ -926,9 +905,9 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
     gst_number = all_gstins[0] if all_gstins else None
     delivered_to_gst_no = extract_delivered_to_gstin(text)
 
-# Safety: avoid duplicate assignment
+    # Safety: avoid duplicate assignment
     if delivered_to_gst_no == gst_number:
-        
+
         delivered_to_gst_no = all_gstins[1] if len(all_gstins) > 1 else None
 
     # ---------------------------------------------------------
@@ -1239,7 +1218,7 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
 
     gst_pattern = r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[A-Z0-9]\b"
     all_gst_matches = re.findall(gst_pattern, text)
-    
+
     # 2. Filter out our_gst and take the first different one found
     client_gst = next((g for g in all_gst_matches if g != our_gst), None)
 
@@ -1252,9 +1231,6 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     }
 
     return extracted
-
-
-
 
 
 # amazon file section
@@ -1485,11 +1461,6 @@ def safe_filename(name: str) -> str:
     return name
 
 
-
-
-
-
-
 def extract_text_from_pdf_or_image(file_path: str) -> str:
     try:
         ext = os.path.splitext(file_path)[1].lower()
@@ -1507,25 +1478,21 @@ def extract_text_from_pdf_or_image(file_path: str) -> str:
 
         # 2. If Scanned, use Tesseract (Lightweight OCR)
         # We lower the DPI to 200 to save RAM during conversion
-        images = convert_from_path(file_path, dpi=200) 
-        
+        images = convert_from_path(file_path, dpi=200)
+
         for img in images:
             # Convert to grayscale to help Tesseract and save memory
-            img = img.convert('L') 
+            img = img.convert("L")
             page_ocr = pytesseract.image_to_string(img)
             full_text += page_ocr + "\n"
-            
+
             # Explicitly clear image from memory
-            img.close() 
+            img.close()
 
         return full_text.strip()
     except Exception as e:
         current_app.logger.exception(f"OCR failed: {e}")
         return ""
-
-
-
-
 
 
 def _clean_gstin(s: str) -> str:
@@ -1536,10 +1503,10 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # 1. Get Text (Optimized for speed/RAM)
     text = extract_text_from_pdf_or_image(file_path)
     text = text.replace("\xa0", " ").strip()
-    
+
     lines = [l.strip() for l in text.splitlines() if l.strip()]
     joined_text = " ".join(lines)
-    
+
     extracted = {}
 
     # --------------------------------------------------
@@ -1554,11 +1521,15 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # 2. GSTINs (Cleaned of spaces automatically)
     # --------------------------------------------------
     # Supplier
-    supp_m = re.search(r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15,20})", joined_text, re.I)
+    supp_m = re.search(
+        r"GSTIN\s*of\s*Supplier\s*([0-9A-Z\s]{15,20})", joined_text, re.I
+    )
     extracted["gstin_of_suppliar"] = _clean_gstin(supp_m.group(1)) if supp_m else None
 
     # Recipient (Handles "06AAF CG984..." from your log)
-    recp_m = re.search(r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15,20})", joined_text, re.I)
+    recp_m = re.search(
+        r"GSTIN\s*of\s*Recipient\s*([0-9A-Z\s]{15,20})", joined_text, re.I
+    )
     extracted["gstin_of_recipient"] = _clean_gstin(recp_m.group(1)) if recp_m else None
 
     # --------------------------------------------------
@@ -1571,15 +1542,19 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
         if "Place of Delivery" in ln:
             # First, check if address is on the SAME line
             # "Place of Delivery Gurugram,HARYANA-124105"
-            content_on_same_line = re.sub(r"Place\s*of\s*Delivery", "", ln, flags=re.I).strip()
-            
+            content_on_same_line = re.sub(
+                r"Place\s*of\s*Delivery", "", ln, flags=re.I
+            ).strip()
+
             if len(content_on_same_line) > 5:
                 place_of_delivery = content_on_same_line
             else:
                 # Fallback to multi-line block if same-line is empty
                 block = []
                 for j in range(i + 1, min(i + 4, len(lines))):
-                    if re.search(r"\b(Document|Value|HSN|Transporter)\b", lines[j], re.I):
+                    if re.search(
+                        r"\b(Document|Value|HSN|Transporter)\b", lines[j], re.I
+                    ):
                         break
                     block.append(lines[j])
                 place_of_delivery = " ".join(block).strip()
@@ -1589,7 +1564,7 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     if place_of_delivery:
         pin_m = re.search(r"(\d{6})", place_of_delivery)
         pincode = pin_m.group(1) if pin_m else None
-    
+
     # Global fallback for Pincode if Place logic failed
     if not pincode:
         pin_m = re.search(r"Place\s*of\s*Delivery.*?(\d{6})", joined_text, re.I)
@@ -1605,14 +1580,15 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     extracted["net_amount"] = float(val_m.group(1).replace(",", "")) if val_m else None
 
     extracted["raw_extracted"] = {"text_sample": text[:1000]}
-    
+
     # Memory cleanup for low RAM instances
-    gc.collect() 
+    gc.collect()
     return extracted
 
 
-
-def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+def send_ewaybill_dispatch_approval_mail(
+    user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date
+):
     return f"""
     <html>
       <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
@@ -1620,7 +1596,7 @@ def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
           <h2 style="color:#2563eb;">🚚 E-Way Bill Approval Required</h2>
           <p>Hello <strong>{user_name}</strong>,</p>
           <p>An E-Way Bill has been uploaded for your project and requires your approval for dispatch.</p>
-          
+
           <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
             <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
             <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
@@ -1640,7 +1616,9 @@ def send_ewaybill_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
     """
 
 
-def send_Vinculum_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+def send_Vinculum_dispatch_approval_mail(
+    user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date
+):
     return f"""
     <html>
       <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
@@ -1648,7 +1626,7 @@ def send_Vinculum_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
           <h2 style="color:#2563eb;">🚚 Vinculum Bill Approval Required</h2>
           <p>Hello <strong>{user_name}</strong>,</p>
           <p>An Vinculum Invoice has been uploaded for your project and requires your approval for dispatch.</p>
-          
+
           <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
             <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
             <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
@@ -1667,36 +1645,37 @@ def send_Vinculum_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
     </html>
     """
 
+
 @async_task
 def send_approval_mail_async(app, subject, recipients, html_body):
     # Establish the application context so current_app works inside setup_mail
     with app.app_context():
         try:
-            mail = setup_mail() 
-            
+            mail = setup_mail()
+
             msg = Message(
                 subject=subject,
                 recipients=recipients,
                 html=html_body,
-                sender=app.config.get("MAIL_DEFAULT_SENDER")
+                sender=app.config.get("MAIL_DEFAULT_SENDER"),
             )
-            
+
             with mail.connect() as conn:
                 conn.send(msg)
             print("✅ Background email sent successfully")
         except Exception as e:
-            print(f"❌ Failed to send background email: {str(e)}") 
+            print(f"❌ Failed to send background email: {str(e)}")
 
 
 def trigger_eway_bill_approval(user_data, ticket_data):
     # 1. Generate the HTML body using your template function
     html_content = send_ewaybill_dispatch_approval_mail(
-        user_name=user_data['name'],
-        ticket_id=ticket_data['id'],
-        project_name=ticket_data['project'],
-        eway_bill_no=ticket_data['eway_bill'],
+        user_name=user_data["name"],
+        ticket_id=ticket_data["id"],
+        project_name=ticket_data["project"],
+        eway_bill_no=ticket_data["eway_bill"],
         view_url="https://your-app.com/view/123",
-        deadline_date="2025-12-30"
+        deadline_date="2025-12-30",
     )
 
     # 2. Get the real App Object (crucial for async/threading)
@@ -1706,23 +1685,21 @@ def trigger_eway_bill_approval(user_data, ticket_data):
     send_approval_mail_async(
         app=app,
         subject=f"Action Required: E-Way Bill Approval - #{ticket_data['id']}",
-        recipients=[user_data['email']],
-        html_body=html_content
+        recipients=[user_data["email"]],
+        html_body=html_content,
     )
-
-
 
 
 def extract_pmn_rows(file_source):
     try:
-        if str(file_source).startswith('http'):
+        if str(file_source).startswith("http"):
             response = requests.get(file_source)
             df = pd.read_excel(BytesIO(response.content))
         else:
             df = pd.read_excel(file_source)
 
         df.columns = [str(c).strip() for c in df.columns]
-        
+
         rows = []
         # Trackers for the "Order Level" data
         current_name, current_addr, current_phone = None, None, None
@@ -1732,49 +1709,60 @@ def extract_pmn_rows(file_source):
         for _, r in df.iterrows():
             raw_sku = r.get("Sku") or r.get("SKU")
             sku = str(raw_sku).replace(".0", "").strip() if pd.notna(raw_sku) else None
-            
+
             if not sku or sku.lower() in ["nan", "total", ""]:
                 continue
 
             # Update Fill-Down trackers only if new data is present in this row
-            if pd.notna(r.get("Name")): current_name = str(r.get("Name")).strip()
-            if pd.notna(r.get("Address")): current_addr = str(r.get("Address")).strip()
-            if pd.notna(r.get("Phone No")): current_phone = str(r.get("Phone No")).replace(".0", "").strip()
-            if pd.notna(r.get("City")): current_city = str(r.get("City")).strip()
-            if pd.notna(r.get("State")): current_state = str(r.get("State")).strip()
-            
+            if pd.notna(r.get("Name")):
+                current_name = str(r.get("Name")).strip()
+            if pd.notna(r.get("Address")):
+                current_addr = str(r.get("Address")).strip()
+            if pd.notna(r.get("Phone No")):
+                current_phone = str(r.get("Phone No")).replace(".0", "").strip()
+            if pd.notna(r.get("City")):
+                current_city = str(r.get("City")).strip()
+            if pd.notna(r.get("State")):
+                current_state = str(r.get("State")).strip()
+
             # New trackers for Deadline and Remarks
-            if pd.notna(r.get("Deadline")): current_deadline = r.get("Deadline")
-            if pd.notna(r.get("Remarks")): current_remarks = str(r.get("Remarks")).strip()
+            if pd.notna(r.get("Deadline")):
+                current_deadline = r.get("Deadline")
+            if pd.notna(r.get("Remarks")):
+                current_remarks = str(r.get("Remarks")).strip()
 
             qty = 1
             try:
-                if pd.notna(r.get("Quantity")): qty = int(float(r.get("Quantity")))
-            except: pass
+                if pd.notna(r.get("Quantity")):
+                    qty = int(float(r.get("Quantity")))
+            except:
+                pass
 
             cogs = 0.0
             try:
-                if pd.notna(r.get("Cogs")): cogs = float(r.get("Cogs"))
-            except: pass
+                if pd.notna(r.get("Cogs")):
+                    cogs = float(r.get("Cogs"))
+            except:
+                pass
 
-            rows.append({
-                "name": current_name or "Unknown",
-                "phone_no": current_phone,
-                "sku": sku,
-                "qty": qty,
-                "cogs": cogs,
-                "address": current_addr,
-                "city": current_city,
-                "state": current_state,
-                "deadline": current_deadline, # Pass this to the API
-                "remarks": current_remarks    # Pass this to the API
-            })
+            rows.append(
+                {
+                    "name": current_name or "Unknown",
+                    "phone_no": current_phone,
+                    "sku": sku,
+                    "qty": qty,
+                    "cogs": cogs,
+                    "address": current_addr,
+                    "city": current_city,
+                    "state": current_state,
+                    "deadline": current_deadline,  # Pass this to the API
+                    "remarks": current_remarks,  # Pass this to the API
+                }
+            )
         return rows
     except Exception as e:
         print(f"Error: {e}")
         return []
-
-
 
 
 def send_pmn_upload_notification_mail(ticket_id, project_name, remarks):
@@ -1785,7 +1773,7 @@ def send_pmn_upload_notification_mail(ticket_id, project_name, remarks):
           <h2 style="color:#10b981;">📝 PMN File Uploaded</h2>
           <p>Hello,</p>
           <p>This is a <strong>gentle reminder</strong> that a new PMN file has been uploaded for your ticket.</p>
-          
+
           <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
             <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
             <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
@@ -1800,14 +1788,10 @@ def send_pmn_upload_notification_mail(ticket_id, project_name, remarks):
     """
 
 
-
-
 def trigger_pmn_upload_mail(ticket_id, project_name, remarks, recipient_emails):
     # 1. Generate the HTML body
     html_content = send_pmn_upload_notification_mail(
-        ticket_id=ticket_id,
-        project_name=project_name,
-        remarks=remarks
+        ticket_id=ticket_id, project_name=project_name, remarks=remarks
     )
 
     # 2. Call the async function exactly like your working E-Way Bill code
@@ -1815,10 +1799,8 @@ def trigger_pmn_upload_mail(ticket_id, project_name, remarks, recipient_emails):
     send_approval_mail_async(
         subject=f"Notification: PMN File Uploaded - #{ticket_id}",
         recipients=recipient_emails,
-        html_body=html_content
+        html_body=html_content,
     )
-
-
 
 
 def extract_hamleys_po_data(pdf_source):
@@ -1836,79 +1818,97 @@ def extract_hamleys_po_data(pdf_source):
         if len(pdf.pages) >= 1:
             page1 = pdf.pages[0]
             page1_text = page1.extract_text()
-            print("page1 extracted data",page1_text)
-            
+            print("page1 extracted data", page1_text)
+
             # Extract PO, GST, and Net Amount
             po_match = re.search(r"PO NO\.:\s*(\d+)", page1_text)
-            extracted_data["header"]["external_no"] = po_match.group(1) if po_match else None
-            
+            extracted_data["header"]["external_no"] = (
+                po_match.group(1) if po_match else None
+            )
+
             OUR_GST = "24AAGCH4798B1ZK"
 
             gst_pattern = r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}"
             all_gst_found = re.findall(gst_pattern, page1_text)
 
-            extracted_data["header"]["gst_no"] = next((g for g in all_gst_found if g != OUR_GST), None)
-            
+            extracted_data["header"]["gst_no"] = next(
+                (g for g in all_gst_found if g != OUR_GST), None
+            )
 
             store_match = re.search(r"(RBL Hamleys [^\n]+)", page1_text)
-            extracted_data["header"]["store_name"] = store_match.group(1).strip() if store_match else None
+            extracted_data["header"]["store_name"] = (
+                store_match.group(1).strip() if store_match else None
+            )
 
-
-            val_match = re.search(r"Total Order Value\s*:\s*INR\s*([\d,.]+)", page1_text)
+            val_match = re.search(
+                r"Total Order Value\s*:\s*INR\s*([\d,.]+)", page1_text
+            )
             if val_match:
-                extracted_data["header"]["net_amount"] = float(val_match.group(1).replace(',', ''))
+                extracted_data["header"]["net_amount"] = float(
+                    val_match.group(1).replace(",", "")
+                )
             else:
-        # Fallback: Sometimes it might just say "TOTAL" at the bottom of a table
+                # Fallback: Sometimes it might just say "TOTAL" at the bottom of a table
                 alt_val_match = re.search(r"TOTAL\s*INR\s*([\d,.]+)", page1_text)
                 if alt_val_match:
-                    extracted_data["header"]["net_amount"] = float(alt_val_match.group(1).replace(',', ''))
+                    extracted_data["header"]["net_amount"] = float(
+                        alt_val_match.group(1).replace(",", "")
+                    )
 
             # Extract Store Name and Address
             # Usually found after "Delivery Address :"
             if "Delivery Address :" in page1_text:
                 # Get text between Delivery Address and the next major block
-                raw_address = page1_text.split("Delivery Address :")[1].split("Tel :")[0]
+                raw_address = page1_text.split("Delivery Address :")[1].split("Tel :")[
+                    0
+                ]
                 # Filter out the noise and join into a single clean string
-                address_lines = [l.strip() for l in raw_address.split('\n') if l.strip()]
+                address_lines = [
+                    l.strip() for l in raw_address.split("\n") if l.strip()
+                ]
                 extracted_data["header"]["ship_address"] = ", ".join(address_lines)
-                
+
                 # Pincode
                 pin_match = re.search(r"(\d{6})", raw_address)
-                extracted_data["header"]["pincode"] = pin_match.group(1) if pin_match else None
+                extracted_data["header"]["pincode"] = (
+                    pin_match.group(1) if pin_match else None
+                )
 
         # --- PAGE 2: TABLE DATA ---
         if len(pdf.pages) >= 2:
             page2_text = pdf.pages[1].extract_text()
-            lines = [l.strip() for l in page2_text.split('\n')]
-            
+            lines = [l.strip() for l in page2_text.split("\n")]
+
             for i, line in enumerate(lines):
                 # Search for Article Number (starts with 494)
                 article_match = re.search(r"(494\d{6,})", line)
-                
+
                 if article_match:
                     try:
                         # Scan the current line + next 3 lines for data
-                        lookahead_block = " ".join(lines[i : i+4])
-                        
+                        lookahead_block = " ".join(lines[i : i + 4])
+
                         # Extract 13-digit EAN
                         ean_match = re.search(r"(\d{13})", lookahead_block)
-                        
+
                         # Extract IGST % (looks for a number followed by % or just the tax rate)
                         # Usually 5.00, 12.00, or 18.00
                         tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
-                        
+
                         # Extract Numeric values (Qty, MRP, Base Cost)
                         # Find all patterns like 6.00, 1,234.00, etc.
                         nums = re.findall(r"(\d+[\.,]\d{2})", lookahead_block)
-                        
+
                         if ean_match:
                             item = {
                                 "article_no": article_match.group(1),
                                 "ean_code": ean_match.group(1),
-                                "igst_percent": tax_match.group(1) if tax_match else "0.00",
+                                "igst_percent": (
+                                    tax_match.group(1) if tax_match else "0.00"
+                                ),
                                 "qty": nums[0] if len(nums) > 0 else "0.00",
                                 "mrp": nums[1] if len(nums) > 1 else "0.00",
-                                "base_cost": nums[2] if len(nums) > 2 else "0.00"
+                                "base_cost": nums[2] if len(nums) > 2 else "0.00",
                             }
                             extracted_data["items"].append(item)
                     except Exception as e:
@@ -1928,7 +1928,8 @@ def normalize_gstin(gstin: str | None) -> str | None:
     gstin = gstin.replace("O", "0")
     gstin = gstin.replace("I", "1")
 
-    return gstin    
+    return gstin
+
 
 #     df.columns = [col.strip() for col in df.columns]
 
