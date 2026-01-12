@@ -132,8 +132,8 @@ export default function PreviewSubTicket({
   });
 
   const [activeFilter, setActiveFilter] = useState<
-      "bulk" | "closed" | "inventory" | "All" | "marketing" | "customer-query"
-    >("bulk");
+    "bulk" | "closed" | "inventory" | "All" | "marketing" | "customer-query"
+  >("bulk");
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [viewRemarks, setViewRemarks] = useState<string | null>(null);
@@ -142,7 +142,14 @@ export default function PreviewSubTicket({
   const closedStatuses = ["Completed", "Cancelled"];
 
   const isSaving = statusUpdating === subTickets.project_id;
-  const printableTypes = ["Inventory", "Pendency", "Bulk"];
+  const printableTypes = [
+    "Inventory",
+    "Pendency",
+    "Bulk",
+    "PMN",
+    "PMN-Customer-Query",
+    "Customization",
+  ];
 
   const printableTicket = statusTickets.find((t) => t.project_id === viewTicketId);
   const [printTicket, setPrintTicket] = useState<TicketBifurcation | null>(null);
@@ -229,17 +236,15 @@ export default function PreviewSubTicket({
 
     // ✅ MARKETING TAB
     else if (activeFilter === "marketing") {
-      const marketingTypes = ["NPD", "PMN","Gate-Pass" ,];
+      const marketingTypes = ["NPD", "PMN", "Gate-Pass"];
 
       workingTickets = workingTickets.filter(
         (ticket) =>
           openStatuses.includes(getStatus(ticket)) &&
           marketingTypes.includes(ticket.ticket_type),
       );
-    }
-
-    else if (activeFilter === "customer-query") {
-      const marketingTypes = ["PMN-Customer-Query","Customization", "Order", ];
+    } else if (activeFilter === "customer-query") {
+      const marketingTypes = ["PMN-Customer-Query", "Customization", "Order"];
 
       workingTickets = workingTickets.filter(
         (ticket) =>
@@ -400,9 +405,15 @@ export default function PreviewSubTicket({
         (t) => t.project_id === selectedCompletionTicketId,
       );
       const isLockEligible =
-        ["Inventory", "Pendency", "Bulk"].includes(
-          selectedTicket?.ticket_type || "",
-        ) && selectedTicket?.assigned_department === "Production";
+        [
+          "Inventory",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "PMN-Customer-Query",
+          "Customization",
+        ].includes(selectedTicket?.ticket_type || "") &&
+        selectedTicket?.assigned_department === "Production";
       const isReceivedStage = completion_skus.some((s) => (s.sent_qty || 0) > 0);
       const shouldLock = isLockEligible && isReceivedStage && is_final !== null;
 
@@ -443,7 +454,14 @@ export default function PreviewSubTicket({
       //   (t) => t.project_id === selectedCompletionTicketId,
       // );
 
-      const printableTypes = ["Inventory", "Pendency", "Bulk"];
+      const printableTypes = [
+        "Inventory",
+        "Pendency",
+        "Bulk",
+        "PMN",
+        "PMN-Customer-Query",
+        "Customization",
+      ];
       const isPrintable =
         printableTypes.includes(selectedTicket?.ticket_type || "") &&
         selectedTicket?.assigned_department === "Production";
@@ -605,21 +623,23 @@ export default function PreviewSubTicket({
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-  {(["Bulk", "Inventory", "Marketing", "Customer-Query", "Closed"] as const).map((filter) => (
-    <button
-      key={filter}
-      onClick={() =>
-        // Fixed: Removed trailing commas and pipe errors inside the cast
-        setActiveFilter(
-          filter.toLowerCase() as 
-            | "bulk"
-            | "inventory"
-            | "closed"
-            | "customer-query"
-            | "marketing"
-        )
-      }
-      className={`
+        {(
+          ["Bulk", "Inventory", "Marketing", "Customer-Query", "Closed"] as const
+        ).map((filter) => (
+          <button
+            key={filter}
+            onClick={() =>
+              // Fixed: Removed trailing commas and pipe errors inside the cast
+              setActiveFilter(
+                filter.toLowerCase() as
+                  | "bulk"
+                  | "inventory"
+                  | "closed"
+                  | "customer-query"
+                  | "marketing",
+              )
+            }
+            className={`
         py-2 px-4 text-sm font-medium transition-colors duration-200
         ${
           activeFilter === filter.toLowerCase()
@@ -627,15 +647,15 @@ export default function PreviewSubTicket({
             : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
         }
       `}
-    >
-      {filter} Tickets
-    </button>
-  ))}
-  <div className="flex-grow"></div>
-  <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
-    Total Tickets: {filteredTickets.length}
-  </div>
-</div>
+          >
+            {filter} Tickets
+          </button>
+        ))}
+        <div className="flex-grow"></div>
+        <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
+          Total Tickets: {filteredTickets.length}
+        </div>
+      </div>
 
       {/* Stats */}
       <div className="mb-6 flex items-center gap-3 text-sm text-gray-400">
@@ -1169,7 +1189,10 @@ export default function PreviewSubTicket({
         );
         const isCompletionTicket =
           selectedTicket?.ticket_type === "Inventory" ||
-          selectedTicket?.ticket_type === "Pendency";
+          selectedTicket?.ticket_type === "Pendency" ||
+          selectedTicket?.ticket_type === "PMN" ||
+          selectedTicket?.ticket_type === "PMN-Customer-Query" ||
+          selectedTicket?.ticket_type === "Customization";
         const isLocked = Boolean(selectedTicket?.is_locked);
 
         return (

@@ -483,7 +483,7 @@ def _internal_process_top_80(df, file_date):
     cutoff_date = file_date - timedelta(days=7)
 
     db.session.execute(
-        delete(TopSalesData).where(TopSalesData.metric_date < cutoff_date)
+        delete(TopSalesData).where(TopSalesData.metric_date <= cutoff_date)
     )
     db.session.flush()
 
@@ -689,7 +689,7 @@ def _internal_process_kpis(df, file_date):
     cutoff_date = file_date - timedelta(days=7)
 
     db.session.execute(
-        delete(ChannelKPIData).where(ChannelKPIData.metric_date < cutoff_date)
+        delete(ChannelKPIData).where(ChannelKPIData.metric_date <= cutoff_date)
     )
     db.session.flush()
 
@@ -697,7 +697,7 @@ def _internal_process_kpis(df, file_date):
         stmt = insert(ChannelKPIData).values(payload)
 
         upsert_stmt = stmt.on_conflict_do_update(
-            constraint="unique_channel_kpi_day",  # ⚠️ must exist
+            constraint="unique_channel_kpi_day",
             set_={
                 "gmv": stmt.excluded.gmv,
                 "units_sold": stmt.excluded.units_sold,
