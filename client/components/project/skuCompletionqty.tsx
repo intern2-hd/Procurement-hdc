@@ -314,7 +314,14 @@ export default function SKUCompletionQtyEditor({
   }, [isTerminalStatus, isLocked, currentUserRole, currentUserId]);
 
   const canPrint = useMemo(() => {
-    const printableTypes = ["Inventory", "Pendency", "Bulk"];
+    const printableTypes = [
+      "Inventory",
+      "Pendency",
+      "Bulk",
+      "PMN",
+      "PMN-Customer-Query",
+      "Customization",
+    ];
     return printableTypes.includes(ticketType || "") || department === "Production";
   }, [ticketType, department]);
 
@@ -792,9 +799,14 @@ export default function SKUCompletionQtyEditor({
                 >
                   {isSubmitting
                     ? "Saving..."
-                    : ["Inventory", "Pendency", "Bulk"].includes(
-                          ticketType || "",
-                        ) || department === "Production"
+                    : [
+                          "Inventory",
+                          "Pendency",
+                          "Bulk",
+                          "PMN",
+                          "PMN-Customer-Query",
+                          "Customization",
+                        ].includes(ticketType || "") || department === "Production"
                       ? "Confirm, Lock & Print"
                       : "Confirm & Lock Ticket"}
                 </Button>
