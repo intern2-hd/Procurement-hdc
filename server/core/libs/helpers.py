@@ -192,7 +192,7 @@ def send_email_on_invoice_creation(subject, recipients, invoice_data):
         msg = Message(
             subject=subject,
             recipients=recipients,
-            permanent=permanent,
+            
             sender=os.getenv("MAIL_SENDER") or None,
         )
         msg.body = (
@@ -234,10 +234,10 @@ def send_email_on_Grn_creation(subject, recipients, invoice_data):
         )
         with mail.connect() as conn:
             conn.send(msg)
-        print("✅ Invoice creation email sent successfully.")
+        print("✅ Grn-creation email sent successfully.")
         return True
     except Exception as e:
-        print(f"Email sending failed on invoice creation: {e}")
+        print(f"Email sending failed on GRN creation: {e}")
         return False
 
     # in ticket section use for reminder main to owner_id to email
@@ -1341,100 +1341,94 @@ def extract_amazon_fba_rows(file_url):
 
 
 def extract_amazon_pdf_fields(pdf_path: str) -> dict:
-    """
-    Amazon Delivery Challan PDF extractor
-    """
-
-    reader = PdfReader(pdf_path)
     text = ""
-    for page in reader.pages:
-        text += (page.extract_text() or "") + "\n"
+    with pdfplumber.open(pdf_path) as pdf:
+        for page in pdf.pages:
+            page_text = page.extract_text(layout=True)
+            if page_text:
+                text += page_text + "\n"
 
-    text = text.replace("\xa0", " ").strip()
-    raw_lines = text.splitlines()
-    lines = [_norm(l) for l in raw_lines if _norm(l)]
+    text = text.replace("\xa0", " ")
+    lines = text.splitlines()
 
-    # -------------------------------------------------
-    # DEBUG: PRINT FULL TEXT
-    # -------------------------------------------------
-    print("========== AMAZON PDF TEXT ==========")
-    print(text)
-    print("=====================================")
-
-    # -------------------------------------------------
-    # GST NUMBER
-    # -------------------------------------------------
-    gst_no = None
-    gst_match = re.search(r"GSTIN\s*[:\-]?\s*([0-9A-Z]{15})", text, re.I)
-    if gst_match:
-        gst_no = gst_match.group(1)
-
-    # -------------------------------------------------
-    # PLACE OF SUPPLY → STATE
-    # -------------------------------------------------
+    address_lines = []
     ship_state = None
-    state_match = re.search(r"Place\s+of\s+Supply\s*[:\-]?\s*([A-Za-z ]+)", text, re.I)
+    gst_no = None
+    capture_address = False
+
+    # 1. GST NUMBER - Get the second one (Ship To)
+    # This regex looks for 15-digit GST formats
+    gst_matches = re.findall(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}", text)
+    if len(gst_matches) >= 2:
+        gst_no = gst_matches[1]  # Take the 2nd GSTIN
+    elif gst_matches:
+        gst_no = gst_matches[0]
+
+    # 2. PLACE OF SUPPLY
+    state_match = re.search(r"Place\s+of\s+supply\s*:\s*([A-Z\s]+?)(?:\(|$)", text, re.I)
     if state_match:
         ship_state = state_match.group(1).strip()
 
-    # -------------------------------------------------
-    # ADDRESS BLOCK (Care of)
-    # -------------------------------------------------
-    address_lines = []
+    # 3. ADDRESS BLOCK
+    for line in lines:
+        if "Care of :" in line:
+            capture_address = True
+            # Extract content specifically between "Care of :" and "Place of supply"
+            start_idx = line.find("Care of :") + len("Care of :")
+            end_idx = line.find("Place of supply")
+            content = line[start_idx:end_idx if end_idx != -1 else None].strip()
+            if content:
+                address_lines.append(content)
+            continue
 
-    for i, ln in enumerate(lines):
-        if re.fullmatch(r"Care\s+of\s*[:\-]?", ln, re.I):
-            for j in range(i + 1, len(lines)):
-                l = lines[j]
-                if re.search(
-                    r"(GSTIN|Place\s+of\s+Supply|Invoice|Total\s+Value|Declaration)",
-                    l,
-                    re.I,
-                ):
-                    break
-                address_lines.append(l)
-            break
+        if capture_address:
+            # If we hit GSTIN, stop capturing address
+            if "GSTIN" in line:
+                capture_address = False
+                # Sometimes the pincode is right before GSTIN on the same line
+                # Let's check the middle of this line for a pincode
+                potential_pin = line[40:70].strip()
+                pin_match = re.search(r"\b(\d{6})\b", potential_pin)
+                if pin_match:
+                    address_lines.append(pin_match.group(1))
+                continue
+            
+            # Slice the line for the middle column
+            # We use a narrower slice and then regex-split to avoid the 3rd column
+            middle_chunk = line[40:82].strip()
+            
+            # Remove noise if the slice touched the 3rd column
+            # This cleans "Building... Place" -> "Building..."
+            clean_part = re.split(r"Place of|Code:|State/UT|\d{2}\)", middle_chunk, flags=re.I)[0].strip()
+            
+            if clean_part:
+                address_lines.append(clean_part)
 
-    address_raw = "\n".join(address_lines).strip() if address_lines else None
+    # Final Address Cleanup
+    # Remove duplicates like "Amazon Seller Services" appearing twice
+    seen = set()
+    final_address_list = []
+    for l in address_lines:
+        if l.lower() not in seen:
+            final_address_list.append(l)
+            seen.add(l.lower())
 
-    # -------------------------------------------------
-    # PINCODE
-    # -------------------------------------------------
+    address_raw = "\n".join(final_address_list).strip()
+
+    # 4. PINCODE Extraction
     ship_pincode = None
     if address_raw:
         pins = re.findall(r"\b(\d{6})\b", address_raw)
         if pins:
             ship_pincode = pins[-1]
 
-    # -------------------------------------------------
-    # CITY (Best effort)
-    # -------------------------------------------------
-    ship_city = None
-
-    for l in address_lines:
-        m = re.search(r"Village\s*-\s*([A-Za-z ]+)", l, re.I)
-        if m:
-            ship_city = m.group(1).strip()
-            break
-
-    if not ship_city and ship_state:
-        for idx, l in enumerate(address_lines):
-            if ship_state.lower() in l.lower() and idx > 0:
-                ship_city = address_lines[idx - 1].strip()
-                break
-
-    # -------------------------------------------------
-    # NET AMOUNT (NEW)
-    # -------------------------------------------------
+    # 5. NET AMOUNT
     net_amount = None
-
     amount_patterns = [
         r"Total\s+Value\s+of\s+Goods\s+Incl\.?\s+Tax\s*[:\-]?\s*([\d,]+\.\d+)",
-        r"Total\s+Value\s+of\s+Goods\s*[:\-]?\s*([\d,]+\.\d+)",
         r"Grand\s+Total\s*[:\-]?\s*([\d,]+\.\d+)",
         r"Total\s*[:\-]?\s*([\d,]+\.\d+)",
     ]
-
     for pat in amount_patterns:
         m = re.search(pat, text, re.I)
         if m:
@@ -1445,10 +1439,8 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
         "address_raw": address_raw,
         "ship_pincode": ship_pincode,
         "ship_state": ship_state,
-        "ship_city": ship_city,
         "gst_no": gst_no,
-        "net_amount": net_amount,
-        "raw_text": text,  # keep for debugging
+        "net_amount": net_amount
     }
 
 
@@ -1616,9 +1608,7 @@ def send_ewaybill_dispatch_approval_mail(
     """
 
 
-def send_Vinculum_dispatch_approval_mail(
-    user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date
-):
+def send_Vinculum_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
     return f"""
     <html>
       <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
@@ -1626,7 +1616,7 @@ def send_Vinculum_dispatch_approval_mail(
           <h2 style="color:#2563eb;">🚚 Vinculum Bill Approval Required</h2>
           <p>Hello <strong>{user_name}</strong>,</p>
           <p>An Vinculum Invoice has been uploaded for your project and requires your approval for dispatch.</p>
-
+          
           <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
             <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
             <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
@@ -1644,7 +1634,6 @@ def send_Vinculum_dispatch_approval_mail(
       </body>
     </html>
     """
-
 
 @async_task
 def send_approval_mail_async(app, subject, recipients, html_body):
@@ -1738,27 +1727,19 @@ def extract_pmn_rows(file_source):
             except:
                 pass
 
-            cogs = 0.0
-            try:
-                if pd.notna(r.get("Cogs")):
-                    cogs = float(r.get("Cogs"))
-            except:
-                pass
+            
 
-            rows.append(
-                {
-                    "name": current_name or "Unknown",
-                    "phone_no": current_phone,
-                    "sku": sku,
-                    "qty": qty,
-                    "cogs": cogs,
-                    "address": current_addr,
-                    "city": current_city,
-                    "state": current_state,
-                    "deadline": current_deadline,  # Pass this to the API
-                    "remarks": current_remarks,  # Pass this to the API
-                }
-            )
+            rows.append({
+                "name": current_name or "Unknown",
+                "phone_no": current_phone,
+                "sku": sku,
+                "qty": qty,
+                "address": current_addr,
+                "city": current_city,
+                "state": current_state,
+                "deadline": current_deadline, # Pass this to the API
+                "remarks": current_remarks    # Pass this to the API
+            })
         return rows
     except Exception as e:
         print(f"Error: {e}")
@@ -1928,8 +1909,7 @@ def normalize_gstin(gstin: str | None) -> str | None:
     gstin = gstin.replace("O", "0")
     gstin = gstin.replace("I", "1")
 
-    return gstin
-
+    return gstin    
 
 #     df.columns = [col.strip() for col in df.columns]
 

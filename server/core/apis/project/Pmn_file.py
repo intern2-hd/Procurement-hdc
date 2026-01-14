@@ -4,6 +4,8 @@ from uuid import uuid4
 import os
 import logging
 
+import pandas as pd
+
 from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
@@ -15,6 +17,7 @@ from core.libs.user_helper import role_required
 import json
 
 import re
+from sqlalchemy import text
 
 
 
@@ -38,123 +41,174 @@ from werkzeug.utils import secure_filename
 from datetime import datetime
 
 from core.models.Project.Ticket import Ticket
+from core.models.Project.Ticket_sku import TicketSku
 
+from core.libs import helpers
 
 
 Pmn_file_processing_resources = Blueprint("Pmn_file_processing_resources", __name__)
 
 
+
+
+
+
+def validate_product_data(product: Product,is_pmn=False):
+    missing = []
+
+    
+    
+
+    # PMN Checks (COGS)
+    if is_pmn:
+        if product.cogs is None or product.cogs <= 0:
+            missing.append("COGS value is missing or zero")
+
+
+    return missing
+
+
 @Pmn_file_processing_resources.route("/upload/<int:ticket_id>", methods=["POST"])
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def upload_pmn_file(user_id, user_role, ticket_id):
     file = request.files.get("file")
     if not file:
         return APIResponse.respond({"message": "File not found"}, 400)
 
+    temp_path = None
     try:
-        token = get_token()
-        # 1. Setup OneDrive Folder
-        folder_id = ensure_nested_folder(token, "demo_pmn_file", f"ticket_{ticket_id}")
-
+        # 1. Ticket Validation
         ticket = Ticket.query.get(ticket_id)
         if not ticket:
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
-        # 2. Save Temporarily
+        # 2. Setup OneDrive & Save File
+        token = get_token()
+        folder_id = ensure_nested_folder(token, "demo_pmn_file", f"ticket_{ticket_id}")
         filename = secure_filename(file.filename)
-        temp_dir = os.path.join(os.getcwd(), "upload")
-        os.makedirs(temp_dir, exist_ok=True)
-        temp_path = os.path.join(temp_dir, f"{uuid4().hex}_{filename}")
+        temp_path = os.path.join(os.getcwd(), "upload", f"{uuid4().hex}_{filename}")
         file.save(temp_path)
 
-        # 3. Upload to OneDrive
-        item_id = upload_file_by_id(
-            access_token=token,
-            folder_id=folder_id,
-            file_path=temp_path,
-            file_name=filename,
-        )
-        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        # 3. Extract Excel Rows
+        rows = extract_pmn_rows(temp_path)
+        if not rows:
+            return APIResponse.respond({"message": "No data found in Excel"}, 400)
+
+        # 4. Validation Pre-Check
+        # We check everything BEFORE creating any records
+        invalid_skus = []
         
-        # 4. Create Parent Record
-     
+        is_pmn = ticket.ticket_type == "PMN"
 
-        # 5. Extract Rows (Assuming helper function 'extract_pmn_rows' exists)
-        rows = extract_pmn_rows(temp_path) 
-        print("pmn data",rows)
+        processed_products = [] # Store found products to avoid re-querying
+        
+        for row in rows:
+            sku_str = str(row.get("sku")).strip()
+            product = Product.query.filter(Product.sku.ilike(sku_str)).first()
+            
+            if not product:
+                invalid_skus.append({"sku": sku_str, "reasons": ["Product not found in database"]})
+                continue
+            
+            # Run the combined validation
+            errors = validate_product_data(product, is_pmn=is_pmn)
+            if errors:
+                invalid_skus.append({"sku": sku_str, "reasons": errors})
+            else:
+                processed_products.append((row, product))
 
-        single_ext_no = PmnFile.generate_next_external_no()
+        # If there are any validation errors, stop here and inform the user
+        if invalid_skus:
+            if os.path.exists(temp_path): os.remove(temp_path)
+            return APIResponse.respond({
+                "message": "Some SKUs failed validation",
+                "invalid_skus": invalid_skus
+            }, 400)
+        print("invalid skus",invalid_skus)    
 
+        # 5. Upload to OneDrive (Only if validation passed)
+        item_id = upload_file_by_id(token, folder_id, temp_path, filename)
+        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+
+        # 6. Prepare for Smart Merge
+        current_ticket_skus = TicketSku.query.filter_by(ticket_id=ticket_id).all()
+        sku_map = {ts.sku_id: ts for ts in current_ticket_skus}
+
+        # 7. Create PMN Parent Record
         pmn_record = PmnFile(
             ticket_id=ticket_id,
             file_path=view_url,
             original_filename=file.filename,
             uploaded_by=user_id,
-            
-            external_no = single_ext_no,
-            deadline= rows[0].get("deadline"),
-            remarks = rows[0].get("remarks")
+            external_no=PmnFile.generate_next_external_no(),
+            deadline=rows[0].get("deadline"),
+            remarks=rows[0].get("remarks")
         )
         db.session.add(pmn_record)
         db.session.flush()
-        
-        # Get starting sequence for external_no
-        # Logic: PMN/YY-YY/NUM
-        for index, row in enumerate(rows):
-            # Generate the unique PMN Serial
-             # Call the helper we made earlier
-            
-            # Map Product
-            product = Product.query.filter_by(sku=row.get("sku")).first()
 
-            item = PmnFileItem(
+        # 8. Process validated products
+        for row, product in processed_products:
+            qty = row.get("qty", 1)
+            
+            # --- A. Create PMN File Item ---
+            pmn_item = PmnFileItem(
                 file_id=pmn_record.id,
-                
                 name=row.get("name"),
                 address=row.get("address"),
                 state=row.get("state"),
                 city=row.get("city"),
                 phone_no=row.get("phone_no"),
-                sku=row.get("sku"),
-                sku_id=product.id if product else None,
-                cogs=row.get("cogs", 0.0),
-                qty=row.get("qty", 1)
+                sku=product.sku,
+                sku_id=product.id,
+                cogs=product.cogs,
+                qty=qty
             )
-            db.session.add(item)
-            # Flush frequently if using auto-generator to ensure 'last record' check works
-            db.session.flush() 
+            db.session.add(pmn_item)
+
+            # --- B. Smart Merge ---
+            if product.id in sku_map:
+                sku_map[product.id].qty += qty 
+            else:
+                new_ticket_sku = TicketSku(
+                    ticket_id=ticket_id,
+                    sku_id=product.id,
+                    qty=qty,
+                    uom=product.unit_of_measure or "Pcs"
+                )
+                db.session.add(new_ticket_sku)
+                sku_map[product.id] = new_ticket_sku
+
+        # 9. Update Ticket Audit Fields
+        ticket.updated_by = user_id
+        ticket.updated_at = helpers.get_ist_now()
 
         db.session.commit()
-        os.remove(temp_path)
+        if os.path.exists(temp_path): os.remove(temp_path)
 
-
-        
-        recipients = ["banshi.makadiya@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com","sabina.shaikh@hairdramacompany.com"] # Add your target users here
-        # recipients = ["modiutsav2003@gmail.com"]
+        # 10. Trigger Mail
         try:
             trigger_pmn_upload_mail(
                 ticket_id=ticket_id,
                 project_name=ticket.project_name,
-                remarks=ticket.remarks, # Use extracted remarks from the file
-                recipient_emails=recipients
+                remarks=ticket.remarks,
+                recipient_emails=["banshi.makadiya@hairdramacompany.com", "sabina.shaikh@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com"]
             )
-            print("✅ PMN Mail trigger initiated")
         except Exception as mail_err:
-            # We log the error but don't fail the API response 
-            # because the file was already successfully saved
-            print(f"⚠️ Mail trigger failed: {str(mail_err)}")
-
-
+            print(f"Mail failed: {mail_err}")
 
         return APIResponse.respond({
-            "message": "PMN File uploaded successfully",
+            "message": "PMN uploaded and Ticket SKUs merged successfully",
             "file_id": pmn_record.id,
             "view_url": view_url,
-            "rows_inserted": len(rows)
+            "rows_processed": len(rows)
+            
         }, 201)
 
     except Exception as e:
+        db.session.rollback()
+        if temp_path and os.path.exists(temp_path): os.remove(temp_path)
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
@@ -334,6 +388,69 @@ def generate_pmn_excel(user_id, user_role, file_id):
 
 
 
+
+@Pmn_file_processing_resources.route("/bulk-update-cogs", methods=["POST"])
+@check_jwt
+@role_required([1, 7])
+def bulk_update_cogs(user_id, user_role):
+    file = request.files.get("file")
+    if not file:
+        return APIResponse.respond({"message": "File not found"}, 400)
+
+    filename = secure_filename(file.filename)
+    temp_path = os.path.join(os.getcwd(), "upload", f"cogs_update_{uuid4().hex}_{filename}")
+    file.save(temp_path)
+
+    try:
+        # 1. Read only the columns we need to save memory
+        df = pd.read_excel(temp_path, usecols=['Sku Code', 'Base Cost'])
+        df.columns = ['sku', 'cogs'] # Rename for easier SQL handling
+        df['sku'] = df['sku'].astype(str).str.strip()
+        
+        # 2. Upload the entire dataframe to a temporary staging table
+        # This is extremely fast
+        df.to_sql('temp_cogs_staging', db.engine, if_exists='replace', index=False)
+
+        # 3. Perform a Bulk Update join
+        # This updates all 2800 rows in one single database operation
+        query = text("""
+            UPDATE products p
+            SET cogs = CAST(s.cogs AS NUMERIC),
+                updated_by = :user_id
+                
+            FROM temp_cogs_staging s
+            WHERE p.sku = s.sku;
+        """)
+        
+        result = db.session.execute(query, {"user_id": user_id})
+        
+        # 4. Find which SKUs were missed (optional but helpful)
+        missed_query = text("""
+            SELECT s.sku FROM temp_cogs_staging s
+            LEFT JOIN products p ON s.sku = p.sku
+            WHERE p.sku IS NULL;
+        """)
+        missed_skus = [row[0] for row in db.session.execute(missed_query)]
+
+        db.session.commit()
+        
+        # Cleanup staging table
+        db.session.execute(text("DROP TABLE IF EXISTS temp_cogs_staging;"))
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Bulk update completed successfully",
+            "updated_records": result.rowcount,
+            "skipped_skus": missed_skus,
+            "total_processed": len(df)
+        }, 200)
+
+    except Exception as e:
+        
+        return HDCoError.server_error(rollback_db=True, error=e)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
 
 
