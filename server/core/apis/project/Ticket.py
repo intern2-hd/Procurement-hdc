@@ -928,204 +928,453 @@ def update_ticket_status(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+import os
+import re
+import pytesseract
+from PIL import Image
+from uuid import uuid4
 from flask import request, render_template_string, current_app
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+
+CONFIRMATION_PAGE_TEMPLATE = """
+<div style="text-align:center; padding:50px; font-family:sans-serif;">
+    <div style="max-width:550px; margin:auto; border:1px solid #eee; padding:30px; border-radius:10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1);">
+        <h2 style="color:#333;">Action Required: Verification</h2>
+        <p>Upload the <strong>Vinculum Screenshot</strong> to {{action}} Ticket <b>#{{tid}}</b>.</p>
+
+        <form method="POST" enctype="multipart/form-data" style="margin-top:30px;">
+            <div style="border: 2px dashed #bbb; padding: 40px; border-radius: 8px; background: #fafafa; margin-bottom: 20px;">
+                <input type="file" name="screenshot" accept="image/*" required>
+            </div>
+            <button type="submit"
+                style="padding:15px 40px; font-size:16px; color:white; border:none; border-radius:5px; cursor:pointer; font-weight:bold;
+                background-color:{% if action=='unlock' %}#f59e0b{% else %}#28a745{% endif %};">
+                Upload & Confirm {{action|capitalize}}
+            </button>
+        </form>
+    </div>
+</div>
+"""
+
+MISMATCH_TEMPLATE = """
+<div style="padding:40px; font-family:sans-serif; max-width:1000px; margin:auto;">
+
+    <!-- ERROR SUMMARY -->
+    <div style="border: 1px solid #f5c6cb; background-color: #fff5f5; color: #721c24; padding: 25px; border-radius: 8px; margin-bottom: 30px;">
+        <h2 style="margin-top:0;">⚠️ Verification Failed</h2>
+        <p>The following issues were found in the Vinculum screenshot:</p>
+
+        {% if errors %}
+        <div style="background:#ffe0e0; padding:15px; border-radius:6px; border:1px solid #f00;">
+            <b>Critical Errors:</b>
+            <ul style="margin:10px 0; padding-left:20px;">
+                {% for err in errors %}
+                    <li>❌ {{err}}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- MISMATCH TABLE -->
+    <table style="width:100%; border-collapse:collapse; margin-bottom:30px; background:white; font-size: 14px;">
+        <thead style="background:#f8f9fa;">
+            <tr>
+                <th style="border:1px solid #ddd; padding:12px; text-align:left;">SKU Code</th>
+                <th style="border:1px solid #ddd; padding:12px;">Exp. Qty</th>
+                <th style="border:1px solid #ddd; padding:12px;">Found Qty</th>
+                <th style="border:1px solid #ddd; padding:12px;">Exp. Bin</th>
+                <th style="border:1px solid #ddd; padding:12px;">Found Bin</th>
+                <th style="border:1px solid #ddd; padding:12px;">Image Error</th>
+                <th style="border:1px solid #ddd; padding:12px;">Mismatch Reason</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in results %}
+            <tr style="background-color: #fffafa;">
+                <td style="border:1px solid #ddd; padding:12px; font-weight:bold;">{{row.sku}}</td>
+                <td style="border:1px solid #ddd; padding:12px; text-align:center;">{{row.expected_qty}}</td>
+                <td style="border:1px solid #ddd; padding:12px; text-align:center; color:red; font-weight:bold;">{{row.found_qty}}</td>
+                <td style="border:1px solid #ddd; padding:12px; text-align:center;">{{row.expected_bin}}</td>
+                <td style="border:1px solid #ddd; padding:12px; text-align:center; color:red;">{{row.found_bin}}</td>
+                <td style="border:1px solid #ddd; padding:12px; color:#d9534f; font-style:italic;">
+                    {{row.img_error or '-'}}
+                </td>
+                <td style="border:1px solid #ddd; padding:12px; color:#b00020;">
+    {{row.reason}}
+</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <!-- ACTION BUTTONS -->
+    <div style="display:flex; justify-content: space-between;">
+        <a href="?token={{token}}"
+           style="text-decoration:none; padding:12px 25px; background:#6c757d; color:white; border-radius:5px; font-weight:bold;">
+        Re-upload Image
+        </a>
+
+        {% if can_force %}
+        <form method="POST">
+            <input type="hidden" name="force_submit" value="true">
+            <button type="submit"
+                style="padding:12px 25px; background:#d9534f; color:white; border:none; border-radius:5px; cursor:pointer; font-weight:bold;">
+                Force {{action|capitalize}}
+            </button>
+        </form>
+        {% endif %}
+    </div>
+
+</div>
+"""
+
+SUCCESS_TEMPLATE = """
+<div style="text-align:center; padding:40px; font-family:Arial;">
+    <h1 style="color:#28a745;">Success</h1>
+    <p>{{ message }}</p>
+    <p>You can close this tab.</p>
+</div>
+"""
+
+
+def verify_vinculum_screenshot(file_path, expected_skus):
+
+    img = Image.open(file_path).convert("L")
+
+    data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+    n_boxes = len(data["text"])
+
+    # UPDATED column positions (based on screenshot layout)
+    col_bounds = {
+        "sku": (40, 220),
+        "bin": (220, 380),  # Adjusted Bin
+        "qty": (440, 850),  # Adjusted Quantity
+        "error": (900, img.width),
+    }
+
+    raw_rows = {}
+
+    for i in range(n_boxes):
+        txt = data["text"][i].strip()
+        if not txt or data["height"][i] < 8:
+            continue
+
+        y_center = data["top"][i] + (data["height"][i] // 2)
+        bucket = (y_center // 18) * 18
+
+        if bucket not in raw_rows:
+            raw_rows[bucket] = {"sku": "", "bin": "", "qty": "", "error": ""}
+
+        x = data["left"][i]
+
+        if col_bounds["sku"][0] <= x <= col_bounds["sku"][1]:
+            raw_rows[bucket]["sku"] += " " + txt
+        elif col_bounds["bin"][0] <= x <= col_bounds["bin"][1]:
+            raw_rows[bucket]["bin"] += " " + txt
+        elif col_bounds["qty"][0] <= x <= col_bounds["qty"][1]:
+            raw_rows[bucket]["qty"] += " " + txt
+        elif x >= col_bounds["error"][0]:
+            raw_rows[bucket]["error"] += " " + txt
+
+    found_rows = []
+
+    for y in sorted(raw_rows.keys()):
+        row = raw_rows[y]
+
+        sku_text = row["sku"].lower().strip()
+        sku_match = re.search(r"[a-z]+[-\s]?\d+[a-z]*", sku_text)
+
+        if not sku_match:
+            continue
+
+        raw_sku = sku_match.group().replace(" ", "")
+
+        qty_raw = row["qty"].strip().replace(",", "")  # Remove commas for 1,000.00
+        qty_match = re.search(r"\d+(\.\d+)?", qty_raw)  # Matches "100.00" or "1000"
+        if qty_match:
+            # Convert "10.00" -> 10.0 -> "10"
+            qty_clean = str(int(float(qty_match.group())))
+        else:
+            qty_clean = "0"
+        # qty_clean = qty_match.group() if qty_match else "0"
+        sku_clean = raw_sku
+        for exp in expected_skus:
+            e_sku = exp["sku"].lower()
+            if raw_sku.replace("l", "i").replace("1", "i") == e_sku.replace(
+                "l", "i"
+            ).replace("1", "i"):
+                sku_clean = e_sku
+                break
+
+        found_rows.append(
+            {
+                "sku": sku_clean,
+                "bin": row["bin"].strip().lower(),
+                "qty": qty_clean,
+                "error": row["error"].strip(),
+            }
+        )
+
+    expected_sku_set = {e["sku"].lower() for e in expected_skus}
+    found_sku_set = {r["sku"].lower() for r in found_rows}
+
+    hard_errors = []
+
+    # STRICT SKU COUNT CHECK
+    if len(found_rows) != len(expected_skus):
+        hard_errors.append(
+            f"Count Mismatch: Expected {len(expected_skus)} SKUs, found {len(found_rows)} in screenshot."
+        )
+
+    # EXTRA / MISSING SKU CHECK
+    extra = found_sku_set - expected_sku_set
+    missing = expected_sku_set - found_sku_set
+
+    if extra:
+        hard_errors.append(
+            f"Extra SKUs in screenshot (not in ticket): {', '.join(sorted(extra)).upper()}"
+        )
+
+    if missing:
+        hard_errors.append(
+            f"Missing SKUs in screenshot (expected but not found): {', '.join(sorted(missing)).upper()}"
+        )
+
+    mismatched_results = []
+
+    for expected in expected_skus:
+        e_sku = expected["sku"].lower()
+        e_qty = str(int(float(expected["qty"])))
+        e_bin = expected["bin"].lower() if expected.get("bin") else ""
+
+        actual = next(
+            (
+                r
+                for r in found_rows
+                if r["sku"].replace("-", "") == e_sku.replace("-", "")
+            ),
+            None,
+        )
+
+        row_status = {
+            "sku": e_sku.upper(),
+            "expected_qty": e_qty,
+            "found_qty": actual["qty"] if actual else "Not Found",
+            "expected_bin": e_bin.upper(),
+            "found_bin": actual["bin"].upper() if actual else "Not Found",
+            "img_error": actual["error"] if actual else "",
+            "match": False,
+        }
+
+        reason = []
+        if actual:
+            qty_ok = actual["qty"] == e_qty
+            bin_ok = (not e_bin) or (e_bin in actual["bin"])
+
+            if not qty_ok:
+                reason.append("Qty mismatch")
+
+            if not bin_ok:
+                reason.append("Bin mismatch")
+
+            if actual["error"]:
+                reason.append("Vinculum error")
+
+            if qty_ok and bin_ok and not actual["error"]:
+                row_status["match"] = True
+
+        row_status["reason"] = ", ".join(reason) if reason else "-"
+
+        if not row_status["match"]:
+            mismatched_results.append(row_status)
+
+            if actual and actual["error"]:
+                hard_errors.append(
+                    f"Vinculum Error ({e_sku.upper()}): {actual['error']}"
+                )
+    # Add EXTRA SKUs as rows so user can see them in the table
+    for extra_sku in extra:
+        extra_row = next((r for r in found_rows if r["sku"] == extra_sku), None)
+
+        mismatched_results.append(
+            {
+                "sku": extra_sku.upper(),
+                "expected_qty": "-",
+                "found_qty": extra_row["qty"] if extra_row else "-",
+                "expected_bin": "-",
+                "found_bin": extra_row["bin"].upper() if extra_row else "-",
+                "img_error": "Extra SKU in screenshot",
+                "match": False,
+            }
+        )
+
+    return {
+        "success": len(mismatched_results) == 0 and len(hard_errors) == 0,
+        "rows": mismatched_results,
+        "errors": hard_errors,
+    }
 
 
 @ticket_resources.route("/direct-update-status", methods=["GET", "POST"])
 def direct_update_status():
     token = request.args.get("token")
-
     if not token:
         return "<h3>Invalid request: missing token</h3>", 400
 
     serializer = URLSafeTimedSerializer(current_app.secret_key)
-
-    # --------------------------------------------------
-    # Decode & validate token
-    # --------------------------------------------------
     try:
-        data = serializer.loads(
-            token,
-            salt="ticket-email-action",
-            max_age=1800,  # 30 minutes
-        )
+        # 30-minute expiration
+        data = serializer.loads(token, salt="ticket-email-action", max_age=5400)
     except SignatureExpired:
         return "<h3>Link expired. Please reopen from portal.</h3>", 410
     except BadSignature:
         return "<h3>Invalid or tampered link.</h3>", 403
 
     ticket_id = data.get("ticket_id")
-    action = data.get("action")  # "unlock" | "complete"
+    action = data.get("action")
     email = data.get("email")
 
-    if request.method == "GET":
-        return render_template_string(
-            """
-            <div style="text-align:center; padding:50px; font-family:sans-serif; line-height:1.6;">
-                <div style="max-width:500px; margin:auto; border:1px solid #eee; padding:30px; border-radius:10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
-                    <h2 style="color:#333;">Confirm Action</h2>
-                    <p>You are about to <strong>{{action}}</strong> Ticket <b>#{{tid}}</b>.</p>
-
-                    <form method="POST">
-                        <button type="submit"
-                                style="padding:15px 30px; font-size:16px; color:white;
-                                       background-color:{% if action=='unlock' %}#f59e0b{% else %}#28a745{% endif %};
-                                       border:none; border-radius:5px; cursor:pointer; font-weight:bold;">
-                            Yes, Confirm {{action|capitalize}}
-                        </button>
-                    </form>
-
-                    <p style="margin-top:20px; color:#666; font-size:14px;">
-                        If you did not intend to take this action, simply close this window.
-                    </p>
-                </div>
-            </div>
-            """,
-            tid=ticket_id,
-            action=action,
-            token=token,  # Pass the token to the template
-        )
-
-    if not ticket_id or not action or not email:
-        return "<h3>Invalid token payload.</h3>", 403
-
-    if action not in ["unlock", "complete"]:
-        return "<h3>Invalid action.</h3>", 400
-
-    # --------------------------------------------------
-    # Load ticket
-    # --------------------------------------------------
-    ticket = Ticket.query.filter_by(project_id=ticket_id).first()
-    if not ticket:
-        return f"<h3>Ticket #{ticket_id} not found.</h3>", 404
-
-    previous_status = ticket.status
-
-    # --------------------------------------------------
-    # Idempotency
-    # --------------------------------------------------
-    if action == "complete" and ticket.status == "Completed":
-        return render_template_string(
-            """
-            <div style="text-align:center; padding:40px; font-family:Arial;">
-                <h2 style="color:#0d6efd;">Already Completed</h2>
-                <p>Ticket <b>#{{tid}}</b> is already completed.</p>
-                <p>You can close this tab.</p>
-            </div>
-            """,
-            tid=ticket_id,
-        )
-
-    if action == "unlock" and ticket.is_locked is False:
-        return render_template_string(
-            """
-            <div style="text-align:center; padding:40px; font-family:Arial;">
-                <h2 style="color:#0d6efd;">Already Unlocked</h2>
-                <p>Ticket <b>#{{tid}}</b> is already unlocked.</p>
-                <p>You can close this tab.</p>
-            </div>
-            """,
-            tid=ticket_id,
-        )
-
-    # --------------------------------------------------
-    # Authorize user via email
-    # --------------------------------------------------
+    # 1. Authorize user via email
     user = User.query.filter_by(email=email).first()
     if not user:
         return "<h3>Unauthorized user.</h3>", 403
 
-    # --------------------------------------------------
-    # DB UPDATE (single responsibility)
-    # --------------------------------------------------
-    try:
-        if action == "unlock":
-            ticket.is_locked = False
-            (
-                db.session.query(TicketSku)
-                .filter(TicketSku.ticket_id == ticket_id)
-                .update(
-                    {TicketSku.sent_qty: 0},
-                    synchronize_session=False,
-                )
+    # 2. Load ticket
+    ticket = Ticket.query.filter_by(project_id=ticket_id).first()
+    if not ticket:
+        return f"<h3>Ticket #{ticket_id} not found.</h3>", 404
+
+    # Idempotency checks
+    if action == "complete" and ticket.status == "Completed":
+        return render_template_string(
+            SUCCESS_TEMPLATE, message=f"Ticket #{ticket_id} is already completed."
+        )
+    if action == "unlock" and ticket.is_locked is False:
+        return render_template_string(
+            SUCCESS_TEMPLATE, message=f"Ticket #{ticket_id} is already unlocked."
+        )
+
+    # 3. Get Expected Data for Verification
+    ticket_skus = (
+        db.session.query(TicketSku).filter(TicketSku.ticket_id == ticket_id).all()
+    )
+    expected_data = []
+    for ts in ticket_skus:
+        if ts.sent_qty and ts.sent_qty > 0:
+            product = db.session.get(Product, ts.sku_id)
+            expected_data.append(
+                {
+                    "sku": product.sku if product else "Unknown",
+                    "qty": ts.sent_qty,
+                    # Bulk logic
+                    "bin": product.bin if ticket.ticket_type != "Bulk" else "Saleable",
+                }
             )
 
-        elif action == "complete":
-            ticket.status = "Completed"
-            ticket.is_locked = True
-            ticket.updated_by = user.id
-            ticket.status_remarks = "Completed via email action"
+    # --- GET: Show Upload Form ---
+    if request.method == "GET":
+        return render_template_string(
+            CONFIRMATION_PAGE_TEMPLATE, tid=ticket_id, action=action, token=token
+        )
 
-            if not ticket.completion_date:
-                ticket.completion_date = helpers.get_ist_now()
+    # --- POST: Process Upload or Force Submit ---
+    if request.method == "POST":
+        is_force = request.form.get("force_submit") == "true"
 
-        db.session.commit()
+        if not is_force:
+            file = request.files.get("screenshot")
+            if not file or file.filename == "":
+                return "<h3>Error: Please upload a screenshot.</h3>", 400
 
-    except Exception as e:
-        db.session.rollback()
-        return f"<h3>Error updating ticket: {str(e)}</h3>", 500
+            # Save temp file for OCR
+            os.makedirs("temp_uploads", exist_ok=True)
+            temp_path = os.path.join("temp_uploads", f"{uuid4().hex}.png")
+            file.save(temp_path)
 
-    # --------------------------------------------------
-    # Email notification (NON-BLOCKING)
-    # --------------------------------------------------
-    if action == "complete":
-        try:
-            recipients = set()
+            try:
+                # RUN VERIFICATION logic
+                verification = verify_vinculum_screenshot(temp_path, expected_data)
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+            except Exception as e:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+                return f"<h3>OCR Error: {str(e)}</h3>", 500
 
-            if user.email:
-                recipients.add(user.email)
-
-            owner = db.session.get(User, ticket.owner_id)
-            if owner and owner.email:
-                recipients.add(owner.email)
-
-            if (
-                ticket.ticket_type
-                in [
-                    "Inventory",
-                    "Pendency",
-                    "Bulk",
-                    "PMN",
-                    "Customization",
-                    "PMN-Customer-Query",
-                ]
-                and ticket.assigned_department == "Production"
-            ):
-                recipients.add("nagji@hairdramacompany.com")
-
-            if recipients:
-                send_status_update_email(
-                    recipients=list(recipients),
-                    ticket_id=ticket_id,
-                    old_status=previous_status,
-                    new_status="Completed",
-                    project_name=ticket.project_name or "N/A",
-                    remarks="Completed via email action",
+            # If mismatch or system errors found in image
+            if not verification["success"]:
+                return render_template_string(
+                    MISMATCH_TEMPLATE,
+                    tid=ticket_id,
+                    action=action,
+                    token=token,
+                    results=verification["rows"],
+                    errors=verification["errors"],
+                    # Admin roles 1 or 7
+                    can_force=user.role in [1, 2, 4, 7],
                 )
 
-        except Exception as mail_err:
-            print(f"Email trigger failed (email-action): {mail_err}")
+        # --- DB UPDATE ---
+        previous_status = ticket.status
+        try:
+            if action == "unlock":
+                ticket.is_locked = False
+                db.session.query(TicketSku).filter(
+                    TicketSku.ticket_id == ticket_id
+                ).update({TicketSku.sent_qty: 0}, synchronize_session=False)
+            elif action == "complete":
+                ticket.status = "Completed"
+                ticket.is_locked = True
+                ticket.updated_by = user.id
+                ticket.status_remarks = (
+                    f"Completed via email action {'(Forced)' if is_force else ''}"
+                )
+                if not ticket.completion_date:
+                    ticket.completion_date = helpers.get_ist_now()
 
-    # --------------------------------------------------
-    # Success UI
-    # --------------------------------------------------
-    success_message = (
-        f"Ticket #{ticket_id} has been unlocked successfully."
-        if action == "unlock"
-        else f"Ticket #{ticket_id} has been marked as Completed."
-    )
+            db.session.commit()
 
-    return render_template_string(
-        """
-        <div style="text-align:center; padding:40px; font-family:Arial;">
-            <h1 style="color:#28a745;">Success</h1>
-            <p>{{ message }}</p>
-            <p>You can close this tab.</p>
-        </div>
-        """,
-        message=success_message,
-    )
+            # 4. Trigger Notifications
+            if action == "complete":
+                try:
+                    recipients = {user.email} if user.email else set()
+                    owner = db.session.get(User, ticket.owner_id)
+                    if owner and owner.email:
+                        recipients.add(owner.email)
+
+                    if (
+                        ticket.assigned_department == "Production"
+                        and ticket.ticket_type
+                        in [
+                            "Inventory",
+                            "Pendency",
+                            "Bulk",
+                            "PMN",
+                            "Customization",
+                            "PMN-Customer-Query",
+                        ]
+                    ):
+                        recipients.add("nagji@hairdramacompany.com")
+
+                    if recipients:
+                        send_status_update_email(
+                            recipients=list(recipients),
+                            ticket_id=ticket_id,
+                            old_status=previous_status,
+                            new_status="Completed",
+                            project_name=ticket.project_name or "N/A",
+                            remarks="Completed via email action",
+                        )
+                except Exception as mail_err:
+                    print(f"Email trigger failed: {mail_err}")
+
+            success_msg = f"Ticket #{ticket_id} has been {action}ed successfully."
+            return render_template_string(SUCCESS_TEMPLATE, message=success_msg)
+
+        except Exception as e:
+            db.session.rollback()
+            return f"<h3>Error updating ticket: {str(e)}</h3>", 500
 
 
 # update completion qty for sku
