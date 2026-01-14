@@ -162,7 +162,8 @@ export function SkuSummary({
       const gap =
         (row.grand_total || 0) -
         (row.available_qty || 0) -
-        (row.total_pendency_ticket_qty || 0);
+        (row.total_pendency_ticket_qty || 0) +
+        (row.total_pendency_completed_qty || 0);
 
       // We only care about positive gaps (shortages) for this sum
       if (gap > 0) {
@@ -182,7 +183,8 @@ export function SkuSummary({
       const gap =
         (row.grand_total || 0) -
         (row.available_qty || 0) -
-        (row.total_pendency_ticket_qty || 0);
+        (row.total_pendency_ticket_qty || 0) +
+        (row.total_pendency_completed_qty || 0);
       const skuId = productLookupMap[row.sku];
       return gap > 0 && !!skuId;
     });
@@ -246,7 +248,8 @@ export function SkuSummary({
                       const gap =
                         (row.grand_total || 0) -
                         (row.available_qty || 0) -
-                        (row.total_pendency_ticket_qty || 0);
+                        (row.total_pendency_ticket_qty || 0) +
+                        (row.total_pendency_completed_qty || 0);
                       const skuId = productLookupMap[row.sku];
                       if (gap > 0 && skuId) {
                         newSel[row.sku] = row;
@@ -335,7 +338,8 @@ export function SkuSummary({
             const gap =
               (row.grand_total || 0) -
               (row.available_qty || 0) -
-              (row.total_pendency_ticket_qty || 0);
+              (row.total_pendency_ticket_qty || 0) +
+              (row.total_pendency_completed_qty || 0);
             const isSelected = !!selectedSkus[row.sku];
             const skuId = productLookupMap[row.sku];
             const isSelectable = gap > 0 && !!skuId;
