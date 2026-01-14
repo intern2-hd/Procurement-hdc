@@ -173,6 +173,25 @@ export default function SKUCompletionQtyEditor({
     });
   }, [skuList, receivedQtyMap, isSentStage]);
 
+  const formatBinSimple = (value: string) => {
+    const cleaned = value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+
+    const numberPart = cleaned.match(/\d+/)?.[0] || "";
+    const letterPart = cleaned.match(/[A-Z]/)?.[0] || "";
+
+    if (!numberPart && !letterPart) return "";
+
+    let num = numberPart.replace(/^0+/, ""); // remove leading zeros
+
+    if (num === "") num = "0"; // handle "0", "00", etc.
+
+    if (Number(num) < 10 && num.length === 1) {
+      num = "0" + num; // pad if < 10
+    }
+
+    return `${num}${letterPart}`;
+  };
+
   const getDisplayQty = (item: SkuCompletionQty) => {
     const received = receivedQtyMap[item.sku_id] || 0;
     return item.qty + received;
@@ -610,9 +629,12 @@ export default function SKUCompletionQtyEditor({
                                 ? "BIN Required"
                                 : "BIN"
                             }
-                            onChange={(e) =>
-                              handleChange(item.sku_id, "bin", e.target.value)
-                            }
+                            onChange={(e) => {
+                              if (!showBinField) return;
+
+                              const formatted = formatBinSimple(e.target.value);
+                              handleChange(item.sku_id, "bin", formatted);
+                            }}
                             className={cn(
                               "text-center rounded-lg shadow-sm uppercase bg-white dark:bg-gray-950 border-gray-300",
                               Number(item.qty) > 0 &&

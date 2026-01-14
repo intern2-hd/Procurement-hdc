@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { DashboardService } from "../middleware"; // Corrected path to middleware
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
+import useSearchStore from "@/stores/searchStore";
 
 // --- Type Definitions (From DashboardService for consistency) ---
 interface BomComponent {
@@ -41,6 +42,7 @@ const BundleInventoryTable: React.FC = () => {
   const [bundleData, setBundleData] = useState<BundleProduct[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [expandedSkus, setExpandedSkus] = useState<string[]>([]);
+  const searchTerm = useSearchStore((state) => state.searchTerm);
 
   useEffect(() => {
     const fetchBundleInventory = async () => {
@@ -58,6 +60,27 @@ const BundleInventoryTable: React.FC = () => {
 
     fetchBundleInventory();
   }, []);
+
+  const filteredBundles = useMemo(() => {
+    const search = searchTerm.toLowerCase().trim();
+
+    if (!search) return bundleData;
+
+    return bundleData.filter((bundle) => {
+      const matchesBundle =
+        bundle.sku.toLowerCase().includes(search) ||
+        bundle.name.toLowerCase().includes(search);
+
+      // Optional: Also search within components
+      const matchesComponent = bundle.bom_components.some(
+        (comp) =>
+          comp.component_sku.toLowerCase().includes(search) ||
+          comp.component_name.toLowerCase().includes(search),
+      );
+
+      return matchesBundle || matchesComponent;
+    });
+  }, [bundleData, searchTerm]);
 
   const toggleExpansion = (sku: string) => {
     setExpandedSkus((prev) =>
@@ -78,6 +101,9 @@ const BundleInventoryTable: React.FC = () => {
   return (
     <div className="my-8 w-full">
       <h2 className="text-xl font-semibold mb-4">Calculated Bundle Stock</h2>
+      <span className="text-xs text-muted-foreground">
+        Showing {filteredBundles.length} products
+      </span>
       <Table className="rounded-md border relative max-h-[70vh] overflow-auto">
         <TableHeader>
           <TableRow>
@@ -90,17 +116,19 @@ const BundleInventoryTable: React.FC = () => {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {bundleData.length === 0 ? (
+          {filteredBundles.length === 0 ? (
             <TableRow>
               <TableCell
                 colSpan={3}
                 className="h-24 text-center text-muted-foreground"
               >
-                No bundle products found.
+                {searchTerm
+                  ? `No bundles matching "${searchTerm}"`
+                  : "No bundle products found."}
               </TableCell>
             </TableRow>
           ) : (
-            bundleData.map((bundle) => {
+            filteredBundles.map((bundle) => {
               const isExpanded = expandedSkus.includes(bundle.sku);
               const hasComponents = bundle.bom_components.length > 0;
 
