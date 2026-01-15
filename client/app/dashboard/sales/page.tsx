@@ -299,7 +299,7 @@ const MTDSalesTable = React.memo(
     return (
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-sm">
         <div className="overflow-x-auto no-scrollbar max-h-[700px]">
-          <table className="w-full text-[13px] text-left border-collapse table-fixed min-w-[1800px]">
+          <table className="w-full text-[13px] text-left border-collapse table-fixed min-w-[2100px]">
             <thead className="sticky top-0 z-50">
               <tr className="sticky top-0 z-50 bg-neutral-50 dark:bg-neutral-800/95 backdrop-blur-sm">
                 <th
@@ -1414,7 +1414,7 @@ const SalesDashboardPage = () => {
   };
 
   return (
-    <div className="p-4 md:p-6 max-w-[1600px] mx-auto text-foreground">
+    <div className="p-4 md:p-6 max-w-[100vw] mx-auto text-foreground">
       <TooltipProvider delayDuration={200}>
         {/* Header */}
         <div className="flex flex-col md:flex-row md:justify-between md:items-center mb-4 md:mb-6">
