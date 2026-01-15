@@ -373,7 +373,8 @@ def get_top_80_matrix(user_id, user_role):
     else:
         # Default to latest available date
         selected_date = db.session.query(func.max(TopSalesData.metric_date)).scalar()
-
+    unique_tags_query = db.session.query(Tag.name).order_by(Tag.name.asc()).all()
+    unique_tags_list = [t.name for t in unique_tags_query]
     # Fetch all data in one join
     results = (
         db.session.query(
@@ -386,9 +387,25 @@ def get_top_80_matrix(user_id, user_role):
             Product.vendor_lead_time,
             Product.value,
             Product.utilization,
+            func.string_agg(Tag.name, ", ").label("tag_names"),
         )
         .join(Product, Product.sku == TopSalesData.product_id)
+        .outerjoin(ProductTag, Product.id == ProductTag.product_id)
+        .outerjoin(Tag, ProductTag.tag_id == Tag.id)
         .filter(TopSalesData.metric_date == selected_date)
+        .group_by(
+            TopSalesData.id,
+            Product.id,
+            # Add all selected Product columns to group_by for SQL standard compliance
+            Product.image_url,
+            Product.available_stock,
+            Product.min_stock,
+            Product.max_stock,
+            Product.daily_run_rate,
+            Product.vendor_lead_time,
+            Product.value,
+            Product.utilization,
+        )
         .all()
     )
 
@@ -454,6 +471,7 @@ def get_top_80_matrix(user_id, user_role):
             "sku": top.product_id,
             "name": top.product_name,
             "image": row.image_url,
+            "tags": row.tag_names if row.tag_names else "",
             "live_inv": row.available_stock,
             "min_max": f"{row.min_stock}/{row.max_stock}",
             "drr": float(row.daily_run_rate or 0),
@@ -484,7 +502,14 @@ def get_top_80_matrix(user_id, user_role):
         matrix.values(), key=lambda x: x["total_revenue_yesterday"], reverse=True
     )
 
-    return APIResponse.respond({"channels": sorted_channels, "insights": insights}, 200)
+    return APIResponse.respond(
+        {
+            "channels": sorted_channels,
+            "insights": insights,
+            "unique_tags": unique_tags_list,
+        },
+        200,
+    )
 
 
 def calculate_dashboard_insights(products):
@@ -568,6 +593,9 @@ def calculate_dashboard_insights(products):
 @role_required([1, 2, 3, 7])
 @cache.cached(timeout=3600, key_prefix="risk-skus")
 def get_risk_dashboard(user_id, user_role):
+    unique_tags = [
+        t.name for t in db.session.query(Tag.name).order_by(Tag.name.asc()).all()
+    ]
     display_name = case(
         (or_(User.name == None, User.name == ""), func.split_part(User.email, "@", 1)),
         else_=User.name,
@@ -587,15 +615,32 @@ def get_risk_dashboard(user_id, user_role):
             display_name,
             Product.value,
             Product.utilization,
+            func.string_agg(Tag.name, ", ").label("tags"),
         )
         .outerjoin(User, Product.sales_owner_id == User.id)
+        .outerjoin(ProductTag, Product.id == ProductTag.product_id)  # Join to Tags
+        .outerjoin(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(Product.id, User.id)
         .all()
     )
 
     overstock = []
     low_stock = []
 
-    for sku, name, img, avail, drr, lt, max_s, cop, owner_name, v_tag, u_tag in results:
+    for (
+        sku,
+        name,
+        img,
+        avail,
+        drr,
+        lt,
+        max_s,
+        cop,
+        owner_name,
+        v_tag,
+        u_tag,
+        tags,
+    ) in results:
         available = avail or 0
         drr_val = float(drr or 0)
         lt_val = lt or 14
@@ -614,6 +659,7 @@ def get_risk_dashboard(user_id, user_role):
                     "name": name,
                     "image_url": img,
                     "owner": owner,
+                    "tags": tags or "",
                     "value_tag": v_tag,
                     "utilization_tag": u_tag,
                     "days_left": round(days_left, 1),
@@ -634,6 +680,7 @@ def get_risk_dashboard(user_id, user_role):
                     "name": name,
                     "image_url": img,
                     "owner": owner,
+                    "tags": tags or "",
                     "value_tag": v_tag,
                     "utilization_tag": u_tag,
                     "available_stock": available,
@@ -641,6 +688,7 @@ def get_risk_dashboard(user_id, user_role):
                     "max_stock": max_val,
                     "overstock_qty": overstock_qty,
                     "stuck_capital": round(overstock_qty * cop_val, 2),
+                    "drr": drr_val,
                 }
             )
 
@@ -654,6 +702,7 @@ def get_risk_dashboard(user_id, user_role):
             "low_inventory": low_stock,
             "overstock": overstock,
             "total_count": len(results),
+            "unique_tags": unique_tags,
         },
         200,
     )
@@ -670,6 +719,10 @@ def get_mtd_matrix(user_id, user_role):
     """
     # 1. Fetch all MTD records with Product and Owner info
     # We use an outer join on Product to ensure we see the owner and category
+    unique_tags = [
+        t.name for t in db.session.query(Tag.name).order_by(Tag.name.asc()).all()
+    ]
+
     display_name = case(
         (or_(User.name == None, User.name == ""), func.split_part(User.email, "@", 1)),
         else_=User.name,
@@ -695,9 +748,15 @@ def get_mtd_matrix(user_id, user_role):
             display_name,
             Product.value,
             Product.utilization,
+            Product.available_stock,
+            Product.daily_run_rate,
+            func.string_agg(Tag.name, ", ").label("tags"),
         )
         .outerjoin(Product, Product.sku == ProductMTDSales.sku)
         .outerjoin(User, Product.sales_owner_id == User.id)
+        .outerjoin(ProductTag, Product.id == ProductTag.product_id)
+        .outerjoin(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(ProductMTDSales.id, Product.id, User.id)
         .all()
     )
 
@@ -718,6 +777,9 @@ def get_mtd_matrix(user_id, user_role):
         owner_name,
         v_tag,
         u_tag,
+        stock,
+        drr,
+        tags,
     ) in results:
         all_channels.add(ch)
 
@@ -733,6 +795,9 @@ def get_mtd_matrix(user_id, user_role):
                 "sales_owner": final_owner,
                 "value_tag": v_tag,
                 "utilization_tag": u_tag,
+                "tags": tags or "",  # Pass tags
+                "available_stock": stock or 0,
+                "drr": drr or 0,
                 "channels": [],
             }
 
@@ -759,6 +824,7 @@ def get_mtd_matrix(user_id, user_role):
         "available_channels": sorted(list(all_channels)),
         "last_updated": last_updated,
         "progress_date": progress_date.isoformat(),
+        "unique_tags": unique_tags,
     }
 
     return APIResponse.respond(response_data, 200)
