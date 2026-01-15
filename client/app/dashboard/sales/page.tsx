@@ -127,13 +127,29 @@ const MTDSalesTable = React.memo(
     }, [rawChannels]);
 
     const toggleSort = (key: string) => {
-      onSort({
-        key,
-        direction:
+      let newKey = key;
+      let newDirection: "asc" | "desc" = "desc";
+
+      // Cycle logic for the Overall Sales column
+      if (key === "total_sales") {
+        if (sortConfig.key === "total_sales" && sortConfig.direction === "desc") {
+          // If already Sales DESC, switch to Achievement Percentage DESC
+          newKey = "total_sales_perc";
+          newDirection = "desc";
+        } else if (sortConfig.key === "total_sales_perc") {
+          // If already Percentage, go to Sales ASC (or back to default)
+          newKey = "total_sales";
+          newDirection = "asc";
+        }
+      } else {
+        // Default logic for other columns
+        newDirection =
           sortConfig.key === key && sortConfig.direction === "desc"
             ? "asc"
-            : "desc",
-      });
+            : "desc";
+      }
+
+      onSort({ key: newKey, direction: newDirection });
     };
 
     // 2. Calculate Column Totals using FULL DATA
@@ -205,7 +221,7 @@ const MTDSalesTable = React.memo(
 
         return (
           <div className="flex flex-col items-center gap-1 group p-2">
-            <div className="relative flex items-center justify-center w-14 h-14">
+            <div className="relative flex items-center justify-center w-14 h-14 overflow-hidden">
               {/* Progress Ring */}
               <svg className="absolute inset-0 w-full h-full -rotate-90">
                 <circle
@@ -283,17 +299,20 @@ const MTDSalesTable = React.memo(
     return (
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-sm">
         <div className="overflow-x-auto no-scrollbar max-h-[700px]">
-          <table className="w-full text-[13px] text-left border-separate border-spacing-0">
-            <thead className="sticky top-0 z-30">
-              <tr className="sticky top-0 z-30 bg-neutral-50 dark:bg-neutral-800/95 backdrop-blur-sm">
+          <table className="w-full text-[13px] text-left border-collapse table-fixed min-w-[1800px]">
+            <thead className="sticky top-0 z-50">
+              <tr className="sticky top-0 z-50 bg-neutral-50 dark:bg-neutral-800/95 backdrop-blur-sm">
                 <th
-                  className="w-[180px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px] cursor-pointer "
+                  className="w-[170px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-50 dark:bg-neutral-800 z-50 font-bold uppercase tracking-wider text-[11px] cursor-pointer "
                   onClick={() => toggleSort("sku")}
                 >
                   SKU <SortIcon columnKey="sku" />
                 </th>
-                <th className="w-[140px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-50 dark:bg-neutral-800 z-30 font-bold uppercase tracking-wider text-[11px]">
+                <th className="w-[130px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[170px] bg-neutral-50 dark:bg-neutral-800 z-50 font-bold uppercase tracking-wider text-[11px]">
                   Owner
+                </th>
+                <th className="w-[100px] p-4 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[300px] bg-neutral-50 dark:bg-neutral-800 z-50 font-bold uppercase tracking-wider text-[11px]">
+                  Stock / DRR
                 </th>
                 {/* Overall Total Header Group */}
                 <th
@@ -322,21 +341,88 @@ const MTDSalesTable = React.memo(
                 <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-900 z-30">
                   Product Name
                 </th>
-                <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[180px] bg-neutral-100 dark:bg-neutral-900 z-30">
+                <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[170px] bg-neutral-100 dark:bg-neutral-900 z-30">
                   Category
+                </th>
+                <th className="p-3 border-b border-r border-neutral-200 dark:border-neutral-700 sticky left-[300px] bg-neutral-100 dark:bg-neutral-900 z-30">
+                  Inventory
                 </th>
 
                 {/* Sortable Sales Header */}
                 <th
                   className={cn(
-                    "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-indigo-600 transition-colors bg-indigo-50/30 dark:bg-indigo-500/5",
-                    sortConfig.key === "total_sales" &&
-                      "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50 dark:bg-indigo-500/20",
+                    "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right bg-indigo-50/30 dark:bg-indigo-500/5",
+                    (sortConfig.key === "total_sales" ||
+                      sortConfig.key === "total_sales_perc") &&
+                      "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50",
                   )}
-                  onClick={() => toggleSort("total_sales")}
                 >
                   <div className="flex items-center justify-end gap-1">
-                    Sales <SortIcon columnKey="total_sales" />
+                    <span className="text-[11px]">Sales</span>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <button className="hover:bg-indigo-200 rounded p-0.5 transition-colors">
+                          <SortIcon
+                            columnKey={
+                              sortConfig.key.includes("total_sales")
+                                ? sortConfig.key
+                                : "total_sales"
+                            }
+                          />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-40 p-1 flex flex-col gap-1 shadow-xl border-indigo-100">
+                        <p className="text-[9px] uppercase font-bold text-neutral-400 px-2 py-1">
+                          Sort By Value
+                        </p>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="justify-start h-8 text-xs"
+                          onClick={() =>
+                            onSort({ key: "total_sales", direction: "desc" })
+                          }
+                        >
+                          High to Low
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="justify-start h-8 text-xs"
+                          onClick={() =>
+                            onSort({ key: "total_sales", direction: "asc" })
+                          }
+                        >
+                          Low to High
+                        </Button>
+
+                        <div className="h-[1px] bg-neutral-100 my-1" />
+
+                        <p className="text-[9px] uppercase font-bold text-neutral-400 px-2 py-1">
+                          Sort By Achievement %
+                        </p>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="justify-start h-8 text-xs text-indigo-600"
+                          onClick={() =>
+                            onSort({ key: "total_sales_perc", direction: "desc" })
+                          }
+                        >
+                          Highest % First
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="justify-start h-8 text-xs text-indigo-600"
+                          onClick={() =>
+                            onSort({ key: "total_sales_perc", direction: "asc" })
+                          }
+                        >
+                          Lowest % First
+                        </Button>
+                      </PopoverContent>
+                    </Popover>
                   </div>
                 </th>
 
@@ -388,8 +474,8 @@ const MTDSalesTable = React.memo(
               <tr className="sticky top-[88px] z-20 bg-neutral-100 dark:bg-neutral-800 font-bold border-b-2 border-neutral-300 dark:border-neutral-600 shadow-[0_2px_5px_-2px_rgba(0,0,0,0.1)]">
                 <td
                   // Increase z-index here too so it stays above the SKU column when scrolling right
-                  className="p-4 border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-800 z-25 text-neutral-900 dark:text-white"
-                  colSpan={2}
+                  className="p-4 border-r border-neutral-200 dark:border-neutral-700 sticky left-0 bg-neutral-100 dark:bg-neutral-800 z-40 text-neutral-900 dark:text-white"
+                  colSpan={3}
                 >
                   <span className="flex items-center gap-2">
                     <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
@@ -422,7 +508,7 @@ const MTDSalesTable = React.memo(
             <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
               {data.map((item: any) => (
                 <tr key={item.sku} className=" transition-colors group">
-                  <td className="p-4 bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-0 bg-white dark:bg-neutral-900 z-10  transition-colors">
+                  <td className="p-4 bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-0 bg-white dark:bg-neutral-900 z-40  transition-colors w-[170px]">
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <div className="flex flex-col gap-1">
@@ -494,8 +580,18 @@ const MTDSalesTable = React.memo(
                       </TooltipPortal>
                     </Tooltip>
                   </td>
-                  <td className="p-4  bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-[180px] bg-white dark:bg-neutral-900 z-10 transition-colors text-neutral-600">
+                  <td className="p-4  bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-[170px] w-[130px] bg-white dark:bg-neutral-900 z-40 transition-colors text-neutral-600">
                     {item.sales_owner || "—"}
+                  </td>
+                  <td className="p-4 bg-clip-padding border-r border-neutral-200 dark:border-neutral-800 sticky left-[300px] w-[100px] bg-white dark:bg-neutral-900 z-40 transition-colors text-center font-mono">
+                    <div className="flex flex-col items-center">
+                      <span className="font-bold text-neutral-900 dark:text-neutral-100 text-[12px]">
+                        {item.available_stock?.toLocaleString() || 0}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground font-medium">
+                        DRR: {item.daily_run_rate || 0}
+                      </span>
+                    </div>
                   </td>
 
                   {/* Overall Total Cells */}
@@ -628,6 +724,8 @@ const SalesDashboardPage = () => {
   const [mtdPage, setMtdPage] = useState(1);
   const MTD_PER_PAGE = 30;
   const [isPending, startTransition] = useTransition();
+  const [uniqueTags, setUniqueTags] = useState<string[]>([]);
+  const [selectedTag, setSelectedTag] = useState<string>("all");
 
   // State for what the user is currently selecting ("draft state")
   const [filterSelections, setFilterSelections] = useState({
@@ -652,6 +750,9 @@ const SalesDashboardPage = () => {
     try {
       const response = await SalesService.getTop80Matrix("revenue", date);
       setTop80RawData(response);
+      if (response.unique_tags) {
+        setUniqueTags(response.unique_tags);
+      }
     } catch {
       toast.error("Failed to load Top 80% data");
     } finally {
@@ -686,6 +787,7 @@ const SalesDashboardPage = () => {
     try {
       const response = await SalesService.getRiskSkus();
       setRiskData(response);
+      if (response.unique_tags) setUniqueTags(response.unique_tags);
     } catch (error) {
       toast.error("Failed to load Risk data");
     } finally {
@@ -702,6 +804,7 @@ const SalesDashboardPage = () => {
   const handleTabChange = (val: string) => {
     startTransition(() => {
       setActiveTab(val);
+      setSelectedTag("all");
     });
   };
 
@@ -714,12 +817,24 @@ const SalesDashboardPage = () => {
 
     const search = searchTerm.toLowerCase();
 
-    return list.filter(
-      (item) =>
+    return list.filter((item) => {
+      const matchesSearch =
         item.sku?.toLowerCase().includes(search) ||
-        item.owner?.toLowerCase().includes(search),
-    );
-  }, [riskData, riskView, searchTerm]);
+        item.owner?.toLowerCase().includes(search);
+
+      // Tag Filter logic
+      let matchesTag = true;
+      if (selectedTag !== "all") {
+        if (selectedTag === "untagged") {
+          matchesTag = !item.tags || item.tags === "";
+        } else {
+          matchesTag = item.tags?.split(", ").includes(selectedTag);
+        }
+      }
+
+      return matchesSearch && matchesTag;
+    });
+  }, [riskData, riskView, searchTerm, selectedTag]);
 
   // 2. ONLY render a subset (e.g., first 50) to keep the browser fast
   const displayedRisks = useMemo(() => {
@@ -741,6 +856,7 @@ const SalesDashboardPage = () => {
     try {
       const response = await SalesService.getMTDDashboardData();
       setMtdRawData(response);
+      if (response.unique_tags) setUniqueTags(response.unique_tags);
     } catch (error) {
       toast.error("Failed to load MTD data");
     } finally {
@@ -779,12 +895,19 @@ const SalesDashboardPage = () => {
     // 2. Filter by Search Term (SKU, Owner, or Channel Name)
     let filtered = enrichedData.filter((item) => {
       const searchLower = searchTerm.toLowerCase();
-      const matchesSku = item.sku.toLowerCase().includes(searchLower);
-      const matchesOwner = item.sales_owner.toLowerCase().includes(searchLower);
-      const matchesChannel = item.channels.some((c) =>
-        c.channel_name.toLowerCase().includes(searchLower),
-      );
-      return matchesSku || matchesOwner || matchesChannel;
+      const matchesSearch =
+        item.sku.toLowerCase().includes(searchLower) ||
+        item.sales_owner.toLowerCase().includes(searchLower);
+
+      let matchesTag = true;
+      if (selectedTag !== "all") {
+        if (selectedTag === "untagged") {
+          matchesTag = !item.tags || item.tags === "";
+        } else {
+          matchesTag = item.tags?.split(", ").includes(selectedTag);
+        }
+      }
+      return matchesSearch && matchesTag;
     });
 
     // 3. Sorting Logic
@@ -798,6 +921,11 @@ const SalesDashboardPage = () => {
       if (key === "total_sales") {
         aVal = a.rowTotalSales;
         bVal = b.rowTotalSales;
+      } else if (key === "total_sales_perc") {
+        // We calculate achievement % based on Row Total Sales / Row Total Target
+        // This matches the logic inside your ProgressCircle
+        aVal = a.rowTotalTarget > 0 ? a.rowTotalSales / a.rowTotalTarget : 0;
+        bVal = b.rowTotalTarget > 0 ? b.rowTotalSales / b.rowTotalTarget : 0;
       }
       // Handle Total Target sorting
       else if (key === "total_target") {
@@ -822,7 +950,7 @@ const SalesDashboardPage = () => {
       if (aVal > bVal) return direction === "asc" ? 1 : -1;
       return 0;
     });
-  }, [mtdRawData, searchTerm, mtdSortConfig]);
+  }, [mtdRawData, searchTerm, mtdSortConfig, selectedTag]);
 
   const handleMTDUpload = async (file: File) => {
     try {
@@ -854,6 +982,15 @@ const SalesDashboardPage = () => {
               original_rank: index + 1,
             }));
 
+          if (selectedTag !== "all") {
+            products = products.filter((p) => {
+              // Check if 'Untagged' is selected
+              if (selectedTag === "untagged") return !p.tags || p.tags === "";
+              // Check if specific tag exists in comma-separated string from backend
+              return p.tags?.split(", ").includes(selectedTag);
+            });
+          }
+
           // 2. FILTER BY SKU ONLY (Top Sellers rule)
           if (search) {
             products = products.filter((p) => p.sku.toLowerCase().includes(search));
@@ -876,7 +1013,7 @@ const SalesDashboardPage = () => {
         // 5. Sort channels again by filtered total
         .sort((a, b) => b.activeTotal - a.activeTotal)
     );
-  }, [top80RawData, top80Metric, top80Period, searchTerm]);
+  }, [top80RawData, top80Metric, top80Period, searchTerm, selectedTag]);
 
   // Find the part where you render processedTop80Data and wrap it:
   const top80Content = useMemo(() => {
@@ -1731,6 +1868,30 @@ const SalesDashboardPage = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
+                  <Select value={selectedTag} onValueChange={setSelectedTag}>
+                    <SelectTrigger className="w-[160px] h-8 text-xs font-bold border-primary/20">
+                      <SelectValue placeholder="Filter by Tag" />
+                    </SelectTrigger>
+                    {/* Added fixed max-height and auto scrolling */}
+                    <SelectContent className="max-h-[300px] overflow-y-auto shadow-xl">
+                      <SelectItem value="all" className="font-bold border-b mb-1">
+                        All Collections
+                      </SelectItem>
+                      <SelectItem
+                        value="untagged"
+                        className="text-muted-foreground italic"
+                      >
+                        Untagged Products
+                      </SelectItem>
+
+                      {/* Dynamic Tags */}
+                      {uniqueTags.map((tag) => (
+                        <SelectItem key={tag} value={tag}>
+                          {tag}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <Select
                     value={selectedTop80Date || ""}
                     onValueChange={(v) => setSelectedTop80Date(v)}
@@ -1809,8 +1970,24 @@ const SalesDashboardPage = () => {
                     {mtdRawData?.progress_date}{" "}
                   </span>
                 </p>
-                <div className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">
-                  MTD Performance Matrix
+                <div className="flex items-center gap-4">
+                  <Select value={selectedTag} onValueChange={setSelectedTag}>
+                    <SelectTrigger className="w-[160px] h-7 text-[11px] font-bold border-primary/20">
+                      <SelectValue placeholder="Filter Tag" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-[300px] overflow-y-auto shadow-xl">
+                      <SelectItem value="all">All Collections</SelectItem>
+                      <SelectItem value="untagged">Untagged</SelectItem>
+                      {uniqueTags.map((tag) => (
+                        <SelectItem key={tag} value={tag}>
+                          {tag}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <div className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">
+                    MTD Performance Matrix
+                  </div>
                 </div>
               </div>
 
@@ -1917,6 +2094,20 @@ const SalesDashboardPage = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 bg-muted p-1 rounded-lg">
+                  <Select value={selectedTag} onValueChange={setSelectedTag}>
+                    <SelectTrigger className="w-[150px] h-7 text-[11px] font-bold bg-background border-none shadow-none">
+                      <SelectValue placeholder="Filter Tag" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-[300px] overflow-y-auto">
+                      <SelectItem value="all">All Collections</SelectItem>
+                      <SelectItem value="untagged">Untagged</SelectItem>
+                      {uniqueTags.map((tag) => (
+                        <SelectItem key={tag} value={tag}>
+                          {tag}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <Button
                     variant={riskView === "overstock" ? "secondary" : "ghost"}
                     size="sm"
@@ -1957,6 +2148,7 @@ const SalesDashboardPage = () => {
                             <tr>
                               <th className="p-3">SKU Info</th>
                               <th className="p-3">Owner</th>
+                              <th className="p-3 text-right">DRR</th>
                               <th className="p-3 text-right">Max Stock</th>
                               <th className="p-3 text-right">Live Stock</th>
                               <th className="p-3 text-right">Over Qty</th>
@@ -2071,6 +2263,9 @@ const SalesDashboardPage = () => {
 
                                 {riskView === "overstock" ? (
                                   <>
+                                    <td className="p-3 text-right font-mono text-xs font-bold">
+                                      {item.drr}
+                                    </td>
                                     <td className="p-3 text-right font-mono text-xs">
                                       {item.max_stock}
                                     </td>
