@@ -255,7 +255,7 @@ export default function PmnSection({ ticketId }: { ticketId: number; allSkus: an
             </div>
 
             {/* Admin COGS Section */}
-            <div className="p-6 bg-indigo-50/30 border border-indigo-100 rounded-xl space-y-4">
+            {/* <div className="p-6 bg-indigo-50/30 border border-indigo-100 rounded-xl space-y-4">
                 <h3 className="text-lg font-semibold text-indigo-900 flex items-center gap-2"><Info className="w-5 h-5" /> Master COGS Update</h3>
                 <label className={`cursor-pointer flex items-center gap-2 w-fit px-4 py-2 rounded-lg font-medium transition-all ${updatingCogs ? "bg-gray-200" : "bg-indigo-600 text-white hover:bg-indigo-700"}`}>
                     {updatingCogs ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
@@ -273,7 +273,7 @@ export default function PmnSection({ ticketId }: { ticketId: number; allSkus: an
                         )}
                     </div>
                 )}
-            </div>
+            </div> */}
         </div>
     );
 }

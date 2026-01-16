@@ -236,7 +236,7 @@ export default function PreviewSubTicket({
 
     // ✅ MARKETING TAB
     else if (activeFilter === "marketing") {
-      const marketingTypes = ["NPD", "PMN","Gate-Pass" ,];
+      const marketingTypes = ["NPD", "PMN","Gate-Pass","Customization", "Order",];
 
       workingTickets = workingTickets.filter(
         (ticket) =>
@@ -246,7 +246,7 @@ export default function PreviewSubTicket({
     }
 
     else if (activeFilter === "customer-query") {
-      const marketingTypes = ["PMN-Customer-Query","Customization", "Order", ];
+      const marketingTypes = ["PMN-Customer-Query","Customization-Customer-Query","Gate-Pass-Customer-Query","Order-Customer-Query","NPD-Customer-Query"];
 
       workingTickets = workingTickets.filter(
         (ticket) =>

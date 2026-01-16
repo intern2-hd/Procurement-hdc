@@ -352,6 +352,8 @@ export default function GateEntryBifurcation({ entry }) {
 
 const [isPhysicalVerified, setIsPhysicalVerified] = useState(entry?.is_physical_invoice_checked || false);
 
+const [isGrnRequired, setIsGrnRequired] = useState(true);
+
   const [form, setForm] = useState({
     document_remarks: entry?.document_remarks || "",
     po_number: entry?.po_number || "",
@@ -525,6 +527,10 @@ const [isPhysicalVerified, setIsPhysicalVerified] = useState(entry?.is_physical_
     grn_number: finalGrn,
     purchase_booking_number: finalPb,
     is_physical_invoice_checked: isPhysicalVerified,
+
+    is_grn_required: isGrnRequired,
+    
+    
 
     remarks:
       (processType === "purchase_goods" || processType === "job_work")
@@ -1002,67 +1008,88 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
 
 {/* PHYSICAL VERIFICATION WORKFLOW */}
 {(showVerificationAction || isAlreadyVerified) && (
-  <div className={`mt-6 p-4 rounded-xl border-2 transition-all ${
-    isAlreadyVerified 
-      ? "bg-green-50 border-green-500 dark:bg-green-900/20" 
-      : "bg-orange-50 border-orange-400 dark:bg-orange-900/20 animate-pulse"
-  }`}>
-    
+  <div
+    className={`mt-6 p-5 rounded-2xl border-2 transition-all ${
+      isAlreadyVerified
+        ? "bg-green-50 border-green-500 dark:bg-green-900/30"
+        : "bg-orange-50 border-orange-500 dark:bg-orange-900/30"
+    }`}
+  >
     {isAlreadyVerified ? (
-      /* CASE: VERIFIED STATUS (Shows after status becomes pending_grn) */
-      <div className="flex items-center gap-3">
-        <div className="bg-green-500 rounded-full p-1 shadow-sm">
-          <Check className="h-4 w-4 text-white" />
-        </div>
-        <div>
-          <p className="text-sm font-bold text-green-900 dark:text-green-100 uppercase tracking-tight">
-            Physical Invoice Verified
-          </p>
-          <p className="text-xs text-green-700 dark:text-green-400">
-            Status: {currentStatus.replace('_', ' ').toUpperCase()}
-          </p>
-        </div>
+      <div className="flex items-center gap-3 text-green-700 dark:text-green-300 font-semibold">
+        {/* Existing Verified UI */}
+        ✅ Invoice Already Verified
       </div>
     ) : (
-      /* CASE: PENDING VERIFICATION (Shows when status is pending_verification) */
-      <div className="space-y-4">
-       
-<div className="flex items-start gap-3">
-  <div className="flex items-center justify-center shrink-0"> {/* Add this wrapper */}
-    <Checkbox 
-      id="physical-check"
-      checked={isPhysicalVerified}
-      onCheckedChange={(checked) => setIsPhysicalVerified(checked)}
-      // Added min-width and better border visibility
-      className="mt-1 h-6 w-6 shrink-0 border-2 border-orange-500 data-[state=checked]:bg-orange-600 data-[state=checked]:border-orange-600"
-    />
-  </div>
-  <div className="grid gap-1.5 leading-none">
-    <label 
-      htmlFor="physical-check" 
-      className="text-sm font-black text-orange-900 dark:text-orange-100 cursor-pointer uppercase select-none"
-    >
-      Verify Physical Invoice Receipt
-    </label>
-    <p className="text-xs text-orange-700 dark:text-orange-300 font-medium">
-      Action Required: Please confirm you have received the hard-copy invoice.
-    </p>
-  </div>
-</div>
+      <div className="space-y-5">
+        
+        {/* ✅ Physical Invoice Checkbox */}
+        <div className="flex items-center gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-orange-300">
+          <Checkbox
+            id="physical-check"
+            checked={isPhysicalVerified}
+            onCheckedChange={(checked) => setIsPhysicalVerified(checked)}
+            className="
+              h-6 w-6 
+              border-2 border-orange-600 
+              data-[state=checked]:bg-orange-600
+              data-[state=checked]:text-white
+            "
+          />
+          <label
+            htmlFor="physical-check"
+            className="text-sm font-bold text-orange-900 dark:text-orange-200 cursor-pointer uppercase"
+          >
+            Physical Invoice Received
+          </label>
+        </div>
 
-        {/* Dedicated Verification Submit Button */}
-        <Button 
+        {/* ✅ GRN Required Checkbox */}
+        <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
+          <Checkbox
+            id="grn-required-check"
+            checked={isGrnRequired}
+            onCheckedChange={(checked) => setIsGrnRequired(checked)}
+            className="
+              h-6 w-6 
+              border-2 border-gray-600
+              data-[state=checked]:bg-gray-800
+              data-[state=checked]:text-white
+            "
+          />
+          <div className="space-y-1">
+            <label
+              htmlFor="grn-required-check"
+              className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
+            >
+              GRN Required?
+            </label>
+            <p className="text-xs text-gray-600 dark:text-gray-400">
+              {isGrnRequired
+                ? "Entry will move to GRN Pending flow"
+                : "GRN will be skipped (Direct Booking / Sample)"}
+            </p>
+          </div>
+        </div>
+
+        {/* ✅ Action Button */}
+        <Button
           size="sm"
-          className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold"
+          className="w-full h-11 bg-orange-600 hover:bg-orange-700 text-white font-bold tracking-wide"
           disabled={!isPhysicalVerified || submitLoading}
           onClick={submitProcess}
         >
-          {submitLoading ? <Loader2 className="animate-spin h-4 w-4" /> : "Verify & Move to GRN"}
+          {submitLoading ? (
+            <Loader2 className="animate-spin h-5 w-5" />
+          ) : (
+            "VERIFY & COMPLETE ENTRY"
+          )}
         </Button>
       </div>
     )}
   </div>
 )}
+
 
       {/* SUBMIT / UPDATE / UNLOCK BUTTONS (Modified based on new invoice check) */}
       {isLocked ? (
