@@ -47,9 +47,12 @@ def _get_filtered_products_query():
 
     base_product_query = Product.query
     base_product_query = base_product_query.filter(
-        or_(
-            Product.status != "inactive",
-            Product.status == None,
+        and_(
+            or_(
+                Product.status != "inactive",
+                Product.status == None,
+            ),
+            Product.is_bundle == False,
         )
     )
     owner_name = request.args.get("owner_name", type=str)
@@ -505,9 +508,9 @@ def get_inventory_items(user_id, user_role):
         .subquery()
     )
 
-    tag_alias = aliased(Tag)
-    category_alias = aliased(productCategory)
-    subcategory_alias = aliased(productSubCategory)
+    # tag_alias = aliased(Tag)
+    # category_alias = aliased(productCategory)
+    # subcategory_alias = aliased(productSubCategory)
 
     procurement_types_subquery = (
         db.session.query(
@@ -521,6 +524,17 @@ def get_inventory_items(user_id, user_role):
             ProductProcurementType.procurement_type_id == ProcurementType.id,
         )
         .group_by(ProductProcurementType.product_id)
+        .subquery()
+    )
+
+    tag_subquery = (
+        db.session.query(
+            ProductTag.product_id,
+            func.min(Tag.owners).label("owner_name"),
+            func.min(Tag.name).label("collection_name"),
+        )
+        .join(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(ProductTag.product_id)
         .subquery()
     )
 
@@ -541,8 +555,9 @@ def get_inventory_items(user_id, user_role):
         )
         .outerjoin(productCategory, Product.category == productCategory.id)
         .outerjoin(productSubCategory, Product.sub_category == productSubCategory.id)
+        .outerjoin(tag_subquery, Product.id == tag_subquery.c.product_id)
         # Eagerly load the M2M relationships (Tags and Procurement Types)
-        .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
+        # .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
         # Select the Product object and external fields
         .with_entities(
             Product.id,
@@ -561,7 +576,8 @@ def get_inventory_items(user_id, user_role):
             productCategory.code.label("category_code"),
             productSubCategory.code.label("subcategory_code"),
             procurement_types_subquery.c.procurement_types_list,
-            Product,
+            tag_subquery.c.owner_name,
+            tag_subquery.c.collection_name,
         )
         .group_by(
             Product.id,
@@ -572,6 +588,8 @@ def get_inventory_items(user_id, user_role):
             productCategory.code,
             productSubCategory.code,
             procurement_types_subquery.c.procurement_types_list,
+            tag_subquery.c.owner_name,
+            tag_subquery.c.collection_name,
         )
     )
 
@@ -619,14 +637,15 @@ def get_inventory_items(user_id, user_role):
             category_code,
             subcategory_code,
             procurement_types_list,
-            product_obj,
+            owner_name,
+            collection_name,
         ) = row
 
         # --- NEW LOGIC: Extract the FIRST Owner/Collection from the ORM object ---
-        tag_link = product_obj.tag_links[0] if product_obj.tag_links else None
-        tag = tag_link.tag if tag_link else None
-        owner_name = tag.owners if tag and tag.owners else "N/A"
-        collection_name = tag.name if tag and tag.name else "N/A"
+        # tag_link = product_obj.tag_links[0] if product_obj.tag_links else None
+        # tag = tag_link.tag if tag_link else None
+        # owner_name = tag.owners if tag and tag.owners else "N/A"
+        # collection_name = tag.name if tag and tag.name else "N/A"
 
         proc_types = (
             procurement_types_list.split(", ") if procurement_types_list else []

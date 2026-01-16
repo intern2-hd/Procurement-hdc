@@ -200,6 +200,16 @@ def get_reliability_items(user_id, user_role):
         .group_by(ProductPreferredVendor.product_id)
         .subquery()
     )
+    tag_subquery = (
+        db.session.query(
+            ProductTag.product_id,
+            func.min(Tag.owners).label("owner_name"),
+            func.min(Tag.name).label("collection_name"),
+        )
+        .join(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(ProductTag.product_id)
+        .subquery()
+    )
 
     paginated_query = filtered_query.outerjoin(
         avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id
@@ -215,9 +225,14 @@ def get_reliability_items(user_id, user_role):
             ProcurementType,
             ProductProcurementType.procurement_type_id == ProcurementType.id,
         )
-        .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
+        .outerjoin(tag_subquery, Product.id == tag_subquery.c.product_id)
+        # .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
         .with_entities(
-            Product,
+            Product.id,
+            Product.sku,
+            Product.image_url,
+            Product.value,
+            Product.utilization,
             avg_rate_subquery.c.average_run_rate,
             func.coalesce(vendor_info_subquery.c.vendor_count, 0).label("vendor_count"),
             vendor_info_subquery.c.vendor_names,
@@ -226,12 +241,20 @@ def get_reliability_items(user_id, user_role):
                 else_=False,
             ).label("reliability_status"),
             func.string_agg(ProcurementType.name, ", ").label("procurement_types_list"),
+            tag_subquery.c.owner_name,
+            tag_subquery.c.collection_name,
         )
         .group_by(
             Product.id,
+            Product.sku,
+            Product.image_url,
+            Product.value,
+            Product.utilization,
             avg_rate_subquery.c.average_run_rate,
             vendor_info_subquery.c.vendor_count,
             vendor_info_subquery.c.vendor_names,
+            tag_subquery.c.owner_name,
+            tag_subquery.c.collection_name,
         )
     )
 
@@ -256,26 +279,30 @@ def get_reliability_items(user_id, user_role):
 
     data_for_schema = []
     for (
-        product,
+        p_id,
+        p_sku,
+        p_img,
+        p_val,
+        p_util,
         avg_rate,
         vendor_count,
         vendor_names,
         reliability_status,
         procurement_types_list,
+        owner_name,
+        collection_name,
     ) in results:
-        tag = product.tag_links[0].tag if product.tag_links else None
+        # tag = product.tag_links[0].tag if product.tag_links else None
         proc_list = procurement_types_list.split(", ") if procurement_types_list else []
         data_for_schema.append(
             {
-                "id": product.id,
-                "sku": product.sku,
-                "image_url": product.image_url,
-                "value": product.value.value if product.value else None,
-                "utilization": (
-                    product.utilization.value if product.utilization else None
-                ),
-                "owner_name": tag.owners if tag else "N/A",
-                "collection_name": tag.name if tag else "N/A",
+                "id": p_id,
+                "sku": p_sku,
+                "image_url": p_img,
+                "value": p_val.value or "N/A",
+                "utilization": (p_util.value or "N/A"),
+                "owner_name": owner_name or "N/A",
+                "collection_name": collection_name or "N/A",
                 "average_run_rate": float(avg_rate) if avg_rate is not None else 0.0,
                 "vendor_count": vendor_count,
                 "vendor_names": vendor_names,

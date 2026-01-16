@@ -15,24 +15,33 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { DatePicker } from "@/components/ui/date-picker";
-export type UploadType = "create" | "stock";
+// export type UploadType = "create" | "stock";
+export type UploadType = string;
+interface UploadOption {
+  label: string;
+  value: string;
+}
 interface UploadFileDialogProps {
-  onUpload: (file: File, uploadType: UploadType, updateDate?: Date) => void;
+  onUpload: (file: File, uploadType: any, updateDate?: Date) => void;
   open: boolean;
   setOpen: (value: boolean) => void;
-
   showUploadOptions?: boolean;
+  customOptions?: UploadOption[];
+  title?: string;
 }
 
 export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
   onUpload,
   open,
   setOpen,
-
   showUploadOptions = false,
+  customOptions,
+  title = "Bulk Upload File",
 }) => {
   const [file, setFile] = React.useState<File | null>(null);
-  const [uploadType, setUploadType] = useState<UploadType>("create");
+  const [uploadType, setUploadType] = useState<UploadType>(
+    customOptions?.[0]?.value || "create",
+  );
   const [date, setDate] = React.useState<Date>(new Date());
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -49,11 +58,8 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
       toast.error("Please select a file first.");
       return;
     }
-    if (uploadType === "stock") {
-      onUpload(file, uploadType, date);
-    } else {
-      onUpload(file, uploadType, undefined);
-    }
+    const finalDate = uploadType === "stock" ? date : undefined;
+    onUpload(file, uploadType, finalDate);
     // onUpload(file, uploadType, date);
     toast.success(`File "${file.name}" uploaded.`);
     setFile(null);
@@ -66,31 +72,40 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Bulk Upload File</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-6 py-4">
           {showUploadOptions && (
-            // START: Add Radio Group
             <div className="space-y-3">
               <Label>Select Upload Type</Label>
               <RadioGroup
-                defaultValue="create"
                 value={uploadType}
-                onValueChange={(value: UploadType) => setUploadType(value)}
+                onValueChange={(value) => setUploadType(value)}
               >
-                <div className="flex items-center space-x-2">
-                  <RadioGroupItem value="create" id="create" />
-                  <Label htmlFor="create">Upload Products</Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <RadioGroupItem value="stock" id="stock" />
-                  <Label htmlFor="stock">Update Stock Levels</Label>
-                </div>
+                {/* If customOptions exist, show them. Otherwise show Product defaults */}
+                {customOptions ? (
+                  customOptions.map((opt) => (
+                    <div key={opt.value} className="flex items-center space-x-2">
+                      <RadioGroupItem value={opt.value} id={opt.value} />
+                      <Label htmlFor={opt.value}>{opt.label}</Label>
+                    </div>
+                  ))
+                ) : (
+                  <>
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="create" id="create" />
+                      <Label htmlFor="create">Upload Products</Label>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="stock" id="stock" />
+                      <Label htmlFor="stock">Update Stock Levels</Label>
+                    </div>
+                  </>
+                )}
               </RadioGroup>
             </div>
-            // END: Add Radio Group
           )}
-          {uploadType === "stock" && (
+          {uploadType === "stock" && !customOptions && (
             <div className="space-y-2">
               <Label>Select Update Date</Label>
               <DatePicker
