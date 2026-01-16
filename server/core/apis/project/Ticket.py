@@ -118,22 +118,24 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
     return max(0, available_qty)  # Ensure it doesn't return negative
 
 
-BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code", "category"]
 
 
-def validate_product_for_blinkit(product: Product,is_pmn=False):
+
+def validate_product_requirements(product: Product,is_amazon_fba=False,is_blinkit=False):
     missing = []
 
-    for field in BLINKIT_REQUIRED_FIELDS:
-        value = getattr(product, field, None)
-        if value is None or value == "":
-            missing.append(field)
-    
+    if is_blinkit:
+        BLINKIT_REQUIRED_FIELDS = ["barcode", "blinkit_item_code", "category"]
+        for field in BLINKIT_REQUIRED_FIELDS:
+            value = getattr(product, field, None)
+            if value is None or str(value).strip() == "":
+                missing.append(field)
 
-    # PMN Checks (COGS)
-    if is_pmn:
+    # 2. Amazon FBA & PMN Checks (COGS)
+    # We check COGS if it's Amazon-FBA OR if it's a PMN ticket
+    if is_amazon_fba :
         if product.cogs is None or product.cogs <= 0:
-            missing.append("COGS value is missing or zero")
+            missing.append("COGS (Cost of Goods Sold)")
 
 
     return missing
@@ -349,6 +351,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
         # ⭐ NEW — Combined Validation Logic
         is_blinkit = ticket.channel == "Blinkit"
+        is_amazon_fba = ticket.channel == "Amazon-Fba"
         is_production = (
             ticket.ticket_type
             in [
@@ -362,7 +365,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             and ticket.assigned_department == "Production"
         )
 
-        if is_blinkit or is_production:
+        if is_blinkit or is_production or is_amazon_fba:
             invalid_skus = []
 
             for s in skus_data:
@@ -380,12 +383,15 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                 errors = []
 
                 # Check Blinkit Requirements
-                if is_blinkit:
-                    missing_fields = validate_product_for_blinkit(product)
-                    if missing_fields:
-                        errors.append(
-                            f"Missing Blinkit fields: {', '.join(missing_fields)}"
-                        )
+                missing_fields = validate_product_requirements(
+                    product, 
+                    is_blinkit=is_blinkit, 
+                    is_amazon_fba=is_amazon_fba, 
+                    
+                )
+                
+                if missing_fields:
+                    errors.append(f"Missing required data: {', '.join(missing_fields)}")
 
                 # Check Production/BOM Requirements
                 # if is_production:

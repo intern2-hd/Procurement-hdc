@@ -30,10 +30,14 @@ const TICKET_TYPES = [
   { label: "Pendency", value: "Pendency" },
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
-  {label: "PMN-Customer-Query", value:"PMN-Customer-Query"},
   { label: "Customization", value: "Customization" },
   { label: "Gate-Pass", value: "Gate-Pass" },
   { label: "Order", value: "Order" },
+  {label: "PMN-Customer-Query", value:"PMN-Customer-Query"},
+  {label: "Customization-Customer-Query", value:"Customization-Customer-Query"},
+  {label: "Gate-Pass-Customer-Query", value:"Gate-Pass-Customer-Query"},
+  {label: "Order-Customer-Query", value:"Order-Customer-Query"},
+  {label: "NPD-Customer-Query", value:"NPD-Customer-Query"},
 ];
 
 const DEPARTMENTS_TYPES = [

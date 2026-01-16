@@ -139,7 +139,8 @@ def upload_amazon_file(user_id, user_role, ticket_id):
             product = Product.query.filter_by(sku=row.get("sku")).first()
 
             
-
+            
+ 
             item = AmazonFBAFileItem(
                 file_id=file_record.id,
                 external_order_number=row["external_order_number"],
@@ -151,7 +152,7 @@ def upload_amazon_file(user_id, user_role, ticket_id):
                 sku_id=product.id if product else None,
                 shipped_qty=row["shipped_qty"],
                 unit_cost=row["unit_cost"],
-                cogs=row["cogs"],
+                cogs=product.cogs if product else "0.0",
             )
 
             db.session.add(item)
