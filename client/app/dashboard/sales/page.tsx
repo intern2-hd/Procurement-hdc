@@ -212,7 +212,11 @@ const MTDSalesTable = React.memo(
         }, [target, sales, progressDate]);
 
         if (!metrics)
-          return <span className="text-[9px] text-neutral-400">No Target</span>;
+          return (
+            <span className="text-[10px] text-neutral-500">
+              {formatINRCompact(sales)}
+            </span>
+          );
 
         const radius = 23; // Slightly larger for better visibility
         const circumference = 2 * Math.PI * radius;
@@ -358,18 +362,20 @@ const MTDSalesTable = React.memo(
                   )}
                 >
                   <div className="flex items-center justify-end gap-1">
-                    <span className="text-[11px]">Sales</span>
                     <Popover>
                       <PopoverTrigger asChild>
-                        <button className="hover:bg-indigo-200 rounded p-0.5 transition-colors">
-                          <SortIcon
-                            columnKey={
-                              sortConfig.key.includes("total_sales")
-                                ? sortConfig.key
-                                : "total_sales"
-                            }
-                          />
-                        </button>
+                        <div>
+                          <span className="text-[11px]">Sales</span>
+                          <button className="hover:bg-indigo-200 rounded p-0.5 transition-colors">
+                            <SortIcon
+                              columnKey={
+                                sortConfig.key.includes("total_sales")
+                                  ? sortConfig.key
+                                  : "total_sales"
+                              }
+                            />
+                          </button>
+                        </div>
                       </PopoverTrigger>
                       <PopoverContent className="w-40 p-1 flex flex-col gap-1 shadow-xl border-indigo-100">
                         <p className="text-[9px] uppercase font-bold text-neutral-400 px-2 py-1">
@@ -589,7 +595,7 @@ const MTDSalesTable = React.memo(
                         {item.available_stock?.toLocaleString() || 0}
                       </span>
                       <span className="text-[9px] text-muted-foreground font-medium">
-                        DRR: {item.daily_run_rate || 0}
+                        DRR: {item.drr || 0}
                       </span>
                     </div>
                   </td>
@@ -716,6 +722,13 @@ const SalesDashboardPage = () => {
     key: "total_target",
     direction: "desc",
   });
+  const [isUploadOpen, setIsUploadOpen] = useState(false);
+
+  const salesUploadOptions = [
+    { label: "Daily Sales Data", value: "daily" },
+    { label: "Top Sellers", value: "top80" },
+    { label: "MTD Performance", value: "mtd" },
+  ];
   const [riskData, setRiskData] = useState<RiskSkusResponse | null>(null);
   const [isRiskLoading, setIsRiskLoading] = useState(false);
   const [riskView, setRiskView] = useState<"overstock" | "low_stock">("overstock");
@@ -914,40 +927,62 @@ const SalesDashboardPage = () => {
     return [...filtered].sort((a, b) => {
       const { key, direction } = mtdSortConfig;
 
-      let aVal: any;
-      let bVal: any;
+      let aVal: number = 0;
+      let bVal: number = 0;
+      let aTarget = 0;
+      let bTarget = 0;
+      // ---- Handle SKU / text fields normally ----
+      if (!key.includes("_") && typeof a[key] === "string") {
+        const aStr = a[key].toLowerCase();
+        const bStr = b[key].toLowerCase();
 
-      // Handle Total Sales sorting
+        if (aStr < bStr) return direction === "asc" ? -1 : 1;
+        if (aStr > bStr) return direction === "asc" ? 1 : -1;
+        return 0;
+      }
+
+      // ---- Extract values ----
       if (key === "total_sales") {
         aVal = a.rowTotalSales;
         bVal = b.rowTotalSales;
+        aTarget = a.rowTotalTarget;
+        bTarget = b.rowTotalTarget;
       } else if (key === "total_sales_perc") {
-        // We calculate achievement % based on Row Total Sales / Row Total Target
-        // This matches the logic inside your ProgressCircle
         aVal = a.rowTotalTarget > 0 ? a.rowTotalSales / a.rowTotalTarget : 0;
         bVal = b.rowTotalTarget > 0 ? b.rowTotalSales / b.rowTotalTarget : 0;
-      }
-      // Handle Total Target sorting
-      else if (key === "total_target") {
+        aTarget = a.rowTotalTarget;
+        bTarget = b.rowTotalTarget;
+      } else if (key === "total_target") {
         aVal = a.rowTotalTarget;
         bVal = b.rowTotalTarget;
-      }
-      // Handle nested channel sorting (e.g., "Blinkit_sales")
-      else if (key.includes("_")) {
+        aTarget = a.rowTotalTarget;
+        bTarget = b.rowTotalTarget;
+      } else if (key.includes("_")) {
         const [channel, metric] = key.split("_");
+
         const aChan = a.channels.find((c) => c.channel_name === channel);
         const bChan = b.channels.find((c) => c.channel_name === channel);
+
         aVal = metric === "sales" ? aChan?.revenue_mtd || 0 : aChan?.target || 0;
         bVal = metric === "sales" ? bChan?.revenue_mtd || 0 : bChan?.target || 0;
-      }
-      // Handle standard keys (sku, sales_owner)
-      else {
-        aVal = a[key as keyof typeof a] || "";
-        bVal = b[key as keyof typeof b] || "";
+
+        aTarget = aChan?.target || 0;
+        bTarget = bChan?.target || 0;
       }
 
+      // ---- Smart ASC logic ----
+      if (direction === "asc") {
+        const aHasTarget = aTarget > 0;
+        const bHasTarget = bTarget > 0;
+
+        if (aHasTarget && !bHasTarget) return -1;
+        if (!aHasTarget && bHasTarget) return 1;
+      }
+
+      // ---- Normal value sort ----
       if (aVal < bVal) return direction === "asc" ? -1 : 1;
       if (aVal > bVal) return direction === "asc" ? 1 : -1;
+
       return 0;
     });
   }, [mtdRawData, searchTerm, mtdSortConfig, selectedTag]);
@@ -1191,6 +1226,34 @@ const SalesDashboardPage = () => {
     }
   };
 
+  const handleUnifiedUpload = async (file: File, type: string) => {
+    try {
+      let res;
+      // 1. Route to the correct service based on the radio selection
+      if (type === "daily") {
+        res = await SalesService.postSalesBulkImport(file);
+        // Trigger Daily Sales refresh (matches your original handleSalesUpload)
+        handleApplyFilters(new Event("submit", { cancelable: true }) as any);
+      } else if (type === "top80") {
+        res = await SalesService.postTop80SalesBulkImport(file);
+        // Trigger Top Sellers refresh (matches your original handleTop80SalesUpload)
+        await Promise.all([fetchTop80Matrix(), fetchTop80Dates()]);
+      } else if (type === "mtd") {
+        res = await SalesService.postMTDSalesBulkImport(file);
+        // Trigger MTD refresh (matches your original handleMTDUpload)
+        fetchMTDData();
+      }
+
+      toast.success(res?.message || "Upload successful");
+      setIsUploadOpen(false); // Close the single dialog
+    } catch (error: any) {
+      const errorMessage =
+        error.body?.message || "An error occurred during the upload.";
+      toast.error(errorMessage);
+      console.error("Upload error:", error);
+    }
+  };
+
   const [now, setNow] = useState(new Date());
 
   useEffect(() => {
@@ -1414,14 +1477,14 @@ const SalesDashboardPage = () => {
   };
 
   return (
-    <div className="p-4 md:p-6 max-w-[100vw] mx-auto text-foreground">
+    <div className="p-3 md:p-6 max-w-[100vw] mx-auto text-foreground">
       <TooltipProvider delayDuration={200}>
         {/* Header */}
         <div className="flex flex-col md:flex-row md:justify-between md:items-center mb-4 md:mb-6">
           <h1 className="text-xl md:text-2xl font-bold">Sales Dashboard</h1>
 
           <div className="flex items-center gap-2">
-            <div className="flex flex-col items-center">
+            {/* <div className="flex flex-col items-center">
               <Button onClick={() => setUploadDialogOpen(true)}>
                 Upload Sales
               </Button>
@@ -1460,7 +1523,17 @@ const SalesDashboardPage = () => {
                 setOpen={setUploadMTDDialogOpen}
                 showUploadOptions={false}
               />
-            </div>
+            </div> */}
+            <Button onClick={() => setIsUploadOpen(true)}>Upload Data</Button>
+
+            <UploadFileDialog
+              open={isUploadOpen}
+              setOpen={setIsUploadOpen}
+              onUpload={handleUnifiedUpload}
+              showUploadOptions={true}
+              customOptions={salesUploadOptions} // This tells the dialog to show your 3 radios
+              title="Upload Sales Data"
+            />
           </div>
         </div>
 

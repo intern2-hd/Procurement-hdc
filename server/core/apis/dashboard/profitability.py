@@ -198,15 +198,24 @@ def get_profitability_items(user_id, user_role):
     #     func.count(ProductPreferredVendor.vendor_id).label("vendor_count"),
     #     func.string_agg(User.name, ', ').label("vendor_names")
     # ).join(User, User.id == ProductPreferredVendor.vendor_id).group_by(ProductPreferredVendor.product_id).subquery()
+    tag_subquery = (
+        db.session.query(
+            ProductTag.product_id,
+            func.min(Tag.owners).label("owner_name"),
+            func.min(Tag.name).label("collection_name"),
+        )
+        .join(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(ProductTag.product_id)
+        .subquery()
+    )
 
     paginated_query = (
         filtered_query.outerjoin(
             avg_rate_subquery, Product.id == avg_rate_subquery.c.product_id
-        )
+        ).outerjoin(tag_subquery, Product.id == tag_subquery.c.product_id)
         # .outerjoin(vendor_info_subquery, Product.id == vendor_info_subquery.c.product_id)
-        .options(
-            subqueryload(Product.tag_links).joinedload(ProductTag.tag)
-        ).with_entities(
+        # .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
+        .with_entities(
             Product.id,
             Product.sku,
             Product.name,
@@ -238,7 +247,8 @@ def get_profitability_items(user_id, user_role):
                 ),
                 else_=False,
             ).label("x_factor_status"),
-            Product,
+            tag_subquery.c.owner_name,
+            tag_subquery.c.collection_name,
             # func.coalesce(vendor_info_subquery.c.vendor_count, 0).label("vendor_count"),
             # vendor_info_subquery.c.vendor_names,
             # case((func.coalesce(vendor_info_subquery.c.vendor_count, 0) == 3, True), else_=False).label("reliability_status"),
@@ -280,10 +290,11 @@ def get_profitability_items(user_id, user_role):
             avg_rate,
             x_val,
             x_status,
-            product_obj,
+            owner_name,
+            collection_name,
         ) = row
 
-        tag = product_obj.tag_links[0].tag if product_obj.tag_links else None
+        # tag = product_obj.tag_links[0].tag if product_obj.tag_links else None
         data_for_schema.append(
             {
                 "id": p_id,
@@ -291,8 +302,8 @@ def get_profitability_items(user_id, user_role):
                 "image_url": p_img,
                 "value": p_val.value if p_val else None,
                 "utilization": p_util.value if p_util else None,
-                "owner_name": tag.owners if tag else "N/A",
-                "collection_name": tag.name if tag else "N/A",
+                "owner_name": owner_name or "N/A",
+                "collection_name": collection_name or "N/A",
                 "average_run_rate": float(avg_rate) if avg_rate is not None else 0.0,
                 "cop": p_cop,
                 "asp": p_asp,

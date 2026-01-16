@@ -77,194 +77,205 @@ def get_sales_items(user_id, user_role):
     This version corrects the filtering logic to be sales-driven and includes search.
     """
     # 1. --- Get all request parameters ---
-    page = request.args.get("page", 1, type=int)
-    per_page = request.args.get("per_page", 30, type=int)
-    end_date_str = request.args.get("end_date")
+    # page = request.args.get("page", 1, type=int)
+    # per_page = request.args.get("per_page", 30, type=int)
+    # end_date_str = request.args.get("end_date")
 
-    # Product and Tag Filters
-    owner_name = request.args.get("owner_name", type=str)
-    collection_id = request.args.get("collection_id", type=int)
-    product_type = request.args.get("product_type", type=str)
-    value = request.args.get("value", type=str)
-    utilization = request.args.get("utilization", type=str)
+    # # Product and Tag Filters
+    # owner_name = request.args.get("owner_name", type=str)
+    # collection_id = request.args.get("collection_id", type=int)
+    # product_type = request.args.get("product_type", type=str)
+    # value = request.args.get("value", type=str)
+    # utilization = request.args.get("utilization", type=str)
 
-    # --- FIX START: Get the search_term from the request ---
-    search_term = request.args.get("search_term", type=str)
-    # --- FIX END ---
+    # # --- FIX START: Get the search_term from the request ---
+    # search_term = request.args.get("search_term", type=str)
+    # # --- FIX END ---
 
-    # SalesData Filters
-    channels_str = request.args.get("channels", type=str)
+    # # SalesData Filters
+    # channels_str = request.args.get("channels", type=str)
 
-    # 2. --- Set up date range ---
-    if end_date_str:
-        end_date = datetime.datetime.strptime(end_date_str, "%Y-%m-%d").date()
-    else:
-        end_date = datetime.date.today()
-    start_date = end_date - datetime.timedelta(days=29)
+    # # 2. --- Set up date range ---
+    # if end_date_str:
+    #     end_date = datetime.datetime.strptime(end_date_str, "%Y-%m-%d").date()
+    # else:
+    #     end_date = datetime.date.today()
+    # start_date = end_date - datetime.timedelta(days=29)
 
-    # 3. --- Build the main query to find QUALIFYING product IDs ---
-    qualifying_products_query = db.session.query(Product.id).join(
-        SalesData, Product.sku == SalesData.item_code
-    )
+    # # 3. --- Build the main query to find QUALIFYING product IDs ---
+    # qualifying_products_query = db.session.query(Product.id).join(
+    #     SalesData, Product.sku == SalesData.item_code
+    # )
 
-    # Apply date filter (most important)
-    qualifying_products_query = qualifying_products_query.filter(
-        SalesData.order_date.between(start_date, end_date)
-    )
+    # # Apply date filter (most important)
+    # qualifying_products_query = qualifying_products_query.filter(
+    #     SalesData.order_date.between(start_date, end_date)
+    # )
 
-    # Apply channel filter
-    if channels_str and channels_str.lower() != "all channels":
-        channels_list = [channel.strip().lower() for channel in channels_str.split(",")]
-        if channels_list:
-            qualifying_products_query = qualifying_products_query.filter(
-                func.lower(SalesData.channel_name).in_(channels_list)
-            )
+    # # Apply channel filter
+    # if channels_str and channels_str.lower() != "all channels":
+    #     channels_list = [channel.strip().lower() for channel in channels_str.split(",")]
+    #     if channels_list:
+    #         qualifying_products_query = qualifying_products_query.filter(
+    #             func.lower(SalesData.channel_name).in_(channels_list)
+    #         )
 
-    # --- FIX START: Apply search filter on Product name or SKU ---
-    if search_term:
-        search_pattern = f"%{search_term}%"
-        qualifying_products_query = qualifying_products_query.filter(
-            or_(Product.name.ilike(search_pattern), Product.sku.ilike(search_pattern))
-        )
-    # --- FIX END ---
+    # # --- FIX START: Apply search filter on Product name or SKU ---
+    # if search_term:
+    #     search_pattern = f"%{search_term}%"
+    #     qualifying_products_query = qualifying_products_query.filter(
+    #         or_(Product.name.ilike(search_pattern), Product.sku.ilike(search_pattern))
+    #     )
+    # # --- FIX END ---
 
-    # Apply product attribute filters
-    if product_type and product_type.lower() != "all types":
-        qualifying_products_query = qualifying_products_query.filter(
-            Product.type == product_type
-        )
-    if value and value.lower() != "all values":
-        qualifying_products_query = qualifying_products_query.filter(
-            Product.value == value
-        )
-    if utilization and utilization.lower() != "all utilizations":
-        qualifying_products_query = qualifying_products_query.filter(
-            Product.utilization == utilization
-        )
+    # # Apply product attribute filters
+    # if product_type and product_type.lower() != "all types":
+    #     qualifying_products_query = qualifying_products_query.filter(
+    #         Product.type == product_type
+    #     )
+    # if value and value.lower() != "all values":
+    #     qualifying_products_query = qualifying_products_query.filter(
+    #         Product.value == value
+    #     )
+    # if utilization and utilization.lower() != "all utilizations":
+    #     qualifying_products_query = qualifying_products_query.filter(
+    #         Product.utilization == utilization
+    #     )
 
-    # Apply owner/collection filters (requires another join)
-    if collection_id or (owner_name and owner_name.lower() != "all owners"):
-        qualifying_products_query = qualifying_products_query.join(
-            Product.tag_links
-        ).join(ProductTag.tag)
-        if collection_id and str(collection_id).lower() != "all collections":
-            qualifying_products_query = qualifying_products_query.filter(
-                Tag.id == collection_id
-            )
-        if owner_name and owner_name.lower() != "all owners":
-            qualifying_products_query = qualifying_products_query.filter(
-                Tag.owners == owner_name
-            )
+    # # Apply owner/collection filters (requires another join)
+    # if collection_id or (owner_name and owner_name.lower() != "all owners"):
+    #     qualifying_products_query = qualifying_products_query.join(
+    #         Product.tag_links
+    #     ).join(ProductTag.tag)
+    #     if collection_id and str(collection_id).lower() != "all collections":
+    #         qualifying_products_query = qualifying_products_query.filter(
+    #             Tag.id == collection_id
+    #         )
+    #     if owner_name and owner_name.lower() != "all owners":
+    #         qualifying_products_query = qualifying_products_query.filter(
+    #             Tag.owners == owner_name
+    #         )
 
-    # Ensure we only get unique product IDs
-    qualifying_products_query = qualifying_products_query.distinct()
+    # # Ensure we only get unique product IDs
+    # qualifying_products_query = qualifying_products_query.distinct()
 
-    # 4. --- Paginate the QUALIFYING products ---
-    # (The rest of the function remains exactly the same as before)
+    # # 4. --- Paginate the QUALIFYING products ---
+    # # (The rest of the function remains exactly the same as before)
 
-    paginated_query = (
-        db.session.query(
-            Product.id,
-            Product.sku,
-            Product.name,
-            Product.image_url,
-            Product.value,
-            Product.utilization,
-            Product,  # Reference for tags
-        )
-        .filter(Product.id.in_(select(qualifying_products_query.subquery())))
-        .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
-    )
+    # paginated_query = (
+    #     db.session.query(
+    #         Product.id,
+    #         Product.sku,
+    #         Product.name,
+    #         Product.image_url,
+    #         Product.value,
+    #         Product.utilization,
+    #         Product,  # Reference for tags
+    #     )
+    #     .filter(Product.id.in_(select(qualifying_products_query.subquery())))
+    #     .options(subqueryload(Product.tag_links).joinedload(ProductTag.tag))
+    # )
 
-    paginated_query = paginated_query.order_by(
-        case(
-            (Product.value == ProductValueEnum.HIGH, 1),
-            (Product.value == ProductValueEnum.LOW, 2),
-            else_=3,
-        ),
-        case(
-            (Product.utilization == ProductUtilizationEnum.HIGH, 1),
-            (Product.utilization == ProductUtilizationEnum.LOW, 2),
-            else_=3,
-        ),
-        Product.id,
-    )
+    # paginated_query = paginated_query.order_by(
+    #     case(
+    #         (Product.value == ProductValueEnum.HIGH, 1),
+    #         (Product.value == ProductValueEnum.LOW, 2),
+    #         else_=3,
+    #     ),
+    #     case(
+    #         (Product.utilization == ProductUtilizationEnum.HIGH, 1),
+    #         (Product.utilization == ProductUtilizationEnum.LOW, 2),
+    #         else_=3,
+    #     ),
+    #     Product.id,
+    # )
 
-    paginated_results = paginated_query.paginate(
-        page=page, per_page=per_page, error_out=False
-    )
-    products_on_page = paginated_results.items
-    product_ids_on_page = [p.id for p in products_on_page]
+    # paginated_results = paginated_query.paginate(
+    #     page=page, per_page=per_page, error_out=False
+    # )
+    # products_on_page = paginated_results.items
+    # product_ids_on_page = [p.id for p in products_on_page]
 
-    # 5. --- Fetch sales data ONLY for the products on the current page ---
-    sales_by_product = {}
-    if product_ids_on_page:
-        sales_query = (
-            db.session.query(
-                Product.id.label("product_id"),
-                SalesData.order_date,
-                func.sum(SalesData.order_quantity).label("total_quantity"),
-            )
-            .join(Product, Product.sku == SalesData.item_code)
-            .filter(
-                Product.id.in_(product_ids_on_page),
-                SalesData.order_date.between(start_date, end_date),
-            )
-            .group_by(Product.id, SalesData.order_date)
-        )
+    # # 5. --- Fetch sales data ONLY for the products on the current page ---
+    # sales_by_product = {}
+    # if product_ids_on_page:
+    #     sales_query = (
+    #         db.session.query(
+    #             Product.id.label("product_id"),
+    #             SalesData.order_date,
+    #             func.sum(SalesData.order_quantity).label("total_quantity"),
+    #         )
+    #         .join(Product, Product.sku == SalesData.item_code)
+    #         .filter(
+    #             Product.id.in_(product_ids_on_page),
+    #             SalesData.order_date.between(start_date, end_date),
+    #         )
+    #         .group_by(Product.id, SalesData.order_date)
+    #     )
 
-        if channels_str and channels_str.lower() != "all channels":
-            channels_list = [
-                channel.strip().lower() for channel in channels_str.split(",")
-            ]
-            if channels_list:
-                sales_query = sales_query.filter(
-                    func.lower(SalesData.channel_name).in_(channels_list)
-                )
+    #     if channels_str and channels_str.lower() != "all channels":
+    #         channels_list = [
+    #             channel.strip().lower() for channel in channels_str.split(",")
+    #         ]
+    #         if channels_list:
+    #             sales_query = sales_query.filter(
+    #                 func.lower(SalesData.channel_name).in_(channels_list)
+    #             )
 
-        sales_results = sales_query.all()
+    #     sales_results = sales_query.all()
 
-        for sale in sales_results:
-            if sale.product_id not in sales_by_product:
-                sales_by_product[sale.product_id] = {}
-            sales_by_product[sale.product_id][sale.order_date] = sale.total_quantity
+    #     for sale in sales_results:
+    #         if sale.product_id not in sales_by_product:
+    #             sales_by_product[sale.product_id] = {}
+    #         sales_by_product[sale.product_id][sale.order_date] = sale.total_quantity
 
-    # 6. --- Format the final response ---
-    data_for_schema = []
-    for row in products_on_page:
-        # Unpack the tuple based on the query above
-        p_id, p_sku, p_name, p_img, p_val, p_util, product_obj = row
+    # # 6. --- Format the final response ---
+    # data_for_schema = []
+    # for row in products_on_page:
+    #     # Unpack the tuple based on the query above
+    #     p_id, p_sku, p_name, p_img, p_val, p_util, product_obj = row
 
-        tag = product_obj.tag_links[0].tag if product_obj.tag_links else None
-        product_sales_data = sales_by_product.get(p_id, {})
+    #     tag = product_obj.tag_links[0].tag if product_obj.tag_links else None
+    #     product_sales_data = sales_by_product.get(p_id, {})
 
-        daily_metrics = [
-            {"date": date, "total_quantity": qty}
-            for date, qty in product_sales_data.items()
-        ]
+    #     daily_metrics = [
+    #         {"date": date, "total_quantity": qty}
+    #         for date, qty in product_sales_data.items()
+    #     ]
 
-        data_for_schema.append(
-            {
-                "id": p_id,
-                "sku": p_sku,
-                "image_url": p_img,
-                "value": p_val.value if p_val else None,
-                "utilization": p_util.value if p_util else None,
-                "owner_name": tag.owners if tag else "N/A",
-                "collection_name": tag.name if tag else "N/A",
-                "channel": channels_str if channels_str else "All Channels",
-                "daily_metrics": sorted(daily_metrics, key=lambda x: x["date"]),
-            }
-        )
+    #     data_for_schema.append(
+    #         {
+    #             "id": p_id,
+    #             "sku": p_sku,
+    #             "image_url": p_img,
+    #             "value": p_val.value if p_val else None,
+    #             "utilization": p_util.value if p_util else None,
+    #             "owner_name": tag.owners if tag else "N/A",
+    #             "collection_name": tag.name if tag else "N/A",
+    #             "channel": channels_str if channels_str else "All Channels",
+    #             "daily_metrics": sorted(daily_metrics, key=lambda x: x["date"]),
+    #         }
+    #     )
+    # final_response = {
+    #     "data": sales_dashboard_list_schema.dump(data_for_schema),
+    #     "pagination": {
+    #         "total_items": paginated_results.total,
+    #         "total_pages": paginated_results.pages,
+    #         "current_page": page,
+    #         "per_page": per_page,
+    #         "has_next": paginated_results.has_next,
+    #         "has_prev": paginated_results.has_prev,
+    #     },
+    # }
     final_response = {
-        "data": sales_dashboard_list_schema.dump(data_for_schema),
+        "data": True,
         "pagination": {
-            "total_items": paginated_results.total,
-            "total_pages": paginated_results.pages,
-            "current_page": page,
-            "per_page": per_page,
-            "has_next": paginated_results.has_next,
-            "has_prev": paginated_results.has_prev,
+            "total_items": 0,
+            "total_pages": 0,
+            "current_page": 0,
+            "per_page": 0,
+            "has_next": 0,
+            "has_prev": 0,
         },
     }
     return APIResponse.respond(final_response, 200)
@@ -691,6 +702,36 @@ def get_risk_dashboard(user_id, user_role):
                     "drr": drr_val,
                 }
             )
+        # BUFFER_DAYS = 3
+        # OVERSTOCK_THRESHOLD = 15  # days
+
+        # if drr_val > 0:
+        #     days_of_cover = available / drr_val
+        #     ideal_cover = lt_val + BUFFER_DAYS
+        #     overstock_days = days_of_cover - ideal_cover
+
+        #     if overstock_days > OVERSTOCK_THRESHOLD:
+        #         excess_units = int(overstock_days * drr_val)
+
+        #         overstock.append(
+        #             {
+        #                 "sku": sku,
+        #                 "name": name,
+        #                 "image_url": img,
+        #                 "owner": owner,
+        #                 "tags": tags or "",
+        #                 "value_tag": v_tag,
+        #                 "utilization_tag": u_tag,
+        #                 "available_stock": available,
+        #                 "cop": cop_val,
+        #                 "drr": drr_val,
+        #                 "lead_time": lt_val,
+        #                 "days_of_cover": round(days_of_cover, 1),
+        #                 "overstock_days": round(overstock_days, 1),
+        #                 "overstock_qty": excess_units,
+        #                 "stuck_capital": round(excess_units * cop_val, 2),
+        #             }
+        #         )
 
     # Sorting logic: safety_gap ascending, then DRR descending
     low_stock.sort(key=lambda x: (x["safety_gap"], -x["drr"]))
