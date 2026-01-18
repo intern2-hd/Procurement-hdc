@@ -46,6 +46,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 import { UploadFileDialog } from "@/components/ui/bulk-upload";
@@ -157,13 +163,15 @@ const MTDSalesTable = React.memo(
       return channels.map((ch: string) => {
         let totalSales = 0;
         let totalTarget = 0;
+        let totalQty = 0;
         // We iterate over the entire filtered set here
         fullData.forEach((item: any) => {
           const chan = item.channels.find((c: any) => c.channel_name === ch);
           totalSales += chan?.revenue_mtd || 0;
           totalTarget += chan?.target || 0;
+          totalQty += chan?.qty_mtd || 0;
         });
-        return { totalSales, totalTarget };
+        return { totalSales, totalTarget, totalQty };
       });
     }, [fullData, channels]);
 
@@ -180,19 +188,99 @@ const MTDSalesTable = React.memo(
       return { sales, target };
     }, [fullData]);
 
+    const PerformanceBar = React.memo(
+      ({ target, sales, progressDate, qty }: any) => {
+        const metrics = useMemo(() => {
+          if (!target || target <= 0) return null;
+          const date = new Date(progressDate);
+          const dayOfMonth = date.getDate();
+          const daysInMonth = new Date(
+            date.getFullYear(),
+            date.getMonth() + 1,
+            0,
+          ).getDate();
+
+          const paceTarget = (target / daysInMonth) * dayOfMonth;
+          const percentage = paceTarget > 0 ? (sales / paceTarget) * 100 : 0;
+
+          let color = "bg-rose-500";
+          let textColor = "text-rose-600";
+          if (percentage >= 100) {
+            color = "bg-emerald-500";
+            textColor = "text-emerald-600";
+          } else if (percentage >= 85) {
+            color = "bg-amber-500";
+            textColor = "text-amber-600";
+          }
+
+          return { percentage, paceTarget, color, textColor };
+        }, [target, sales, progressDate]);
+
+        if (!metrics)
+          return (
+            <span className="text-[10px] text-neutral-400">
+              {formatINRCompact(sales)}
+            </span>
+          );
+
+        return (
+          <div className="flex flex-col w-full min-w-0 py-1">
+            {/* Top Row: Achievement % and Current Sales */}
+            <div className="flex justify-between items-center mb-1">
+              <span
+                className={cn(
+                  "text-[9px] font-black tracking-tighter shrink-0",
+                  metrics.textColor,
+                )}
+              >
+                {metrics.percentage.toFixed(0)}%
+              </span>
+              <span className="text-[10px] font-bold text-neutral-900 dark:text-neutral-100 shrink-0">
+                {formatINRCompact(sales)}
+              </span>
+            </div>
+
+            {/* Responsive Progress Bar */}
+            <div className="h-1.5 w-full bg-neutral-100 dark:bg-neutral-800 rounded-full overflow-hidden">
+              <div
+                className={cn(
+                  "h-full transition-all duration-700 ease-in-out",
+                  metrics.color,
+                )}
+                style={{ width: `${Math.min(metrics.percentage, 100)}%` }}
+              />
+            </div>
+
+            {/* Bottom Row: Pace and Units side by side */}
+            <div className="flex justify-between items-center mt-1 opacity-60">
+              <span className="text-[8px] font-medium uppercase tracking-tighter truncate">
+                P: {formatINRCompact(metrics.paceTarget)}
+              </span>
+              <span className="text-[8px] font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap ml-1">
+                {qty > 0 ? `${qty} u` : ""}
+              </span>
+            </div>
+          </div>
+        );
+      },
+    );
+
     const ProgressCircle = React.memo(
       ({
         target,
         sales,
+        qty,
         progressDate,
+        size = "large", // Add size prop: 'large' for totals, 'small' for channels
       }: {
         target: number;
         sales: number;
+        qty?: number;
         progressDate: string;
+        size?: "small" | "large";
       }) => {
         const metrics = useMemo(() => {
           if (!target || target <= 0) return null;
-
           const date = new Date(progressDate);
           const dayOfMonth = date.getDate();
           const daysInMonth = new Date(
@@ -213,36 +301,47 @@ const MTDSalesTable = React.memo(
 
         if (!metrics)
           return (
-            <span className="text-[10px] text-neutral-500">
+            <span className="text-[10px] text-neutral-400">
               {formatINRCompact(sales)}
             </span>
           );
 
-        const radius = 23; // Slightly larger for better visibility
+        // Small mode settings (compact for channels)
+        const isSmall = size === "small";
+        const dim = isSmall ? 40 : 56;
+        const radius = isSmall ? 17 : 23;
+        const stroke = isSmall ? 3 : 4;
         const circumference = 2 * Math.PI * radius;
         const strokeDashoffset =
           circumference - (Math.min(metrics.percentage, 100) / 100) * circumference;
 
         return (
-          <div className="flex flex-col items-center gap-1 group p-2">
-            <div className="relative flex items-center justify-center w-14 h-14 overflow-hidden">
-              {/* Progress Ring */}
+          <div
+            className={cn(
+              "flex flex-col items-center gap-0.5",
+              isSmall ? "p-0" : "p-2",
+            )}
+          >
+            <div
+              className="relative flex items-center justify-center overflow-hidden"
+              style={{ width: dim, height: dim }}
+            >
               <svg className="absolute inset-0 w-full h-full -rotate-90">
                 <circle
-                  cx="28"
-                  cy="28"
+                  cx={dim / 2}
+                  cy={dim / 2}
                   r={radius}
                   stroke="currentColor"
-                  strokeWidth="4"
+                  strokeWidth={stroke}
                   fill="transparent"
                   className="text-neutral-100 dark:text-neutral-800"
                 />
                 <circle
-                  cx="28"
-                  cy="28"
+                  cx={dim / 2}
+                  cy={dim / 2}
                   r={radius}
                   stroke="currentColor"
-                  strokeWidth="4"
+                  strokeWidth={stroke}
                   fill="transparent"
                   strokeDasharray={circumference}
                   style={{ strokeDashoffset }}
@@ -253,32 +352,44 @@ const MTDSalesTable = React.memo(
                   )}
                 />
               </svg>
-
-              {/* Center Content: Current Sales */}
               <div className="z-10 flex flex-col items-center justify-center text-center">
-                <span className="text-[10px] font-bold leading-none tracking-tighter">
+                <span
+                  className={cn(
+                    "font-bold leading-none tracking-tighter",
+                    isSmall ? "text-[8px]" : "text-[10px]",
+                  )}
+                >
                   {formatINRCompact(sales)}
                 </span>
-                <div className="h-[1px] w-6 bg-neutral-300 my-0.5" />
-                <span className="text-[8px] font-medium opacity-60 leading-none tracking-tighter">
+                <div
+                  className={cn(
+                    "bg-neutral-300 my-0.5",
+                    isSmall ? "h-[0.5px] w-4" : "h-[1px] w-6",
+                  )}
+                />
+                <span
+                  className={cn(
+                    "font-medium opacity-60 leading-none tracking-tighter",
+                    isSmall ? "text-[7px]" : "text-[8px]",
+                  )}
+                >
                   {formatINRCompact(metrics.paceTarget)}
                 </span>
               </div>
-
-              {/* Tooltip on Hover */}
-              {/* <span className="absolute invisible group-hover:visible z-50 bg-neutral-900 text-white text-[10px] py-1 px-2 rounded -top-8 whitespace-nowrap shadow-xl">
-          MTD Target: {formatINRCompact(target)}
-        </span> */}
             </div>
-
-            {/* Percentage Label Below Circle */}
             <span
               className={cn(
-                "text-[10px] font-black tracking-widest leading-none",
+                "font-black tracking-tighter leading-none",
                 metrics.colorClass,
+                isSmall ? "text-[8px]" : "text-[10px]",
               )}
             >
-              {metrics.percentage.toFixed(0)}%
+              {metrics.percentage.toFixed(0)}%{" "}
+              {qty !== undefined && (
+                <span className="text-[7px] font-black text-indigo-600 dark:text-indigo-400 leading-none">
+                  ({qty.toLocaleString()} U)
+                </span>
+              )}
             </span>
           </div>
         );
@@ -303,7 +414,7 @@ const MTDSalesTable = React.memo(
     return (
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-sm">
         <div className="overflow-x-auto no-scrollbar max-h-[700px]">
-          <table className="w-full text-[13px] text-left border-collapse table-fixed min-w-[2100px]">
+          <table className="w-full text-[13px] text-left border-collapse table-fixed min-w-[2250px]">
             <thead className="sticky top-0 z-50">
               <tr className="sticky top-0 z-50 bg-neutral-50 dark:bg-neutral-800/95 backdrop-blur-sm">
                 <th
@@ -427,6 +538,33 @@ const MTDSalesTable = React.memo(
                         >
                           Lowest % First
                         </Button>
+                        <div className="h-[1px] bg-neutral-100 my-1" />
+
+                        <p className="text-[9px] uppercase font-bold text-neutral-400 px-2 py-1">
+                          Sort By Qty
+                        </p>
+
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="justify-start h-8 text-xs text-indigo-600"
+                          onClick={() =>
+                            onSort({ key: "total_qty", direction: "desc" })
+                          }
+                        >
+                          Highest Qty First
+                        </Button>
+
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="justify-start h-8 text-xs text-indigo-600"
+                          onClick={() =>
+                            onSort({ key: "total_qty", direction: "asc" })
+                          }
+                        >
+                          Lowest Qty First
+                        </Button>
                       </PopoverContent>
                     </Popover>
                   </div>
@@ -450,17 +588,107 @@ const MTDSalesTable = React.memo(
                   <React.Fragment key={ch}>
                     <th
                       className={cn(
-                        "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
-                        idx % 2 === 0 && "bg-neutral-100/50 dark:bg-white/5",
-                        sortConfig.key === `${ch}_sales` &&
-                          "bg-primary/10 text-primary",
+                        "p-3 border-b border-neutral-200 text-right",
+                        idx % 2 === 0 && "bg-neutral-100/50",
+                        sortConfig.key.startsWith(`${ch}_`) &&
+                          "ring-1 ring-inset ring-primary bg-primary/10",
                       )}
-                      onClick={() => toggleSort(`${ch}_sales`)}
                     >
-                      <div className="flex items-center justify-end gap-1">
-                        Sales <SortIcon columnKey={`${ch}_sales`} />
-                      </div>
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <div className="flex items-center justify-end gap-1 cursor-pointer">
+                            <span>Sales</span>
+                            <SortIcon
+                              columnKey={
+                                sortConfig.key.includes(`${ch}_sales`)
+                                  ? sortConfig.key
+                                  : `${ch}_sales`
+                              }
+                            />
+                          </div>
+                        </PopoverTrigger>
+
+                        <PopoverContent className="w-40 p-1 flex flex-col gap-1 shadow-xl">
+                          <p className="text-[9px] uppercase font-bold text-neutral-400 px-2 py-1">
+                            Sort By Value
+                          </p>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-8 text-xs"
+                            onClick={() =>
+                              onSort({ key: `${ch}_sales`, direction: "desc" })
+                            }
+                          >
+                            High to Low
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-8 text-xs"
+                            onClick={() =>
+                              onSort({ key: `${ch}_sales`, direction: "asc" })
+                            }
+                          >
+                            Low to High
+                          </Button>
+
+                          <div className="h-[1px] bg-neutral-100 my-1" />
+
+                          <p className="text-[9px] uppercase font-bold text-neutral-400 px-2 py-1">
+                            Sort By Achievement %
+                          </p>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-8 text-xs text-primary"
+                            onClick={() =>
+                              onSort({ key: `${ch}_sales_perc`, direction: "desc" })
+                            }
+                          >
+                            Highest % First
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-8 text-xs text-primary"
+                            onClick={() =>
+                              onSort({ key: `${ch}_sales_perc`, direction: "asc" })
+                            }
+                          >
+                            Lowest % First
+                          </Button>
+                          <div className="h-[1px] bg-neutral-100 my-1" />
+
+                          <p className="text-[9px] uppercase font-bold text-neutral-400 px-2 py-1">
+                            Sort By Qty
+                          </p>
+
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-8 text-xs text-primary"
+                            onClick={() =>
+                              onSort({ key: `${ch}_qty`, direction: "desc" })
+                            }
+                          >
+                            Highest Qty First
+                          </Button>
+
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-8 text-xs text-primary"
+                            onClick={() =>
+                              onSort({ key: `${ch}_qty`, direction: "asc" })
+                            }
+                          >
+                            Lowest Qty First
+                          </Button>
+                        </PopoverContent>
+                      </Popover>
                     </th>
+
                     <th
                       className={cn(
                         "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right cursor-pointer hover:text-neutral-900 transition-colors",
@@ -500,9 +728,16 @@ const MTDSalesTable = React.memo(
                 </td>
                 {columnTotals.map((tot: any, i: number) => (
                   <React.Fragment key={i}>
-                    <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-sm text-neutral-900 dark:text-neutral-100">
-                      {formatINRCompact(tot.totalSales)}
+                    <td className="p-2 border-r border-neutral-200 dark:border-neutral-700 text-center">
+                      <ProgressCircle
+                        target={tot.totalTarget}
+                        sales={tot.totalSales}
+                        qty={tot.totalQty}
+                        progressDate={progressDate || new Date().toISOString()}
+                        size="small"
+                      />
                     </td>
+
                     <td className="p-4 border-r border-neutral-200 dark:border-neutral-700 text-right font-mono text-neutral-400 dark:text-neutral-500 text-sm opacity-70">
                       {formatINRCompact(tot.totalTarget)}
                     </td>
@@ -611,6 +846,7 @@ const MTDSalesTable = React.memo(
                     <ProgressCircle
                       target={item.rowTotalTarget}
                       sales={item.rowTotalSales}
+                      qty={item.rowTotalQty}
                       progressDate={progressDate || new Date().toISOString()}
                     />
                   </td>
@@ -630,30 +866,40 @@ const MTDSalesTable = React.memo(
                     );
                     const sales = chanData?.revenue_mtd || 0;
                     const target = chanData?.target || 0;
-                    const isMet = sales >= target && target > 0;
+                    const qty = chanData?.qty_mtd || 0; // New data field
                     const isAlt = idx % 2 === 0;
 
                     return (
                       <React.Fragment key={`${item.sku}_${ch}`}>
                         <td
                           className={cn(
-                            "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[13px]",
+                            "p-2 border-r border-neutral-200 dark:border-neutral-800 text-center",
                             isAlt && "bg-neutral-100/30 dark:bg-white/5",
-                            isMet
-                              ? "text-emerald-600 dark:text-emerald-400 font-bold"
-                              : "text-neutral-700 dark:text-neutral-300",
-                            sortConfig.key === `${ch}_sales` &&
-                              "bg-primary/5 ring-1 ring-inset ring-primary/20",
                           )}
                         >
-                          {sales > 0 ? formatINRCompact(sales) : "—"}
+                          <div className="flex flex-col items-center gap-1">
+                            {/* The Progress Circle (Small version) */}
+                            <ProgressCircle
+                              target={target}
+                              sales={sales}
+                              progressDate={progressDate}
+                              size="small"
+                            />
+
+                            {/* Quantity shown only in Data View Mode */}
+                            {qty > 0 && (
+                              <span className="text-[9px] font-bold text-neutral-500 bg-neutral-100 dark:bg-neutral-800 px-1.5 py-0.5 rounded animate-in fade-in">
+                                {qty.toLocaleString()} units
+                              </span>
+                            )}
+                          </div>
                         </td>
+
+                        {/* Target Column */}
                         <td
                           className={cn(
-                            "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[12px] font-semibold text-neutral-600 dark:text-neutral-300", // Darkened Target Visibility
+                            "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[11px] font-semibold text-neutral-400 dark:text-neutral-500",
                             isAlt && "bg-neutral-100/30 dark:bg-white/5",
-                            sortConfig.key === `${ch}_target` &&
-                              "bg-primary/5 ring-1 ring-inset ring-primary/20",
                           )}
                         >
                           {target > 0 ? formatINRCompact(target) : "0"}
@@ -694,6 +940,7 @@ const SalesDashboardPage = () => {
   const [pageInput, setPageInput] = useState("1");
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingFilters, setIsLoadingFilters] = useState(true);
+  // const [mtdViewMode, setMtdViewMode] = useState<"visual" | "detailed">("visual");
 
   const [productTypes, setProductTypes] = useState<string[]>([]);
   const [owners, setOwners] = useState<string[]>([]);
@@ -739,6 +986,7 @@ const SalesDashboardPage = () => {
   const [isPending, startTransition] = useTransition();
   const [uniqueTags, setUniqueTags] = useState<string[]>([]);
   const [selectedTag, setSelectedTag] = useState<string>("all");
+  const [isExporting, setIsExporting] = useState(false);
 
   // State for what the user is currently selecting ("draft state")
   const [filterSelections, setFilterSelections] = useState({
@@ -897,11 +1145,16 @@ const SalesDashboardPage = () => {
         (sum, c) => sum + (c.target || 0),
         0,
       );
+      const rowTotalQty = item.channels.reduce(
+        (sum, c) => sum + (c.qty_mtd || 0),
+        0,
+      );
 
       return {
         ...item,
         rowTotalSales,
         rowTotalTarget,
+        rowTotalQty,
       };
     });
 
@@ -957,17 +1210,42 @@ const SalesDashboardPage = () => {
         bVal = b.rowTotalTarget;
         aTarget = a.rowTotalTarget;
         bTarget = b.rowTotalTarget;
+      } else if (key === "total_qty") {
+        aVal = a.rowTotalQty;
+        bVal = b.rowTotalQty;
       } else if (key.includes("_")) {
-        const [channel, metric] = key.split("_");
+        const parts = key.split("_");
+        const channel = parts[0];
+        const metric = parts.slice(1).join("_"); // supports sales_perc
 
         const aChan = a.channels.find((c) => c.channel_name === channel);
         const bChan = b.channels.find((c) => c.channel_name === channel);
 
-        aVal = metric === "sales" ? aChan?.revenue_mtd || 0 : aChan?.target || 0;
-        bVal = metric === "sales" ? bChan?.revenue_mtd || 0 : bChan?.target || 0;
+        const aSales = aChan?.revenue_mtd || 0;
+        const bSales = bChan?.revenue_mtd || 0;
 
-        aTarget = aChan?.target || 0;
-        bTarget = bChan?.target || 0;
+        const aTargetVal = aChan?.target || 0;
+        const bTargetVal = bChan?.target || 0;
+
+        const aQty = aChan?.qty_mtd || 0;
+        const bQty = bChan?.qty_mtd || 0;
+
+        if (metric === "sales") {
+          aVal = aSales;
+          bVal = bSales;
+        } else if (metric === "sales_perc") {
+          aVal = aTargetVal > 0 ? aSales / aTargetVal : 0;
+          bVal = bTargetVal > 0 ? bSales / bTargetVal : 0;
+        } else if (metric === "target") {
+          aVal = aTargetVal;
+          bVal = bTargetVal;
+        } else if (metric === "qty") {
+          aVal = aQty;
+          bVal = bQty;
+        }
+
+        aTarget = aTargetVal;
+        bTarget = bTargetVal;
       }
 
       // ---- Smart ASC logic ----
@@ -1203,6 +1481,45 @@ const SalesDashboardPage = () => {
   };
   const handleDateChange = (date: Date | undefined) => {
     setFilterSelections((prev) => ({ ...prev, end_date: date || new Date() }));
+  };
+
+  const handleExport = async (type: "top80" | "mtd" | "risk") => {
+    setIsExporting(true);
+    try {
+      let responseData;
+      let fileName = "";
+
+      if (type === "mtd") {
+        responseData = await SalesService.exportMTDPerformance();
+        fileName = `mtd-performance-${format(new Date(), "yyyy-MM-dd")}.csv`;
+      } else if (type === "risk") {
+        responseData = await SalesService.exportRiskSkus();
+        fileName = `risk-analysis-${format(new Date(), "yyyy-MM-dd")}.csv`;
+      } else if (type === "top80") {
+        // Dummy handler for now
+        toast.info("Top Sellers PDF Report is coming soon!");
+        setIsExporting(false);
+        return;
+      }
+
+      // pattern from inventory page
+      const blob = new Blob([responseData], { type: "text/csv" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+
+      toast.success(`${type.toUpperCase()} exported successfully`);
+    } catch (error) {
+      console.error("Export failed:", error);
+      toast.error("An error occurred while exporting the data.");
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   // "Apply Filters" button commits selections and triggers a data fetch
@@ -1524,6 +1841,24 @@ const SalesDashboardPage = () => {
                 showUploadOptions={false}
               />
             </div> */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" disabled={isExporting}>
+                  {isExporting ? "Exporting..." : "Export"}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => handleExport("top80")}>
+                  Top Sellers Report
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleExport("mtd")}>
+                  MTD Performance
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleExport("risk")}>
+                  Risk SKU Analysis
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button onClick={() => setIsUploadOpen(true)}>Upload Data</Button>
 
             <UploadFileDialog
@@ -2061,6 +2396,24 @@ const SalesDashboardPage = () => {
                   <div className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">
                     MTD Performance Matrix
                   </div>
+                  {/* <div className="flex items-center gap-1 bg-muted p-1 rounded-lg border">
+    <Button
+      variant={mtdViewMode === "visual" ? "secondary" : "ghost"}
+      size="sm"
+      className="h-6 px-3 text-[10px] font-bold shadow-sm"
+      onClick={() => setMtdViewMode("visual")}
+    >
+      Visual View
+    </Button>
+    <Button
+      variant={mtdViewMode === "detailed" ? "secondary" : "ghost"}
+      size="sm"
+      className="h-6 px-3 text-[10px] font-bold"
+      onClick={() => setMtdViewMode("detailed")}
+    >
+      Data View
+    </Button>
+  </div> */}
                 </div>
               </div>
 
