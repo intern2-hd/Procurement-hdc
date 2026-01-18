@@ -891,3 +891,361 @@ def get_sales_channels(user_id, user_role):
     channel_list = [c[0] for c in channels]
 
     return APIResponse.respond({"channels": channel_list}, 200)
+
+
+@sales_resources.route("/dashboard/risk-skus/export", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+def export_risk_dashboard_csv(user_id, user_role):
+    import io
+    import csv
+    from flask import Response
+    from datetime import date
+
+    display_name = case(
+        (or_(User.name == None, User.name == ""), func.split_part(User.email, "@", 1)),
+        else_=User.name,
+    ).label("owner_name")
+
+    # Reuse your existing query logic for consistency
+    results = (
+        db.session.query(
+            Product.sku,
+            Product.name,
+            Product.available_stock,
+            Product.daily_run_rate,
+            Product.vendor_lead_time,
+            Product.max_stock,
+            Product.cop,
+            display_name,
+            Product.value,
+            Product.utilization,
+            func.string_agg(Tag.name, ", ").label("tags"),
+        )
+        .outerjoin(User, Product.sales_owner_id == User.id)
+        .outerjoin(ProductTag, Product.id == ProductTag.product_id)
+        .outerjoin(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(Product.id, User.id)
+        .all()
+    )
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    # Headers matching your Risk UI columns
+    writer.writerow(
+        [
+            "SKU",
+            "Product Name",
+            "Owner",
+            "Tags",
+            "Value",
+            "Utilization",
+            "Live Stock",
+            "DRR",
+            "Max Stock",
+            "Lead Time",
+            "Days Left",
+            "Risk Status",
+            "Overstock Qty",
+            "Stuck Capital",
+        ]
+    )
+
+    for r in results:
+        available = r.available_stock or 0
+        drr_val = float(r.daily_run_rate or 0.0)
+        lt_val = r.vendor_lead_time or 14
+        max_val = r.max_stock or 0
+        cop_val = float(r.cop or 0.0)
+
+        days_left = available / drr_val if drr_val > 0 else 999
+        safety_gap = days_left - lt_val
+
+        # Logic to determine risk category for the CSV
+        status = "Healthy"
+        overstock_qty = 0
+        stuck_capital = 0.0
+
+        if safety_gap < 3:
+            status = "Low Inventory"
+        elif max_val > 0 and available > max_val:
+            status = "Overstock"
+            overstock_qty = available - max_val
+            stuck_capital = round(overstock_qty * cop_val, 2)
+
+        writer.writerow(
+            [
+                r.sku,
+                r.name,
+                r.owner_name or "Unassigned",
+                r.tags or "",
+                r.value,
+                r.utilization,
+                available,
+                drr_val,
+                max_val,
+                lt_val,
+                round(days_left, 1),
+                status,
+                overstock_qty,
+                stuck_capital,
+            ]
+        )
+
+    output.seek(0)
+    return Response(
+        output,
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f"attachment;filename=risk_analysis_export_{date.today()}.csv"
+        },
+    )
+
+
+@sales_resources.route("/dashboard/mtd-matrix/export", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+def export_mtd_matrix_csv(user_id, user_role):
+    import io, csv
+    from flask import Response
+    from datetime import datetime
+    from calendar import monthrange
+
+    # ------------------ PROGRESS DATE ------------------
+    latest_date_row = (
+        db.session.query(TopSalesData.metric_date)
+        .order_by(TopSalesData.metric_date.desc())
+        .first()
+    )
+
+    progress_date = latest_date_row[0] if latest_date_row else datetime.now().date()
+    day_of_month = progress_date.day
+    total_days = monthrange(progress_date.year, progress_date.month)[1]
+
+    def target_till_date(monthly_target):
+        if not monthly_target:
+            return 0
+        return round((monthly_target / total_days) * day_of_month, 2)
+
+    def achievement_pct(sales, ttd):
+        if not ttd:
+            return 0
+        return round((sales / ttd) * 100, 2)
+
+    # ------------------ DISPLAY NAME ------------------
+    display_name = case(
+        (or_(User.name == None, User.name == ""), func.split_part(User.email, "@", 1)),
+        else_=User.name,
+    ).label("owner_name")
+
+    # ------------------ QUERY ------------------
+    results = (
+        db.session.query(
+            ProductMTDSales.sku,
+            ProductMTDSales.channel_name,
+            ProductMTDSales.sale_amount_mtd,
+            ProductMTDSales.qty_mtd,  # ✅ QTY
+            ProductMTDSales.target_amount,
+            Product.name,
+            display_name,
+            Product.value,
+            Product.utilization,
+            Product.available_stock,
+            Product.daily_run_rate,
+            func.string_agg(Tag.name, ", ").label("tags"),
+        )
+        .outerjoin(Product, Product.sku == ProductMTDSales.sku)
+        .outerjoin(User, Product.sales_owner_id == User.id)
+        .outerjoin(ProductTag, Product.id == ProductTag.product_id)
+        .outerjoin(Tag, ProductTag.tag_id == Tag.id)
+        .group_by(ProductMTDSales.id, Product.id, User.id)
+        .all()
+    )
+
+    unique_channels = sorted(set(r.channel_name for r in results))
+
+    # ------------------ DATA STRUCTURES ------------------
+    sku_map = {}
+    grand_totals = {
+        "overall": {"qty": 0, "sales": 0, "month_target": 0},
+        "channels": {
+            ch: {"qty": 0, "sales": 0, "month_target": 0} for ch in unique_channels
+        },
+    }
+
+    # ------------------ BUILD DATA ------------------
+    for r in results:
+        if r.sku not in sku_map:
+            sku_map[r.sku] = {
+                "info": [
+                    r.sku,
+                    r.name,
+                    r.owner_name or "Unassigned",
+                    r.tags or "",
+                    r.value,
+                    r.utilization,
+                    r.available_stock or 0,
+                    r.daily_run_rate or 0,
+                ],
+                "overall": {"qty": 0, "sales": 0, "month_target": 0},
+                "channels": {
+                    ch: {"qty": 0, "sales": 0, "month_target": 0}
+                    for ch in unique_channels
+                },
+            }
+
+        qty = r.qty_mtd or 0
+        sales = r.sale_amount_mtd or 0
+        target = r.target_amount or 0
+
+        # Channel data
+        sku_map[r.sku]["channels"][r.channel_name]["qty"] = qty
+        sku_map[r.sku]["channels"][r.channel_name]["sales"] = sales
+        sku_map[r.sku]["channels"][r.channel_name]["month_target"] = target
+
+        # Overall data
+        sku_map[r.sku]["overall"]["qty"] += qty
+        sku_map[r.sku]["overall"]["sales"] += sales
+        sku_map[r.sku]["overall"]["month_target"] += target
+
+        # Grand totals
+        grand_totals["overall"]["qty"] += qty
+        grand_totals["overall"]["sales"] += sales
+        grand_totals["overall"]["month_target"] += target
+
+        grand_totals["channels"][r.channel_name]["qty"] += qty
+        grand_totals["channels"][r.channel_name]["sales"] += sales
+        grand_totals["channels"][r.channel_name]["month_target"] += target
+
+    # ------------------ CALCULATIONS ------------------
+    for sku in sku_map.values():
+        o = sku["overall"]
+        o["target_till"] = target_till_date(o["month_target"])
+        o["pct"] = achievement_pct(o["sales"], o["target_till"])
+
+        for ch in unique_channels:
+            d = sku["channels"][ch]
+            d["target_till"] = target_till_date(d["month_target"])
+            d["pct"] = achievement_pct(d["sales"], d["target_till"])
+
+    for scope in ["overall"]:
+        gt = grand_totals[scope]
+        gt["target_till"] = target_till_date(gt["month_target"])
+        gt["pct"] = achievement_pct(gt["sales"], gt["target_till"])
+
+    for ch in unique_channels:
+        gt = grand_totals["channels"][ch]
+        gt["target_till"] = target_till_date(gt["month_target"])
+        gt["pct"] = achievement_pct(gt["sales"], gt["target_till"])
+
+    # ------------------ CSV OUTPUT ------------------
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    header_row_1 = [
+        "SKU",
+        "Product Name",
+        "Owner",
+        "Collections",
+        "Value",
+        "Utilization",
+        "Stock",
+        "DRR",
+        "OVERALL",
+        "",
+        "",
+        "",
+        "",
+    ]
+
+    header_row_2 = [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "Qty",
+        "Sales",
+        "Target Till Date",
+        "% Achieved",
+        "Month Target",
+    ]
+
+    for ch in unique_channels:
+        header_row_1.extend([ch.upper(), "", "", "", ""])
+        header_row_2.extend(
+            ["Qty", "Sales", "Target Till Date", "% Achieved", "Month Target"]
+        )
+
+    writer.writerow(header_row_1)
+    writer.writerow(header_row_2)
+
+    # ------------------ GRAND TOTAL ROW ------------------
+    total_row = ["ALL SKUS TOTAL", "", "", "", "", "", "", ""]
+
+    total_row.extend(
+        [
+            grand_totals["overall"]["qty"],
+            grand_totals["overall"]["sales"],
+            grand_totals["overall"]["target_till"],
+            grand_totals["overall"]["pct"],
+            grand_totals["overall"]["month_target"],
+        ]
+    )
+
+    for ch in unique_channels:
+        gt = grand_totals["channels"][ch]
+        total_row.extend(
+            [
+                gt["qty"],
+                gt["sales"],
+                gt["target_till"],
+                gt["pct"],
+                gt["month_target"],
+            ]
+        )
+
+    writer.writerow(total_row)
+
+    # ------------------ SKU ROWS ------------------
+    for sku in sku_map.values():
+        row = list(sku["info"])
+
+        o = sku["overall"]
+        row.extend(
+            [
+                o["qty"],
+                o["sales"],
+                o["target_till"],
+                o["pct"],
+                o["month_target"],
+            ]
+        )
+
+        for ch in unique_channels:
+            d = sku["channels"][ch]
+            row.extend(
+                [
+                    d["qty"],
+                    d["sales"],
+                    d["target_till"],
+                    d["pct"],
+                    d["month_target"],
+                ]
+            )
+
+        writer.writerow(row)
+
+    output.seek(0)
+
+    return Response(
+        output,
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f"attachment;filename=mtd_matrix_{progress_date}.csv"
+        },
+    )

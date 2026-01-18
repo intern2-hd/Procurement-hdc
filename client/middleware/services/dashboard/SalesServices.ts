@@ -300,4 +300,20 @@ export class SalesService {
       url: "/sales/dashboard/risk-skus",
     });
   }
+
+  public static exportMTDPerformance(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/sales/dashboard/mtd-matrix/export",
+      mediaType: "blob",
+    });
+  }
+
+  public static exportRiskSkus(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/sales/dashboard/risk-skus/export",
+      mediaType: "blob",
+    });
+  }
 }
