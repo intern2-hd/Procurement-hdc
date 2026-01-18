@@ -50,6 +50,10 @@ class GateEntry(db.Model):
     physical_invoice_checked_at = db.Column(db.DateTime, nullable=True)
     physical_invoice_checked_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
+    is_grn_required = db.Column(db.Boolean, default=False, nullable=True)
+    is_grn_required_checked_at = db.Column(db.DateTime,nullable=True)
+    is_grn_checked_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])
     updater = db.relationship("User", foreign_keys=[updated_by])
