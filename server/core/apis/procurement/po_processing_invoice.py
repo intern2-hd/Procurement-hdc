@@ -91,10 +91,12 @@ def upload_po_invoice(user_id, user_role, order_number):
         temp_path = os.path.join(temp_dir, unique_name)
         files.save(temp_path)
 
+        original_base_name = files.filename.rsplit(".", 1)[0]
+
         if ext in ["jpg",'jpeg','png','webp']:
             print("Converting image invoice to PDF for consistent viewer...")
             image = Image.open(temp_path).convert("RGB")
-            pdf_name = f"{uuid4().hex}.pdf"
+            pdf_name = f"{original_base_name}.pdf"
             pdf_path = os.path.join(temp_dir, pdf_name)
             image.save(pdf_path, "PDF", resolution=100.0)
             os.remove(temp_path)  # remove old image file

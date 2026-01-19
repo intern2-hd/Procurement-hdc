@@ -31,7 +31,7 @@ const TICKET_TYPES = [
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },
-  { label: "Gate-Pass", value: "Gate-Pass" },
+  { label: "Gate-Pass(GP Returnable)", value: "Gate-Pass" },
   { label: "Order", value: "Order" },
   {label: "PMN-Customer-Query", value:"PMN-Customer-Query"},
   {label: "Customization-Customer-Query", value:"Customization-Customer-Query"},
