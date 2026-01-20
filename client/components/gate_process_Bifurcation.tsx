@@ -655,22 +655,19 @@ const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
     const isInitialSubmission = !entry?.process_type;
 
 
-    const currentInvoice = allInvoices.find(inv => 
-        inv.gate_entry_id === entry.id || // Exact match to this entry
-        (inv.grn_number === form.grn_number && form.grn_number !== "") // Or match by current GRN
-    );
+    
 
     // Find the first invoice that has a GRN but is missing the PB number/date
-    const invoiceToProcess = currentInvoice || allInvoices.find(inv =>
-        // Must have GRN completed
-        Boolean(inv.grn_number) && 
-        // Must NOT have Purchase Booking completed
-        !inv.purchase_booking_number && 
-        !inv.purchase_booking_date
+    const invoiceToProcess = allInvoices.find(inv => 
+        inv.gate_entry_id === entry.id && // Specifically linked to this Gate Entry
+        Boolean(inv.grn_number) &&        // GRN must be done (User 2 finished)
+        !inv.purchase_booking_number      // PB must be empty (User 3 needs to work)
     );
 
+    console.log("invoice purchase booking section",invoiceToProcess)
+
     // Show the PB component if there's an invoice needing PB, and the form is not locked.
-    const showPBUpload = Boolean(invoiceToProcess) && !isLocked && !isInitialSubmission && showPbUI;
+        const showPBUpload = Boolean(invoiceToProcess) && !isLocked && showPbUI;
 
     return {
         targetInvoiceForPB: invoiceToProcess,
@@ -743,7 +740,7 @@ const currentStatus = entry?.status;
 const showVerificationAction = currentStatus === "pending_verification" && !isLocked;
 
 
-const isAlreadyVerified = ["processed","pending_grn", "pending_pb", "completed"].includes(currentStatus);
+const isAlreadyVerified = ["processed","pending_grn", "pending_pb", "completed","grn_done"].includes(currentStatus);
 // Show the section if a PO is selected and at least one invoice exists
 const hasInvoices = (newlyUploaded?.length || 0) + (previouslyUploaded?.length || 0) > 0;
 const showPhysicalSection = (processType === "purchase_goods" || processType === "job_work") && form.po_number && hasInvoices;
@@ -931,66 +928,85 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
     
 {/* INVOICE / GRN FLOW - Appears only if PO is selected */}
 {form.po_number && (
-    <section className="space-y-4">
-        {isAlreadyVerified ? (
-            <>
-                {/* CASE 1: GRN UPLOAD (With Close Button) */}
-                {shouldShowGrnUpload ? (
-                    <div className="bg-yellow-50 dark:bg-yellow-950/50 p-4 rounded-lg border border-yellow-200 dark:border-yellow-800">
-                        <div className="flex justify-between items-center mb-3">
-                            <h4 className="font-bold text-yellow-800 dark:text-yellow-300">
-                                GRN Required for Invoice: {targetInvoiceForGrn?.file_name}
-                            </h4>
-                            <button
-                                onClick={() => setShowGrnUI(false)} // 👈 Restored Close Button
-                                className="text-red-600 hover:text-red-800 transition"
-                            >
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <GrnUploadComponent
-                            gateEntryData={entry}
-                            invoiceData={targetInvoiceForGrn}
-                            onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
-                        />
-                    </div>
-                ) : shouldShowPBUpload ? (
-                    /* CASE 2: PURCHASE BOOKING (With Close Button) */
-                    <div className="bg-blue-50 dark:bg-blue-950/50 p-4 rounded-lg border border-blue-200 dark:border-blue-800">
-                        <div className="flex justify-between items-center mb-3">
-                            <h4 className="font-bold text-blue-800 dark:text-blue-300 flex items-center">
-                                Purchase Booking Required: {targetInvoiceForPB?.file_name}
-                            </h4>
-                            <button
-                                onClick={() => setShowPbUI(false)} // 👈 Restored Close Button
-                                className="text-red-600 hover:text-red-800 transition"
-                            >
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <PurchaseBookingComponent
-                            invoiceData={targetInvoiceForPB} 
-                            onPBSubmitSuccess={handlePbSucess}
-                        />
-                    </div>
-                ) : (
-                    /* Standard Invoice Listing */
-                    <InvoiceManagementSection 
-                        newlyUploaded={newlyUploaded}
-                        previouslyUploaded={previouslyUploaded}
-                        isLocked={isLocked}
-                        deleteLoading={deleteLoading}
-                        handleDeleteInvoice={handleDeleteInvoice}
-                        setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
-                        handleInvoiceUpload={handleInvoiceUpload} 
-                        isInvoiceDialogOpen={isInvoiceDialogOpen} 
-                        gateEntryId={entry?.id}
-                    />
-                )}
-            </>
-        ) : (
-            /* IF NOT VERIFIED: Show standard Invoice Management so they can upload first */
-            <InvoiceManagementSection 
+  <section className="space-y-6">
+    {isAlreadyVerified ? (
+      <>
+        {/* --- SMART WORKFLOW SECTION --- */}
+        <div className="flex flex-col gap-6">
+          
+          {/* 1. PURCHASE BOOKING SECTION (Priority for User 3) */}
+          {shouldShowPBUpload && (
+            <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
+              <div className="flex justify-between items-center mb-4">
+                <div className="flex items-center gap-2">
+                  <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
+                  <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
+                    Step 3: Purchase Booking Required
+                  </h4>
+                </div>
+                <button
+                  onClick={() => setShowPbUI(false)}
+                  className="p-1 hover:bg-blue-100 dark:hover:bg-blue-900 rounded-full transition-colors"
+                >
+                  <X className="w-5 h-5 text-blue-600" />
+                </button>
+              </div>
+              
+              <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-blue-100 dark:border-blue-900">
+                <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
+                  Target File: <span className="font-bold">{targetInvoiceForPB?.file_name}</span>
+                </p>
+              </div>
+
+              <PurchaseBookingComponent
+                invoiceData={targetInvoiceForPB} 
+                onPBSubmitSuccess={handlePbSucess}
+              />
+            </div>
+          )}
+
+          {/* 2. GRN UPLOAD SECTION (Priority for User 2) */}
+          {shouldShowGrnUpload && (
+            <div className="bg-yellow-50 dark:bg-yellow-950/40 p-5 rounded-2xl border-2 border-yellow-200 dark:border-yellow-800 shadow-sm">
+              <div className="flex justify-between items-center mb-4">
+                <div className="flex items-center gap-2">
+                  <div className="h-2 w-2 rounded-full bg-yellow-500 animate-pulse" />
+                  <h4 className="font-bold text-yellow-900 dark:text-yellow-200 uppercase tracking-tight">
+                    Step 2: GRN Entry Required
+                  </h4>
+                </div>
+                <button
+                  onClick={() => setShowGrnUI(false)}
+                  className="p-1 hover:bg-yellow-100 dark:hover:bg-yellow-900 rounded-full transition-colors"
+                >
+                  <X className="w-5 h-5 text-yellow-600" />
+                </button>
+              </div>
+
+              <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-yellow-100 dark:border-yellow-900">
+                <p className="text-xs text-yellow-700 dark:text-yellow-300 font-medium">
+                  Target File: <span className="font-bold">{targetInvoiceForGrn?.file_name}</span>
+                </p>
+              </div>
+
+              <GrnUploadComponent
+                gateEntryData={entry}
+                invoiceData={targetInvoiceForGrn}
+                onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* --- INVOICE LIST SECTION --- */}
+        {/* We show this only if we aren't "forced" into an upload UI, 
+            or you can show it always below the upload boxes for clarity */}
+        {(!shouldShowGrnUpload && !shouldShowPBUpload) || !showGrnUI || !showPbUI ? (
+          <div className="pt-2">
+             <h4 className="text-sm font-semibold mb-3 text-gray-500 uppercase tracking-wider">
+               Associated Documents
+             </h4>
+             <InvoiceManagementSection 
                 newlyUploaded={newlyUploaded}
                 previouslyUploaded={previouslyUploaded}
                 isLocked={isLocked}
@@ -1000,9 +1016,32 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
                 handleInvoiceUpload={handleInvoiceUpload} 
                 isInvoiceDialogOpen={isInvoiceDialogOpen} 
                 gateEntryId={entry?.id}
-            />
-        )}
-    </section>
+             />
+          </div>
+        ) : null}
+      </>
+    ) : (
+      /* --- INITIAL UPLOAD STATE (Before Verification) --- */
+      <div className="space-y-4">
+        <div className="p-4 bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-900 rounded-xl">
+          <p className="text-sm text-orange-800 dark:text-orange-300 font-medium">
+            Please upload the invoice/challan and verify the entry to proceed with GRN.
+          </p>
+        </div>
+        <InvoiceManagementSection 
+            newlyUploaded={newlyUploaded}
+            previouslyUploaded={previouslyUploaded}
+            isLocked={isLocked}
+            deleteLoading={deleteLoading}
+            handleDeleteInvoice={handleDeleteInvoice}
+            setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
+            handleInvoiceUpload={handleInvoiceUpload} 
+            isInvoiceDialogOpen={isInvoiceDialogOpen} 
+            gateEntryId={entry?.id}
+        />
+      </div>
+    )}
+  </section>
 )}
 
 
