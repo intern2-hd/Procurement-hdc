@@ -6,6 +6,11 @@ import {
   Loader2,
   ChevronRight,
   Eye,
+  Filter,
+  X,
+  Check,
+  XCircle,
+  RotateCcw,
 } from "lucide-react";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
@@ -18,6 +23,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import React, { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { RemarksCell } from "./RemarksCell";
 import { GroupedOpr } from "../app/procurement/add-new-purchse-order/page";
@@ -33,6 +39,8 @@ type OprTableProps = {
   detailsCache: Record<string, PoVendorDetails>;
   loadingPo: string | null;
   onFetchDetails: (orderNumber: string) => void;
+  statusFilter: { column: string; value: string } | null;
+  onToggleStatusFilter: (column: string, value: string) => void;
 };
 
 // Function to sort columns
@@ -56,6 +64,8 @@ const getColumns = (
   detailsCache?: Record<string, PoVendorDetails>,
   loadingPo?: string | null,
   onFetchDetails?: (orderNumber: string) => void,
+  statusFilter,
+  onToggleStatusFilter,
 ): ColumnDef<GroupedOpr>[] => [
   {
     id: "expander",
@@ -350,17 +360,185 @@ const getColumns = (
 
   {
     accessorKey: "Invoice_status",
-    header: "Invoice Status",
+    header: () => {
+      const isActive = statusFilter?.column === "Invoice_status";
+
+      return (
+        <div className="flex items-center justify-center gap-2">
+          <span>Invoice</span>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn("h-7 w-7", isActive && "text-primary bg-primary/10")}
+              >
+                <Filter className="h-3.5 w-3.5" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-40 p-1" align="start">
+              <div className="flex flex-col gap-1">
+                <p className="text-[10px] uppercase font-bold text-muted-foreground px-2 py-1">
+                  Filter By
+                </p>
+
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start gap-2 h-8 text-xs"
+                  onClick={() => onToggleStatusFilter("Invoice_status", "✅")}
+                >
+                  <Check className="h-3 w-3 text-green-600" /> Received (✅)
+                </Button>
+
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start gap-2 h-8 text-xs"
+                  onClick={() => onToggleStatusFilter("Invoice_status", "❌")}
+                >
+                  <XCircle className="h-3 w-3 text-red-600" /> Pending (❌)
+                </Button>
+
+                {isActive && (
+                  <>
+                    <div className="h-px bg-border my-1" />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="justify-start gap-2 h-8 text-xs text-muted-foreground"
+                      onClick={() =>
+                        onToggleStatusFilter("Invoice_status", "reset")
+                      }
+                    >
+                      <RotateCcw className="h-3 w-3" /> Reset Filter
+                    </Button>
+                  </>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      );
+    },
     cell: ({ row }) => row.original.Invoice_status,
   },
   {
     accessorKey: "Grn_status",
-    header: "GRN Status",
+    header: () => {
+      const isActive = statusFilter?.column === "Grn_status";
+      return (
+        <div className="flex items-center justify-center gap-2">
+          <span>GRN</span>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn("h-7 w-7", isActive && "text-primary bg-primary/10")}
+              >
+                <Filter className="h-3.5 w-3.5" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-40 p-1" align="start">
+              <div className="flex flex-col gap-1">
+                <p className="text-[10px] uppercase font-bold text-muted-foreground px-2 py-1">
+                  Filter GRN
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start gap-2 h-8 text-xs"
+                  onClick={() => onToggleStatusFilter("Grn_status", "✅")}
+                >
+                  <Check className="h-3 w-3 text-green-600" /> Approved (✅)
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start gap-2 h-8 text-xs"
+                  onClick={() => onToggleStatusFilter("Grn_status", "❌")}
+                >
+                  <XCircle className="h-3 w-3 text-red-600" /> Pending (❌)
+                </Button>
+                {isActive && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="justify-start gap-2 h-8 text-xs text-muted-foreground mt-1 border-t rounded-none"
+                    onClick={() => onToggleStatusFilter("Grn_status", "reset")}
+                  >
+                    <RotateCcw className="h-3 w-3" /> Reset
+                  </Button>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      );
+    },
     cell: ({ row }) => row.original.Grn_status,
   },
   {
     accessorKey: "Purchase_booking_status",
-    header: "Purchase Booking Status",
+    header: () => {
+      const isActive = statusFilter?.column === "Purchase_booking_status";
+      return (
+        <div className="flex items-center justify-center gap-2">
+          <span>PB Status</span>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className={cn("h-7 w-7", isActive && "text-primary bg-primary/10")}
+              >
+                <Filter className="h-3.5 w-3.5" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-40 p-1" align="start">
+              <div className="flex flex-col gap-1">
+                <p className="text-[10px] uppercase font-bold text-muted-foreground px-2 py-1">
+                  Filter Booking
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start gap-2 h-8 text-xs"
+                  onClick={() =>
+                    onToggleStatusFilter("Purchase_booking_status", "✅")
+                  }
+                >
+                  <Check className="h-3 w-3 text-green-600" /> Booked (✅)
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start gap-2 h-8 text-xs"
+                  onClick={() =>
+                    onToggleStatusFilter("Purchase_booking_status", "❌")
+                  }
+                >
+                  <XCircle className="h-3 w-3 text-red-600" /> Pending (❌)
+                </Button>
+                {isActive && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="justify-start gap-2 h-8 text-xs text-muted-foreground mt-1 border-t rounded-none"
+                    onClick={() =>
+                      onToggleStatusFilter("Purchase_booking_status", "reset")
+                    }
+                  >
+                    <RotateCcw className="h-3 w-3" /> Reset
+                  </Button>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      );
+    },
     cell: ({ row }) => row.original.Purchase_booking_status,
   },
 
@@ -382,8 +560,17 @@ export function OprTable({
   detailsCache,
   loadingPo,
   onFetchDetails,
+  statusFilter,
+  onToggleStatusFilter,
 }: OprTableProps) {
-  const columns = getColumns(onSelect, detailsCache, loadingPo, onFetchDetails);
+  const columns = getColumns(
+    onSelect,
+    detailsCache,
+    loadingPo,
+    onFetchDetails,
+    statusFilter,
+    onToggleStatusFilter,
+  );
   return (
     <div className="w-full pb-6">
       <DataTable columns={columns} data={data} />
