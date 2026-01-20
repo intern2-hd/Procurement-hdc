@@ -35,6 +35,7 @@ import { PODetail } from "@/components/poDeatils";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
 import { InvoiceStatus } from "@/middleware/models/procurement/InvoiceStatus";
 import { formatDistanceToNow } from "date-fns";
+import { stat } from "fs";
 
 export type GroupedOpr = Opr & {
   isGroupHeader?: boolean;
@@ -68,11 +69,58 @@ function OpenPurchaseOrderPage() {
   >({});
   const [loadingPo, setLoadingPo] = useState<string | null>(null);
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<{
+    column: string;
+    value: string;
+  } | null>(null);
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
 
   const { globalPoLocation, globalPoRemarks, setDropdowns } =
     useProcurementDropdownStore();
+  const [isExporting, setIsExporting] = useState(false);
+
+  const toggleStatusFilter = (column: string, value: string) => {
+    // If the user clicks "Reset" or clicks the exact same filter again, clear it
+    if (
+      value === "reset" ||
+      (statusFilter?.column === column && statusFilter?.value === value)
+    ) {
+      setStatusFilter(null);
+      toast.info("Filter cleared");
+    } else {
+      // Setting a new filter automatically replaces the previous one
+      setStatusFilter({ column, value });
+      toast.success(`Filtering by ${value === "✅" ? "Received" : "Pending"}`);
+    }
+  };
+
+  const handleExportOverdue = async () => {
+    setIsExporting(true);
+    try {
+      const responseData = await OpenPurchaseOrderService.exportOverduePOs({
+        search_term: searchTerm,
+        filter_column: statusFilter?.column,
+        filter_value: statusFilter?.value,
+      });
+
+      const blob = new Blob([responseData], { type: "text/csv" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `overdue-pos-${new Date().toISOString().split("T")[0]}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Overdue POs exported successfully");
+    } catch (error) {
+      console.error("Export failed:", error);
+      toast.error("Failed to export overdue POs");
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const loadAllData = async () => {
     const valid = await validationToken();
@@ -227,45 +275,87 @@ function OpenPurchaseOrderPage() {
   };
 
   const { filteredPOs, counts } = useMemo(() => {
-    let dataToFilter: GroupedOpr[] = allPos;
+    // 1. First, create a helper function to apply Search and Status filters
+    // This ensures the logic is consistent for both the main list and the tab counts
+    const applyGlobalFilters = (data: GroupedOpr[]) => {
+      let filtered = data;
 
-    // 1. Select and filter data based on the active tab
-    switch (activeTab) {
-      case "new":
-        dataToFilter = allPos.filter(
-          (po) => (po.is_open === true && po.overdue == null) || po.overdue === "",
-        );
-        break;
-      case "overdue":
-        dataToFilter = allPos.filter(
-          (po) => po.is_open === true && po.overdue != null && po.overdue !== "",
-        );
-        break;
-      case "closed":
-        dataToFilter = allPos.filter((po) => po.is_open === false);
-        break;
-      default:
-        dataToFilter = [];
-    }
-    const term = searchTerm.trim().toLowerCase();
-    const finalFilteredData = !term
-      ? dataToFilter
-      : dataToFilter.filter((po) =>
+      // Apply Status Filter (Invoice, GRN, PB dependencies)
+      if (statusFilter) {
+        filtered = filtered.filter((po) => {
+          const isInvoiceDone = po.Invoice_status === "✅";
+          const isGrnDone = po.Grn_status === "✅";
+
+          if (statusFilter.column === "Invoice_status") {
+            return po.Invoice_status === statusFilter.value;
+          }
+          if (statusFilter.column === "Grn_status") {
+            if (statusFilter.value === "❌") {
+              return isInvoiceDone && po.Grn_status === "❌";
+            }
+            return po.Grn_status === "✅";
+          }
+          if (statusFilter.column === "Purchase_booking_status") {
+            if (statusFilter.value === "❌") {
+              return (
+                isInvoiceDone && isGrnDone && po.Purchase_booking_status === "❌"
+              );
+            }
+            return po.Purchase_booking_status === "✅";
+          }
+          return true;
+        });
+      }
+
+      // Apply Search Term Filter
+      const term = searchTerm.trim().toLowerCase();
+      if (term) {
+        filtered = filtered.filter((po) =>
           [po.order_number, po.item_name, po.party_name].some(
             (val) => val?.toLowerCase().includes(term),
           ),
         );
-
-    const newCounts = {
-      new: allPos.filter((po) => po.is_open && (!po.overdue || po.overdue === ""))
-        .length,
-      overdue: allPos.filter((po) => po.is_open && po.overdue && po.overdue !== "")
-        .length,
-      closed: allPos.filter((po) => !po.is_open).length,
+      }
+      return filtered;
     };
 
-    return { filteredPOs: finalFilteredData, counts: newCounts };
-  }, [allPos, activeTab, searchTerm]);
+    // 2. Categorize all data into the three tab buckets
+    const newRaw = allPos.filter(
+      (po) => po.is_open === true && (!po.overdue || po.overdue === ""),
+    );
+    const overdueRaw = allPos.filter(
+      (po) => po.is_open === true && po.overdue != null && po.overdue !== "",
+    );
+    const closedRaw = allPos.filter((po) => po.is_open === false);
+
+    // 3. Apply the Global Filters to each bucket to get dynamic counts
+    const filteredNew = applyGlobalFilters(newRaw);
+    const filteredOverdue = applyGlobalFilters(overdueRaw);
+    const filteredClosed = applyGlobalFilters(closedRaw);
+
+    // 4. Determine which filtered list to show based on activeTab
+    let finalData: GroupedOpr[] = [];
+    switch (activeTab) {
+      case "new":
+        finalData = filteredNew;
+        break;
+      case "overdue":
+        finalData = filteredOverdue;
+        break;
+      case "closed":
+        finalData = filteredClosed;
+        break;
+    }
+
+    return {
+      filteredPOs: finalData,
+      counts: {
+        new: filteredNew.length,
+        overdue: filteredOverdue.length,
+        closed: filteredClosed.length,
+      },
+    };
+  }, [allPos, activeTab, searchTerm, statusFilter]);
 
   // In OpenPurchaseOrderPage.tsx, replace the entire groupedAndSortedPOs hook with this:
 
@@ -468,6 +558,9 @@ function OpenPurchaseOrderPage() {
                 {isSyncing ? "Syncing..." : "Sync from Tally"}
               </Button>
               <Button onClick={() => setUploadDialogOpen(true)}>Upload PO's</Button>
+              <Button onClick={handleExportOverdue} disabled={isExporting}>
+                {isExporting ? "Exporting..." : "Export Overdue CSV"}
+              </Button>
               <UploadFileDialog
                 onUpload={handleFileUpload}
                 open={uploadDialogOpen}
@@ -482,6 +575,8 @@ function OpenPurchaseOrderPage() {
             detailsCache={poDetailsCache}
             loadingPo={loadingPo}
             onFetchDetails={handleFetchPoDetails}
+            statusFilter={statusFilter}
+            onToggleStatusFilter={toggleStatusFilter}
           />
         </Tabs>
       )}

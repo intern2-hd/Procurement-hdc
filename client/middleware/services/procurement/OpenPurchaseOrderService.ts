@@ -179,4 +179,21 @@ export class OpenPurchaseOrderService {
       url: `/procurement/opr/last_upload_time`,
     });
   }
+
+  public static exportOverduePOs(filters: {
+    search_term?: string;
+    filter_column?: string;
+    filter_value?: string;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/opr/export/overdue",
+      query: {
+        search_term: filters.search_term,
+        filter_column: filters.filter_column,
+        filter_value: filters.filter_value,
+      },
+      mediaType: "blob",
+    });
+  }
 }

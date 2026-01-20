@@ -375,7 +375,7 @@ def get_top_80_available_dates(user_id, user_role):
 
 @sales_resources.route("/dashboard/top-80-matrix", methods=["GET"])
 @check_jwt
-@cache.cached(timeout=900, query_string=True)
+@cache.cached(timeout=7200, query_string=True)
 def get_top_80_matrix(user_id, user_role):
     date_str = request.args.get("date")
 
@@ -602,7 +602,7 @@ def calculate_dashboard_insights(products):
 @sales_resources.route("/dashboard/risk-skus", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-@cache.cached(timeout=3600, key_prefix="risk-skus")
+@cache.cached(timeout=7200, key_prefix="risk-skus")
 def get_risk_dashboard(user_id, user_role):
     unique_tags = [
         t.name for t in db.session.query(Tag.name).order_by(Tag.name.asc()).all()
@@ -896,6 +896,7 @@ def get_sales_channels(user_id, user_role):
 @sales_resources.route("/dashboard/risk-skus/export", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
+@cache.cached(timeout=7200, key_prefix="export-risk-sku")
 def export_risk_dashboard_csv(user_id, user_role):
     import io
     import csv
@@ -1006,6 +1007,7 @@ def export_risk_dashboard_csv(user_id, user_role):
 @sales_resources.route("/dashboard/mtd-matrix/export", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
+@cache.cached(timeout=7200, key_prefix="export-mtd")
 def export_mtd_matrix_csv(user_id, user_role):
     import io, csv
     from flask import Response
