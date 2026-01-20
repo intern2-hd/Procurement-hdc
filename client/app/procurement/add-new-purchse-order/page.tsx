@@ -558,11 +558,7 @@ function OpenPurchaseOrderPage() {
                 {isSyncing ? "Syncing..." : "Sync from Tally"}
               </Button>
               <Button onClick={() => setUploadDialogOpen(true)}>Upload PO's</Button>
-              <Button
-                variant="outline"
-                onClick={handleExportOverdue}
-                disabled={isExporting}
-              >
+              <Button onClick={handleExportOverdue} disabled={isExporting}>
                 {isExporting ? "Exporting..." : "Export Overdue CSV"}
               </Button>
               <UploadFileDialog
