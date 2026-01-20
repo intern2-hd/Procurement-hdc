@@ -301,9 +301,14 @@ const MTDSalesTable = React.memo(
 
         if (!metrics)
           return (
-            <span className="text-[10px] text-neutral-400">
-              {formatINRCompact(sales)}
-            </span>
+            <div className="flex flex-col justify-center text-center self-center">
+              <span className="text-[10px] text-neutral-400">
+                {formatINRCompact(sales)}
+              </span>
+              <span className="text-[8px] font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap ml-1">
+                {qty > 0 ? `${qty} units` : ""}
+              </span>
+            </div>
           );
 
         // Small mode settings (compact for channels)
@@ -468,7 +473,8 @@ const MTDSalesTable = React.memo(
                   className={cn(
                     "p-3 border-b border-r border-neutral-200 dark:border-neutral-700 text-right bg-indigo-50/30 dark:bg-indigo-500/5",
                     (sortConfig.key === "total_sales" ||
-                      sortConfig.key === "total_sales_perc") &&
+                      sortConfig.key === "total_sales_perc" ||
+                      sortConfig.key === "total_qty") &&
                       "ring-1 ring-inset ring-indigo-500 bg-indigo-100/50",
                   )}
                 >
@@ -480,7 +486,8 @@ const MTDSalesTable = React.memo(
                           <button className="hover:bg-indigo-200 rounded p-0.5 transition-colors">
                             <SortIcon
                               columnKey={
-                                sortConfig.key.includes("total_sales")
+                                sortConfig.key.includes("total_sales") ||
+                                sortConfig.key === "total_qty"
                                   ? sortConfig.key
                                   : "total_sales"
                               }
@@ -590,7 +597,9 @@ const MTDSalesTable = React.memo(
                       className={cn(
                         "p-3 border-b border-neutral-200 text-right",
                         idx % 2 === 0 && "bg-neutral-100/50",
-                        sortConfig.key.startsWith(`${ch}_`) &&
+                        (sortConfig.key === `${ch}_sales` ||
+                          sortConfig.key === `${ch}_sales_perc` ||
+                          sortConfig.key === `${ch}_qty`) &&
                           "ring-1 ring-inset ring-primary bg-primary/10",
                       )}
                     >
@@ -600,7 +609,8 @@ const MTDSalesTable = React.memo(
                             <span>Sales</span>
                             <SortIcon
                               columnKey={
-                                sortConfig.key.includes(`${ch}_sales`)
+                                sortConfig.key.includes(`${ch}_sales`) ||
+                                sortConfig.key === `${ch}_qty`
                                   ? sortConfig.key
                                   : `${ch}_sales`
                               }
@@ -839,7 +849,8 @@ const MTDSalesTable = React.memo(
                   <td
                     className={cn(
                       "p-2 border-r border-neutral-200 dark:border-neutral-800 bg-indigo-50/10 dark:bg-indigo-500/5",
-                      sortConfig.key === "total_sales" &&
+                      (sortConfig.key === "total_sales" ||
+                        sortConfig.key === "total_qty") &&
                         "bg-indigo-100/50 dark:bg-indigo-500/20",
                     )}
                   >
@@ -875,6 +886,10 @@ const MTDSalesTable = React.memo(
                           className={cn(
                             "p-2 border-r border-neutral-200 dark:border-neutral-800 text-center",
                             isAlt && "bg-neutral-100/30 dark:bg-white/5",
+                            (sortConfig.key === `${ch}_sales` ||
+                              sortConfig.key === `${ch}_sales_perc` ||
+                              sortConfig.key === `${ch}_qty`) &&
+                              "bg-primary/5 ring-1 ring-inset ring-primary/20",
                           )}
                         >
                           <div className="flex flex-col items-center gap-1">
@@ -900,6 +915,8 @@ const MTDSalesTable = React.memo(
                           className={cn(
                             "p-4 border-r border-neutral-200 dark:border-neutral-800 text-right font-mono text-[11px] font-semibold text-neutral-400 dark:text-neutral-500",
                             isAlt && "bg-neutral-100/30 dark:bg-white/5",
+                            sortConfig.key === `${ch}_target` &&
+                              "bg-primary/5 ring-1 ring-inset ring-primary/20",
                           )}
                         >
                           {target > 0 ? formatINRCompact(target) : "0"}
