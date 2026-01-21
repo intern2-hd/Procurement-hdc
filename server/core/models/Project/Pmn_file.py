@@ -69,7 +69,34 @@ class PmnFile(db.Model):
 
         return f"{prefix}{new_num}"
     
+    @classmethod
+    def generateCustom_next_external_no(cls):
+        # 1. Determine Financial Year
+        now = datetime.now()
+        year = now.year
+        if now.month >= 4:  # Financial year starts in April
+            fy = f"{str(year)[-2:]}-{str(year+1)[-2:]}"
+        else:
+            fy = f"{str(year-1)[-2:]}-{str(year)[-2:]}"
+        
+        prefix = f"offline/{fy}/"
 
+        # 2. Find the last record with this prefix
+        last_item = PmnFile.query.filter(
+            PmnFile.external_no.like(f"{prefix}%")
+        ).order_by(PmnFile.id.desc()).first()
+
+        if last_item and last_item.external_no:
+            try:
+                # Extract the number after the last slash and increment
+                last_num = int(last_item.external_no.split('/')[-1])
+                new_num = max(last_num + 1, 142)
+            except (ValueError, IndexError):
+                new_num = 142
+        else:
+            new_num = 142
+
+        return f"{prefix}{new_num}"
 
 class PmnFileItem(db.Model):
     __tablename__ = "pmn_file_items" # Recommended snake_case plural

@@ -103,5 +103,34 @@ public static bulkUpdateCogs(
         });
     }
 
+  public static generateCustomizationExcel(
+    file_id: string
+): CancelablePromise<{
+    message: string;
+    excel_url: string;
+}> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/pmn/generate-customization-excel/${file_id}`,
+        errors: {
+            500: "Internal Server Error",
+            404: "File ID not found",
+            400: "No items found to generate Excel",
+        },
+    });
+}
 
+public static getCustomizationDetails(
+    file_id: string
+): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/project/pmn/get-customization/${file_id}`,
+        errors: {
+            404: "Invalid file_id",
+            400: "Excel not generated",
+            500: "Internal Server Error",
+        },
+    });
+}
 }

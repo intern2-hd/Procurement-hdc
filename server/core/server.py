@@ -5,7 +5,7 @@ from flask import jsonify, request
 from core.apis.backup import backup_resources
 from core.models.procurement.po_invoice import PoInvoice
 
-from core.models.Project.Ticket import Ticket
+from core.models.Project.Ticket import Ticket,TicketAttachment
 
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.Project.SubProject import SubProject
