@@ -422,6 +422,22 @@ export const columns: ColumnDef<OrderSku>[] = [
     },
   },
   {
+    accessorKey: "actionable_date_updated_at",
+    header: "Action Updated At",
+    cell: ({ row }) => {
+      const dateStr = row.getValue("actionable_date_updated_at") as string;
+      // Format: Jan 21, 10:45 AM
+      const formattedDate = dateStr
+        ? format(new Date(dateStr), "MMM d, h:mm a")
+        : "";
+      return (
+        <div className="text-center text-xs text-muted-foreground min-w-[120px]">
+          {formattedDate}
+        </div>
+      );
+    },
+  },
+  {
     accessorKey: "ship_by_date",
     header: ({ column }) => (
       <Button
@@ -541,7 +557,7 @@ export function PendencyTable({
   //     );
   //   },
   // };
-  const canSeeSensitive = userRole && [5, 4, 7].includes(userRole);
+  const canSeeSensitive = userRole && [5, 4, 7, 1].includes(userRole);
 
   // Hide sensitive columns for others
   const filteredColumns = React.useMemo(() => {

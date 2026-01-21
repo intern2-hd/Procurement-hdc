@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 import pytz
 from core.models.product.product import Product
 from core.models.product.product import ProcurementType, ProductProcurementType
+from core.libs.helpers import send_pendency_update_email
 
 from dotenv import load_dotenv
 
@@ -869,7 +870,7 @@ def get_all_order_skus(user_id, user_role):
     """Get all Order SKUs"""
     try:
         # 🔹 1. Determine role and create the cache key FIRST
-        can_view_sensitive = user_role in [5, 4, 7]
+        can_view_sensitive = user_role in [5, 4, 7, 1]
 
         if can_view_sensitive:
             cache_key = "all-pendency:sensitive"
@@ -912,6 +913,11 @@ def get_all_order_skus(user_id, user_role):
                 ),
                 "actionable_date": (
                     sku.actionable_date.isoformat() if sku.actionable_date else None
+                ),
+                "actionable_date_updated_at": (
+                    sku.actionable_date_updated_at.isoformat()
+                    if sku.actionable_date_updated_at
+                    else None
                 ),
                 "image_url": image_url,
                 "product_name": product_name,
@@ -1009,6 +1015,7 @@ def get_pendency_summary(user_id, user_role):
             COALESCE(prod.available_stock, NULL) AS available_qty,
             prod.name,
             prod.image_url,
+            SUM(CASE WHEN p.priority_flag = TRUE THEN p.open_qty ELSE 0 END) AS "priority_qty",
             SUM(CASE WHEN p.order_date <= (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
             SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
             SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
@@ -1032,6 +1039,7 @@ def get_pendency_summary(user_id, user_role):
         GROUP BY
             p.sku, pt_cte.aggregated_procurement_types, prod.available_stock, prod.name, prod.image_url, tsc.total_pendency_ticket_qty,tsc.total_pendency_completed_qty,tsc.total_inventory_ticket_qty,tsc.total_inventory_completed_qty
         ORDER BY
+        "priority_qty" DESC,
             "days_gt_45" DESC,
             "days_30_45" DESC,
             "days_15_30" DESC,
@@ -1224,31 +1232,27 @@ def update_priority(user_id, user_role):
     priority_flag = bool(data["priority_flag"])
 
     actionable_date_str = data.get("actionable_date")
+    now_ts = datetime.now(pytz.utc)
     actionable_date_obj = None
 
-    if priority_flag and not actionable_date_str:
-        return APIResponse.respond(
-            {"message": "Actionable date is required when setting priority"}, 400
-        )
-
-    if actionable_date_str:
+    if priority_flag:
+        if not actionable_date_str:
+            return APIResponse.respond(
+                {"message": "Actionable date required for priority"}, 400
+            )
         try:
             actionable_date_obj = datetime.strptime(
                 actionable_date_str, "%Y-%m-%d"
             ).date()
         except ValueError:
-            return APIResponse.respond(
-                {"message": "Invalid date format. Use YYYY-MM-DD"}, 400
-            )
+            return APIResponse.respond({"message": "Invalid date format"}, 400)
 
     # This is the dictionary of fields to update
-    update_data = {"priority_flag": priority_flag}
-    if priority_flag and actionable_date_obj:
-        # Only add the date if we are setting priority
-        update_data["actionable_date"] = actionable_date_obj
-
-    if not isinstance(items, list) or not items:
-        return APIResponse.respond({"message": "Items must be a non-empty list"}, 400)
+    update_data = {
+        "priority_flag": priority_flag,
+        "actionable_date": actionable_date_obj,
+        "actionable_date_updated_at": now_ts if priority_flag else None,
+    }
 
     try:
         # Extract valid keys
@@ -1273,6 +1277,27 @@ def update_priority(user_id, user_role):
         updated_count = update_query.update(update_data, synchronize_session=False)
 
         db.session.commit()
+        updated_items_details = (
+            db.session.query(OrderSku.extern_order_no, OrderSku.sku, OrderSku.open_qty)
+            .filter(
+                tuple_(
+                    func.upper(func.trim(OrderSku.extern_order_no)),
+                    func.upper(func.trim(OrderSku.sku)),
+                ).in_(keys)
+            )
+            .all()
+        )
+        updater = db.session.get(User, user_id)
+        updater_email = updater.email if updater else "Unknown User"
+
+        if priority_flag and updated_count > 0:
+            send_pendency_update_email(
+                subject=f"Priority Update: {updated_count} Items",
+                items=updated_items_details,
+                action_type="Priority Update",
+                updater_email=updater_email,
+                action_date=actionable_date_str,
+            )
         cache.delete("all-pendency:sensitive")
         cache.delete("all-pendency:non-sensitive")
         cache.delete("actions:sensitive")
@@ -1309,6 +1334,7 @@ def update_remarks(user_id, user_role):
     items = data["items"]
     new_remark = data["remarks"]  # This can be a string or null
     actionable_date_str = data.get("actionable_date")
+    now_ts = datetime.now(pytz.utc)
     actionable_date_obj = None
     if new_remark and new_remark.strip() != "" and not actionable_date_str:
         return APIResponse.respond(
@@ -1339,6 +1365,8 @@ def update_remarks(user_id, user_role):
     update_data = {
         "remarks": new_remark,
         "remarks_updated_at": now_timestamp if new_remark else None,
+        "actionable_date": actionable_date_obj,
+        "actionable_date_updated_at": now_ts if actionable_date_obj else None,
     }
     if new_remark and actionable_date_obj:
         update_data["actionable_date"] = actionable_date_obj
@@ -1376,6 +1404,28 @@ def update_remarks(user_id, user_role):
         )
 
         db.session.commit()
+        updated_items_details = (
+            db.session.query(OrderSku.extern_order_no, OrderSku.sku, OrderSku.open_qty)
+            .filter(
+                tuple_(
+                    func.upper(func.trim(OrderSku.extern_order_no)),
+                    func.upper(func.trim(OrderSku.sku)),
+                ).in_(keys)
+            )
+            .all()
+        )
+        updater = db.session.get(User, user_id)
+        updater_email = updater.email if updater else "Unknown User"
+
+        if new_remark and updated_count > 0:
+            send_pendency_update_email(
+                subject=f"Remark Update: {updated_count} Items",
+                items=updated_items_details,
+                action_type="Remark Update",
+                updater_email=updater_email,
+                remark_text=new_remark,
+                action_date=actionable_date_str,
+            )
         # Clear the cache so frontend sees new data
         cache.delete("all-pendency:sensitive")
         cache.delete("all-pendency:non-sensitive")
