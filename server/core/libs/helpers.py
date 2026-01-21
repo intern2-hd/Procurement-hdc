@@ -1963,7 +1963,7 @@ def send_pendency_update_email(
         <p>Hello,</p>
         <p>The following items have been updated by <b>{updater_email}</b>:</p>
         <p><b>Action:</b> {action_type}</p>
-        {f'<p><b>New Actionable Date:</b> {action_date}</p>' if action_date else ''}
+        {f'<p><b>Dispatch Date:</b> {action_date}</p>' if action_date else ''}
         {f'<p><b>Remark:</b> {remark_text}</p>' if remark_text else ''}
 
         <table style="width:100%; border-collapse: collapse; border: 1px solid #ddd;">
