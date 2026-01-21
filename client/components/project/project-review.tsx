@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/tooltip";
 import { TooltipPortal } from "@radix-ui/react-tooltip";
 import { ProductsService } from "@/middleware";
+import useSearchStore from "@/stores/searchStore";
 
 // NOTE: Assuming Product type is defined in a separate file or can be mocked if not strictly needed for this file.
 interface Product {
@@ -240,6 +241,7 @@ export default function ProjectReview({
   const [selectedStatus, setSelectedStatus] = useState<string>("Default");
   const [selectedDepartment, setSelectedDepartment] = useState<string>("");
   const [selectedTicketType, setSelectedTicketType] = useState<string>("All");
+  const searchTerm = useSearchStore((state) => state.searchTerm);
 
   useEffect(() => {
     const loadData = async () => {
@@ -343,15 +345,22 @@ export default function ProjectReview({
     return diff > 0 ? `${diff} days` : "Today";
   };
 
- const channelTypes = [
-  { label: "Blinkit", value: "Blinkit" },
-  { label: "Amazon-Fba", value: "Amazon-Fba" },
-  { label: "Retails-Stores", value: "Retails-Stores" },
-  {label: "Hamleys-Stores", value:"Hamleys-Stores"},
-  { label: "Other", value: "Other" },
-];
+  const channelTypes = [
+    { label: "Blinkit", value: "Blinkit" },
+    { label: "Amazon-Fba", value: "Amazon-Fba" },
+    { label: "Retails-Stores", value: "Retails-Stores" },
+    { label: "Hamleys-Stores", value: "Hamleys-Stores" },
+    { label: "Other", value: "Other" },
+  ];
 
-const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores", "Hamleys-Stores", "Other"];
+  const TICKET_CHANNEL_OPTIONS = [
+    "All",
+    "Blinkit",
+    "Amazon-Fba",
+    "Retails-Stores",
+    "Hamleys-Stores",
+    "Other",
+  ];
 
   // 1. 🛠️ MODIFIED `userTickets` MEMO
   const userTickets = useMemo(() => {
@@ -389,7 +398,7 @@ const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores"
         if (t.assigned_department !== selectedDepartment) return false;
       }
       // 🟢 Filter 5: NEW: By Ticket Type
-      if (isTypeSelected && t.channel!== selectedTicketType) return false;
+      if (isTypeSelected && t.channel !== selectedTicketType) return false;
 
       // Filter 3: By Date Range (using deadline_date)
       const deadlineTimestamp = new Date(t.deadline_date).getTime();
@@ -405,13 +414,8 @@ const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores"
       } else {
         return t.status.toLowerCase() === selectedStatus.toLowerCase();
       }
-
-       
-    ;
-
     };
 
-   
     // Recursive check for main tickets and sub-tickets
     const checkTicketAndSubs = (ticket: TicketBifurcation) => {
       // Check the ticket itself
@@ -458,49 +462,60 @@ const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores"
     endDate,
     selectedStatus,
     selectedDepartment,
-    selectedTicketType
+    selectedTicketType,
   ]);
 
   const selectedUser = allUsers.find((u) => u.id === selectedUserId);
 
   // 2. 🎯 NEW `displayTarget` MEMO for dynamic title/visibility
   const displayTarget = useMemo(() => {
-  const isUserSelected = selectedUserId !== null;
-  const isDeptSelected = selectedDepartment !== "" && selectedDepartment !== "All";
-  const isTypeSelected = selectedTicketType !== "All";
+    const isUserSelected = selectedUserId !== null;
+    const isDeptSelected =
+      selectedDepartment !== "" && selectedDepartment !== "All";
+    const isTypeSelected = selectedTicketType !== "All";
 
-  // Build a dynamic suffix based on filters
-  let filterContext = "";
-  if (isDeptSelected && isTypeSelected) filterContext = `${selectedDepartment} - ${selectedTicketType}`;
-  else if (isDeptSelected) filterContext = selectedDepartment;
-  else if (isTypeSelected) filterContext = selectedTicketType;
+    // Build a dynamic suffix based on filters
+    let filterContext = "";
+    if (isDeptSelected && isTypeSelected)
+      filterContext = `${selectedDepartment} - ${selectedTicketType}`;
+    else if (isDeptSelected) filterContext = selectedDepartment;
+    else if (isTypeSelected) filterContext = selectedTicketType;
 
-  if (isUserSelected) {
-    return {
-      title: `${selectedUser?.name}${filterContext ? ` (${filterContext})` : ""}`,
-      subtext: `Metrics for ${selectedUser?.name} filtered by ${filterContext || 'all categories'}.`,
-      isTargetSelected: true,
-    };
-  } else if (selectedDepartment === "All") {
-    return {
-      title: `All Departments ${isTypeSelected ? `(${selectedTicketType})` : ""}`,
-      subtext: `Organization-wide performance review.`,
-      isTargetSelected: true,
-    };
-  } else if (isDeptSelected || isTypeSelected) {
-    return {
-      title: filterContext || "Filtered View",
-      subtext: `Viewing tickets for ${filterContext}.`,
-      isTargetSelected: true,
-    };
-  }
+    if (isUserSelected) {
+      return {
+        title: `${selectedUser?.name}${filterContext ? ` (${filterContext})` : ""}`,
+        subtext: `Metrics for ${selectedUser?.name} filtered by ${
+          filterContext || "all categories"
+        }.`,
+        isTargetSelected: true,
+      };
+    } else if (selectedDepartment === "All") {
+      return {
+        title: `All Departments ${isTypeSelected ? `(${selectedTicketType})` : ""}`,
+        subtext: `Organization-wide performance review.`,
+        isTargetSelected: true,
+      };
+    } else if (isDeptSelected || isTypeSelected) {
+      return {
+        title: filterContext || "Filtered View",
+        subtext: `Viewing tickets for ${filterContext}.`,
+        isTargetSelected: true,
+      };
+    }
 
-  return {
-    title: "Performance Review Dashboard",
-    subtext: "Please select an **Assignee**, **Department**, or **Ticket Type** to view metrics.",
-    isTargetSelected: false,
-  };
-}, [selectedUserId, selectedDepartment, selectedTicketType, allUsers, selectedUser]);
+    return {
+      title: "Performance Review Dashboard",
+      subtext:
+        "Please select an **Assignee**, **Department**, or **Ticket Type** to view metrics.",
+      isTargetSelected: false,
+    };
+  }, [
+    selectedUserId,
+    selectedDepartment,
+    selectedTicketType,
+    allUsers,
+    selectedUser,
+  ]);
 
   const stats = useMemo(() => {
     const now = new Date().getTime();
@@ -536,7 +551,13 @@ const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores"
       }),
     );
 
-    const skusAsRows = Array.from(uniqueSkus.values());
+    let skusAsRows = Array.from(uniqueSkus.values());
+
+    const term = searchTerm.trim().toLowerCase();
+    if (term) {
+      // Now this reassignment will work
+      skusAsRows = skusAsRows.filter((row) => row.sku.toLowerCase().includes(term));
+    }
 
     const matrixData = skusAsRows.map((skuRow) => {
       const rowData: Record<number, { qty: number; completion_qty: number }> = {};
@@ -549,7 +570,7 @@ const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores"
       return { sku: skuRow, ticketProgress: rowData };
     });
     return { skusAsRows, matrixData };
-  }, [userTickets, skuMap]);
+  }, [userTickets, skuMap, searchTerm]);
 
   const resetFilters = () => {
     setSelectedUserId(null);
@@ -642,120 +663,133 @@ const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores"
 
       {/* Filters */}
       <div className="bg-white dark:bg-gray-800 p-5 rounded-xl shadow flex flex-wrap items-center gap-6 border dark:border-gray-700">
-      
-      {/* **ASSIGNEE FILTER** */}
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
-          Assignee
-        </label>
-        <select
-          value={selectedUserId || ""}
-          onChange={(e) => setSelectedUserId(Number(e.target.value) || null)}
-          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
-        >
-          <option value="">-- All Users --</option>
-          {allUsers.map((user) => (
-            <option key={user.id} value={user.id}>
-              {user.name} ({getEmailPrefix(user.email)})
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* **STATUS FILTER** */}
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
-          Status
-        </label>
-        <select
-          value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value)}
-          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
-        >
-          {STATUS_OPTIONS.map((status) => (
-            <option key={status} value={status}>
-              {status}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* **NEW: TICKET TYPE FILTER** */}
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
-          Ticket Channel
-        </label>
-        <select
-          value={selectedTicketType}
-          onChange={(e) => setSelectedTicketType(e.target.value)}
-          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
-        >
-          {TICKET_CHANNEL_OPTIONS.map((type) => (
-            <option key={type} value={type}>
-              {type}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* **DEPARTMENT FILTER** */}
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
-          Department
-        </label>
-        <select
-          value={selectedDepartment}
-          onChange={(e) => setSelectedDepartment(e.target.value)}
-          className={`border dark:border-gray-800 dark:bg-gray-900 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none
-            ${isPlaceholderActive ? "text-gray-700" : "text-gray-500 dark:text-gray-400"}`}
-        >
-          <option value="" disabled>Select Department</option>
-          {departmentOptions.map((dept) => (
-            <option key={dept} value={dept} className="text-gray-600 dark:text-gray-200">
-              {dept}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* **DATE FILTERS** */}
-      <div className="flex flex-wrap items-center gap-3 ml-auto pt-4 md:pt-0">
+        {/* **ASSIGNEE FILTER** */}
         <div className="flex flex-col gap-1">
-          <label className="text-[10px] font-bold text-gray-400 uppercase">From</label>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm outline-none"
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] font-bold text-gray-400 uppercase">To</label>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm outline-none"
-          />
-        </div>
-
-        {/* **RESET BUTTON** */}
-        {(startDate ||
-          endDate ||
-          selectedStatus !== "Default" ||
-          selectedDepartment !== "All" ||
-          selectedTicketType !== "All" || // Now tracks Ticket Type too
-          selectedUserId !== null) && (
-          <button
-            onClick={resetFilters}
-            className="mt-4 px-4 py-2 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-lg text-sm font-bold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition flex items-center gap-2 border border-rose-100 dark:border-rose-900/30"
-            title="Clear all filters"
+          <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+            Assignee
+          </label>
+          <select
+            value={selectedUserId || ""}
+            onChange={(e) => setSelectedUserId(Number(e.target.value) || null)}
+            className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
           >
-            <RotateCcw className="w-4 h-4" /> Reset
-          </button>
-        )}
+            <option value="">-- All Users --</option>
+            {allUsers.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.name} ({getEmailPrefix(user.email)})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* **STATUS FILTER** */}
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+            Status
+          </label>
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+            className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
+          >
+            {STATUS_OPTIONS.map((status) => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* **NEW: TICKET TYPE FILTER** */}
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+            Ticket Channel
+          </label>
+          <select
+            value={selectedTicketType}
+            onChange={(e) => setSelectedTicketType(e.target.value)}
+            className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none"
+          >
+            {TICKET_CHANNEL_OPTIONS.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* **DEPARTMENT FILTER** */}
+        <div className="flex flex-col gap-1">
+          <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
+            Department
+          </label>
+          <select
+            value={selectedDepartment}
+            onChange={(e) => setSelectedDepartment(e.target.value)}
+            className={`border dark:border-gray-800 dark:bg-gray-900 p-2 rounded-md focus:ring-2 focus:ring-blue-500 text-sm outline-none
+            ${
+              isPlaceholderActive
+                ? "text-gray-700"
+                : "text-gray-500 dark:text-gray-400"
+            }`}
+          >
+            <option value="" disabled>
+              Select Department
+            </option>
+            {departmentOptions.map((dept) => (
+              <option
+                key={dept}
+                value={dept}
+                className="text-gray-600 dark:text-gray-200"
+              >
+                {dept}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* **DATE FILTERS** */}
+        <div className="flex flex-wrap items-center gap-3 ml-auto pt-4 md:pt-0">
+          <div className="flex flex-col gap-1">
+            <label className="text-[10px] font-bold text-gray-400 uppercase">
+              From
+            </label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm outline-none"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-[10px] font-bold text-gray-400 uppercase">
+              To
+            </label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="p-2 rounded-md border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 text-sm outline-none"
+            />
+          </div>
+
+          {/* **RESET BUTTON** */}
+          {(startDate ||
+            endDate ||
+            selectedStatus !== "Default" ||
+            selectedDepartment !== "All" ||
+            selectedTicketType !== "All" || // Now tracks Ticket Type too
+            selectedUserId !== null) && (
+            <button
+              onClick={resetFilters}
+              className="mt-4 px-4 py-2 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-lg text-sm font-bold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition flex items-center gap-2 border border-rose-100 dark:border-rose-900/30"
+              title="Clear all filters"
+            >
+              <RotateCcw className="w-4 h-4" /> Reset
+            </button>
+          )}
+        </div>
       </div>
-    </div>
 
       {/* Metrics */}
       <AnimatePresence>
@@ -1035,6 +1069,9 @@ const TICKET_CHANNEL_OPTIONS = ["All", "Blinkit", "Amazon-Fba", "Retails-Stores"
                                       title={owner_name}
                                     >
                                       {owner_name}
+                                    </span>
+                                    <span className="block text-[10px] text-gray-500 dark:text-gray-400 font-mono">
+                                      ID: {ticket.project_id}
                                     </span>
 
                                     <span className="font-semibold text-[10px] block text-blue-600 dark:text-blue-300 truncate">

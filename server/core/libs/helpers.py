@@ -192,7 +192,6 @@ def send_email_on_invoice_creation(subject, recipients, invoice_data):
         msg = Message(
             subject=subject,
             recipients=recipients,
-            
             sender=os.getenv("MAIL_SENDER") or None,
         )
         msg.body = (
@@ -1358,14 +1357,18 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
 
     # 1. GST NUMBER - Get the second one (Ship To)
     # This regex looks for 15-digit GST formats
-    gst_matches = re.findall(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}", text)
+    gst_matches = re.findall(
+        r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}", text
+    )
     if len(gst_matches) >= 2:
         gst_no = gst_matches[1]  # Take the 2nd GSTIN
     elif gst_matches:
         gst_no = gst_matches[0]
 
     # 2. PLACE OF SUPPLY
-    state_match = re.search(r"Place\s+of\s+supply\s*:\s*([A-Z\s]+?)(?:\(|$)", text, re.I)
+    state_match = re.search(
+        r"Place\s+of\s+supply\s*:\s*([A-Z\s]+?)(?:\(|$)", text, re.I
+    )
     if state_match:
         ship_state = state_match.group(1).strip()
 
@@ -1376,7 +1379,7 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
             # Extract content specifically between "Care of :" and "Place of supply"
             start_idx = line.find("Care of :") + len("Care of :")
             end_idx = line.find("Place of supply")
-            content = line[start_idx:end_idx if end_idx != -1 else None].strip()
+            content = line[start_idx : end_idx if end_idx != -1 else None].strip()
             if content:
                 address_lines.append(content)
             continue
@@ -1392,15 +1395,17 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
                 if pin_match:
                     address_lines.append(pin_match.group(1))
                 continue
-            
+
             # Slice the line for the middle column
             # We use a narrower slice and then regex-split to avoid the 3rd column
             middle_chunk = line[40:82].strip()
-            
+
             # Remove noise if the slice touched the 3rd column
             # This cleans "Building... Place" -> "Building..."
-            clean_part = re.split(r"Place of|Code:|State/UT|\d{2}\)", middle_chunk, flags=re.I)[0].strip()
-            
+            clean_part = re.split(
+                r"Place of|Code:|State/UT|\d{2}\)", middle_chunk, flags=re.I
+            )[0].strip()
+
             if clean_part:
                 address_lines.append(clean_part)
 
@@ -1440,7 +1445,7 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
         "ship_pincode": ship_pincode,
         "ship_state": ship_state,
         "gst_no": gst_no,
-        "net_amount": net_amount
+        "net_amount": net_amount,
     }
 
 
@@ -1608,7 +1613,9 @@ def send_ewaybill_dispatch_approval_mail(
     """
 
 
-def send_Vinculum_dispatch_approval_mail(user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date):
+def send_Vinculum_dispatch_approval_mail(
+    user_name, ticket_id, project_name, eway_bill_no, view_url, deadline_date
+):
     return f"""
     <html>
       <body style="font-family: Arial, sans-serif; background:#f9fafb; padding:20px;">
@@ -1616,7 +1623,7 @@ def send_Vinculum_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
           <h2 style="color:#2563eb;">🚚 Vinculum Bill Approval Required</h2>
           <p>Hello <strong>{user_name}</strong>,</p>
           <p>An Vinculum Invoice has been uploaded for your project and requires your approval for dispatch.</p>
-          
+
           <div style="background:#f3f4f6; padding:15px; border-radius:4px; margin:15px 0;">
             <p style="margin:5px 0;"><strong>Ticket ID:</strong> #{ticket_id}</p>
             <p style="margin:5px 0;"><strong>Project:</strong> {project_name}</p>
@@ -1634,6 +1641,7 @@ def send_Vinculum_dispatch_approval_mail(user_name, ticket_id, project_name, ewa
       </body>
     </html>
     """
+
 
 @async_task
 def send_approval_mail_async(app, subject, recipients, html_body):
@@ -1727,19 +1735,19 @@ def extract_pmn_rows(file_source):
             except:
                 pass
 
-            
-
-            rows.append({
-                "name": current_name or "Unknown",
-                "phone_no": current_phone,
-                "sku": sku,
-                "qty": qty,
-                "address": current_addr,
-                "city": current_city,
-                "state": current_state,
-                "deadline": current_deadline, # Pass this to the API
-                "remarks": current_remarks    # Pass this to the API
-            })
+            rows.append(
+                {
+                    "name": current_name or "Unknown",
+                    "phone_no": current_phone,
+                    "sku": sku,
+                    "qty": qty,
+                    "address": current_addr,
+                    "city": current_city,
+                    "state": current_state,
+                    "deadline": current_deadline,  # Pass this to the API
+                    "remarks": current_remarks,  # Pass this to the API
+                }
+            )
         return rows
     except Exception as e:
         print(f"Error: {e}")
@@ -1909,7 +1917,83 @@ def normalize_gstin(gstin: str | None) -> str | None:
     gstin = gstin.replace("O", "0")
     gstin = gstin.replace("I", "1")
 
-    return gstin    
+    return gstin
+
+
+def send_pendency_update_email(
+    subject, items, action_type, updater_email, action_date=None, remark_text=None
+):
+    try:
+        mail = setup_mail()
+
+        # 1. Base recipients (Common for both)
+        recipients = [
+            "nagji@hairdramacompany.com",
+            "sabina.shaikh@hairdramacompany.com",
+        ]
+        # recipients = ["shiva@hairdramacompany.com"]
+
+        # 2. Priority Specific (Add extra people if it's a priority update)
+        if action_type == "Priority Update":
+            priority_extras = [
+                "Preksha@hairdramacompany.com",
+                "banshi.makadiya@hairdramacompany.com",
+                "nilesh.waghela@hairdramacompany.com",
+                "kusum.chauhan@hairdramacompany.com",
+            ]
+            recipients.extend(priority_extras)
+
+        # 3. Setup CC
+        cc_list = []
+        if updater_email:
+            cc_list.append(updater_email)
+
+        # Build Table Rows
+        table_rows = ""
+        for order, sku, qty in items:
+            table_rows += f"""
+            <tr>
+                <td style="padding:8px; border:1px solid #ddd;">{order}</td>
+                <td style="padding:8px; border:1px solid #ddd;">{sku}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{qty if qty is not None else 0}</td>
+            </tr>
+            """
+
+        html_body = f"""
+        <p>Hello,</p>
+        <p>The following items have been updated by <b>{updater_email}</b>:</p>
+        <p><b>Action:</b> {action_type}</p>
+        {f'<p><b>New Actionable Date:</b> {action_date}</p>' if action_date else ''}
+        {f'<p><b>Remark:</b> {remark_text}</p>' if remark_text else ''}
+
+        <table style="width:100%; border-collapse: collapse; border: 1px solid #ddd;">
+            <thead>
+                <tr style="background-color: #f2f2f2;">
+                    <th style="padding:8px; border:1px solid #ddd; text-align:left;">Order No</th>
+                    <th style="padding:8px; border:1px solid #ddd; text-align:left;">SKU</th>
+                    <th style="padding:8px; border:1px solid #ddd; text-align:left;">Open Qty</th>
+                </tr>
+            </thead>
+            <tbody>{table_rows}</tbody>
+        </table>
+        <p>Regards,<br><b>Tech Team – HDC</b></p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=list(set(recipients)),  # Use set to avoid duplicates
+            cc=list(set(cc_list)),
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+        return True
+    except Exception as e:
+        print(f"❌ Mail failed: {e}")
+        return False
+
 
 #     df.columns = [col.strip() for col in df.columns]
 
