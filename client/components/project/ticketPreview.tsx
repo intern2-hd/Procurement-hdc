@@ -1409,6 +1409,7 @@ export default function TicketPreview({
               {viewCompletionSkus.map((s, i) => {
                 const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
                 const imageUrl = productDetails?.image_url;
+                console.log("imageUrl", imageUrl);
                 const hasImage = !!imageUrl;
 
                 return (
