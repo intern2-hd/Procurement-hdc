@@ -51,6 +51,7 @@ class OrderSku(db.Model):
     remarks = db.Column(db.Text, nullable=True)
     remarks_updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
     actionable_date = db.Column(db.Date, nullable=True, index=True)
+    actionable_date_updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
     # updated_at = db.Column(

@@ -333,6 +333,8 @@ function PendencyClientPage() {
             remarks: newRemarkText,
             remarks_updated_at: newUpdatedAt,
             actionable_date: newActionableDate, // <-- Update date
+            actionable_date_updated_at:
+              res.actionable_date_updated_at || new Date().toISOString(),
           };
         }
         return sku;
@@ -480,6 +482,8 @@ function PendencyClientPage() {
             ...sku,
             priority_flag: priorityFlag, // Only set date if we are setting priority
             actionable_date: priorityFlag ? newActionableDate : sku.actionable_date,
+            actionable_date_updated_at:
+              res.actionable_date_updated_at || new Date().toISOString(),
           };
         }
         return sku;

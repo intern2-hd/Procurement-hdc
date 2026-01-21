@@ -124,6 +124,7 @@ export function SkuSummary({
 
   const totals = useMemo(() => {
     const total = {
+      priority_qty: 0,
       days_gt_45: 0,
       days_30_45: 0,
       days_15_30: 0,
@@ -138,6 +139,7 @@ export function SkuSummary({
     };
 
     filteredData.forEach((row) => {
+      total.priority_qty += (row as any).priority_qty || 0;
       total.days_gt_45 += row.days_gt_45 || 0;
       total.days_30_45 += row.days_30_45 || 0;
       total.days_15_30 += row.days_15_30 || 0;
@@ -264,6 +266,9 @@ export function SkuSummary({
             <TableHead className="font-bold sticky top-[50px] z-20 bg-background">
               SKU
             </TableHead>
+            <TableHead className="text-right font-bold text-yellow-600 sticky top-[50px] z-20 bg-background">
+              Priority Qty
+            </TableHead>
             <TableHead className="text-right font-bold text-destructive sticky top-[50px] z-20 bg-background">
               {"> 45 days"}
             </TableHead>
@@ -305,6 +310,9 @@ export function SkuSummary({
             <TableHead className="w-10"></TableHead>
 
             <TableHead>Total</TableHead>
+            <TableHead className="text-right text-yellow-600">
+              {totals.priority_qty}
+            </TableHead>
             <TableHead className="text-right text-destructive">
               {totals.days_gt_45}
             </TableHead>
@@ -424,6 +432,16 @@ export function SkuSummary({
                       )}
                     </div>
                   </div>
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    "text-right font-bold",
+                    (row as any).priority_qty > 0
+                      ? "text-yellow-700 bg-yellow-100/30" // Stronger highlight for priority
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {(row as any).priority_qty > 0 ? (row as any).priority_qty : "-"}
                 </TableCell>
 
                 {/* Days columns */}

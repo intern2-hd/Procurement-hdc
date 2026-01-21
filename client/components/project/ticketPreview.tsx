@@ -477,12 +477,17 @@ export default function TicketPreview({
 
       const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
       const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
+      const matchesSku = ticket.skus?.some((s) => {
+        const product = allSkus.find((p) => p.id === s.sku_id);
+        return product?.sku?.toLowerCase().includes(normalizedSearch);
+      });
 
       return (
         ticket.project_name?.toLowerCase().includes(normalizedSearch) ||
         ticket.project_id.toString().includes(normalizedSearch) ||
         requester.includes(normalizedSearch) ||
-        owner.includes(normalizedSearch)
+        owner.includes(normalizedSearch) ||
+        matchesSku
       );
     });
 
@@ -509,17 +514,21 @@ export default function TicketPreview({
 
     // ✅ MARKETING TAB
     else if (activeFilter === "marketing") {
-      const marketingTypes = ["NPD", "PMN","Gate-Pass","Customization", "Order",];
+      const marketingTypes = ["NPD", "PMN", "Gate-Pass", "Customization", "Order"];
 
       workingTickets = workingTickets.filter(
         (ticket) =>
           openStatuses.includes(getStatus(ticket)) &&
           marketingTypes.includes(ticket.ticket_type),
       );
-    }
-
-    else if (activeFilter === "customer-query") {
-      const marketingTypes = ["PMN-Customer-Query","Customization-Customer-Query","Gate-Pass-Customer-Query","Order-Customer-Query","NPD-Customer-Query" ];
+    } else if (activeFilter === "customer-query") {
+      const marketingTypes = [
+        "PMN-Customer-Query",
+        "Customization-Customer-Query",
+        "Gate-Pass-Customer-Query",
+        "Order-Customer-Query",
+        "NPD-Customer-Query",
+      ];
 
       workingTickets = workingTickets.filter(
         (ticket) =>
@@ -559,7 +568,7 @@ export default function TicketPreview({
     });
 
     return workingTickets;
-  }, [statusTickets, allUsers, searchTerm, activeFilter, sortConfig]);
+  }, [statusTickets, allUsers, allSkus, searchTerm, activeFilter, sortConfig]);
 
   const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
@@ -818,21 +827,23 @@ export default function TicketPreview({
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-  {(["Bulk", "Inventory", "Marketing", "Customer-Query", "Closed"] as const).map((filter) => (
-    <button
-      key={filter}
-      onClick={() =>
-        // Fixed: Removed trailing commas and pipe errors inside the cast
-        setActiveFilter(
-          filter.toLowerCase() as 
-            | "bulk"
-            | "inventory"
-            | "closed"
-            | "customer-query"
-            | "marketing"
-        )
-      }
-      className={`
+        {(
+          ["Bulk", "Inventory", "Marketing", "Customer-Query", "Closed"] as const
+        ).map((filter) => (
+          <button
+            key={filter}
+            onClick={() =>
+              // Fixed: Removed trailing commas and pipe errors inside the cast
+              setActiveFilter(
+                filter.toLowerCase() as
+                  | "bulk"
+                  | "inventory"
+                  | "closed"
+                  | "customer-query"
+                  | "marketing",
+              )
+            }
+            className={`
         py-2 px-4 text-sm font-medium transition-colors duration-200
         ${
           activeFilter === filter.toLowerCase()
@@ -840,15 +851,15 @@ export default function TicketPreview({
             : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
         }
       `}
-    >
-      {filter} Tickets
-    </button>
-  ))}
-  <div className="flex-grow"></div>
-  <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
-    Total Tickets: {filteredTickets.length}
-  </div>
-</div>
+          >
+            {filter} Tickets
+          </button>
+        ))}
+        <div className="flex-grow"></div>
+        <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
+          Total Tickets: {filteredTickets.length}
+        </div>
+      </div>
 
       {/* Table Section */}
       <div className="border-t border-gray-300 dark:border-gray-700 pt-6">
