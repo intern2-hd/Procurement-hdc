@@ -84,8 +84,10 @@ def upload_po_invoice(user_id, user_role, order_number):
         )
 
         # Temp save
-        ext = files.filename.rsplit(".", 1)[1].lower()
-        unique_name = f"{uuid4().hex}.{ext}"
+        original_filename = files.filename
+        ext = original_filename.rsplit(".", 1)[1].lower() if "." in original_filename else ""
+        clean_base_name = original_filename.rsplit(".", 1)[0].replace(" ", "_")
+        unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
         temp_path = os.path.join(temp_dir, unique_name)

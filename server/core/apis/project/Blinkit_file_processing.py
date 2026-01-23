@@ -83,8 +83,14 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         )
 
         # Save temporarily
-        ext = file.filename.rsplit(".", 1)[1].lower()
-        unique_name = f"{uuid4().hex}.{ext}"
+        original_filename = file.filename
+
+        ext = original_filename.rsplit(".", 1)[1].lower() if "." in original_filename else ""
+
+        clean_base_name = original_filename.rsplit(".", 1)[0].replace(" ", "_")
+
+        unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
+
 
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
@@ -225,6 +231,11 @@ def get_blinkit_file(user_id, user_role, ticket_id):
 def upload_blinkit_pdf(user_id, user_role, file_id):
     try:
         pdf_file = request.files.get("file")
+        original_file = pdf_file.filename if pdf_file else "no file"
+
+        safe_filename = original_file.replace(" ", "_")
+
+
         if not pdf_file:
             return APIResponse.respond({"message": "PDF file not provided"}, 400)
 
@@ -274,7 +285,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
             access_token=token,
             folder_id=pdf_folder_id,
             file_path=temp_path,
-            file_name=pdf_file.filename
+            file_name=safe_filename
         )
 
         public_link = get_public_link(token, uploaded_item_id)
@@ -316,7 +327,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
 
         # New PDF Upload Info
         file_record.uploaded_pdf_url = view_url
-        file_record.uploaded_pdf_filename = pdf_file.filename
+        file_record.uploaded_pdf_filename = safe_filename
         file_record.uploaded_pdf_onedrive_id = uploaded_item_id
 
         # ------------------------------
@@ -347,7 +358,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
                 "pdf": {
                     "view_url": view_url,
                     "download_url": download_url,
-                    "filename": pdf_file.filename,
+                    "filename": safe_filename,
                     "onedrive_id": uploaded_item_id
                 }
             },
@@ -651,6 +662,8 @@ def process_vinculum_invoice(user_id, user_role, file_id):
     """
     try:
         pdf_file = request.files.get("file")
+        original_name = pdf_file.filename if pdf_file else "No file"
+        safe_filename = original_name.replace(" ", "_")
         if not pdf_file:
             return APIResponse.respond({"message": "PDF not provided"}, 400)
 
@@ -684,7 +697,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
             access_token=token,
             folder_id=folder_id,
             file_path=temp_path,
-            file_name=pdf_file.filename
+            file_name=safe_filename
         )
         public_link = get_public_link(token, onedrive_id)
         view_url = public_link["link"]["webUrl"].split("?")[0]
@@ -698,7 +711,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
         # (Same logic as original upload_vinculum_invoice)
         invoice = VinculumInvoice(
             blinkit_file_id=file_id,
-            invoice_filename=pdf_file.filename,
+            invoice_filename=safe_filename,
             invoice_url=view_url,
             invoice_onedrive_id=onedrive_id,
             uploaded_by=user_id

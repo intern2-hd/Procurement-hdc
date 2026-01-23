@@ -20,7 +20,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { UsersService } from "@/middleware";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
-import { Loader2, Search, X, LockOpen, Check } from "lucide-react"; // Import LockOpen for the change button
+import { Loader2, Search, X, LockOpen, Check, Info, Badge } from "lucide-react"; // Import LockOpen for the change button
 import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
@@ -28,6 +28,7 @@ import GrnUploadComponent from "./grn-upload-invoice";
 import PurchaseBookingComponent from "./purchase-booking-componant";
 import { set } from "date-fns";
 import { Checkbox } from "@radix-ui/react-checkbox";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@radix-ui/react-accordion";
 
 
 
@@ -177,7 +178,7 @@ const POSelect = ({
 };
 
 
-const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDeleteInvoice }) => (
+const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDeleteInvoice,showGateEntryBadge }) => (
   <div className="mt-4 space-y-3">
     <p className="font-medium text-sm border-b pb-2 dark:border-gray-700 text-gray-700 dark:text-gray-300">
       {title} ({invoices.length}):
@@ -208,6 +209,19 @@ const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDe
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Uploaded: {formatDateGlobal(inv.created_at)}
             </p>
+
+            {/* Inside the details div, next to the Upload Date */}
+<div className="flex items-center gap-2 mt-1">
+    <p className="text-[10px] text-gray-500 dark:text-gray-400">
+      Uploaded: {formatDateGlobal(inv.created_at)}
+    </p>
+    {/* Show which Gate Entry this belongs to in history list */}
+    {showGateEntryBadge && (
+      <span className="text-[10px] bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400">
+        GE #{inv.gate_entry_id}
+      </span>
+    )}
+</div>
             
             {/* 🚨 CONSOLIDATED GRN DETAILS HERE 🚨 */}
             {(inv.grn_number && inv.grn_date) && (
@@ -264,21 +278,80 @@ const InvoiceManagementSection = ({
   handleInvoiceUpload,
   isInvoiceDialogOpen,
   gateEntryId,
+  invoiceData = [] // Default to empty array
 }) => {
-  const hasInvoices = newlyUploaded.length > 0 || previouslyUploaded.length > 0;
+  const currentInvoices = [...newlyUploaded, ];
+
+  // Filter invoices belonging to this PO but DIFFERENT gate entries
+  const historyInvoices = invoiceData.filter(inv => inv.gate_entry_id !== gateEntryId);
 
   return (
-    <section className="space-y-4 p-4 border rounded-lg dark:border-gray-700">
-      <h3 className="font-semibold text-base">Invoice Management 🧾</h3>
+    <section className="space-y-4 p-4 border rounded-lg dark:border-gray-700 bg-white dark:bg-zinc-950">
+      <div className="flex justify-between items-center">
+        <h3 className="font-bold text-lg">Invoice Management 🧾</h3>
+        <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200">
+          PO Activity
+        </Badge>
+      </div>
 
-      {/* Upload Button */}
-      <Button
-        className="w-full"
+      <Button 
+        className="w-full bg-purple-600 hover:bg-purple-700 text-white transition-colors" 
         disabled={isLocked}
         onClick={() => setIsInvoiceDialogOpen(true)}
       >
-        Upload New Invoice
+        Upload Invoice for Current Entry
       </Button>
+
+      {/* --- SECTION A: CURRENT GATE ENTRY --- */}
+      <div className="space-y-2">
+        <h4 className="text-xs uppercase tracking-wider font-bold text-purple-600 flex items-center gap-2">
+          <div className="w-2 h-2 rounded-full bg-purple-600 animate-pulse" />
+          Current Gate Entry Invoices
+        </h4>
+        {currentInvoices.length > 0 ? (
+          <InvoiceListSection 
+            invoices={currentInvoices} 
+            title="Active" 
+            isLocked={isLocked}
+            deleteLoading={deleteLoading}
+            handleDeleteInvoice={handleDeleteInvoice}
+          />
+        ) : (
+          <div className="p-6 border border-dashed rounded-md text-center bg-gray-50/50 dark:bg-gray-900/20">
+            <p className="text-xs text-gray-500">No invoices attached to this specific gate entry yet.</p>
+          </div>
+        )}
+      </div>
+
+      {/* --- SECTION B: PO HISTORY (Collapsible) --- */}
+      {historyInvoices.length > 0 && (
+        <Accordion type="single" collapsible className="w-full border-t border-gray-100 dark:border-gray-800 pt-2">
+          <AccordionItem value="history" className="border-none">
+            <AccordionTrigger className="hover:no-underline py-2 opacity-70 hover:opacity-100 transition-opacity">
+              <span className="text-sm font-medium text-gray-500 flex items-center gap-2">
+                <label className="w-4 h-4" />
+                Other Invoices for this PO ({historyInvoices.length})
+              </span>
+            </AccordionTrigger>
+            <AccordionContent>
+              <div className="space-y-4 bg-gray-50 dark:bg-zinc-900/50 p-3 rounded-xl border dark:border-gray-800">
+                <InvoiceListSection 
+                  title="Historical"
+                  invoices={historyInvoices}
+                  isLocked={true} // Locked because these belong to other entries
+                  deleteLoading={deleteLoading}
+                  handleDeleteInvoice={handleDeleteInvoice}
+                  showGateEntryBadge={true} // New prop to show which GE it belongs to
+                />
+                <div className="flex items-start gap-2 text-[10px] text-zinc-400 bg-white dark:bg-zinc-800 p-2 rounded border dark:border-gray-700">
+                  <Info className="w-3 h-3 mt-0.5 flex-shrink-0" />
+                  <span>These invoices were uploaded in previous Gate Entries. They are shown here for reference to avoid duplicate processing.</span>
+                </div>
+              </div>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      )}
 
       {/* Upload Dialog */}
       <InvoiceDialog
@@ -287,38 +360,6 @@ const InvoiceManagementSection = ({
         onUpload={handleInvoiceUpload}
         gateEntryId={gateEntryId}
       />
-
-      {/* --- Invoice Lists --- */}
-      {hasInvoices ? (
-        <>
-          {/* Newly Uploaded Invoices List */}
-          {newlyUploaded.length > 0 && (
-            <InvoiceListSection
-              title="Newly Uploaded Invoices "
-              invoices={newlyUploaded}
-              isLocked={isLocked}
-              deleteLoading={deleteLoading}
-              handleDeleteInvoice={handleDeleteInvoice}
-            />
-          )}
-
-          {/* Previously Uploaded Invoices List */}
-          {previouslyUploaded.length > 0 && (
-            <InvoiceListSection
-              title="Previously Uploaded Invoices"
-              invoices={previouslyUploaded}
-              isLocked={isLocked}
-              deleteLoading={deleteLoading}
-              handleDeleteInvoice={handleDeleteInvoice}
-            />
-          )}
-        </>
-      ) : (
-        // No Invoices Uploaded Yet
-        <p className="text-center text-sm text-gray-500 dark:text-gray-400">
-          No invoices uploaded for this Purchase Order yet.
-        </p>
-      )}
     </section>
   );
 };
@@ -1016,6 +1057,7 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
                 handleInvoiceUpload={handleInvoiceUpload} 
                 isInvoiceDialogOpen={isInvoiceDialogOpen} 
                 gateEntryId={entry?.id}
+                invoiceData={invoiceData}
              />
           </div>
         ) : null}
@@ -1038,6 +1080,7 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
             handleInvoiceUpload={handleInvoiceUpload} 
             isInvoiceDialogOpen={isInvoiceDialogOpen} 
             gateEntryId={entry?.id}
+            invoiceData={invoiceData}
         />
       </div>
     )}
