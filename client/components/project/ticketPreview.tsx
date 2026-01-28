@@ -309,6 +309,8 @@ export default function TicketPreview({
           "Bulk",
           "PMN",
           "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
           "Customization",
         ].includes(selectedTicket?.ticket_type || "") &&
         selectedTicket?.assigned_department === "Production";

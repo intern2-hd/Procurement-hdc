@@ -1567,7 +1567,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         email_sku_list = []
         is_completion_production = (
             ticket.ticket_type
-            in ["Inventory", "Pendency", "PMN", "PMN-Customer-Query", "Customization"]
+            in ["Inventory", "Pendency", "PMN", "PMN-Customer-Query", "Customization","Order-Customer-Query","Customization-Customer-Query"]
             and ticket.assigned_department == "Production"
         )
 
@@ -1595,6 +1595,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     "Bulk",
                     "PMN",
                     "PMN-Customer-Query",
+                    "Order-Customer-Query",
+                    "Customization-Customer-Query",
                     "Customization",
                 ]
             )
@@ -1649,6 +1651,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 "PMN",
                 "Customization",
                 "PMN-Customer-Query",
+                "Order-Customer-Query",
+                "Customization-Customer-Query"
             ]
             and ticket.status not in ["Completed", "Cancelled"]
             and len(email_sku_list) > 0

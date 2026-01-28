@@ -1203,6 +1203,8 @@ export default function PreviewSubTicket({
           selectedTicket?.ticket_type === "Pendency" ||
           selectedTicket?.ticket_type === "PMN" ||
           selectedTicket?.ticket_type === "PMN-Customer-Query" ||
+          selectedTicket?.ticket_type === "Order-Customer-Query" ||
+          selectedTicket?.ticket_type === "Customization-Customer-Query" ||
           selectedTicket?.ticket_type === "Customization";
         const isLocked = Boolean(selectedTicket?.is_locked);
 
