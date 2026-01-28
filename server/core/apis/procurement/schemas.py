@@ -43,6 +43,7 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
         load_instance = True
         include_relationships = True
 
+    is_priority = fields.Boolean(dump_only=True)
     id = ma.auto_field()
     owner = ma.auto_field()
     date = ma.auto_field()
@@ -82,6 +83,7 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
         include_relationships = False  # critical: no joins
 
     # explicitly include only what you need for the list page
+    is_priority = fields.Boolean(dump_only=True)
     id = ma.auto_field()
     owner = ma.auto_field()
     date = ma.auto_field()
@@ -473,6 +475,7 @@ class PRSchema(ma.SQLAlchemyAutoSchema):
         include_fk = True
         include_relationships = True  # make sure relationships get serialized
 
+    is_priority = ma.auto_field()
     id = ma.auto_field()
     owner = ma.auto_field()
     is_new = ma.auto_field()
@@ -512,6 +515,12 @@ class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     qty = ma.auto_field()
     delivery_date = ma.auto_field()
     remarks = ma.auto_field()
+    available_stock = fields.Int(dump_only=True)
+    drr = fields.Float(dump_only=True)
+    max_stock = fields.Int(dump_only=True)
+    lead_time = fields.Int(dump_only=True)
+    value_tag = fields.Str(dump_only=True)
+    utilization_tag = fields.Str(dump_only=True)
 
 
 # import these for creating dump dbs

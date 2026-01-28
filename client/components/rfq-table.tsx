@@ -27,7 +27,7 @@ type RFQTableProps = {
 };
 
 const getVendorColumns = (
-  router: ReturnType<typeof useRouter>
+  router: ReturnType<typeof useRouter>,
 ): ColumnDef<RFQ>[] => [
   {
     id: "view",
@@ -74,7 +74,26 @@ const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<RFQ>[] => [
   },
   {
     accessorKey: "id",
+    // Use a centered header to match the centered content
     header: sortHeader("RFQ ID"),
+    cell: ({ row }) => {
+      const id = row.original.id;
+      // This is the new field coming from your updated Python API
+      const isPriority = row.original.is_priority;
+
+      return (
+        <div className="grid grid-cols-[1fr_50px] items-center gap-2 mx-auto w-fit min-w-[100px]">
+          <span className="text-right">{id}</span>
+          <div className="flex items-center">
+            {isPriority && (
+              <span className="bg-red-100 text-red-700 text-[9px] px-1.5 py-0.5 rounded-full border border-red-200 animate-pulse font-black uppercase whitespace-nowrap">
+                Urgent
+              </span>
+            )}
+          </div>
+        </div>
+      );
+    },
   },
   {
     accessorKey: "owner",

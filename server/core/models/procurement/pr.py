@@ -17,6 +17,7 @@ class PR(db.Model):
     pr_reviewed_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     pr_approved_date = db.Column(db.Date(), nullable=True)
     pr_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    is_priority = db.Column(db.Boolean, nullable=False, default=False, index=True)
 
     created_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=False, index=True
@@ -155,3 +156,38 @@ class PR(db.Model):
         )
 
         return {row["prid"]: row["mr_raised"] for row in results}
+
+    @classmethod
+    def get_po_release_status_for_prs(cls, pr_ids):
+        """
+        Returns: {prid: True/False}
+        True  = All SKUs have an associated MR AND all those MRs have a po_drive_id
+        False = Any SKU is missing an MR OR any linked MR is missing a po_drive_id
+        """
+        from core.models.procurement.mr import MR  # Local import to avoid circle
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+
+        results = (
+            db.session.execute(
+                text(
+                    """
+                    SELECT
+                        spb.prid,
+                        CASE
+                            WHEN COUNT(*) = SUM(CASE WHEN m.po_drive_id IS NOT NULL THEN 1 ELSE 0 END)
+                            THEN TRUE
+                            ELSE FALSE
+                        END AS po_released
+                    FROM sku_pr_bifurcation spb
+                    LEFT JOIN mr m ON spb.mrid = m.id
+                    WHERE spb.prid = ANY(:prids)
+                    GROUP BY spb.prid
+                    """
+                ),
+                {"prids": pr_ids},
+            )
+            .mappings()
+            .all()
+        )
+
+        return {row["prid"]: row["po_released"] for row in results}

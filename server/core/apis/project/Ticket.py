@@ -1,6 +1,6 @@
 from core.apis.project.schema import ticket_schema
 
-from core.models.Project.Ticket import Ticket,TicketAttachment
+from core.models.Project.Ticket import Ticket, TicketAttachment
 from flask import Response
 
 # from core.__init__ import socketio
@@ -14,8 +14,7 @@ from core.libs.helpers import (
     send_inventory_update_email,
     send_status_update_email,
     send_sent_sku_info_email,
-    customization_ticket_email
-    
+    customization_ticket_email,
 )
 
 
@@ -129,10 +128,9 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
     return max(0, available_qty)  # Ensure it doesn't return negative
 
 
-
-
-
-def validate_product_requirements(product: Product,is_amazon_fba=False,is_blinkit=False,is_pmn=False):
+def validate_product_requirements(
+    product: Product, is_amazon_fba=False, is_blinkit=False, is_pmn=False
+):
     missing = []
 
     if is_blinkit:
@@ -144,19 +142,19 @@ def validate_product_requirements(product: Product,is_amazon_fba=False,is_blinki
 
     # 2. Amazon FBA & PMN Checks (COGS)
     # We check COGS if it's Amazon-FBA OR if it's a PMN ticket
-    if is_amazon_fba :
+    if is_amazon_fba:
         if product.cogs is None or product.cogs <= 0:
             missing.append("COGS (Cost of Goods Sold)")
     if is_pmn:
-        if product.cogs is None or product.cogs <=0:
+        if product.cogs is None or product.cogs <= 0:
             missing.append("COGS (Cost of Goods Sold)")
-
-
 
     return missing
 
 
-def upload_ticket_attachment_to_onedrive(file, ticket_id, folder_name="ticket_attachments"):
+def upload_ticket_attachment_to_onedrive(
+    file, ticket_id, folder_name="ticket_attachments"
+):
     """
     Standardizes the upload process for ticket images and voice notes.
     """
@@ -185,7 +183,7 @@ def upload_ticket_attachment_to_onedrive(file, ticket_id, folder_name="ticket_at
 
         # Get public link
         view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
-        
+
         # Cleanup local file
         if os.path.exists(temp_path):
             os.remove(temp_path)
@@ -193,7 +191,7 @@ def upload_ticket_attachment_to_onedrive(file, ticket_id, folder_name="ticket_at
         return view_url
     except Exception as e:
         print(f"❌ Upload failed: {str(e)}")
-        return None    
+        return None
 
 
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
@@ -203,7 +201,7 @@ def ticket_creation(user_id, user_role):
     tickets_json = request.form.get("tickets_data")
     if not tickets_json:
         return APIResponse.respond({"message": "No ticket data provided"}, 400)
-    
+
     tickets_data = json.loads(tickets_json)
     created_tickets = []
 
@@ -221,11 +219,23 @@ def ticket_creation(user_id, user_role):
             assigned_department = data.get("Assigned_department")
 
             # Shared logic for Bulk/PMN/Customization
-            shipped_to_state_id = data.get("shipped_to_state_id") if ticket_type in ["Bulk", "PMN", "Customization"] else None
-            shipped_to_city = data.get("shipped_to_city") if ticket_type in ["Bulk", "PMN", "Customization"] else None
-            
+            shipped_to_state_id = (
+                data.get("shipped_to_state_id")
+                if ticket_type in ["Bulk", "PMN", "Customization"]
+                else None
+            )
+            shipped_to_city = (
+                data.get("shipped_to_city")
+                if ticket_type in ["Bulk", "PMN", "Customization"]
+                else None
+            )
+
             channel = data.get("channel") if ticket_type == "Bulk" else None
-            hamleys_store_id = data.get("hamleys_store_id") if (ticket_type == "Bulk" and channel == "Hamleys-Stores") else None
+            hamleys_store_id = (
+                data.get("hamleys_store_id")
+                if (ticket_type == "Bulk" and channel == "Hamleys-Stores")
+                else None
+            )
 
             # Customer Info (for PMN and Customization)
             customer_name = data.get("customer_name")
@@ -234,7 +244,9 @@ def ticket_creation(user_id, user_role):
             customer_phone = data.get("customer_phone")
 
             if not owner_id:
-                return APIResponse.respond({"message": f"Owner is required for ticket at row {index + 1}"}, 400)
+                return APIResponse.respond(
+                    {"message": f"Owner is required for ticket at row {index + 1}"}, 400
+                )
 
             # Create the Ticket Object
             ticket = Ticket(
@@ -255,7 +267,7 @@ def ticket_creation(user_id, user_role):
                 customer_name=customer_name,
                 customer_address=customer_address,
                 customer_pincode=customer_pincode,
-                customer_phone=customer_phone
+                customer_phone=customer_phone,
             )
 
             db.session.add(ticket)
@@ -271,26 +283,28 @@ def ticket_creation(user_id, user_role):
                             ticket_id=ticket.project_id,
                             file_url=url,
                             file_name=img.filename,
-                            file_type='image',
-                            uploaded_by=user_id
+                            file_type="image",
+                            uploaded_by=user_id,
                         )
-                        print("image aatchment",attachment)
+                        print("image aatchment", attachment)
                         db.session.add(attachment)
 
             # --- HANDLE VOICE NOTE ---
             voice_file = request.files.get(f"voice_{index}")
             if voice_file and voice_file.filename:
                 # We use a different folder name for organization
-                v_url = upload_ticket_attachment_to_onedrive(voice_file, ticket.project_id, "ticket_voice_notes")
+                v_url = upload_ticket_attachment_to_onedrive(
+                    voice_file, ticket.project_id, "ticket_voice_notes"
+                )
                 if v_url:
                     voice_attachment = TicketAttachment(
                         ticket_id=ticket.project_id,
                         file_url=v_url,
                         file_name="VoiceInstruction.wav",
-                        file_type='voice_message',
-                        uploaded_by=user_id
+                        file_type="voice_message",
+                        uploaded_by=user_id,
                     )
-                    print("voice attachment ",voice_attachment)
+                    print("voice attachment ", voice_attachment)
                     db.session.add(voice_attachment)
 
             created_tickets.append(ticket)
@@ -324,15 +338,25 @@ def ticket_creation(user_id, user_role):
                 continue
 
             # Default recipients
-            recipients = [recipient_email,"varun.sahal1@hairdramacompany.com",requester_email,"sabina.shaikh@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","banshi.makadiya@hairdramacompany.com","aarti@hairdramacompany.com","intern2@hairdramacompany.com","nagji@hairdramacompany.com"]
+            recipients = [
+                recipient_email,
+                "varun.sahal1@hairdramacompany.com",
+                requester_email,
+                "sabina.shaikh@hairdramacompany.com",
+                "kusum.chauhan@hairdramacompany.com",
+                "banshi.makadiya@hairdramacompany.com",
+                "aarti@hairdramacompany.com",
+                "intern2@hairdramacompany.com",
+                "nagji@hairdramacompany.com",
+            ]
             # recipients = [recipient_email,requester_email,"intern1@hairdramacompany.com"]
             # --- BRANCH FOR CUSTOMIZATION TICKETS ---
             if ticket.ticket_type == "Customization":
                 # Add specific department or requester email if different
-                # recipients.append("customization-team@company.com") 
-                
+                # recipients.append("customization-team@company.com")
+
                 subject = f"🛠️ New Customization Request | #{ticket.project_id} | {ticket.project_name}"
-                
+
                 # We pass the ticket object which now has the .attachments relationship
                 html = customization_ticket_email(ticket, created_by_name)
             else:
@@ -492,13 +516,12 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
                 # Check Blinkit Requirements
                 missing_fields = validate_product_requirements(
-                    product, 
-                    is_blinkit=is_blinkit, 
-                    is_amazon_fba=is_amazon_fba, 
-                    is_pmn=is_pmn
-                    
+                    product,
+                    is_blinkit=is_blinkit,
+                    is_amazon_fba=is_amazon_fba,
+                    is_pmn=is_pmn,
                 )
-                
+
                 if missing_fields:
                     errors.append(f"Missing required data: {', '.join(missing_fields)}")
 
@@ -978,7 +1001,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
             # Fetch User objects to get emails
             updater_user = db.session.get(User, user_id)
             owner_user = db.session.get(User, ticket.owner_id)
-            requester_user = db.session.get(User,ticket.requester_id)
+            requester_user = db.session.get(User, ticket.requester_id)
 
             if updater_user and updater_user.email:
                 recipient_emails.append(updater_user.email)
@@ -986,7 +1009,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
                 recipient_emails.append(owner_user.email)
             # Add requester email (You fetched it, now add it!)
             if requester_user and requester_user.email:
-                recipient_emails.append(requester_user.email)    
+                recipient_emails.append(requester_user.email)
 
             # 2. Add Placeholder if Inventory + Production
             if (
@@ -1002,8 +1025,11 @@ def update_ticket_status(user_id, user_role, ticket_id):
                 and ticket.assigned_department == "Production"
                 and new_status in ["Completed", "Cancelled"]
             ):
-                placeholder_email = "nagji@hairdramacompany.com"
-                recipient_emails.append(placeholder_email)
+                placeholder_emails = [
+                    "nagji@hairdramacompany.com",
+                    "sabina.shaikh@hairdramacompany.com",
+                ]
+            recipient_emails.extend(placeholder_emails)
 
             # 3. Remove duplicates and send
             final_list = list(set(recipient_emails))
@@ -1471,6 +1497,7 @@ def direct_update_status():
                         ]
                     ):
                         recipients.add("nagji@hairdramacompany.com")
+                        recipients.add("sabina.shaikh@hairdramacompany.com")
 
                     if recipients:
                         send_status_update_email(

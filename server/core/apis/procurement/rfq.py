@@ -23,12 +23,22 @@ rfq_resources = Blueprint("rfq_resources", __name__)
 @role_required([1, 2, 7])
 @cache.cached(timeout=900, key_prefix="all_rfqs")
 def list_all_rfq(user_id, user_role):
-    """List all RFQs."""
     try:
-        rfq = RFQ.get_all()
-        if not rfq:
+        # 1. Use the new join query
+        results = RFQ.get_all_with_priority()
+
+        if not results:
             return APIResponse.respond({"message": "No RFQ in the Database"}, 403)
-        return APIResponse.respond(rfqs_schema.dump(rfq), 200)
+
+        # 2. Format the data so 'is_priority' is added to each RFQ object
+        rfq_list = []
+        for rfq_obj, priority_flag in results:
+            # Use many=False explicitly to tell Marshmallow this is ONE object, not a list
+            data = rfqs_schema.dump(rfq_obj, many=False)
+            data["is_priority"] = priority_flag
+            rfq_list.append(data)
+
+        return APIResponse.respond(rfq_list, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -38,12 +48,47 @@ def list_all_rfq(user_id, user_role):
 @role_required([1, 2, 7])
 @cache.cached(timeout=900, key_prefix="new_rfqs")
 def list_new_rfq(user_id, user_role):
-    """List new RFQs."""
+    """List new RFQs with Priority status."""
     try:
-        rfq = RFQ.get_new()
-        if not rfq:
+        # 1. Fetch the 'New' RFQs using your existing method
+        rfqs = RFQ.get_new()
+
+        if not rfqs:
             return APIResponse.respond({"message": "No RFQ in the Database"}, 204)
-        return APIResponse.respond(rfqs_schema.dump(rfq), 200)
+
+        # 2. Get the priority status for these specific RFQs
+        # We extract IDs to fetch priority in one go
+        rfq_ids = [r.id for r in rfqs]
+
+        # Use a helper or the join logic to get priorities
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.pr import PR
+
+        priority_results = (
+            db.session.query(
+                SkuPRBifurcation.rfqid,
+                db.func.bool_or(PR.is_priority).label("is_priority"),
+            )
+            .join(PR, PR.id == SkuPRBifurcation.prid)
+            .filter(SkuPRBifurcation.rfqid.in_(rfq_ids))
+            .group_by(SkuPRBifurcation.rfqid)
+            .all()
+        )
+
+        # Create a lookup dictionary: {rfq_id: True/False}
+        priority_map = {row.rfqid: row.is_priority for row in priority_results}
+
+        # 3. Format the data for the frontend
+        rfq_list = []
+        for rfq_obj in rfqs:
+            # many=False ensures we don't get the 'object is not iterable' error
+            data = rfqs_schema.dump(rfq_obj, many=False)
+            # Default to False if not found in priority_map
+            data["is_priority"] = priority_map.get(rfq_obj.id, False)
+            rfq_list.append(data)
+
+        return APIResponse.respond(rfq_list, 200)
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -152,14 +197,14 @@ def create(user_id, user_role):
                 {"rfqid": rfqid, "unique_id": unique_id},
             )
 
-        for vendor_id in vendor_ids:
-            vendor = User.get_by_id(vendor_id)
-            if vendor and vendor.phone_number:
-                send_whatsapp_message(
-                    phone_number=vendor.phone_number,
-                    vendor_name=vendor.name,
-                    rfq_id=rfqid,
-                )
+        # for vendor_id in vendor_ids:
+        #     vendor = User.get_by_id(vendor_id)
+        #     if vendor and vendor.phone_number:
+        #         send_whatsapp_message(
+        #             phone_number=vendor.phone_number,
+        #             vendor_name=vendor.name,
+        #             rfq_id=rfqid,
+        #         )
 
         db.session.commit()
         cache.delete("all_rfqs")

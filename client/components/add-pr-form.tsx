@@ -47,6 +47,7 @@ import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogHeader } from "./ui/dialog";
 import BOMForm from "./product-creation-boming";
 import { formatDistanceToNow } from "date-fns";
+import { cn } from "@/lib/utils";
 
 import JobBomSelectionDialog from "./job_work_bom";
 
@@ -72,6 +73,7 @@ const OtherJobWorkSchema = z.object({
 });
 
 const prFormSchema = z.object({
+  is_priority: z.boolean().default(false),
   sku_bifurcation: z
     .array(
       z.object({
@@ -140,6 +142,48 @@ interface AddPRProps {
 }
 
 type prForm = z.infer<typeof prFormSchema>;
+const getStockStatus = (product: any) => {
+  const { available_stock, drr, max_stock, lead_time } = product;
+
+  const avail = available_stock ?? 0;
+  const drrVal = drr ?? 0;
+  const maxVal = max_stock ?? 0;
+  const ltVal = lead_time ?? 14;
+
+  // ---------- LIQUIDATION ----------
+  if (maxVal > 0 && avail > maxVal) {
+    if (drrVal > 0) {
+      const daysLeft = avail / drrVal;
+
+      if (daysLeft > ltVal + 10) {
+        return {
+          label: "Liquidation",
+          color: "bg-red-600 border-red-400",
+        };
+      }
+    } else {
+      // DRR = 0 + over max = dead stock
+      return {
+        label: "Liquidation",
+        color: "bg-red-600 border-red-400",
+      };
+    }
+  }
+
+  // ---------- LOW STOCK ----------
+  if (drrVal > 0) {
+    const daysLeft = avail / drrVal;
+
+    if (daysLeft <= ltVal + 3) {
+      return {
+        label: "Low Stock",
+        color: "bg-orange-500 border-orange-400",
+      };
+    }
+  }
+
+  return null;
+};
 
 export default function AddPRForm({
   allSkus,
@@ -249,6 +293,7 @@ export default function AddPRForm({
 
   // Default form state
   const defaultFormState: Partial<prForm> = {
+    is_priority: false,
     sku_bifurcation: [createDefaultSkuItem()],
     extra_charges_bifurcation: [createDefaultExtraChargeItem()],
     other_job_work: [],
@@ -337,10 +382,11 @@ export default function AddPRForm({
     setIsSubmitting(true);
 
     try {
-      const { other_job_work, ...mainPrData } = values;
+      const { other_job_work, is_priority, ...mainPrData } = values;
 
       const prPayload = {
         ...mainPrData,
+        is_priority: is_priority || false,
         sku_bifurcation: mainPrData.sku_bifurcation.map((sku) => ({
           ...sku,
           delivery_date: convertDBDateFormat(sku.delivery_date),
@@ -480,7 +526,7 @@ export default function AddPRForm({
     });
   };
 
-  const skuBifurcation = form.watch("sku_bifurcation");
+  // const skuBifurcation = form.watch("sku_bifurcation");
   const calculateTotalAmount = () => {
     let total_amount = 0;
 
@@ -587,6 +633,38 @@ export default function AddPRForm({
         onSubmit={form.handleSubmit(onSubmit, onError)}
         className="space-y-8 m-4"
       >
+        {/* PR Level Settings - Top of Form */}
+        <div className="flex items-center justify-between p-4 mb-6 bg-slate-50 border rounded-lg dark:bg-slate-900 shadow-sm">
+          <div className="text-sm font-medium text-slate-500 uppercase tracking-wider">
+            New Purchase Requisition
+          </div>
+
+          <FormField
+            control={form.control}
+            name="is_priority"
+            render={({ field }) => (
+              <FormItem className="flex flex-row items-center space-x-3 space-y-0">
+                <FormLabel className="text-sm font-bold cursor-pointer">
+                  Mark as High Priority?
+                </FormLabel>
+                <FormControl>
+                  <input
+                    type="checkbox"
+                    className="w-5 h-5 rounded border-gray-300 text-red-600 focus:ring-red-500 accent-red-600 cursor-pointer"
+                    // Use || false to ensure it never passes undefined to the input
+                    checked={field.value || false}
+                    onChange={field.onChange}
+                  />
+                </FormControl>
+                {field.value && (
+                  <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full animate-pulse font-black uppercase">
+                    Urgent
+                  </span>
+                )}
+              </FormItem>
+            )}
+          />
+        </div>
         {/* SKU Bifurcation Section */}
         <div className="space-y-4">
           <h3 className="text-lg font-medium">SKU Bifurcation</h3>
@@ -650,16 +728,65 @@ export default function AddPRForm({
                     `sku_bifurcation.${index}.sku`,
                   );
                   const selectedSku = skuLookup[currentSkuValue];
+
                   if (selectedSku && selectedSku.id) {
+                    const status = getStockStatus(selectedSku);
+
                     return (
-                      <Link
-                        href={`/product-master/products/${selectedSku.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm text-blue-600 hover:underline mt-1 inline-block"
-                      >
-                        View Product Details
-                      </Link>
+                      <div className="flex flex-col gap-y-1 mt-1.5 ml-1">
+                        <div className="flex flex-wrap gap-x-1.5 gap-y-1 items-center">
+                          {/* 1. Stock Status Tag (Liquidation / Low Stock) */}
+                          {status && (
+                            <span
+                              className={cn(
+                                "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                status.label === "Liquidation"
+                                  ? "bg-red-600 border-red-400"
+                                  : "bg-orange-500 border-orange-400",
+                              )}
+                            >
+                              {status.label}
+                            </span>
+                          )}
+
+                          {/* 2. Utilization Tag Styling */}
+                          {selectedSku.utilization_tag && (
+                            <span
+                              className={cn(
+                                "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                selectedSku.utilization_tag === "HIGH"
+                                  ? "bg-green-600 border-green-400"
+                                  : "bg-orange-500 border-orange-400",
+                              )}
+                            >
+                              U: {selectedSku.utilization_tag}
+                            </span>
+                          )}
+
+                          {/* 3. Value Tag Styling (The one you provided) */}
+                          {selectedSku.value_tag && (
+                            <span
+                              className={cn(
+                                "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                selectedSku.value_tag === "HIGH"
+                                  ? "bg-green-600 border-green-500"
+                                  : "bg-orange-500 border-orange-400",
+                              )}
+                            >
+                              V: {selectedSku.value_tag}
+                            </span>
+                          )}
+                        </div>
+
+                        <Link
+                          href={`/product-master/products/${selectedSku.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[10px] text-blue-500 hover:text-blue-700 hover:underline inline-block w-fit font-medium"
+                        >
+                          View Product Details
+                        </Link>
+                      </div>
                     );
                   }
                   return null;
@@ -722,7 +849,6 @@ export default function AddPRForm({
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select Delivery Date"
-                        
                       />
                       <FormMessage />
                     </FormItem>

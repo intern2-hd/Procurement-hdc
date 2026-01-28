@@ -28,6 +28,7 @@ import {
   CarouselNext,
   CarouselPrevious,
 } from "./ui/carousel";
+import { cn } from "@/lib/utils";
 import { mrForm, getFilteredSkuOptions, AddMRProps } from "./add-mr-form"; // Import necessary types and logic
 
 // --- Component Props Definition ---
@@ -51,6 +52,49 @@ interface MrSkuBifurcationRowProps {
   setOpenDialogIndex: (index: number | null) => void;
 }
 
+const getStockStatus = (product: any) => {
+  const { available_stock, drr, max_stock, lead_time } = product;
+
+  const avail = available_stock ?? 0;
+  const drrVal = drr ?? 0;
+  const maxVal = max_stock ?? 0;
+  const ltVal = lead_time ?? 14;
+
+  // ---------- LIQUIDATION ----------
+  if (maxVal > 0 && avail > maxVal) {
+    if (drrVal > 0) {
+      const daysLeft = avail / drrVal;
+
+      if (daysLeft > ltVal + 10) {
+        return {
+          label: "Liquidation",
+          color: "bg-red-600 border-red-400",
+        };
+      }
+    } else {
+      // DRR = 0 + over max = dead stock
+      return {
+        label: "Liquidation",
+        color: "bg-red-600 border-red-400",
+      };
+    }
+  }
+
+  // ---------- LOW STOCK ----------
+  if (drrVal > 0) {
+    const daysLeft = avail / drrVal;
+
+    if (daysLeft <= ltVal + 3) {
+      return {
+        label: "Low Stock",
+        color: "bg-orange-500 border-orange-400",
+      };
+    }
+  }
+
+  return null;
+};
+
 // --- The Memoized Row Component ---
 const MrSkuBifurcationRowComponent = ({
   index,
@@ -73,6 +117,7 @@ const MrSkuBifurcationRowComponent = ({
   const currentRfqId = form.watch(`sku_bifurcation.${index}.rfqid`);
   const currentSkuCode = form.watch(`sku_bifurcation.${index}.sku`); // SKU code string for display/lookup
   const formFields = form.getValues("sku_bifurcation");
+  const currentLineItemId = form.watch(`sku_bifurcation.${index}.pr_line_item_id`);
 
   // 2. Memoize filtered SKU options (runs only when PR/RFQ changes)
   const filteredSkuOptions = useMemo(() => {
@@ -86,6 +131,11 @@ const MrSkuBifurcationRowComponent = ({
       formFields,
     );
   }, [currentPrId, currentRfqId, index, pendingMRs, formFields]);
+  const selectedSkuData = useMemo(() => {
+    if (!currentPrId || !currentLineItemId) return null;
+    const pr = pendingMRs.find((p) => p.prid === currentPrId);
+    return pr?.skus.find((s) => s.id === Number(currentLineItemId));
+  }, [currentPrId, currentLineItemId, pendingMRs]);
 
   // 3. Data lookups for Inventory/Images rely only on the SKU code
   const inventoryData = inventoryLookup[currentSkuCode];
@@ -253,6 +303,52 @@ const MrSkuBifurcationRowComponent = ({
             </FormItem>
           )}
         />
+        {selectedSkuData && (
+          <div className="flex flex-wrap gap-1 mt-1.5 ml-1">
+            {/* Stock Status Tag */}
+            {(() => {
+              const status = getStockStatus(selectedSkuData);
+              return status ? (
+                <span
+                  className={cn(
+                    "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                    status.color,
+                  )}
+                >
+                  {status.label}
+                </span>
+              ) : null;
+            })()}
+
+            {/* Utilization Tag */}
+            {selectedSkuData.utilization_tag && (
+              <span
+                className={cn(
+                  "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                  selectedSkuData.utilization_tag === "HIGH"
+                    ? "bg-green-600 border-green-400"
+                    : "bg-orange-500 border-orange-400",
+                )}
+              >
+                U: {selectedSkuData.utilization_tag}
+              </span>
+            )}
+
+            {/* Value Tag */}
+            {selectedSkuData.value_tag && (
+              <span
+                className={cn(
+                  "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                  selectedSkuData.value_tag === "HIGH"
+                    ? "bg-green-600 border-green-500"
+                    : "bg-orange-500 border-orange-400",
+                )}
+              >
+                V: {selectedSkuData.value_tag}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4. UOM */}

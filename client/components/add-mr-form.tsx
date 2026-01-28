@@ -735,8 +735,9 @@ export default function AddMRForm({
     return pendingMRs.map((pr) => {
       const rfqOptions = getRfqOptions(pr.prid, -1);
       const isPrExhausted = rfqOptions.every((r) => r.disabled);
+      const label = pr.is_urgent ? `${pr.prid} - URGENT` : `${pr.prid}`;
       return {
-        label: String(pr.prid),
+        label: label,
         value: String(pr.prid),
         disabled: isPrExhausted,
       };
