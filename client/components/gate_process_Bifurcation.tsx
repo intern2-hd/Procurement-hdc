@@ -178,7 +178,7 @@ const POSelect = ({
 };
 
 
-const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDeleteInvoice,showGateEntryBadge }) => (
+const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDeleteInvoice,showGateEntryBadge,gateEntryNo }) => (
   <div className="mt-4 space-y-3">
     <p className="font-medium text-sm border-b pb-2 dark:border-gray-700 text-gray-700 dark:text-gray-300">
       {title} ({invoices.length}):
@@ -218,7 +218,7 @@ const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDe
     {/* Show which Gate Entry this belongs to in history list */}
     {showGateEntryBadge && (
       <span className="text-[10px] bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400">
-        GE #{inv.gate_entry_id}
+        GE #{gateEntryNo}
       </span>
     )}
 </div>
@@ -277,6 +277,7 @@ const InvoiceManagementSection = ({
   setIsInvoiceDialogOpen,
   handleInvoiceUpload,
   isInvoiceDialogOpen,
+  gateEntryNo,
   gateEntryId,
   invoiceData = [] // Default to empty array
 }) => {
@@ -315,6 +316,7 @@ const InvoiceManagementSection = ({
             isLocked={isLocked}
             deleteLoading={deleteLoading}
             handleDeleteInvoice={handleDeleteInvoice}
+            gateEntryNo={gateEntryNo}
           />
         ) : (
           <div className="p-6 border border-dashed rounded-md text-center bg-gray-50/50 dark:bg-gray-900/20">
@@ -341,6 +343,7 @@ const InvoiceManagementSection = ({
                   isLocked={true} // Locked because these belong to other entries
                   deleteLoading={deleteLoading}
                   handleDeleteInvoice={handleDeleteInvoice}
+                  gateEntryNo={gateEntryNo}
                   showGateEntryBadge={true} // New prop to show which GE it belongs to
                 />
                 <div className="flex items-start gap-2 text-[10px] text-zinc-400 bg-white dark:bg-zinc-800 p-2 rounded border dark:border-gray-700">
@@ -359,6 +362,7 @@ const InvoiceManagementSection = ({
         setOpen={setIsInvoiceDialogOpen}
         onUpload={handleInvoiceUpload}
         gateEntryId={gateEntryId}
+        gateEntryNo={gateEntryNo}
       />
     </section>
   );
@@ -400,6 +404,7 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
     po_number: entry?.po_number || "",
     remarks: entry?.remarks || "",
     gateEntryId: entry?.id || null,
+    gateEntryNo: entry?.gate_entry_no || null,
     grn_number: entry?.grn_number || "",
     purchase_booking_number: entry?.purchase_booking_number || "",
   });
@@ -1057,6 +1062,7 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
                 handleInvoiceUpload={handleInvoiceUpload} 
                 isInvoiceDialogOpen={isInvoiceDialogOpen} 
                 gateEntryId={entry?.id}
+                gateEntryNo={entry?.gate_entry_no}
                 invoiceData={invoiceData}
              />
           </div>
@@ -1080,6 +1086,7 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
             handleInvoiceUpload={handleInvoiceUpload} 
             isInvoiceDialogOpen={isInvoiceDialogOpen} 
             gateEntryId={entry?.id}
+            gateEntryNo={entry?.gate_entry_no}
             invoiceData={invoiceData}
         />
       </div>
