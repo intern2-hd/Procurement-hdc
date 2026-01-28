@@ -48,14 +48,17 @@ def list_all(user_id, user_role):
         if pr_ids:
             status_map = PR.get_rfqs_status_for_prs(pr_ids)
             mr_status_map = PR.get_mr_status_for_prs(pr_ids)
+            release_status_map = PR.get_po_release_status_for_prs(pr_ids)
         else:
             status_map = {}
             mr_status_map = {}
+            release_status_map = {}
 
         # Inject into each PR row
         for row in data:
             row["rfq_raised"] = status_map.get(row["id"], False)
             row["mr_raised"] = mr_status_map.get(row["id"], False)
+            row["po_released"] = release_status_map.get(row["id"], False)
 
         total_pages = (total + limit - 1) // limit
 
@@ -177,6 +180,7 @@ def create(user_id, user_role):
             owner=user_id,
             date=get_today_date(),
             is_new=True,
+            is_priority=data.get("is_priority", False),
             created_by=user_id,
             updated_by=user_id,
         )
@@ -244,7 +248,7 @@ def create(user_id, user_role):
         # -------------------------------
         # Notifications
         # -------------------------------
-        subject = f"A new PR has been created by {prowner}-{prid}"
+        subject = f"A new PR has been created by {prowner}-{prid} {pr.is_priority}"
         body = f"""
 Hello Team,
 
@@ -253,6 +257,7 @@ A new Purchase Requisition (PR) has been created.
 PR ID: {pr.id}
 PR Owner: {prowner}
 Date: {pr.date}
+Prioirty Status: {pr.is_priority}
 
 Please review it.
 
@@ -276,10 +281,21 @@ def edit(user_id, user_role):
     data = request.get_json()
     prid = int(data["id"])
 
-    if not PR.get_by_id(prid):
+    pr_obj = PR.get_by_id(prid)
+    if not pr_obj:
         return APIResponse.respond(
             {"message": f"PR with ID {prid} does not exist"}, 204
         )
+
+    # --- NEW: Update PR Level Fields ---
+    # This ensures is_priority and any top-level remarks are saved
+    pr_update_values = {
+        "updated_by": user_id,
+        "is_priority": data.get("is_priority", pr_obj.is_priority),
+    }
+
+    # Update the main PR record
+    db.session.query(PR).filter(PR.id == prid).update(pr_update_values)
 
     sku_bifurcation_data = data["sku_bifurcation"]
     sku_data = Product.get_all_sku_uom_fast()
@@ -576,9 +592,16 @@ def get_prs_ready_for_mr(user_id, user_role):
         rows = (
             db.session.query(
                 PR.id.label("prid"),
+                PR.is_priority.label("is_urgent"),
                 SkuPRBifurcation.id.label("row_id"),
                 SkuPRBifurcation.skuid,
                 Product.sku.label("sku"),
+                Product.available_stock,
+                Product.daily_run_rate.label("drr"),
+                Product.max_stock,
+                Product.vendor_lead_time.label("lt"),
+                Product.value.label("value_tag"),
+                Product.utilization.label("utilization_tag"),
                 SkuPRBifurcation.qty,
                 SkuPRBifurcation.rfqid,
             )
@@ -599,18 +622,28 @@ def get_prs_ready_for_mr(user_id, user_role):
         result = {}
         for row in rows:
             if row.prid not in result:
-                result[row.prid] = []
-            result[row.prid].append(
+                result[row.prid] = {"is_urgent": row.is_urgent, "skus": []}
+            result[row.prid]["skus"].append(
                 {
                     "id": row.row_id,
                     "skuid": row.skuid,
                     "sku": row.sku,
                     "qty": row.qty,
                     "rfqid": row.rfqid,
+                    # Include stock info for the frontend tags
+                    "available_stock": row.available_stock,
+                    "drr": float(row.drr or 0),
+                    "max_stock": row.max_stock or 0,
+                    "lead_time": row.lt or 14,
+                    "value_tag": row.value_tag,
+                    "utilization_tag": row.utilization_tag,
                 }
             )
 
-        final = [{"prid": prid, "skus": skus} for prid, skus in result.items()]
+        final = [
+            {"prid": prid, "is_urgent": val["is_urgent"], "skus": val["skus"]}
+            for prid, val in result.items()
+        ]
 
         return APIResponse.respond(final, 200)
 
@@ -651,3 +684,141 @@ def delete(user_id, user_role, prid):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@pr_resources.route("/trace/<int:prid>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def trace_pr_lifecycle(user_id, user_role, prid):
+    try:
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.mr import MR
+        from core.models.procurement.gate_entry_point import GateEntry
+        from core.models.procurement.po_invoice import PoInvoice
+        from core.models.product.product import Product
+        from core.models.procurement.pr import PR
+        from core.models.procurement.payment import Payment
+        from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+        from core.models.procurement.rfq import RFQ
+
+        pr = PR.query.get(prid)
+        if not pr:
+            return APIResponse.respond({"message": "PR not found"}, 404)
+
+        # Fetch lines and join RFQ to get RFQ date
+        lines = (
+            db.session.query(
+                SkuPRBifurcation,
+                Product.sku,
+                Product.name,
+                MR.po_number,
+                MR.id.label("mrid"),
+                MR.po_drive_id,
+                MR.date.label("mr_date"),
+                MR.po_created_date,
+                RFQ.created_at.label("rfq_date"),
+            )
+            .join(Product, Product.id == SkuPRBifurcation.skuid)
+            .outerjoin(MR, MR.id == SkuPRBifurcation.mrid)
+            .outerjoin(RFQ, RFQ.id == SkuPRBifurcation.rfqid)
+            .filter(SkuPRBifurcation.prid == prid)
+            .all()
+        )
+
+        po_numbers = [l.po_number for l in lines if l.po_number]
+
+        po_status_map = {
+            po.order_number: po.is_open
+            for po in OpenPurchaseOrder.query.filter(
+                OpenPurchaseOrder.order_number.in_(po_numbers)
+            ).all()
+        }
+
+        # Fetch Downstream data
+        all_ge = (
+            GateEntry.query.filter(GateEntry.po_number.in_(po_numbers)).all()
+            if po_numbers
+            else []
+        )
+        all_inv = (
+            PoInvoice.query.filter(PoInvoice.order_number.in_(po_numbers)).all()
+            if po_numbers
+            else []
+        )
+
+        # Advance Payment Check
+        all_advances = (
+            Payment.query.filter(
+                Payment.po_number.in_(po_numbers), Payment.payment_type == "Advance"
+            ).all()
+            if po_numbers
+            else []
+        )
+
+        timeline = []
+        for line in lines:
+            # Grouping receipts by Gate Entry for branching
+            sku_branches = []
+            sku_ges = [ge for ge in all_ge if ge.po_number == line.po_number]
+
+            for ge in sku_ges:
+                matched_inv = next(
+                    (inv for inv in all_inv if inv.gate_entry_id == ge.id), None
+                )
+                sku_branches.append(
+                    {
+                        "ge_no": ge.gate_entry_no,
+                        "ge_id": ge.id,
+                        "ge_date": ge.in_time.strftime("%d-%b-%Y"),
+                        "grn": matched_inv.grn_number if matched_inv else None,
+                        "grn_date": (
+                            matched_inv.grn_date.strftime("%d-%b-%Y")
+                            if (matched_inv and matched_inv.grn_date)
+                            else None
+                        ),
+                        "pb": (
+                            matched_inv.purchase_booking_number if matched_inv else None
+                        ),
+                        "pb_date": (
+                            matched_inv.purchase_booking_date.strftime("%d-%b-%Y")
+                            if (matched_inv and matched_inv.purchase_booking_date)
+                            else None
+                        ),
+                    }
+                )
+
+            # Advance Info
+            adv = next((a for a in all_advances if a.po_number == line.po_number), None)
+
+            timeline.append(
+                {
+                    "sku": line.sku,
+                    "product_name": line.name,
+                    "qty": line.SkuPRBifurcation.qty,
+                    "rfq_id": line.SkuPRBifurcation.rfqid,
+                    "rfq_date": (
+                        line.rfq_date.strftime("%d-%b-%Y") if line.rfq_date else None
+                    ),
+                    "mr": {
+                        "id": line.mrid,
+                        "date": (
+                            line.mr_date.strftime("%d-%b-%Y") if line.mr_date else None
+                        ),
+                        "po_number": line.po_number,
+                        "po_date": (
+                            line.po_created_date.strftime("%d-%b-%Y")
+                            if line.po_created_date
+                            else None
+                        ),
+                        "is_released": bool(line.po_drive_id),
+                        "is_open": po_status_map.get(line.po_number, True),
+                        "advance_status": adv.status if adv else None,
+                        "advance_date": adv.date.strftime("%d-%b-%Y") if adv else None,
+                    },
+                    "branches": sku_branches,
+                }
+            )
+
+        return APIResponse.respond({"pr_id": prid, "timeline": timeline}, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=e)

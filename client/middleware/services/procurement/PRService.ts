@@ -179,4 +179,15 @@ export class PRService {
       },
     });
   }
+
+  public static tracePRLifecycle(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/pr/trace/${id}`,
+      errors: {
+        500: "Internal Server Error",
+        404: "PR not found",
+      },
+    });
+  }
 }

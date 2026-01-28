@@ -210,12 +210,15 @@ def send_po_release_email_in_background(**kwargs):
 @role_required([1, 2, 3, 4, 7, 10])
 @cache.cached(timeout=900, key_prefix="all_mrs")
 def list_all_mrs(user_id, user_role):
-    """List all MRs."""
     try:
-        mr = MR.get_all()
-        if not mr:
-            return APIResponse.respond({"message": "No MR in Database"}, 204)
-        return APIResponse.respond(mr_light_schema.dump(mr), 200)
+        results = MR.get_all_with_priority(only_new=False)
+        mr_objects = []
+        for mr_obj, priority_flag in results:
+            mr_obj.is_priority = priority_flag  # Attach it
+            mr_objects.append(mr_obj)  # Keep the modified object
+
+        # Dump the processed list
+        return APIResponse.respond(mr_light_schema.dump(mr_objects), 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -227,10 +230,13 @@ def list_all_mrs(user_id, user_role):
 def list_new_mrs(user_id, user_role):
     """List New MRs which are not yet approved."""
     try:
-        mr = MR.get_new_mrs()
-        if not mr:
-            return APIResponse.respond({"message": "No MR in Database"}, 204)
-        return APIResponse.respond(mr_light_schema.dump(mr), 200)
+        results = MR.get_all_with_priority(only_new=True)
+        mr_list = []
+        for mr_obj, priority_flag in results:
+            data = mr_light_schema.dump(mr_obj, many=False)
+            data["is_priority"] = priority_flag
+            mr_list.append(data)
+        return APIResponse.respond(mr_list, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -453,21 +459,21 @@ def create(user_id, user_role):
 
         pr_ids = list({row.prid for row in pr_rows})
 
-        if pr_ids:
-            status_map = PR.get_mr_status_for_prs(pr_ids)
+        # if pr_ids:
+        #     status_map = PR.get_mr_status_for_prs(pr_ids)
 
-            for prid, is_done in status_map.items():
-                if is_done:
-                    db.session.execute(
-                        text(
-                            """
-                            UPDATE pr
-                            SET is_new = FALSE
-                            WHERE id = :prid
-                        """
-                        ),
-                        {"prid": prid},
-                    )
+        #     for prid, is_done in status_map.items():
+        #         if is_done:
+        #             db.session.execute(
+        #                 text(
+        #                     """
+        #                     UPDATE pr
+        #                     SET is_new = FALSE
+        #                     WHERE id = :prid
+        #                 """
+        #                 ),
+        #                 {"prid": prid},
+        #             )
 
         # Prepare email data while processing Extra Charges
         email_extra_charges_data = {
@@ -1151,6 +1157,31 @@ def po_upload(user_id, user_role, mrid):
             public_url=backend_public_url,
             mrid=mrid,
         )
+
+        pr_links = (
+            db.session.query(SkuPRBifurcation.prid)
+            .filter(SkuPRBifurcation.mrid == mrid)
+            .distinct()
+            .all()
+        )
+        pr_ids = [row.prid for row in pr_links]
+
+        if pr_ids:
+            # 2. Check the release status for these PRs
+            # We use the method we discussed earlier to see if EVERY SKU in the PR has a PO Released
+            release_status_map = PR.get_po_release_status_for_prs(pr_ids)
+
+            for prid, is_released in release_status_map.items():
+                if is_released:
+                    # 3. If everything in the PR is released, mark PR as closed (is_new = False)
+                    db.session.execute(
+                        update(PR)
+                        .where(PR.id == prid)
+                        .values({"is_new": False, "updated_by": user_id})
+                    )
+                    logging.info(
+                        f"PR {prid} automatically closed because all POs are released."
+                    )
 
         db.session.commit()
         cache.delete("all_mrs")

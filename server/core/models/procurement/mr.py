@@ -7,6 +7,7 @@ from core.models.procurement.mr_type import MRType
 from core.models.procurement.payment import POAdvance
 from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.user.user import User
+from sqlalchemy.orm import selectinload
 
 
 class MR(db.Model):
@@ -88,8 +89,15 @@ class MR(db.Model):
 
     @classmethod
     def get_by_id(cls, id):
-        """Retrives the MR from its id."""
-        return cls.query.filter(cls.id == id).first()
+        return (
+            cls.query.options(
+                selectinload(cls.advances),
+                selectinload(cls.amount_bifurcations),
+                selectinload(cls.vendor),
+            )
+            .filter(cls.id == id)
+            .first()
+        )
 
     @classmethod
     def get_by_owner(cls, owner):
@@ -279,4 +287,27 @@ class MR(db.Model):
         """Retrieves all CLOSED MRs (vendor informed)."""
         return (
             cls.query.filter(cls.vendor_informed.is_(True)).order_by(cls.id.asc()).all()
+        )
+
+    @classmethod
+    def get_all_with_priority(cls, only_new=False):
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.pr import PR
+
+        # Query MR and check if ANY linked PR is marked as priority
+        query = (
+            db.session.query(cls, db.func.bool_or(PR.is_priority).label("is_priority"))
+            .outerjoin(SkuPRBifurcation, SkuPRBifurcation.mrid == cls.id)
+            .outerjoin(PR, PR.id == SkuPRBifurcation.prid)
+        )
+
+        if only_new:
+            # Matches your get_new_mrs filter
+            query = query.filter(cls.vendor_informed.is_(False))
+        else:
+            # Matches your get_all filter
+            query = query.filter(cls.vendor_informed.is_(True))
+
+        return (
+            query.group_by(cls.id).order_by(db.desc("is_priority"), cls.id.asc()).all()
         )
