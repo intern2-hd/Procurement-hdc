@@ -44,6 +44,7 @@ import { differenceInDays, set } from "date-fns";
 import { FaSpinner } from "react-icons/fa";
 import { Product } from "@/middleware";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
+import { cn } from "@/lib/utils";
 
 const mrFormSchema = z
   .object({
@@ -165,6 +166,48 @@ interface EditMRProps {
 }
 
 type mrForm = z.infer<typeof mrFormSchema>;
+const getStockStatus = (product: any) => {
+  const { available_stock, drr, max_stock, lead_time } = product;
+
+  const avail = available_stock ?? 0;
+  const drrVal = drr ?? 0;
+  const maxVal = max_stock ?? 0;
+  const ltVal = lead_time ?? 14;
+
+  // ---------- LIQUIDATION ----------
+  if (maxVal > 0 && avail > maxVal) {
+    if (drrVal > 0) {
+      const daysLeft = avail / drrVal;
+
+      if (daysLeft > ltVal + 10) {
+        return {
+          label: "Liquidation",
+          color: "bg-red-600 border-red-400",
+        };
+      }
+    } else {
+      // DRR = 0 + over max = dead stock
+      return {
+        label: "Liquidation",
+        color: "bg-red-600 border-red-400",
+      };
+    }
+  }
+
+  // ---------- LOW STOCK ----------
+  if (drrVal > 0) {
+    const daysLeft = avail / drrVal;
+
+    if (daysLeft <= ltVal + 3) {
+      return {
+        label: "Low Stock",
+        color: "bg-orange-500 border-orange-400",
+      };
+    }
+  }
+
+  return null;
+};
 
 export default function EditMRForm({
   allVendors,
@@ -590,6 +633,18 @@ export default function EditMRForm({
 
           {/* MR Date */}
           <div className="w-full">PO Date: {mrData.date}</div>
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-bold">Priority:</span>
+            {mrData.is_priority ? (
+              <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full font-black uppercase animate-pulse">
+                High Priority
+              </span>
+            ) : (
+              <span className="bg-slate-200 text-slate-600 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase">
+                Normal
+              </span>
+            )}
+          </div>
         </div>
 
         {/* MR Basic Information Section */}
@@ -723,7 +778,22 @@ export default function EditMRForm({
                     <FormItem>
                       <FormLabel>PR ID</FormLabel>
                       <FormControl>
-                        <Input {...field} disabled readOnly />
+                        {field.value ? (
+                          <Link
+                            href={`/procurement/prs/${field.value}`}
+                            target="_blank"
+                            className="block"
+                          >
+                            <Input
+                              {...field}
+                              readOnly
+                              disabled
+                              className="cursor-pointer text-blue-600 font-bold hover:bg-blue-50 border-blue-200 transition-colors"
+                            />
+                          </Link>
+                        ) : (
+                          <Input {...field} readOnly disabled />
+                        )}
                       </FormControl>
                     </FormItem>
                   )}
@@ -739,7 +809,22 @@ export default function EditMRForm({
                     <FormItem>
                       <FormLabel>RFQ ID</FormLabel>
                       <FormControl>
-                        <Input {...field} disabled readOnly />
+                        {field.value ? (
+                          <Link
+                            href={`/procurement/rfqs/${field.value}`}
+                            target="_blank"
+                            className="block"
+                          >
+                            <Input
+                              {...field}
+                              readOnly
+                              disabled
+                              className="cursor-pointer text-blue-600 font-bold hover:bg-blue-50 border-blue-200 transition-colors"
+                            />
+                          </Link>
+                        ) : (
+                          <Input {...field} readOnly disabled />
+                        )}
                       </FormControl>
                     </FormItem>
                   )}
@@ -786,16 +871,61 @@ export default function EditMRForm({
                           `sku_bifurcation.${index}.sku`,
                         );
                         const selectedSku = skuLookup[currentSkuValue];
+
                         if (selectedSku && selectedSku.id) {
+                          const status = getStockStatus(selectedSku);
                           return (
-                            <Link
-                              href={`/product-master/products/${selectedSku.id}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-sm text-blue-600 hover:underline mt-1 inline-block"
-                            >
-                              View Product Details
-                            </Link>
+                            <div className="flex flex-col gap-y-1 mt-1.5 ml-1">
+                              <div className="flex flex-wrap gap-x-1.5 gap-y-1 items-center">
+                                {/* 1. Stock Status Tag */}
+                                {status && (
+                                  <span
+                                    className={cn(
+                                      "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                      status.color,
+                                    )}
+                                  >
+                                    {status.label}
+                                  </span>
+                                )}
+
+                                {/* 2. Utilization Tag */}
+                                {selectedSku.utilization_tag && (
+                                  <span
+                                    className={cn(
+                                      "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                      selectedSku.utilization_tag === "HIGH"
+                                        ? "bg-green-600 border-green-400"
+                                        : "bg-orange-500 border-orange-400",
+                                    )}
+                                  >
+                                    U: {selectedSku.utilization_tag}
+                                  </span>
+                                )}
+
+                                {/* 3. Value Tag */}
+                                {selectedSku.value_tag && (
+                                  <span
+                                    className={cn(
+                                      "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                      selectedSku.value_tag === "HIGH"
+                                        ? "bg-green-600 border-green-500"
+                                        : "bg-orange-500 border-orange-400",
+                                    )}
+                                  >
+                                    V: {selectedSku.value_tag}
+                                  </span>
+                                )}
+                              </div>
+
+                              <Link
+                                href={`/product-master/products/${selectedSku.id}`}
+                                target="_blank"
+                                className="text-[10px] text-blue-500 hover:text-blue-700 hover:underline inline-block w-fit font-medium"
+                              >
+                                View Product Details
+                              </Link>
+                            </div>
                           );
                         }
                         return null;

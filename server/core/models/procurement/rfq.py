@@ -56,3 +56,18 @@ class RFQ(db.Model):
     @classmethod
     def get_all(cls):
         return cls.query.all()
+
+    @classmethod
+    def get_all_with_priority(cls):
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.pr import PR
+
+        # We join RFQ -> SkuPRBifurcation -> PR
+        # We use func.any_value or a group_by to check if ANY linked PR is priority
+        return (
+            db.session.query(cls, db.func.bool_or(PR.is_priority).label("is_priority"))
+            .join(SkuPRBifurcation, SkuPRBifurcation.rfqid == cls.id)
+            .join(PR, PR.id == SkuPRBifurcation.prid)
+            .group_by(cls.id)
+            .all()
+        )

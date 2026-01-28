@@ -118,10 +118,9 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
     return max(0, available_qty)  # Ensure it doesn't return negative
 
 
-
-
-
-def validate_product_requirements(product: Product,is_amazon_fba=False,is_blinkit=False):
+def validate_product_requirements(
+    product: Product, is_amazon_fba=False, is_blinkit=False
+):
     missing = []
 
     if is_blinkit:
@@ -133,10 +132,9 @@ def validate_product_requirements(product: Product,is_amazon_fba=False,is_blinki
 
     # 2. Amazon FBA & PMN Checks (COGS)
     # We check COGS if it's Amazon-FBA OR if it's a PMN ticket
-    if is_amazon_fba :
+    if is_amazon_fba:
         if product.cogs is None or product.cogs <= 0:
             missing.append("COGS (Cost of Goods Sold)")
-
 
     return missing
 
@@ -384,12 +382,11 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
                 # Check Blinkit Requirements
                 missing_fields = validate_product_requirements(
-                    product, 
-                    is_blinkit=is_blinkit, 
-                    is_amazon_fba=is_amazon_fba, 
-                    
+                    product,
+                    is_blinkit=is_blinkit,
+                    is_amazon_fba=is_amazon_fba,
                 )
-                
+
                 if missing_fields:
                     errors.append(f"Missing required data: {', '.join(missing_fields)}")
 
@@ -869,7 +866,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
             # Fetch User objects to get emails
             updater_user = db.session.get(User, user_id)
             owner_user = db.session.get(User, ticket.owner_id)
-            requester_user = db.session.get(User,ticket.requester_id)
+            requester_user = db.session.get(User, ticket.requester_id)
 
             if updater_user and updater_user.email:
                 recipient_emails.append(updater_user.email)
@@ -877,7 +874,7 @@ def update_ticket_status(user_id, user_role, ticket_id):
                 recipient_emails.append(owner_user.email)
             # Add requester email (You fetched it, now add it!)
             if requester_user and requester_user.email:
-                recipient_emails.append(requester_user.email)    
+                recipient_emails.append(requester_user.email)
 
             # 2. Add Placeholder if Inventory + Production
             if (
@@ -893,8 +890,11 @@ def update_ticket_status(user_id, user_role, ticket_id):
                 and ticket.assigned_department == "Production"
                 and new_status in ["Completed", "Cancelled"]
             ):
-                placeholder_email = "nagji@hairdramacompany.com"
-                recipient_emails.append(placeholder_email)
+                placeholder_emails = [
+                    "nagji@hairdramacompany.com",
+                    "sabina.shaikh@hairdramacompany.com",
+                ]
+            recipient_emails.extend(placeholder_emails)
 
             # 3. Remove duplicates and send
             final_list = list(set(recipient_emails))
@@ -1362,6 +1362,7 @@ def direct_update_status():
                         ]
                     ):
                         recipients.add("nagji@hairdramacompany.com")
+                        recipients.add("sabina.shaikh@hairdramacompany.com")
 
                     if recipients:
                         send_status_update_email(

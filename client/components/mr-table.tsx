@@ -137,6 +137,23 @@ const getColumns = (
   {
     accessorKey: "id",
     header: sortHeader("PO ID"),
+    cell: ({ row }) => {
+      const id = row.original.id;
+      const isPriority = row.original.is_priority;
+
+      return (
+        <div className="grid grid-cols-[1fr_50px] items-center gap-2 mx-auto w-fit min-w-[100px]">
+          <span className="text-right">{id}</span>
+          <div className="flex items-center">
+            {isPriority && (
+              <span className="bg-red-100 text-red-700 text-[9px] px-1.5 py-0.5 rounded-full border border-red-200 animate-pulse font-black uppercase whitespace-nowrap">
+                Urgent
+              </span>
+            )}
+          </div>
+        </div>
+      );
+    },
   },
   {
     accessorKey: "owner",

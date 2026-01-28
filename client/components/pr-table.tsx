@@ -1,27 +1,32 @@
+"use client";
+
 import { ColumnDef, HeaderContext } from "@tanstack/react-table";
 import { ArrowUpDown, Eye } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { DataTable } from "./data-table"; // Assuming this is your TanStack Table wrapper
+import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
 import { PR } from "@/middleware/models/procurement/PR";
+import { PRLifecycleDialog } from "./PRLifecycleDialog";
+import { useState, useMemo } from "react";
 
-// Function to sort columns by clicking on headers
+// Keep helper functions outside
 const sortHeader =
   <TData, TValue>(label: string) =>
   (header: HeaderContext<TData, TValue>) => {
     const { column } = header;
     return (
-      <Button
-        variant="ghost"
-        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-      >
-        {label}
-        <ArrowUpDown className="h-4 w-4" />
-      </Button>
+      <div className="flex justify-center w-full">
+        <Button
+          variant="ghost"
+          onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+        >
+          {label}
+          <ArrowUpDown className="ml-2 h-4 w-4" />
+        </Button>
+      </div>
     );
   };
 
-// Function to convert date to tick and null to cross
 function dateToTick(date: string) {
   return (
     <div className="flex items-center justify-center gap-1">
@@ -38,107 +43,135 @@ type PRTableProps = {
   data: PR[];
 };
 
-const getColumns = (router: ReturnType<typeof useRouter>): ColumnDef<PR>[] => [
-  {
-    id: "view",
-    header: "View",
-    cell: ({ row }) => (
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={() => {
-          const prId = row.original.id;
-          router.push(`/procurement/prs/${prId}`);
-        }}
-      >
-        <Eye className="w-4 h-4" />
-      </Button>
-    ),
-  },
-  {
-    accessorKey: "id",
-    header: sortHeader("PR ID"),
-    // The default sorting logic is applied in the PRTable component below
-  },
-  {
-    accessorKey: "owner",
-    header: sortHeader("PR Owner"),
-  },
-  {
-    accessorKey: "date",
-    header: sortHeader("Date"),
-  },
-  {
-    // Note: The accessorKey should match the field name in your PR model/schema
-    accessorKey: "pr_reviewed",
-    header: "PR Reviewed",
-    cell: ({ row }) => {
-      // Use the new field: pr_reviewed_date
-      const date = row.original.pr_reviewed_date;
-      return dateToTick(date);
-    },
-  },
-  {
-    accessorKey: "pr_approved",
-    header: "PR Approved",
-    cell: ({ row }) => {
-      const date = row.original.pr_approved_date;
-      return dateToTick(date);
-    },
-  },
-  {
-    accessorKey: "rfq_raised",
-    header: "RFQ Raised",
-    cell: ({ row }) => {
-      const val = row.original.rfq_raised;
-      return (
-        <div className="flex items-center justify-center">
-          {val ? (
-            <span className="text-green-600">✅</span>
-          ) : (
-            <span className="text-red-600">❌</span>
-          )}
-        </div>
-      );
-    },
-  },
-  {
-    accessorKey: "mr_raised",
-    header: "PO Raised",
-    cell: ({ row }) => {
-      const val = row.original.mr_raised;
-      return (
-        <div className="flex items-center justify-center">
-          {val ? (
-            <span className="text-green-600">✅</span>
-          ) : (
-            <span className="text-red-600">❌</span>
-          )}
-        </div>
-      );
-    },
-  },
-];
-
 export function PRTable({ data }: PRTableProps) {
   const router = useRouter();
-  const columns = getColumns(router);
 
-  // 1. Define the initial sorting state
-  const initialSorting = [
-    {
-      id: "id", // Use the accessorKey of the column you want to sort
-      desc: false, // false means 'asc' (ascending)
-    },
-  ];
+  // 1. States are defined here
+  const [selectedPrId, setSelectedPrId] = useState<number | null>(null);
+  const [isTraceDialogOpen, setIsTraceDialogOpen] = useState(false);
+
+  // 2. Define columns INSIDE the component so they can access the state setters
+  const columns = useMemo(
+    (): ColumnDef<PR>[] => [
+      {
+        id: "view",
+        header: "View",
+        cell: ({ row }) => (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => router.push(`/procurement/prs/${row.original.id}`)}
+          >
+            <Eye className="w-4 h-4" />
+          </Button>
+        ),
+      },
+      {
+        accessorKey: "id",
+        header: sortHeader("PR ID"),
+        cell: ({ row }) => {
+          const prId = row.original.id;
+          const isPriority = row.original.is_priority;
+
+          return (
+            <div
+              className="grid grid-cols-[1fr_50px] items-center gap-2 mx-auto w-fit min-w-[100px] cursor-pointer group"
+              onClick={() => {
+                // Now these are defined and accessible!
+                setSelectedPrId(prId);
+                setIsTraceDialogOpen(true);
+              }}
+            >
+              <span className="text-right font-bold text-blue-600 group-hover:underline decoration-2 underline-offset-4">
+                {prId}
+              </span>
+              <div className="flex items-center">
+                {isPriority && (
+                  <span className="bg-red-100 text-red-700 text-[9px] px-1.5 py-0.5 rounded-full border border-red-200 animate-pulse font-black uppercase whitespace-nowrap">
+                    Urgent
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "owner",
+        header: sortHeader("PR Owner"),
+      },
+      {
+        accessorKey: "date",
+        header: sortHeader("Date"),
+      },
+      {
+        accessorKey: "pr_reviewed_date",
+        header: "PR Reviewed",
+        cell: ({ row }) => dateToTick(row.original.pr_reviewed_date),
+      },
+      {
+        accessorKey: "pr_approved_date",
+        header: "PR Approved",
+        cell: ({ row }) => dateToTick(row.original.pr_approved_date),
+      },
+      {
+        accessorKey: "rfq_raised",
+        header: "RFQ Raised",
+        cell: ({ row }) => (
+          <div className="flex items-center justify-center">
+            {row.original.rfq_raised ? (
+              <span className="text-green-600">✅</span>
+            ) : (
+              <span className="text-red-600">❌</span>
+            )}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "mr_raised",
+        header: "PO Raised",
+        cell: ({ row }) => (
+          <div className="flex items-center justify-center">
+            {row.original.mr_raised ? (
+              <span className="text-green-600">✅</span>
+            ) : (
+              <span className="text-red-600">❌</span>
+            )}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "po_released",
+        header: "PO Released",
+        cell: ({ row }) => (
+          <div className="flex items-center justify-center">
+            {row.original.po_released ? (
+              <span className="text-green-600">✅</span>
+            ) : (
+              <span className="text-red-600">❌</span>
+            )}
+          </div>
+        ),
+      },
+    ],
+    [router],
+  ); // Re-run only if router changes
+
+  const initialSorting = [{ id: "id", desc: false }];
 
   return (
     <div className="w-full pb-6">
-      {/* 2. Pass the initial sorting state to your DataTable component */}
       <DataTable
         columns={columns}
         data={data}
-        initialState={{ sorting: initialSorting }} // Pass initialState
+        initialState={{ sorting: initialSorting }}
+      />
+
+      {/* 3. Dialog handles its own fetching based on selectedPrId */}
+      <PRLifecycleDialog
+        prId={selectedPrId}
+        open={isTraceDialogOpen}
+        onOpenChange={setIsTraceDialogOpen}
       />
     </div>
   );

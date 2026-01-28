@@ -32,6 +32,7 @@ import {
   CarouselPrevious,
 } from "@/components/ui/carousel";
 import { Button } from "./ui/button";
+import { cn } from "@/lib/utils";
 import { Input } from "./ui/input";
 import { InventoryInfo } from "./ui/inventory-info";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
@@ -80,6 +81,7 @@ const OtherJobWorkSchema = z.object({
 
 const prFormSchema = z.object({
   remarks: z.string().optional(),
+  is_priority: z.boolean().default(false),
   sku_bifurcation: z
     .array(
       z.object({
@@ -192,6 +194,49 @@ export default function EditPRForm({
     console.log("PR Data in Edit Form:", prddd);
   });
 
+  const getStockStatus = (product: any) => {
+    const { available_stock, drr, max_stock, lead_time } = product;
+
+    const avail = available_stock ?? 0;
+    const drrVal = drr ?? 0;
+    const maxVal = max_stock ?? 0;
+    const ltVal = lead_time ?? 14;
+
+    // ---------- LIQUIDATION ----------
+    if (maxVal > 0 && avail > maxVal) {
+      if (drrVal > 0) {
+        const daysLeft = avail / drrVal;
+
+        if (daysLeft > ltVal + 10) {
+          return {
+            label: "Liquidation",
+            color: "bg-red-600 border-red-400",
+          };
+        }
+      } else {
+        // DRR = 0 + over max = dead stock
+        return {
+          label: "Liquidation",
+          color: "bg-red-600 border-red-400",
+        };
+      }
+    }
+
+    // ---------- LOW STOCK ----------
+    if (drrVal > 0) {
+      const daysLeft = avail / drrVal;
+
+      if (daysLeft <= ltVal + 3) {
+        return {
+          label: "Low Stock",
+          color: "bg-orange-500 border-orange-400",
+        };
+      }
+    }
+
+    return null;
+  };
+
   // Helpers for default form state
   const defaultSkuItem = {
     sku: "",
@@ -237,6 +282,7 @@ export default function EditPRForm({
   const initialDefaultFormState = useMemo(() => {
     const state: any = {
       remarks: "",
+      is_priority: prData.is_priority === true,
       sku_bifurcation:
         updateSkuBifurcation?.map((item) => ({
           ...defaultSkuItem,
@@ -274,7 +320,7 @@ export default function EditPRForm({
     };
 
     return state;
-  }, [updateSkuBifurcation, extraChargesBifurcation, jobWork]);
+  }, [updateSkuBifurcation, extraChargesBifurcation, jobWork, prData]);
   console.log(
     "Initial Default Form State: ",
     initialDefaultFormState.other_job_work,
@@ -317,12 +363,12 @@ export default function EditPRForm({
     name: "other_job_work",
   });
 
-  useEffect(() => {
-    form.reset({
-      ...form.getValues(), // preserve current values
-      ...initialDefaultFormState, // overwrite only known fields
-    });
-  }, [initialDefaultFormState]);
+  // useEffect(() => {
+  //   form.reset({
+  //     ...form.getValues(), // preserve current values
+  //     ...initialDefaultFormState, // overwrite only known fields
+  //   });
+  // }, [initialDefaultFormState]);
 
   useEffect(() => {
     const extraCharges = initialDefaultFormState.extra_charges_bifurcation;
@@ -416,10 +462,12 @@ export default function EditPRForm({
   const router = useRouter();
   async function onSubmit(values: prForm) {
     setIsSubmitting(true);
+    const { is_priority, ...otherValues } = values;
 
     // Prepare PR update payload
     const prDataToSend = {
-      ...values,
+      ...otherValues,
+      is_priority: is_priority || false,
       id: updatePrData.id,
       sku_bifurcation: values.sku_bifurcation.map((sku) => ({
         ...sku,
@@ -831,6 +879,36 @@ export default function EditPRForm({
           </div>
 
           <div className="w-full">PR Id: {updatePrData?.id || "Unknown"}</div>
+          <FormField
+            control={form.control}
+            name="is_priority"
+            render={({ field }) => (
+              <FormItem className="flex flex-row items-center space-x-3 space-y-0">
+                <FormLabel className="text-sm font-bold">
+                  Priority Status:
+                </FormLabel>
+                <FormControl>
+                  <input
+                    type="checkbox"
+                    className="w-5 h-5 accent-red-600 disabled:opacity-50 cursor-pointer"
+                    // FIX: Use || false to prevent switching from uncontrolled to controlled
+                    checked={field.value || false}
+                    onChange={field.onChange}
+                    disabled={!isEditable || !!prData.pr_approved_date}
+                  />
+                </FormControl>
+                {field.value ? (
+                  <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full font-black uppercase">
+                    High Priority
+                  </span>
+                ) : (
+                  <span className="bg-slate-200 text-slate-600 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase">
+                    Normal
+                  </span>
+                )}
+              </FormItem>
+            )}
+          />
         </div>
 
         {/* SKU Bifurcation Section */}
@@ -880,16 +958,65 @@ export default function EditPRForm({
                             `sku_bifurcation.${index}.sku`,
                           );
                           const selectedSku = skuLookup[currentSkuValue];
+
                           if (selectedSku && selectedSku.id) {
+                            const status = getStockStatus(selectedSku);
+
                             return (
-                              <Link
-                                href={`/product-master/products/${selectedSku.id}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-sm text-blue-600 hover:underline mt-1 inline-block"
-                              >
-                                View Product Details
-                              </Link>
+                              <div className="flex flex-col gap-y-1 mt-1.5 ml-1">
+                                <div className="flex flex-wrap gap-x-1.5 gap-y-1 items-center">
+                                  {/* 1. Stock Status Tag (Liquidation / Low Stock) */}
+                                  {status && (
+                                    <span
+                                      className={cn(
+                                        "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                        status.label === "Liquidation"
+                                          ? "bg-red-600 border-red-400"
+                                          : "bg-orange-500 border-orange-400",
+                                      )}
+                                    >
+                                      {status.label}
+                                    </span>
+                                  )}
+
+                                  {/* 2. Utilization Tag Styling */}
+                                  {selectedSku.utilization_tag && (
+                                    <span
+                                      className={cn(
+                                        "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                        selectedSku.utilization_tag === "HIGH"
+                                          ? "bg-green-600 border-green-400"
+                                          : "bg-orange-500 border-orange-400",
+                                      )}
+                                    >
+                                      U: {selectedSku.utilization_tag}
+                                    </span>
+                                  )}
+
+                                  {/* 3. Value Tag Styling (The one you provided) */}
+                                  {selectedSku.value_tag && (
+                                    <span
+                                      className={cn(
+                                        "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                        selectedSku.value_tag === "HIGH"
+                                          ? "bg-green-600 border-green-500"
+                                          : "bg-orange-500 border-orange-400",
+                                      )}
+                                    >
+                                      V: {selectedSku.value_tag}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <Link
+                                  href={`/product-master/products/${selectedSku.id}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[10px] text-blue-500 hover:text-blue-700 hover:underline inline-block w-fit font-medium"
+                                >
+                                  View Product Details
+                                </Link>
+                              </div>
                             );
                           }
                           return null;

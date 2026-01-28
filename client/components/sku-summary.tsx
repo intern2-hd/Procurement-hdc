@@ -65,7 +65,8 @@ export function SkuSummary({
     const gapQty =
       (row.grand_total || 0) -
       (row.available_qty || 0) -
-      (row.total_pendency_ticket_qty || 0);
+      (row.total_pendency_ticket_qty || 0) +
+      (row.total_pendency_completed_qty || 0);
 
     if (gapQty <= 0 && isChecked) {
       toast.error(`No gap quantity to raise a ticket for SKU ${row.sku}.`);
@@ -88,7 +89,8 @@ export function SkuSummary({
       const gapQty =
         (skuRow.grand_total || 0) -
         (skuRow.available_qty || 0) -
-        (skuRow.total_pendency_ticket_qty || 0);
+        (skuRow.total_pendency_ticket_qty || 0) +
+        (skuRow.total_pendency_completed_qty || 0);
 
       if (gapQty > 0 && skuId) {
         payload.push({
