@@ -1,6 +1,6 @@
 from core.apis.project.schema import ticket_schema
 
-from core.models.Project.Ticket import Ticket
+from core.models.Project.Ticket import Ticket, TicketAttachment
 from flask import Response
 
 # from core.__init__ import socketio
@@ -14,6 +14,7 @@ from core.libs.helpers import (
     send_inventory_update_email,
     send_status_update_email,
     send_sent_sku_info_email,
+    customization_ticket_email,
 )
 
 
@@ -38,6 +39,15 @@ from core.models.product.bombing import ProductBombing
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
 from io import BytesIO
+
+from core.libs.one_drive import (
+    ensure_nested_folder,
+    get_public_link,
+    get_token,
+    delete_folder,
+    upload_file_by_id,
+    ensure_multi_folder,
+)
 
 ticket_resources = Blueprint("ticket_resources", __name__)
 
@@ -119,7 +129,7 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
 
 
 def validate_product_requirements(
-    product: Product, is_amazon_fba=False, is_blinkit=False
+    product: Product, is_amazon_fba=False, is_blinkit=False, is_pmn=False
 ):
     missing = []
 
@@ -135,23 +145,71 @@ def validate_product_requirements(
     if is_amazon_fba:
         if product.cogs is None or product.cogs <= 0:
             missing.append("COGS (Cost of Goods Sold)")
+    if is_pmn:
+        if product.cogs is None or product.cogs <= 0:
+            missing.append("COGS (Cost of Goods Sold)")
 
     return missing
+
+
+def upload_ticket_attachment_to_onedrive(
+    file, ticket_id, folder_name="ticket_attachments"
+):
+    """
+    Standardizes the upload process for ticket images and voice notes.
+    """
+    try:
+        token = get_token()
+        # Create a specific folder for this ticket's attachments
+        folder_id = ensure_nested_folder(token, folder_name, f"ticket_{ticket_id}")
+
+        # Generate unique name to prevent overwriting
+        ext = file.filename.rsplit(".", 1)[1].lower() if "." in file.filename else "bin"
+        unique_name = f"{uuid4().hex}.{ext}"
+
+        # Temporary Save
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_path = os.path.join(temp_dir, unique_name)
+        file.save(temp_path)
+
+        # Upload using your existing utility
+        item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=unique_name,
+        )
+
+        # Get public link
+        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+
+        # Cleanup local file
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        return view_url
+    except Exception as e:
+        print(f"❌ Upload failed: {str(e)}")
+        return None
 
 
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def ticket_creation(user_id, user_role):
-    tickets_data = request.get_json()
+    tickets_json = request.form.get("tickets_data")
+    if not tickets_json:
+        return APIResponse.respond({"message": "No ticket data provided"}, 400)
 
+    tickets_data = json.loads(tickets_json)
     created_tickets = []
 
     try:
         # ---------------------------------
-        # 1️⃣ CREATE TICKETS
+        # 1️⃣ CREATE TICKETS & ATTACHMENTS
         # ---------------------------------
-        for data in tickets_data:
+        for index, data in enumerate(tickets_data):
             owner_id = data.get("owner_id")
             project_name = data.get("project_name")
             parent_id = data.get("parent_id")
@@ -160,22 +218,37 @@ def ticket_creation(user_id, user_role):
             remarks = data.get("remarks")
             assigned_department = data.get("Assigned_department")
 
-            channel = data.get("channel") if ticket_type == "Bulk" else None
+            # Shared logic for Bulk/PMN/Customization
             shipped_to_state_id = (
-                data.get("shipped_to_state_id") if ticket_type == "Bulk" else None
+                data.get("shipped_to_state_id")
+                if ticket_type in ["Bulk", "PMN", "Customization"]
+                else None
+            )
+            shipped_to_city = (
+                data.get("shipped_to_city")
+                if ticket_type in ["Bulk", "PMN", "Customization"]
+                else None
             )
 
-            hamleys_store_id = None
-            if ticket_type == "Bulk" and channel == "Hamleys-Stores":
-                hamleys_store_id = data.get("hamleys_store_id")
+            channel = data.get("channel") if ticket_type == "Bulk" else None
+            hamleys_store_id = (
+                data.get("hamleys_store_id")
+                if (ticket_type == "Bulk" and channel == "Hamleys-Stores")
+                else None
+            )
 
-            shipped_to_city = None
-            if ticket_type == "Bulk" and channel in ["Amazon-Fba", "Hamleys-Stores"]:
-                shipped_to_city = data.get("shipped_to_city")
+            # Customer Info (for PMN and Customization)
+            customer_name = data.get("customer_name")
+            customer_address = data.get("customer_address")
+            customer_pincode = data.get("customer_pincode")
+            customer_phone = data.get("customer_phone")
 
             if not owner_id:
-                return APIResponse.respond({"message": "Owner is required"}, 400)
+                return APIResponse.respond(
+                    {"message": f"Owner is required for ticket at row {index + 1}"}, 400
+                )
 
+            # Create the Ticket Object
             ticket = Ticket(
                 requester_id=user_id,
                 created_by=user_id,
@@ -191,18 +264,53 @@ def ticket_creation(user_id, user_role):
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
                 hamleys_store_id=hamleys_store_id,
+                customer_name=customer_name,
+                customer_address=customer_address,
+                customer_pincode=customer_pincode,
+                customer_phone=customer_phone,
             )
 
             db.session.add(ticket)
+            db.session.flush()  # 🔥 Flush here to get ticket.project_id
+
+            # --- HANDLE ATTACHMENTS (Images) ---
+            image_files = request.files.getlist(f"images_{index}")
+            for img in image_files:
+                if img and img.filename:
+                    url = upload_ticket_attachment_to_onedrive(img, ticket.project_id)
+                    if url:
+                        attachment = TicketAttachment(
+                            ticket_id=ticket.project_id,
+                            file_url=url,
+                            file_name=img.filename,
+                            file_type="image",
+                            uploaded_by=user_id,
+                        )
+                        print("image aatchment", attachment)
+                        db.session.add(attachment)
+
+            # --- HANDLE VOICE NOTE ---
+            voice_file = request.files.get(f"voice_{index}")
+            if voice_file and voice_file.filename:
+                # We use a different folder name for organization
+                v_url = upload_ticket_attachment_to_onedrive(
+                    voice_file, ticket.project_id, "ticket_voice_notes"
+                )
+                if v_url:
+                    voice_attachment = TicketAttachment(
+                        ticket_id=ticket.project_id,
+                        file_url=v_url,
+                        file_name="VoiceInstruction.wav",
+                        file_type="voice_message",
+                        uploaded_by=user_id,
+                    )
+                    print("voice attachment ", voice_attachment)
+                    db.session.add(voice_attachment)
+
             created_tickets.append(ticket)
 
         # ---------------------------------
-        # 2️⃣ FLUSH + SAVE
-        # ---------------------------------
-        db.session.flush()
-
-        # ---------------------------------
-        # 3️⃣ SAVE NOTIFICATIONS (DB ONLY)
+        # 2️⃣ SAVE NOTIFICATIONS
         # ---------------------------------
         for ticket in created_tickets:
             notification = TicketNotification(
@@ -211,7 +319,7 @@ def ticket_creation(user_id, user_role):
                 sender_id=user_id,
                 event_type="TICKET_ASSIGNED",
                 title=f"New Ticket Assigned: {ticket.project_name}",
-                message=f"Ticket #{ticket.project_id} requires your attention.",
+                message=f"Ticket #{ticket.project_id} ({ticket.ticket_type}) requires your attention.",
             )
             db.session.add(notification)
 
@@ -225,15 +333,40 @@ def ticket_creation(user_id, user_role):
 
         for ticket in created_tickets:
             recipient_email = get_user_email_by_id(ticket.owner_id)
+            requester_email = get_user_email_by_id(ticket.requester_id)
             if not recipient_email:
                 continue
 
-            subject = f"New Ticket Assigned | #{ticket.project_id}"
-            html = ticket_created_email(ticket, created_by_name)
+            # Default recipients
+            recipients = [
+                recipient_email,
+                "varun.sahal1@hairdramacompany.com",
+                requester_email,
+                "sabina.shaikh@hairdramacompany.com",
+                "kusum.chauhan@hairdramacompany.com",
+                "banshi.makadiya@hairdramacompany.com",
+                "aarti@hairdramacompany.com",
+                "intern2@hairdramacompany.com",
+                "nagji@hairdramacompany.com",
+            ]
+            # recipients = [recipient_email,requester_email,"intern1@hairdramacompany.com"]
+            # --- BRANCH FOR CUSTOMIZATION TICKETS ---
+            if ticket.ticket_type == "Customization":
+                # Add specific department or requester email if different
+                # recipients.append("customization-team@company.com")
+
+                subject = f"🛠️ New Customization Request | #{ticket.project_id} | {ticket.project_name}"
+
+                # We pass the ticket object which now has the .attachments relationship
+                html = customization_ticket_email(ticket, created_by_name)
+            else:
+                # Standard Ticket Flow
+                subject = f"New Ticket Assigned | #{ticket.project_id}"
+                html = ticket_created_email(ticket, created_by_name)
 
             send_ticket_email_async(
                 subject=subject,
-                recipients=[recipient_email],
+                recipients=recipients,
                 html=html,
             )
 
@@ -350,6 +483,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         # ⭐ NEW — Combined Validation Logic
         is_blinkit = ticket.channel == "Blinkit"
         is_amazon_fba = ticket.channel == "Amazon-Fba"
+        is_pmn = ticket.ticket_type == "PMN"
         is_production = (
             ticket.ticket_type
             in [
@@ -363,7 +497,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             and ticket.assigned_department == "Production"
         )
 
-        if is_blinkit or is_production or is_amazon_fba:
+        if is_blinkit or is_production or is_amazon_fba or is_pmn:
             invalid_skus = []
 
             for s in skus_data:
@@ -385,6 +519,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                     product,
                     is_blinkit=is_blinkit,
                     is_amazon_fba=is_amazon_fba,
+                    is_pmn=is_pmn,
                 )
 
                 if missing_fields:

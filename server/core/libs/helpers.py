@@ -1917,7 +1917,152 @@ def normalize_gstin(gstin: str | None) -> str | None:
     gstin = gstin.replace("O", "0")
     gstin = gstin.replace("I", "1")
 
-    return gstin
+    return gstin 
+
+
+
+def customization_ticket_email(ticket, created_by):
+    """
+    HTML Template specifically for Customization tickets with media links.
+    """
+    images = [att for att in ticket.attachments if att.file_type == "image"]
+    voice = next(
+        (att for att in ticket.attachments if att.file_type == "voice_message"),
+        None,
+    )
+
+    # -------------------------------
+    # Image previews
+    # -------------------------------
+    image_previews_html = ""
+    for img in images:
+        embed_url = img.file_url or ""
+        if "download=1" not in embed_url:
+            sep = "&" if "?" in embed_url else "?"
+            embed_url = f"{embed_url}{sep}download=1"
+
+        image_previews_html += f"""
+        <div style="margin-bottom:16px; border:1px solid #e5e7eb; padding:12px; border-radius:8px; background:#ffffff;">
+            <p style="font-size:12px; color:#6b7280; margin-bottom:8px;">
+                {img.file_name}
+            </p>
+            <a href="{img.file_url}" target="_blank">
+                <img src="{embed_url}"
+                     alt="Reference Image"
+                     style="max-width:100%; height:auto; border-radius:6px; display:block; margin:auto;">
+            </a>
+        </div>
+        """
+
+    # -------------------------------
+    # Voice note block
+    # -------------------------------
+    voice_html = ""
+    if voice:
+        voice_html = f"""
+        <div style="margin-top:20px; padding:16px; background:#f5f3ff;
+                    border-left:4px solid #7c3aed; border-radius:6px;">
+            <strong style="color:#5b21b6;">🎙️ Voice Instructions Attached</strong>
+            <p style="font-size:14px; margin:10px 0; color:#374151;">
+                The requester has shared a voice note with detailed customization instructions.
+            </p>
+            <a href="{voice.file_url}"
+               style="display:inline-block; padding:10px 18px;
+                      background:#7c3aed; color:#ffffff;
+                      text-decoration:none; border-radius:6px;
+                      font-weight:600;">
+                ▶ Play Audio
+            </a>
+        </div>
+        """
+
+    return f"""
+    <div style="font-family:Arial, Helvetica, sans-serif; color:#374151;
+                line-height:1.6; max-width:650px; margin:auto;">
+
+        <h2 style="color:#6d28d9; margin-bottom:8px;">
+            🛠️ New Customization Ticket Created
+        </h2>
+
+        <p style="font-size:14px;">
+            <strong>Ticket ID:</strong> #{ticket.project_id}<br>
+            <strong>Project Name:</strong> {ticket.project_name}<br>
+            <strong>Created By:</strong> {created_by}
+        </p>
+
+        <div style="background:#f9fafb; padding:16px;
+                    border-radius:8px; border:1px solid #e5e7eb;
+                    margin:20px 0;">
+            <strong>📝 Requester Remarks</strong>
+            <p style="margin-top:8px; font-size:14px;">
+                {ticket.remarks or "No specific remarks provided."}
+            </p>
+        </div>
+
+        <h3 style="border-bottom:1px solid #e5e7eb; padding-bottom:6px;">
+            📦 Delivery Details
+        </h3>
+
+        <table style="width:100%; font-size:14px; margin-top:10px;">
+            <tr>
+                <td style="font-weight:600; width:120px;">Customer</td>
+                <td>{ticket.customer_name or "N/A"}</td>
+            </tr>
+            <tr>
+                <td style="font-weight:600;">Phone</td>
+                <td>{ticket.customer_phone or "N/A"}</td>
+            </tr>
+            <tr>
+                <td style="font-weight:600; vertical-align:top;">Address</td>
+                <td>
+                    {ticket.customer_address or ""}<br>
+                    {ticket.shipped_to_city or ""},
+                    {ticket.shipped_to_state.state_name if ticket.shipped_to_state else "N/A"}
+                    {ticket.customer_pincode or ""}
+                </td>
+            </tr>
+        </table>
+
+        <h3 style="border-bottom:1px solid #e5e7eb;
+                   padding-bottom:6px; margin-top:28px;">
+            🖼️ Reference Attachments
+        </h3>
+
+        <div style="margin-top:15px;">
+            {image_previews_html if images else "<p style='color:#9ca3af;'>No reference images provided.</p>"}
+        </div>
+
+        {voice_html}
+
+        <div style="text-align:center; margin-top:32px;">
+            <a href="https://procure.hairdrama.in/project-house/sub_project/{ticket.project_id}"
+               style="background:#6d28d9; color:#ffffff;
+                      padding:14px 28px; text-decoration:none;
+                      border-radius:8px; font-weight:700;
+                      display:inline-block;">
+                View Full Ticket Details
+            </a>
+        </div>
+
+        <hr style="margin:30px 0; border:none; border-top:1px solid #e5e7eb;">
+
+        <p style="font-size:14px;">
+            Thank you for your prompt attention to this customization request.
+        </p>
+
+        <p style="font-size:14px; margin-top:10px;">
+            Thanks & Regards,<br>
+            <strong>HDC Tech Team</strong>
+        </p>
+
+        <p style="text-align:center; font-size:11px; color:#9ca3af; margin-top:20px;">
+            Note: If images do not load, please ensure you are logged into your
+            organization’s SharePoint account in your browser.
+        </p>
+    </div>
+    """
+     
+    
 
 
 def send_pendency_update_email(

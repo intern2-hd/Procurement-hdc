@@ -100,6 +100,12 @@ class Ticket(db.Model):
 
     hamleys_store_id = db.Column(db.Integer, db.ForeignKey("hamleys_stores.id"), nullable=True)
     hamleys_store = db.relationship("HamleysStore")
+
+    # ✅ Add PMN Fields here
+    customer_name = db.Column(db.String(500), nullable=True)
+    customer_address = db.Column(db.String(1000), nullable=True)
+    customer_pincode = db.Column(db.String(20), nullable=True)
+    customer_phone = db.Column(db.String(20), nullable=True)
     
 
     # Relationships (Existing fields)
@@ -142,3 +148,26 @@ class Ticket(db.Model):
             self.follow_on_remarks = f"{self.follow_on_remarks}\n{new_entry}"
         else:
             self.follow_on_remarks = new_entry        
+
+
+
+class TicketAttachment(db.Model):
+    __tablename__ = "ticket_attachments"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    ticket_id = db.Column(db.Integer, db.ForeignKey("tickets.project_id"), nullable=False)
+    
+    # URL from OneDrive or your storage provider
+    file_url = db.Column(db.String(500), nullable=False)
+    file_name = db.Column(db.String(200), nullable=True)
+    
+    # Distinguish between 'image' and 'voice_message'
+    file_type = db.Column(db.String(50), nullable=False) 
+    
+    uploaded_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
+    uploaded_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+
+    # Relationship back to Ticket
+    ticket = db.relationship("Ticket", backref=db.backref("attachments", cascade="all, delete-orphan"))
+    uploader = db.relationship("User")
+    

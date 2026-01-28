@@ -57,18 +57,18 @@ export class TicketServices {
     });
   }
 
-  public static createTicket(body: TicketBifurcation): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/project/ticket/ticket-creation",
-      body: body,
-      errors: {
-        403: `Ticket already exists.`,
-        500: `Internal server error.`,
-      },
-    });
-  }
-
+  // Update the 'body' type to allow FormData
+public static createTicket(body: FormData): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/project/ticket/ticket-creation",
+    body: body, // body is now the FormData object containing JSON string + files
+    errors: {
+      403: `Ticket already exists.`,
+      500: `Internal server error.`,
+    },
+  });
+}
   // Required structural change in your TicketServices class:
 
   public static getTickets(): CancelablePromise<any> {

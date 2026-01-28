@@ -40,7 +40,7 @@ from werkzeug.utils import secure_filename
 
 from datetime import datetime
 
-from core.models.Project.Ticket import Ticket
+from core.models.Project.Ticket import Ticket,TicketAttachment
 from core.models.Project.Ticket_sku import TicketSku
 
 from core.libs import helpers
@@ -216,68 +216,66 @@ def upload_pmn_file(user_id, user_role, ticket_id):
 
 @Pmn_file_processing_resources.route("/get/<int:ticket_id>", methods=["GET"])
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_pmn_file_details(user_id, user_role, ticket_id):
     try:
-        # Fetch the most recent PMN file for this ticket
+        # 1. Fetch the Ticket to ensure it exists
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        # 2. Fetch the most recent PMN generation record for this ticket
         pmn_file = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
 
-        if not pmn_file:
-            return APIResponse.respond({"message": "No PMN records found for this ticket"}, 404)
-
-        # Get all items linked to this file
-        items = PmnFileItem.query.filter_by(file_id=pmn_file.id).all()
+        # 3. Fetch the actual items linked to the Ticket via TicketSku
+        # We use the relationship to get product details
+        
 
         response_data = {
             "file_info": {
-                "id": pmn_file.id,
-                "url": pmn_file.file_path,
-                "filename": pmn_file.original_filename,
-                "uploaded_at": pmn_file.uploaded_at.isoformat() if pmn_file.uploaded_at else None,
-                "uploaded_by": pmn_file.user.name if pmn_file.user else "System",
-                "remarks": pmn_file.remarks,
-                "deadline": pmn_file.deadline,
-                "external_no":pmn_file.external_no,
-                "generated_excel_url":pmn_file.generated_excel_url,
-                "generated_excel_filename":pmn_file.generated_excel_filename
+                
+                "external_no": pmn_file.external_no if pmn_file else "Not Generated",
+                "generated_excel_url": pmn_file.generated_excel_url if pmn_file else None,
+                "generated_excel_filename": pmn_file.generated_excel_filename if pmn_file else None
             },
-            "items": [
-                {
-                    "id": item.id,
-                    
-                    "customer_name": item.name,
-                    "sku": item.sku,
-                    "qty": item.qty,
-                    "cogs": item.cogs,
-                    "location": f"{item.city}, {item.state}" if item.city else "N/A",
-                    "phone": item.phone_no
-                } for item in items
-            ]
+            # Pulling items directly from the Ticket's SKU list
+            
         }
 
         return APIResponse.respond(response_data, 200)
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=True,error=e)
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 
-@Pmn_file_processing_resources.route("/generate-excel/<int:file_id>", methods=["POST"])
+@Pmn_file_processing_resources.route("/generate-excel/<int:ticket_id>", methods=["POST"])
 @check_jwt
 @role_required([1,2,3,4,5,6,7,8,9,10,11])
-def generate_pmn_excel(user_id, user_role, file_id):
+def generate_pmn_excel(user_id, user_role, ticket_id):
     try:
         # 1. Fetch Pmn record
-        file = PmnFile.query.get(file_id)
-        if not file:
-            return APIResponse.respond({"message": "Invalid file_id"}, 404)
-        
-        external_no = file.external_no
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
 
-        ticket_id = file.ticket_id
-        items = PmnFileItem.query.filter_by(file_id=file_id).all()
-        if not items:
-            return APIResponse.respond({"message": "No items found to export"}, 400)
+
+        ticket_skus = TicketSku.query.filter_by(ticket_id=ticket_id).all()
+        if not ticket_skus:
+            return APIResponse.respond({"message": "No SKUs found for this ticket"}, 400)    
+
+        # 2. Create the PmnFile record "On the Fly" to get an External No
+        # This acts as our 'Header' for the Excel generation
+        new_pmn_file = PmnFile(
+            ticket_id=ticket.project_id,
+            file_path="GENERATED_FROM_TICKET", # Placeholder
+            original_filename=f"Ticket_{ticket.project_id}_Export.xlsx",
+            uploaded_by=user_id,
+            external_no=PmnFile.generate_next_external_no(), # Your existing logic runs here
+            remarks=ticket.remarks
+        )
+        db.session.add(new_pmn_file)
+        db.session.flush() # Flush to get the new_pmn_file.id
 
         # 2. Excel Setup
         wb = Workbook()
@@ -308,22 +306,22 @@ def generate_pmn_excel(user_id, user_role, file_id):
         order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         # 3. Process Rows
-        for item in items:
-            # --- Pincode Extraction Logic ---
-            full_address = item.address or ""
-            pincode = ""
-            # Regex to find exactly 6 digits at the end of the address
-            match = re.search(r"(\d{6})$", full_address.strip())
-            if match:
-                pincode = match.group(1)
+        full_addr = ticket.customer_address or ""
+        addr1 = full_addr[:45]
+        addr2 = full_addr[45:90]
+        
+        # State & Product logic
+        state_name = ticket.shipped_to_state.state_name if ticket.shipped_to_state else ""
+        
+        
+        
 
-            # Split address into two parts for Excel if needed
-            addr_parts = full_address.splitlines()
-            addr1 = addr_parts[0] if len(addr_parts) > 0 else full_address
-            addr2 = " ".join(addr_parts[1:]) if len(addr_parts) > 1 else ""
+        for ts in ticket_skus:
+            # ts.sku is the relationship to the Product model
+            product = ts.sku
 
             ws.append([
-                external_no or "",           # External Order Number
+                new_pmn_file.external_no or "",           # External Order Number
                 "Prepaid",                                 # Order Type
                 "HAIR",                                    # Order Owner
                 "INR",                                     # Order Currency
@@ -331,25 +329,25 @@ def generate_pmn_excel(user_id, user_role, file_id):
                 "Promotional",                          # Site Location
                 "", "", "",                                # Customer_TinNo, Discount Code, Discount Amt
                 "",                                        # Address Type
-                item.name or "",                              # Ship To Name
+                ticket.customer_name or "",                              # Ship To Name
                 addr1,                            # Ship Address 1
                 addr2,                            # Ship Address 2
                 "7299032443",                                # Ship Phone1
                 "mitva.shah@hairdramacompany.com",                                        # Ship Email1
                 "India",                                   # Ship Country
-                item.state or "",                 # Ship State
-                item.city or "",                  # Ship City
-                pincode,                               # Ship Pincode
+                state_name or "",                 # Ship State
+                ticket.shipped_to_city or "",                  # Ship City
+                ticket.customer_pincode or "",                               # Ship Pincode
                 "YES", "", "", "", "",                      # Bill related and empty fields
                 "", "", "", "", "", "", "", "", "", "", "",
                  "","","","",""
                 "Confirmed",                               # Status
                 order_date,                                # Order Date
-                item.sku,                                       # SKU
+                product.sku if product else "N/A",                                       # SKU
                 "",                                        # Alternate SKU Code
-                item.qty or 0,                             # Order Qty
+                ts.qty or 0,                             # Order Qty
                 "01",                                      # UOM (hardcoded)
-                item.cogs or "",                      # Unit Cost
+                product.cogs if product else 0,                      # Unit Cost
                 "", "",                                    # Tax Percent, Discount Amount
                  "",                            # MRP
                 "", "", "", "",                            # MFG Date, lineLevelUdf3..5
@@ -360,7 +358,7 @@ def generate_pmn_excel(user_id, user_role, file_id):
         # 4. Save and Upload
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
-        excel_name = f"pmn-final-{file_id}.xlsx"
+        excel_name = f"PMN_T{ticket.project_id}_{new_pmn_file.id}.xlsx"
         excel_path = os.path.join(temp_dir, excel_name)
         wb.save(excel_path)
 
@@ -372,9 +370,20 @@ def generate_pmn_excel(user_id, user_role, file_id):
         
         # 5. Cleanup and DB Update
         os.remove(excel_path)
-        file.generated_excel_url = excel_url
-        file.generated_excel_filename = excel_name
+        new_pmn_file.generated_excel_url = excel_url
+        new_pmn_file.generated_excel_filename = excel_name
         db.session.commit()
+
+        try:
+            trigger_pmn_upload_mail(
+                ticket_id=ticket_id,
+                project_name=ticket.project_name,
+                remarks=ticket.remarks,
+                # recipient_emails=["banshi.makadiya@hairdramacompany.com", "sabina.shaikh@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com"]
+                recipient_emails=["modiutsav2003@gmail.com","utsavmodi281@gmail.com"]
+            )
+        except Exception as mail_err:
+            print(f"Mail failed: {mail_err}")
 
         return APIResponse.respond({
             "message": "PMN Excel generated successfully",
@@ -383,9 +392,192 @@ def generate_pmn_excel(user_id, user_role, file_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+    
 
 
+@Pmn_file_processing_resources.route("/generate-customization-excel/<int:ticket_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def generate_customization_excel(user_id, user_role, ticket_id):
+    try:
+        # 1. Fetch Ticket Data
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
 
+        # Ensure we only process customization tickets if needed
+        # if ticket.ticket_type != "Customization":
+        #     return APIResponse.respond({"message": "This ticket is not a customization type"}, 400)
+
+        # Fetch SKUs associated via TicketSku
+        ticket_skus = TicketSku.query.filter_by(ticket_id=ticket_id).all()
+        if not ticket_skus:
+            return APIResponse.respond({"message": "No SKUs found for this customization request"}, 400)
+
+        # 2. Create the PmnFile record "On the Fly" (Acts as the header/history record)
+        new_file_record = PmnFile(
+            ticket_id=ticket.project_id,
+            file_path="GENERATED_FROM_CUSTOMIZATION",
+            original_filename=f"Customization_{ticket.project_id}_Export.xlsx",
+            uploaded_by=user_id,
+            external_no=PmnFile.generateCustom_next_external_no(), 
+            remarks=ticket.remarks
+        )
+        db.session.add(new_file_record)
+        db.session.flush() 
+
+        # 3. Excel Setup
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Customization Order Data"
+
+        columns = [
+            "External Order Number", "Order Type", "Order Owner", "Order Currency",
+            "Customer Code", "Site Location", "Customer_TinNo", "Discount Code",
+            "Discount Amt", "Address Type", "Ship To Name", "Ship Address 1",
+            "Ship Address 2", "Ship Phone1", "Ship Email1",
+            "Ship Country", "Ship State", "Ship City", "Ship Pincode",
+            "Bill Address Same as Ship Address Flag", "Bill To Name",
+            "Bill To Address 1", "Bill To Address 2", "Bill To Phone1",
+            "Bill To Email1", "Bill To Country", "Bill To State",
+            "Bill To City", "Bill To Pincode", "Disc Credit Coupan",
+            "Shipping Charges", "Other Charge1", "Other Charge2",
+            "Email Notification Flag", "Source Wh Location", "Is Hold",
+            "Payment Fees", "Commissions", "Shipping Fees", "Status",
+            "Order Date", "SKU", "Alternate SKU Code", "Order Qty", "UOM",
+            "Unit Cost", "Tax Percent", "Discount Amount", "MRP",
+            "MFG Date", "lineLevelUdf3", "lineLevelUdf4", "lineLevelUdf5",
+            "Priority"
+        ]
+        ws.append([]) # Top empty row
+        ws.append(columns)
+
+        order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        # Address logic (Splitting for Excel cells)
+        full_addr = ticket.customer_address or ""
+        addr1 = full_addr[:45]
+        addr2 = full_addr[45:90]
+        state_name = ticket.shipped_to_state.state_name if ticket.shipped_to_state else ""
+
+        # 4. Process Rows
+        for ts in ticket_skus:
+            product = ts.sku
+            
+            ws.append([
+                new_file_record.external_no or "",           
+                "Prepaid",                                   
+                "HAIR",                                      
+                "INR",                                       
+                "999999",                                    
+                "Offline Orders",                              # Site Location identified as Custom
+                "", "", "",                                  
+                "",                                   
+                ticket.customer_name or "",                  
+                addr1,                                       
+                addr2,                                       
+                "7299032443",       
+                "mitva.shah@hairdramacompany.com",            # Specific warehouse email
+                "India",                                     
+                state_name or "",                            
+                ticket.shipped_to_city or "",                
+                ticket.customer_pincode or "",               
+                "YES", "", "", "", "",                       
+                "", "", "", "", "", "", "", "", "", "", "",
+                "", "", "", "", ""
+                "Confirmed",                                 
+                order_date,                                  
+                product.sku if product else "N/A",           
+                "",                                          
+                ts.qty or 0,                                 
+                "01",                                        
+                product.cogs if product else 0,              
+                "", "",                                      
+                "",               
+                "", "", "", "",                              
+                "Normal"                                        # Customization set to High Priority
+            ])
+
+        # 5. Save and Upload to OneDrive
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        excel_name = f"CUSTOM_T{ticket.project_id}_{new_file_record.id}.xlsx"
+        excel_path = os.path.join(temp_dir, excel_name)
+        wb.save(excel_path)
+
+        token = get_token()
+        # Stored in a customization specific folder
+        folder_id = ensure_nested_folder(token, "customization_orders", f"ticket_{ticket_id}")
+        
+        item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
+        excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        
+        # 6. Cleanup and Update DB
+        os.remove(excel_path)
+        new_file_record.generated_excel_url = excel_url
+        new_file_record.generated_excel_filename = excel_name
+        db.session.commit()
+
+        # 7. Trigger Customization Specific Email
+        
+
+        return APIResponse.respond({
+            "message": "Customization Excel generated successfully",
+            "excel_url": excel_url,
+            "external_no": new_file_record.external_no
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Pmn_file_processing_resources.route("/get-customization/<int:ticket_id>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def get_customization_details(user_id, user_role, ticket_id):
+    try:
+        # 1. Fetch the Ticket to ensure it exists
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        # 2. Fetch the most recent Excel generation record
+        # (This provides the external_no and download link)
+        pmn_file = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
+
+        # 3. Fetch all Attachments (Images & Voice) for this ticket
+        attachments = TicketAttachment.query.filter_by(ticket_id=ticket_id).all()
+
+        # 4. Prepare Response
+        response_data = {
+            "file_info": {
+                "external_no": pmn_file.external_no if pmn_file else "Not Generated",
+                "generated_excel_url": pmn_file.generated_excel_url if pmn_file else None,
+                "generated_excel_filename": pmn_file.generated_excel_filename if pmn_file else None
+            },
+            # Map attachments to the format your CustomizationSection.tsx expects
+            "attachments": [
+                {
+                    "id": att.id,
+                    "file_url": att.file_url,
+                    "file_name": att.file_name,
+                    "attachment_type": att.file_type, # 'image' or 'voice_message'
+                    "uploaded_at": att.uploaded_at.isoformat() if att.uploaded_at else None
+                } for att in attachments
+            ],
+            # Optional: Add customer info for context in the frontend
+            "customer_info": {
+                "name": ticket.customer_name,
+                "phone": ticket.customer_phone,
+                "city": ticket.shipped_to_city
+            }
+        }
+
+        return APIResponse.respond(response_data, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 

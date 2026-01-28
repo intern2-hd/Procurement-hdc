@@ -59,6 +59,15 @@ const PmnSection = dynamic(
   }
 )
 
+const CustomizationSection = dynamic(
+  ()=> import("@/components/project/CustomizationSection"),
+  {
+    loading: ()=><p className="text-gray-400">Loading Customization section</p>,
+    ssr:false
+
+  }
+)
+
 const HamleysSection = dynamic(
   ()=> import ("@/components/project/HamleysFileSection"),
   {
@@ -392,6 +401,12 @@ const hasPmn =
 const hasHamleys = 
  mainTicket.channel?.toLowerCase() === "hamleys-stores" ||
  children.some(t => t.channel?.toLowerCase()==="hamleys-stores")
+
+ 
+const hasCustomization = 
+  mainTicket.ticket_type?.toLowerCase() === "customization" ||
+  children.some(t => t.ticket_type?.toLowerCase() === "customization");
+
 
 
   // helper method to give data
@@ -1010,9 +1025,21 @@ const getInventoryQty = (skuName: string): number => {
 
     </div>
 
+  )}
 
+  {hasCustomization &&(
   
-)}
+<div className="mt-10">
+    <CustomizationSection
+    ticketId={mainTicket.project_id}
+    allSkus={allSkus}
+    ticketDeadline={mainTicket.deadline_date}
+    
+    />
+
+    </div>
+
+     )}
 
 
 
