@@ -93,7 +93,7 @@ def upload_po_invoice(user_id, user_role, order_number):
         temp_path = os.path.join(temp_dir, unique_name)
         files.save(temp_path)
 
-        original_base_name = files.filename.rsplit(".", 1)[0]
+        original_base_name = files.filename.rsplit(".", 1)[0].replace(" ", "_")
 
         if ext in ["jpg",'jpeg','png','webp']:
             print("Converting image invoice to PDF for consistent viewer...")
