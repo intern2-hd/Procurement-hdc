@@ -78,6 +78,15 @@ const HamleysSection = dynamic(
 )
 
 
+const ExportsSection = dynamic(
+  ()=> import ("@/components/project/ExportsOrders"),
+  {
+    loading: ()=><p className="text-gray-400">Loading Exports-Order section</p>,
+    ssr:false
+  }
+)
+
+
 // --- Interfaces ---
 interface TicketAndSubTickets {
   project_id: number;
@@ -414,6 +423,12 @@ const hasHamleys =
 const hasCustomization = 
   mainTicket.ticket_type?.toLowerCase() === "customization" ||
   children.some(t => t.ticket_type?.toLowerCase() === "customization");
+
+
+const hasExportsOrder = 
+    mainTicket.channel?.toLowerCase() === "export-orders" || // Changed to lowercase 'e'
+    children.some(t => t.channel?.toLowerCase() === "export-orders");
+
 
 
 
@@ -1039,6 +1054,21 @@ const getInventoryQty = (skuName: string): number => {
   
 <div className="mt-10">
     <CustomizationSection
+    ticketId={mainTicket.project_id}
+    allSkus={allSkus}
+    ticketDeadline={mainTicket.deadline_date}
+    
+    />
+
+    </div>
+
+     )}
+
+
+     {hasExportsOrder &&(
+  
+<div className="mt-10">
+    <ExportsSection
     ticketId={mainTicket.project_id}
     allSkus={allSkus}
     ticketDeadline={mainTicket.deadline_date}

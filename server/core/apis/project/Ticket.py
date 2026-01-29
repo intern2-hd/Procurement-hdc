@@ -194,6 +194,11 @@ def upload_ticket_attachment_to_onedrive(
         return None
 
 
+
+
+
+
+
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -210,6 +215,14 @@ def ticket_creation(user_id, user_role):
         # 1️⃣ CREATE TICKETS & ATTACHMENTS
         # ---------------------------------
         for index, data in enumerate(tickets_data):
+            
+            def clean_val(key, default=None):
+                val = data.get(key)
+                return val if val != "" else default
+
+           
+
+
             owner_id = data.get("owner_id")
             project_name = data.get("project_name")
             parent_id = data.get("parent_id")
@@ -217,20 +230,17 @@ def ticket_creation(user_id, user_role):
             ticket_type = data.get("ticket_type")
             remarks = data.get("remarks")
             assigned_department = data.get("Assigned_department")
+            channel = data.get("channel") if ticket_type == "Bulk" else None
 
             # Shared logic for Bulk/PMN/Customization
-            shipped_to_state_id = (
-                data.get("shipped_to_state_id")
-                if ticket_type in ["Bulk", "PMN", "Customization"]
-                else None
-            )
-            shipped_to_city = (
-                data.get("shipped_to_city")
-                if ticket_type in ["Bulk", "PMN", "Customization"]
-                else None
-            )
+            is_state_required = (
+            ticket_type in ["Bulk", "PMN", "Customization"] or 
+            channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
+                     )
 
-            channel = data.get("channel") if ticket_type == "Bulk" else None
+            shipped_to_state_id = clean_val("shipped_to_state_id") if is_state_required else None
+            shipped_to_city = clean_val("shipped_to_city") if is_state_required else None
+
             hamleys_store_id = (
                 data.get("hamleys_store_id")
                 if (ticket_type == "Bulk" and channel == "Hamleys-Stores")
