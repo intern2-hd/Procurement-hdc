@@ -379,8 +379,8 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
                 ticket_id=ticket_id,
                 project_name=ticket.project_name,
                 remarks=ticket.remarks,
-                # recipient_emails=["banshi.makadiya@hairdramacompany.com", "sabina.shaikh@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com"]
-                recipient_emails=["modiutsav2003@gmail.com","utsavmodi281@gmail.com"]
+                recipient_emails=["banshi.makadiya@hairdramacompany.com", "sabina.shaikh@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com"]
+                # recipient_emails=["modiutsav2003@gmail.com","utsavmodi281@gmail.com"]
             )
         except Exception as mail_err:
             print(f"Mail failed: {mail_err}")

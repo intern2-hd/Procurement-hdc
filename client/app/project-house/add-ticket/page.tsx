@@ -70,7 +70,7 @@ export default function AddTicketPage() {
   
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
-  const [allSkus,setAllSkus] = useState<Product[]>([]);
+  
 
 
 
@@ -80,16 +80,16 @@ export default function AddTicketPage() {
     const loadData = async () => {
       try {
         // Fetch products and users concurrently
-        const [allSkus, users] = await Promise.all([
-          ProductsService.getAllProducts(),
+        const [ users] = await Promise.all([
+          
           UsersService.getAllUser()
         ]);
 
         console.log(users,"kkkllllaaa"); // Retaining original log for context
-        console.log(allSkus,"allSkus,mmmmmmkkklll"); // Retaining original log for context
+         // Retaining original log for context
         
         setAllUsers(users);
-        setAllSkus(allSkus);
+       
       } catch (error) {
         console.error("Error loading dropdowns", error);
         // Handle error state gracefully if needed
@@ -104,5 +104,5 @@ export default function AddTicketPage() {
   if (loading) return <TicketFormSkeleton />;
 
   // Render the actual form once data is ready
-  return <TicketForm allUsers={allUsers} allSkus={allSkus} />;
+  return <TicketForm allUsers={allUsers}  />;
 }

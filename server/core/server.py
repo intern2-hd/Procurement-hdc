@@ -29,6 +29,7 @@ from core.models.Project.HamleysStores import HamleysStore
 
 from core.models.Project.Hamleys_Vinculam import HamleysVinculumInvoice,HamleysVinculumInvoiceData
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill,HamleysEWayBillData
+from core.models.Project.Social_Ticket import SocialTicket,SocialTicketRemark
 
 
 
