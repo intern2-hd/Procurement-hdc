@@ -40,6 +40,7 @@ class SocialTicket(db.Model):
     cancelled_at = db.Column(db.DateTime(), nullable=True)
     # Relationships
     assigned_agent = db.relationship("User", foreign_keys=[assigned_agent_id])
+    creator_user = db.relationship("User", foreign_keys=[created_by])
 
     def __repr__(self):
         return f"<SocialTicket {self.id} | {self.source_platform} | {self.status}>"
