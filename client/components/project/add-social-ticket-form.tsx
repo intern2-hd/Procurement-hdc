@@ -22,8 +22,8 @@ const socialTicketSchema = z.object({
       subject: z.string().min(5, "Subject must be at least 5 chars"),
       description: z.string().optional(),
       priority: z.string().default("Medium"),
-      assigned_agent_id: z.coerce.number().min(1, "Assign an agent"),
-      deadline_date: z.string().optional(),
+      assigned_agent_id: z.coerce.number().optional(),
+      deadline_date: z.string().optional().nullable(),
      
     })
   ).min(1),
@@ -42,6 +42,7 @@ export default function SocialTicketForm({ allUsers }: { allUsers: User[] }) {
         description: "",
         priority: "Medium",
         assigned_agent_id: 0,
+        deadline_date:"",
       }],
     },
   });
@@ -51,17 +52,23 @@ export default function SocialTicketForm({ allUsers }: { allUsers: User[] }) {
     name: "tickets",
   });
 
-  const agentOptions = useMemo(() => 
-    allUsers.map(u => ({ label: u.name || u.email, value: String(u.id) })), 
-  [allUsers]);
+  const agentOptions = useMemo(() => {
+    const options = allUsers.map(u => ({ label: u.name || u.email, value: String(u.id) }));
+    return [{ label: "Leave Unassigned", value: "0" }, ...options];
+  }, [allUsers]);
 
   const onSubmit = async (data: SocialTicketFormType) => {
     setIsSubmitting(true);
     
-    // Create FormData to match your SocialTicketServices definition
     const formData = new FormData();
-    // Wrap the array in 'tickets_data' to match the backend expectation
-    formData.append("tickets_data", JSON.stringify(data.tickets));
+    // 3. Optional: Clean data before stringifying
+    const cleanedTickets = data.tickets.map(t => ({
+      ...t,
+      assigned_agent_id: t.assigned_agent_id === 0 ? null : t.assigned_agent_id,
+      deadline_date: t.deadline_date === "" ? null : t.deadline_date
+    }));
+
+    formData.append("tickets_data", JSON.stringify(cleanedTickets));
 
     try {
       await SocialTicketServices.createSocialTicket(formData);
@@ -120,7 +127,7 @@ export default function SocialTicketForm({ allUsers }: { allUsers: User[] }) {
 
             {/* Agent Selection */}
             <div className="space-y-1">
-              <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Assign Agent *</label>
+              <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Assign Owner (Optional)</label>
               <Controller
                 name={`tickets.${index}.assigned_agent_id`}
                 control={form.control}
@@ -152,7 +159,7 @@ export default function SocialTicketForm({ allUsers }: { allUsers: User[] }) {
             
 
             <div className="space-y-1">
-                <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Deadline</label>
+                <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Deadline (optional)</label>
                 <input
                   type="date"
                   {...form.register(`tickets.${index}.deadline_date`)}

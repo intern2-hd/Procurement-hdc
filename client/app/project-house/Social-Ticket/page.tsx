@@ -58,7 +58,8 @@ export default function SocialTicketsPageClient() {
         
         {/* We pass the tickets directly to our new modern table component */}
         <SocialTicketTable 
-          tickets={tickets} 
+          tickets={tickets}
+          allUsers={usersRes || []}
           onRefresh={handleRefresh} 
         />
 
