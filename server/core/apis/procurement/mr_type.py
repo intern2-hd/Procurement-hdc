@@ -13,7 +13,7 @@ mr_type_resources = Blueprint("mr_type_resources", __name__)
 
 @mr_type_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 @cache.cached(timeout=3600, key_prefix="all_mr_types")
 def list_all_mr_types(user_id, user_role):
     """List all MR Types."""
@@ -28,7 +28,7 @@ def list_all_mr_types(user_id, user_role):
 
 @mr_type_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def create(user_id, user_role):
     """Create New MR Type."""
     data = request.get_json()
@@ -51,7 +51,7 @@ def create(user_id, user_role):
 
 @mr_type_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def edit(user_id, user_role):
     """Edit an existing MR Type."""
     data = request.get_json()
@@ -86,7 +86,7 @@ def edit(user_id, user_role):
 
 @mr_type_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def delete(user_id, user_role):
     """Delete an existing MR Type."""
     data = request.get_json()

@@ -13,7 +13,7 @@ mr_reason_resources = Blueprint("mr_reason_resources", __name__)
 
 @mr_reason_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 @cache.cached(timeout=3600, key_prefix="all_mr_reasons")
 def list_all_mr_reasons(user_id, user_role):
     """List all MR Reasons."""
@@ -28,7 +28,7 @@ def list_all_mr_reasons(user_id, user_role):
 
 @mr_reason_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def create(user_id, user_role):
     """Create a new MR Reason."""
     data = request.get_json()
@@ -53,7 +53,7 @@ def create(user_id, user_role):
 
 @mr_reason_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def edit(user_id, user_role):
     """Edit an existing MR Reason."""
     data = request.get_json()
@@ -90,7 +90,7 @@ def edit(user_id, user_role):
 
 @mr_reason_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 2, 3, 4, 5, 7, 9])
 def delete(user_id, user_role):
     """Delete an existing MR Reason."""
     data = request.get_json()
