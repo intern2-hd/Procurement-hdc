@@ -27,6 +27,7 @@ def create_job_work(user_id, user_role):
         prid = data.get("prid")
         vendor_code = data.get("vendor_code")
         skuid = data.get("skuid")
+        process_type = data.get("process_type")
         qty = data.get("qty")
         cop_in_house = data.get("cop_in_house")
         cop_in_job = data.get("cop_in_job")
@@ -40,6 +41,7 @@ def create_job_work(user_id, user_role):
             prid=prid,
             vendor_code=vendor_code,
             skuid=skuid,
+            process_type=process_type,
             qty=qty,
             cop_in_house=cop_in_house,
             cop_in_job=cop_in_job,
@@ -148,6 +150,7 @@ def update_job_work(user_id, user_role, prid):
                 raise TypeError("Each job item in the list must be a dictionary.")
 
             skuid = job.get("skuid")
+            process_type = job.get("process_type")
             qty = job.get("qty")
             cop_in_house = job.get("cop_in_house")
             cop_in_job = job.get("cop_in_job")
@@ -161,6 +164,7 @@ def update_job_work(user_id, user_role, prid):
             ).first()
 
             if editJobWork:
+                editJobWork.process_type = process_type
                 editJobWork.qty = qty
                 editJobWork.cop_in_house = cop_in_house
                 editJobWork.cop_in_job = cop_in_job

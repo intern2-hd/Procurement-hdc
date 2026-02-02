@@ -27,6 +27,7 @@ class JobWork(db.Model):
     Vendor_rate = db.Column(db.Integer, nullable=True)
     remarks = db.Column(db.String(1000), nullable=True)
     bom_data = db.Column(JSONB, nullable=True)
+    process_type = db.Column(db.String(255), nullable=True)
 
     product = db.relationship("Product", backref="job_work")
 

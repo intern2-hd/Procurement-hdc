@@ -69,6 +69,9 @@ class MR(db.Model):
     vendor_informed = db.Column(db.Boolean, nullable=False, default=False, index=True)
 
     po_drive_id = db.Column(db.String(100), nullable=True)
+    jobwork_out_order_no = db.Column(db.String(100), nullable=True)
+    material_out_challan_no = db.Column(db.String(100), nullable=True)
+    material_out_challan_drive_id = db.Column(db.String(100), nullable=True)
 
     purchase_booking_ref_number = db.Column(db.String(50), nullable=True, index=True)
     purchase_booking_ref_date = db.Column(db.Date(), nullable=True, index=True)

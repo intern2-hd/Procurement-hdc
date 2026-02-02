@@ -1,6 +1,6 @@
 "use client";
 
-import { ProductsService, UsersService } from "@/middleware";
+import { MRDepartmentService, ProductsService, UsersService } from "@/middleware";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { Product } from "@/middleware/models/product-master/Product";
@@ -14,6 +14,8 @@ import AddPRForm from "@/components/add-pr-form";
 import { User } from "@/middleware/models/User";
 import { withAuth } from "@/components/auth/withAuth";
 import { set } from "date-fns";
+import { MRTypeService } from "@/middleware/services/procurement/MRTypeService";
+import { MRReasonService } from "@/middleware/services/procurement/MRReasonService";
 
 function AddPRPage() {
   const validationToken = useStore((state) => state.validationToken);
@@ -22,6 +24,9 @@ function AddPRPage() {
   const [allSkus, setAllSkus] = useState<Array<Product>>([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [allTypes, setAllTypes] = useState<Array<any>>([]);
+  const [allDepartments, setAllDepartments] = useState<Array<any>>([]);
+  const [allReasons, setAllReasons] = useState<Array<any>>([]);
 
   const { globalSkus, setDropdowns, globalVendors } = useProcurementDropdownStore();
 
@@ -37,11 +42,15 @@ function AddPRPage() {
     let allVendors: User[] = globalVendors;
 
     try {
-      const [skusRes, inventoryRes, allVendorsRes] = await Promise.all([
-        fetchIfEmpty(skus, ProductsService.getAllProducts),
-        InventoryService.getAllInventory(),
-        fetchIfEmpty(allVendors, UsersService.getAllVendors),
-      ]);
+      const [skusRes, inventoryRes, allVendorsRes, typesRes, deptsRes, reasonsRes] =
+        await Promise.all([
+          fetchIfEmpty(skus, ProductsService.getAllProducts),
+          InventoryService.getAllInventory(),
+          fetchIfEmpty(allVendors, UsersService.getAllVendors),
+          MRTypeService.getAllMRTypes(),
+          MRDepartmentService.getAllMRDepartments(),
+          MRReasonService.getAllMRReasons(),
+        ]);
 
       // Assign updated values
       skus = skusRes;
@@ -53,6 +62,9 @@ function AddPRPage() {
 
       setAllSkus(skus);
       setAllInventory(inventoryRes);
+      setAllTypes(typesRes);
+      setAllDepartments(deptsRes);
+      setAllReasons(reasonsRes);
     } catch (error) {
       console.error("Error loading data ", error);
     } finally {
@@ -100,6 +112,9 @@ function AddPRPage() {
         allSkus={allSkus}
         allInventory={allInventory}
         allVendors={allVendors}
+        allTypes={allTypes}
+        allDepartments={allDepartments}
+        allReasons={allReasons}
       />
     </>
   );

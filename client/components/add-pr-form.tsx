@@ -37,6 +37,13 @@ import { OpenPurchaseOrderService } from "@/middleware/services/procurement/Open
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 import { Combobox } from "./ui/combobox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
 import { JobWork } from "@/middleware/models/procurement/job_work";
@@ -54,6 +61,7 @@ import JobBomSelectionDialog from "./job_work_bom";
 const OtherJobWorkSchema = z.object({
   vendor_code: z.number().optional(),
   skuid: z.string().optional(),
+  process_type: z.string().optional(),
   qty: z.number().optional(),
   cop_in_house: z.number().optional(),
   cop_in_job: z.number().optional(),
@@ -74,6 +82,10 @@ const OtherJobWorkSchema = z.object({
 
 const prFormSchema = z.object({
   is_priority: z.boolean().default(false),
+  location: z.string().min(1, "Location is required"),
+  type: z.string().min(1, "PO Type is required"),
+  department: z.string().min(1, "Department is required"),
+  reason: z.string().min(1, "PO Reason is required"),
   sku_bifurcation: z
     .array(
       z.object({
@@ -132,6 +144,9 @@ interface AddPRProps {
   allSkus: Array<Product>;
   allInventory: Array<Inventory>;
   allOwners: Array<User>;
+  allTypes: Array<any>;
+  allDepartments: Array<any>;
+  allReasons: Array<any>;
 
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
   otherJobWork: Array<any>;
@@ -185,6 +200,18 @@ const getStockStatus = (product: any) => {
   return null;
 };
 
+const PROCESS_TYPES = [
+  "Dying",
+  "Hot fix",
+  "Hand Embroidery",
+  "machine Embroidery",
+  "Stitching",
+  "Hand Stitching",
+  "Assembling",
+  "Puff Band Finishing",
+  "Packaging",
+];
+
 export default function AddPRForm({
   allSkus,
   allInventory,
@@ -192,6 +219,9 @@ export default function AddPRForm({
   isEditable,
   otherJobWork,
   allVendors,
+  allTypes = [],
+  allDepartments = [],
+  allReasons = [],
 }: AddPRProps) {
   // States
 
@@ -294,6 +324,10 @@ export default function AddPRForm({
   // Default form state
   const defaultFormState: Partial<prForm> = {
     is_priority: false,
+    location: "Ahmedabad",
+    type: "",
+    department: "",
+    reason: "",
     sku_bifurcation: [createDefaultSkuItem()],
     extra_charges_bifurcation: [createDefaultExtraChargeItem()],
     other_job_work: [],
@@ -421,6 +455,7 @@ export default function AddPRForm({
             prid: prid,
             vendor_code: vendor.id,
             skuid: sku.id,
+            process_type: jobWorkItem.process_type,
             qty: jobWorkItem.qty,
             cop_in_house: jobWorkItem.cop_in_house,
             cop_in_job: jobWorkItem.cop_in_job,
@@ -633,37 +668,134 @@ export default function AddPRForm({
         onSubmit={form.handleSubmit(onSubmit, onError)}
         className="space-y-8 m-4"
       >
-        {/* PR Level Settings - Top of Form */}
-        <div className="flex items-center justify-between p-4 mb-6 bg-slate-50 border rounded-lg dark:bg-slate-900 shadow-sm">
-          <div className="text-sm font-medium text-slate-500 uppercase tracking-wider">
-            New Purchase Requisition
+        {/* PR Level Settings - Optimized Header */}
+        {/* PR Level Settings - Optimized Header */}
+        <div className="flex flex-col p-5 mb-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm gap-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="h-8 w-1 bg-blue-600 rounded-full hidden md:block" />
+              <h2 className="text-sm font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">
+                New Purchase Requisition
+              </h2>
+            </div>
+
+            {/* Priority Toggle */}
+            <FormField
+              control={form.control}
+              name="is_priority"
+              render={({ field }) => (
+                <FormItem className="flex flex-row items-center space-x-3 space-y-0 bg-slate-50 dark:bg-slate-800 p-2 px-4 rounded-lg border border-slate-100">
+                  <FormLabel className="text-xs font-semibold text-slate-500 cursor-pointer uppercase">
+                    High Priority?
+                  </FormLabel>
+                  <FormControl>
+                    <input
+                      type="checkbox"
+                      className="w-5 h-5 accent-red-600 cursor-pointer"
+                      checked={field.value || false}
+                      onChange={field.onChange}
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
           </div>
 
-          <FormField
-            control={form.control}
-            name="is_priority"
-            render={({ field }) => (
-              <FormItem className="flex flex-row items-center space-x-3 space-y-0">
-                <FormLabel className="text-sm font-bold cursor-pointer">
-                  Mark as High Priority?
-                </FormLabel>
-                <FormControl>
-                  <input
-                    type="checkbox"
-                    className="w-5 h-5 rounded border-gray-300 text-red-600 focus:ring-red-500 accent-red-600 cursor-pointer"
-                    // Use || false to ensure it never passes undefined to the input
-                    checked={field.value || false}
+          {/* Row for Location, Type, Dept, Reason */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-lg border border-slate-100">
+            {/* Location */}
+            <FormField
+              control={form.control}
+              name="location"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    Location
+                  </FormLabel>
+                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                    <FormControl>
+                      <SelectTrigger className="bg-white dark:bg-slate-950 h-9">
+                        <SelectValue placeholder="Select Location" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
+                      <SelectItem value="Delhi">Delhi</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </FormItem>
+              )}
+            />
+
+            {/* PO Type */}
+            <FormField
+              control={form.control}
+              name="type"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    PR Type
+                  </FormLabel>
+                  <Combobox
+                    options={allTypes.map((t: any) => ({
+                      label: t.name,
+                      value: t.name,
+                    }))}
+                    value={field.value}
                     onChange={field.onChange}
+                    placeholder="Select Type"
                   />
-                </FormControl>
-                {field.value && (
-                  <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full animate-pulse font-black uppercase">
-                    Urgent
-                  </span>
-                )}
-              </FormItem>
-            )}
-          />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* PO Department */}
+            <FormField
+              control={form.control}
+              name="department"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    PR Department
+                  </FormLabel>
+                  <Combobox
+                    options={allDepartments.map((d: any) => ({
+                      label: d.name,
+                      value: d.name,
+                    }))}
+                    value={field.value}
+                    onChange={field.onChange}
+                    placeholder="Select Dept"
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* PO Reason */}
+            <FormField
+              control={form.control}
+              name="reason"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    PR Reason
+                  </FormLabel>
+                  <Combobox
+                    options={allReasons.map((r: any) => ({
+                      label: r.name,
+                      value: r.name,
+                    }))}
+                    value={field.value}
+                    onChange={field.onChange}
+                    placeholder="Select Reason"
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
         </div>
         {/* SKU Bifurcation Section */}
         <div className="space-y-4">
@@ -1455,9 +1587,14 @@ export default function AddPRForm({
                                   placeholder="Enter Qty"
                                   type="number"
                                   {...field}
-                                  // Calculate Amount Before Tax
+                                  value={field.value ?? ""}
                                   onChange={(e) => {
-                                    field.onChange(Number(e.target.value));
+                                    // Convert to number manually if needed, or let Zod handle it
+                                    const val =
+                                      e.target.value === ""
+                                        ? 0
+                                        : Number(e.target.value);
+                                    field.onChange(val);
                                   }}
                                 />
                               </FormControl>
@@ -1531,6 +1668,42 @@ export default function AddPRForm({
                                   }}
                                 />
                               </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                      {/* Process Type Dropdown */}
+                      <div className="w-full">
+                        <FormField
+                          control={form.control}
+                          name={`other_job_work.${index}.process_type`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-semibold text-slate-700 dark:text-slate-300">
+                                Process Type
+                              </FormLabel>
+                              <Select
+                                onValueChange={field.onChange}
+                                defaultValue={field.value}
+                              >
+                                <FormControl>
+                                  <SelectTrigger className="w-full bg-white dark:bg-slate-950 border-slate-400 focus:ring-blue-500 transition-all">
+                                    <SelectValue placeholder="Select a process..." />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent className="max-h-[250px] overflow-y-auto">
+                                  {PROCESS_TYPES.map((type) => (
+                                    <SelectItem
+                                      key={type}
+                                      value={type}
+                                      className="cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    >
+                                      {type}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
                               <FormMessage />
                             </FormItem>
                           )}

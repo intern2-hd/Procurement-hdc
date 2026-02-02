@@ -39,6 +39,13 @@ import { DeleteConfirmationDialog } from "./ui/confirm-delete";
 import { differenceInDays, set } from "date-fns";
 import { FaSpinner } from "react-icons/fa";
 import { Textarea } from "./ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { MR } from "@/middleware/models/procurement/MR";
@@ -56,10 +63,12 @@ import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogHeader } from "./ui/dialog";
 import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
 import { formatDistanceToNow } from "date-fns";
+import { is } from "date-fns/locale";
 
 const OtherJobWorkSchema = z.object({
   vendor_code: z.number().optional(),
   skuid: z.string().optional(),
+  process_type: z.string().optional(),
   qty: z.number().optional(),
   cop_in_house: z.number().optional(),
   cop_in_job: z.number().optional(),
@@ -79,9 +88,25 @@ const OtherJobWorkSchema = z.object({
     .optional(),
 });
 
+const PROCESS_TYPES = [
+  "Dying",
+  "Hot fix",
+  "Hand Embroidery",
+  "machine Embroidery",
+  "Stitching",
+  "Hand Stitching",
+  "Assembling",
+  "Puff Band Finishing",
+  "Packaging",
+];
+
 const prFormSchema = z.object({
   remarks: z.string().optional(),
   is_priority: z.boolean().default(false),
+  location: z.string().min(1, "Location is required"),
+  type: z.string().min(1, "PO Type is required"),
+  department: z.string().min(1, "Department is required"),
+  reason: z.string().min(1, "PO Reason is required"),
   sku_bifurcation: z
     .array(
       z.object({
@@ -153,6 +178,9 @@ interface EditPRProps {
   skuBifurcation: Array<any>;
   userRole: Number | undefined;
   allInventory: Array<Inventory>;
+  allTypes: Array<any>;
+  allDepartments: Array<any>;
+  allReasons: Array<any>;
 
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
   jobWork: Array<JobWork>;
@@ -172,12 +200,15 @@ export default function EditPRForm({
   userRole,
   allInventory,
   jobWork,
-
   extraChargesBifurcation,
+  allTypes = [],
+  allDepartments = [],
+  allReasons = [],
 }: EditPRProps) {
   // States
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isApproving, setIsApproving] = useState(false);
   const [isEditable, setIsEditable] = useState(false);
   const [updatePrData, setUpdatedPrData] = useState(prData);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -188,6 +219,12 @@ export default function EditPRForm({
 
   const [hdcRows, setHdcRows] = useState<{ [key: number]: boolean }>({});
   const [jobworkRows, setJobworkRows] = useState<{ [key: number]: boolean }>({});
+  const typeName = allTypes.find((t) => t.id === prData.type)?.name ?? "";
+
+  const departmentName =
+    allDepartments.find((d) => d.id === prData.department)?.name ?? "";
+
+  const reasonName = allReasons.find((r) => r.id === prData.reason)?.name ?? "";
 
   const prddd = prData;
   useEffect(() => {
@@ -283,6 +320,10 @@ export default function EditPRForm({
     const state: any = {
       remarks: "",
       is_priority: prData.is_priority === true,
+      location: prData.location || "Ahmedabad",
+      type: typeName,
+      department: departmentName,
+      reason: reasonName,
       sku_bifurcation:
         updateSkuBifurcation?.map((item) => ({
           ...defaultSkuItem,
@@ -304,8 +345,9 @@ export default function EditPRForm({
         ? jobWork.map((j) => ({
             skuid: String(j.skuid || j.id || ""),
             qty: j.qty,
-            cop_in_house: j.cop_in_house,
-            cop_in_job: j.cop_in_job,
+            process_type: j.process_type,
+            cop_in_house: j.cop_in_house ?? 0,
+            cop_in_job: j.cop_in_job ?? 0,
             vendor_code: j.vendor_code,
             vendor_rate: j.Vendor_rate ?? 0,
             remarks: j.remarks,
@@ -457,17 +499,43 @@ export default function EditPRForm({
     // Update Total Amount
     calculateTotalAmount();
   };
+  const validateJobWorkBOM = () => {
+    const jobWorkEntries = form.getValues("other_job_work");
+
+    // If there's no job work, it's valid to proceed
+    if (!jobWorkEntries || jobWorkEntries.length === 0) return true;
+
+    // Check if every job work row has bom_data with at least one item
+    const allHaveBom = jobWorkEntries.every(
+      (job) =>
+        job.bom_data && job.bom_data.length > 0 && job.bom_data[0].sku !== "",
+    );
+
+    if (!allHaveBom) {
+      toast.error(
+        "Validation Failed: All Job Work items must have a BOM selected before Review/Approval.",
+      );
+      return false;
+    }
+
+    return true;
+  };
 
   // Submit Handler
   const router = useRouter();
   async function onSubmit(values: prForm) {
     setIsSubmitting(true);
-    const { is_priority, ...otherValues } = values;
+    const { is_priority, location, type, department, reason, ...otherValues } =
+      values;
 
     // Prepare PR update payload
     const prDataToSend = {
       ...otherValues,
       is_priority: is_priority || false,
+      location: location,
+      type: type,
+      department: department,
+      reason: reason,
       id: updatePrData.id,
       sku_bifurcation: values.sku_bifurcation.map((sku) => ({
         ...sku,
@@ -480,6 +548,7 @@ export default function EditPRForm({
 
     const otherJobWorkDataToSend = values.other_job_work?.map((job) => ({
       skuid: Number(job.skuid),
+      process_type: job.process_type,
       qty: Number(job.qty),
       cop_in_house: Number(job.cop_in_house),
       cop_in_job: Number(job.cop_in_job),
@@ -567,6 +636,7 @@ export default function EditPRForm({
     }
   }
   async function onPRReview() {
+    if (!validateJobWorkBOM()) return;
     setIsSubmitting(true);
     PRService.patchPRReview(prData.id) // Call the new service method
       .then((response) => {
@@ -586,13 +656,16 @@ export default function EditPRForm({
 
   // PR Approve Function
   async function onPRApprove() {
+    if (!validateJobWorkBOM()) return;
+    setIsApproving(true);
     PRService.patchPRApprove(prData.id, remarksValue ? remarksValue : "")
       .then((response) => {
         console.log(response);
         toast.success("PR Approved successfully!");
         router.push("/procurement/prs");
       })
-      .catch((err) => console.error(`PR Approval Error: ${err}`));
+      .catch((err) => console.error(`PR Approval Error: ${err}`))
+      .finally(() => setIsApproving(false));
   }
 
   // Sku Options
@@ -680,6 +753,17 @@ export default function EditPRForm({
     setHasHdcSku(hdcFound);
     setHasJobWork(extraWorkFound);
   }, [form.watch("sku_bifurcation")]);
+
+  // Near other useMemo/useState declarations
+  const isJobWorkMissingBom = useMemo(() => {
+    if (!hasJobWork) return false;
+    const jobWorkData = form.watch("other_job_work");
+    // Returns true if there are job work rows but any row has empty bom_data
+    return jobWorkData?.some(
+      (job) =>
+        !job.bom_data || job.bom_data.length === 0 || job.bom_data[0].sku === "",
+    );
+  }, [form.watch("other_job_work"), hasJobWork]);
 
   // useEffect(() => {
   //   async function fetchAllMR() {
@@ -868,47 +952,150 @@ export default function EditPRForm({
           </div>
         )}
 
-        {/* PR Created Information */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">
-          {/* PR Owner */}
-          <div className="w-full">PR Owner: {updatePrData?.owner || "Unknown"}</div>
+        {/* PR Level Settings - Optimized Header */}
+        <div className="flex flex-col p-5 mb-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm gap-4">
+          {/* TOP ROW: Metadata & Priority */}
+          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-3">
+                <div className="h-8 w-1 bg-blue-600 rounded-full hidden md:block" />
+                <h2 className="text-sm font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">
+                  Edit Purchase Requisition
+                </h2>
+              </div>
+              <div className="text-[11px] text-slate-500 font-medium ml-4">
+                ID: {updatePrData?.id} | Owner: {updatePrData?.owner} | Created:{" "}
+                {updatePrData?.date}
+              </div>
+            </div>
 
-          {/* RFQ Date */}
-          <div className="w-full">
-            PR Created: {updatePrData?.date || "Unknown"}
+            {/* Priority Field (Restored) */}
+            <FormField
+              control={form.control}
+              name="is_priority"
+              render={({ field }) => (
+                <FormItem className="flex flex-row items-center space-x-3 space-y-0 bg-slate-50 dark:bg-slate-800 p-2 px-4 rounded-lg border border-slate-100">
+                  <FormLabel className="text-xs font-semibold text-slate-500 cursor-pointer uppercase tracking-tight">
+                    High Priority?
+                  </FormLabel>
+                  <FormControl>
+                    <input
+                      type="checkbox"
+                      className="w-5 h-5 rounded border-gray-300 text-red-600 focus:ring-red-500 accent-red-600 cursor-pointer transition-transform active:scale-90"
+                      checked={field.value || false}
+                      onChange={field.onChange}
+                      disabled={!isEditable || !!prData.pr_approved_date}
+                    />
+                  </FormControl>
+                  {field.value && (
+                    <span className="bg-red-600 text-white text-[9px] px-2 py-0.5 rounded-md animate-pulse font-black uppercase">
+                      Urgent
+                    </span>
+                  )}
+                </FormItem>
+              )}
+            />
           </div>
 
-          <div className="w-full">PR Id: {updatePrData?.id || "Unknown"}</div>
-          <FormField
-            control={form.control}
-            name="is_priority"
-            render={({ field }) => (
-              <FormItem className="flex flex-row items-center space-x-3 space-y-0">
-                <FormLabel className="text-sm font-bold">
-                  Priority Status:
-                </FormLabel>
-                <FormControl>
-                  <input
-                    type="checkbox"
-                    className="w-5 h-5 accent-red-600 disabled:opacity-50 cursor-pointer"
-                    // FIX: Use || false to prevent switching from uncontrolled to controlled
-                    checked={field.value || false}
+          {/* BOTTOM ROW: Location, Type, Dept, Reason */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-lg border border-slate-100">
+            {/* Location */}
+            <FormField
+              control={form.control}
+              name="location"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    Location
+                  </FormLabel>
+                  <Select
+                    onValueChange={field.onChange}
+                    defaultValue={field.value}
+                    disabled={!isEditable || !!prData.pr_approved_date}
+                  >
+                    <FormControl>
+                      <SelectTrigger className="bg-white dark:bg-slate-950 h-9">
+                        <SelectValue placeholder="Select Location" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
+                      <SelectItem value="Delhi">Delhi</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </FormItem>
+              )}
+            />
+
+            {/* PO Type */}
+            <FormField
+              control={form.control}
+              name="type"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    PR Type
+                  </FormLabel>
+                  <Combobox
+                    options={allTypes.map((t) => ({
+                      label: t.name,
+                      value: t.name,
+                    }))}
+                    value={String(field.value)}
                     onChange={field.onChange}
                     disabled={!isEditable || !!prData.pr_approved_date}
+                    placeholder="Select Type"
                   />
-                </FormControl>
-                {field.value ? (
-                  <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full font-black uppercase">
-                    High Priority
-                  </span>
-                ) : (
-                  <span className="bg-slate-200 text-slate-600 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase">
-                    Normal
-                  </span>
-                )}
-              </FormItem>
-            )}
-          />
+                </FormItem>
+              )}
+            />
+
+            {/* PO Department */}
+            <FormField
+              control={form.control}
+              name="department"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    PR Department
+                  </FormLabel>
+                  <Combobox
+                    options={allDepartments.map((d: any) => ({
+                      label: d.name,
+                      value: d.name,
+                    }))}
+                    value={String(field.value)}
+                    onChange={field.onChange}
+                    disabled={!isEditable || !!prData.pr_approved_date}
+                    placeholder="Select Dept"
+                  />
+                </FormItem>
+              )}
+            />
+
+            {/* PO Reason */}
+            <FormField
+              control={form.control}
+              name="reason"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs font-semibold text-slate-500">
+                    PR Reason
+                  </FormLabel>
+                  <Combobox
+                    options={allReasons.map((r: any) => ({
+                      label: r.name,
+                      value: r.name,
+                    }))}
+                    value={String(field.value)}
+                    onChange={field.onChange}
+                    disabled={!isEditable || !!prData.pr_approved_date}
+                    placeholder="Select Reason"
+                  />
+                </FormItem>
+              )}
+            />
+          </div>
         </div>
 
         {/* SKU Bifurcation Section */}
@@ -1405,7 +1592,8 @@ export default function EditPRForm({
                   })()}
               </div>
 
-              {hdcRows[index] && (
+              {form.watch(`sku_bifurcation.${index}.sku`)?.toLowerCase() ===
+                "hdc" && (
                 <div className="col-span-full mt-4">
                   <h3 className="text-lg font-medium">Service Details</h3>
 
@@ -1544,268 +1732,313 @@ export default function EditPRForm({
               {hasJobWork && (
                 <div className="col-span-full mt-4">
                   <h3 className="text-lg font-medium">Job Work Bifurcation</h3>
-                  {fieldsOtherJobWork.map((field, index) => (
-                    <div
-                      key={field.id}
-                      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-                    >
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          disabled={!isEditable}
-                          name={`other_job_work.${index}.vendor_code`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Vendor Name</FormLabel>
-                              <FormControl>
-                                <OptimizedCombobox
-                                  options={
-                                    vendorOptions.length > 0
-                                      ? vendorOptions
-                                      : [
-                                          {
-                                            label: "No vendors available",
-                                            value: "",
-                                          },
-                                        ]
-                                  }
-                                  value={field.value}
-                                  disabled={!isEditable}
-                                  onChange={field.onChange}
-                                  placeholder="Type at least 3 characters to search Vendor Name"
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
+                  {fieldsOtherJobWork.map((field, index) => {
+                    // FIX 1: Watch the BOM data specifically for THIS row index
+                    const bomForRow =
+                      form.watch(`other_job_work.${index}.bom_data`) || [];
 
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`other_job_work.${index}.skuid`}
-                          disabled={!isEditable}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Sku Code</FormLabel>
-                              <FormControl>
-                                <OptimizedCombobox
-                                  options={
-                                    skuOptions.length > 0
-                                      ? skuOptions
-                                      : [
-                                          {
-                                            label: "No Sku Codes available",
-                                            value: "",
-                                          },
-                                        ]
-                                  }
-                                  value={field.value}
-                                  disabled={!isEditable}
-                                  onChange={async (selectedValue: string) => {
-                                    field.onChange(selectedValue);
-
-                                    const selectedSku = skuLookup[selectedValue];
-
-                                    if (selectedSku?.id) {
-                                      await fetchBomData(
-                                        Number(selectedSku.id),
-                                        index,
-                                      );
+                    return (
+                      <div
+                        key={field.id}
+                        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end mb-4"
+                      >
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            disabled={!isEditable}
+                            name={`other_job_work.${index}.vendor_code`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Vendor Name</FormLabel>
+                                <FormControl>
+                                  <OptimizedCombobox
+                                    options={
+                                      vendorOptions.length > 0
+                                        ? vendorOptions
+                                        : [
+                                            {
+                                              label: "No vendors available",
+                                              value: "",
+                                            },
+                                          ]
                                     }
-                                  }}
-                                  placeholder="Type at least 3 characters to search Sku Code"
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`other_job_work.${index}.qty`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Qty</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter Qty"
-                                  type="number"
-                                  disabled={!isEditable}
-                                  {...field}
-                                  // Calculate Amount Before Tax
-                                  onChange={(e) => {
-                                    field.onChange(Number(e.target.value));
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`other_job_work.${index}.cop_in_house`}
-                          disabled={!isEditable}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Cop In House</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter Cost of Production In House"
-                                  type="number"
-                                  {...field}
-                                  // Calculate Amount Before Tax
-                                  onChange={(e) => {
-                                    field.onChange(Number(e.target.value));
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`other_job_work.${index}.cop_in_job`}
-                          disabled={!isEditable}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Cop In Job</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter Cost of Production In Job"
-                                  type="number"
-                                  {...field}
-                                  // Calculate Amount Before Tax
-                                  onChange={(e) => {
-                                    field.onChange(Number(e.target.value));
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <div className="w-full">
-                        <FormField
-                          control={form.control}
-                          name={`other_job_work.${index}.vendor_rate`}
-                          disabled={!isEditable}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Vendor rate</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter Cost of Vendor Rate"
-                                  type="number"
-                                  {...field}
-                                  // Calculate Amount Before Tax
-                                  onChange={(e) => {
-                                    field.onChange(Number(e.target.value));
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <div className="w-full ">
-                        <FormField
-                          control={form.control}
-                          name={`other_job_work.${index}.remarks`}
-                          disabled={!isEditable}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Remarks</FormLabel>
-                              <FormControl>
-                                <Textarea
-                                  placeholder="Enter Remarks"
-                                  className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto
-                                  overflow-x-auto"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-
-                      {fieldsOtherJobWork.map((field, index) => {
-                        const bomForRow = field.bom_data || [];
-
-                        console.log(
-                          "Row",
-                          index,
-                          "BOM:",
-                          form.watch(`other_job_work.${index}.bom_data`),
-                        );
-
-                        return (
-                          <div key={field.id}>
-                            {bomForRow.length > 0 ? (
-                              <div className="mt-4">
-                                <h4 className="font-semibold">Selected BOM SKUs</h4>
-                                <table className="w-full table-auto border">
-                                  <thead>
-                                    <tr>
-                                      <th className="border px-2 py-1">SKU</th>
-                                      <th className="border px-2 py-1">
-                                        Unit of Measure
-                                      </th>
-                                      <th className="border px-2 py-1">Quantity</th>
-                                      <th className="border px-2 py-1">Image</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {bomForRow.map((bomItem, i) => (
-                                      <tr key={i}>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.sku}
-                                        </td>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.unit_of_measure}
-                                        </td>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.quantity}
-                                        </td>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.image_url ? (
-                                            <img
-                                              src={bomItem.image_url}
-                                              alt={bomItem.sku}
-                                              className="w-12 h-12 object-cover"
-                                            />
-                                          ) : (
-                                            <span className="text-gray-500">
-                                              No Image{" "}
-                                            </span>
-                                          )}
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            ) : (
-                              <p className="text-gray-500">Not Bom Selected</p>
+                                    value={field.value}
+                                    disabled={!isEditable}
+                                    onChange={field.onChange}
+                                    placeholder="Type at least 3 characters to search Vendor Name"
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
                             )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
+                          />
+                        </div>
+
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`other_job_work.${index}.skuid`}
+                            disabled={!isEditable}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Sku Code</FormLabel>
+                                <FormControl>
+                                  <OptimizedCombobox
+                                    options={
+                                      skuOptions.length > 0
+                                        ? skuOptions
+                                        : [
+                                            {
+                                              label: "No Sku Codes available",
+                                              value: "",
+                                            },
+                                          ]
+                                    }
+                                    value={field.value}
+                                    disabled={!isEditable}
+                                    onChange={async (selectedValue: string) => {
+                                      field.onChange(selectedValue);
+
+                                      const selectedSku = skuLookup[selectedValue];
+
+                                      if (selectedSku?.id) {
+                                        await fetchBomData(
+                                          Number(selectedSku.id),
+                                          index,
+                                        );
+                                      }
+                                    }}
+                                    placeholder="Type at least 3 characters to search Sku Code"
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`other_job_work.${index}.qty`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Qty</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    placeholder="Enter Qty"
+                                    type="number"
+                                    disabled={!isEditable}
+                                    {...field}
+                                    // Calculate Amount Before Tax
+                                    value={field.value ?? ""} // Ensures value is NEVER undefined
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value === ""
+                                          ? ""
+                                          : Number(e.target.value),
+                                      )
+                                    }
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`other_job_work.${index}.cop_in_house`}
+                            disabled={!isEditable}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Cop In House</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    placeholder="Enter Cost of Production In House"
+                                    type="number"
+                                    {...field}
+                                    // Calculate Amount Before Tax
+                                    value={field.value ?? ""}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      // Set to null or "" if empty to keep it controlled
+                                      field.onChange(val === "" ? "" : Number(val));
+                                    }}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`other_job_work.${index}.cop_in_job`}
+                            disabled={!isEditable}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Cop In Job</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    placeholder="Enter Cost of Production In Job"
+                                    type="number"
+                                    {...field}
+                                    value={field.value ?? ""}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      // Set to null or "" if empty to keep it controlled
+                                      field.onChange(val === "" ? "" : Number(val));
+                                    }}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`other_job_work.${index}.vendor_rate`}
+                            disabled={!isEditable}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Vendor rate</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    placeholder="Enter Cost of Vendor Rate"
+                                    type="number"
+                                    {...field}
+                                    // Calculate Amount Before Tax
+                                    onChange={(e) => {
+                                      field.onChange(Number(e.target.value));
+                                    }}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                        <div className="w-full">
+                          <FormField
+                            control={form.control}
+                            name={`other_job_work.${index}.process_type`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="font-semibold">
+                                  Process Type
+                                </FormLabel>
+                                <Select
+                                  onValueChange={field.onChange}
+                                  value={field.value || ""} // Fix: Fallback to "" to keep it controlled
+                                  disabled={!isEditable}
+                                >
+                                  <FormControl>
+                                    <SelectTrigger className="w-full border-slate-400 bg-white dark:bg-slate-950">
+                                      <SelectValue placeholder="Select a process..." />
+                                    </SelectTrigger>
+                                  </FormControl>
+                                  <SelectContent className="max-h-[250px] overflow-y-auto bg-white dark:bg-slate-900 border shadow-lg">
+                                    {PROCESS_TYPES.map((type) => (
+                                      <SelectItem
+                                        key={type}
+                                        value={type}
+                                        className="cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                                      >
+                                        {type}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                        <div className="w-full ">
+                          <FormField
+                            control={form.control}
+                            name={`other_job_work.${index}.remarks`}
+                            disabled={!isEditable}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Remarks</FormLabel>
+                                <FormControl>
+                                  <Textarea
+                                    placeholder="Enter Remarks"
+                                    className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto
+                                  overflow-x-auto"
+                                    {...field}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+
+                        {/* FIX 2: Move the BOM display logic here, referring ONLY to bomForRow */}
+                        <div className="col-span-full">
+                          {bomForRow.length > 0 && bomForRow[0].sku !== "" ? (
+                            <div className="mt-4">
+                              <h4 className="font-semibold">Selected BOM SKUs</h4>
+                              <table className="w-full table-auto border">
+                                <thead>
+                                  <tr>
+                                    <th className="border px-2 py-1">SKU</th>
+                                    <th className="border px-2 py-1">
+                                      Unit of Measure
+                                    </th>
+                                    <th className="border px-2 py-1">
+                                      Quantity per Unit
+                                    </th>
+                                    <th className="border px-2 py-1">Image</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {bomForRow.map((bomItem, i) => (
+                                    <tr key={i}>
+                                      <td className="border text-center px-2 py-1">
+                                        {bomItem.sku}
+                                      </td>
+                                      <td className="border text-center px-2 py-1">
+                                        {bomItem.unit_of_measure}
+                                      </td>
+                                      <td className="border text-center px-2 py-1">
+                                        {bomItem.quantity}
+                                      </td>
+                                      <td className="border text-center px-2 py-1">
+                                        {bomItem.image_url ? (
+                                          <img
+                                            src={bomItem.image_url}
+                                            alt={bomItem.sku}
+                                            className="w-12 h-12 object-cover"
+                                          />
+                                        ) : (
+                                          <span className="text-gray-500 text-xs">
+                                            No Image
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            // This warning now only shows for the specific block missing its BOM
+                            <p className="text-red-600 font-bold mt-2">
+                              ⚠️ BOM Selection Required for this item
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1852,42 +2085,59 @@ export default function EditPRForm({
         </div>
 
         {/* MR Workflow Action Buttons */}
-        <div className="flex justify-center gap-x-4">
-          {!prData?.pr_reviewed_date &&
-            !prData?.pr_approved_date && // Don't show if already approved (just in case)
-            typeof userRole === "number" &&
-            // Define roles that can review (e.g., role 2, 7)
-            (userRole <= 2 || userRole === 7) && (
-              <Button
-                type="button"
-                className="w-60 h-70 text-lg"
-                onClick={() => onPRReview()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  "Review PR"
-                )}
-              </Button>
-            )}
-          {prData?.pr_reviewed_date &&
-            !prData?.pr_approved_date &&
-            typeof userRole === "number" &&
-            (userRole <= 1 || userRole === 7) && (
-              <Button
-                type="button"
-                className="w-60 h-70 text-lg"
-                onClick={() => onPRApprove()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  "Approve PR"
-                )}
-              </Button>
-            )}
+        {/* MR Workflow Action Buttons */}
+        <div className="flex flex-col items-center gap-y-4 pb-10">
+          <div className="flex justify-center gap-x-4">
+            {/* Review Button */}
+            {!prData?.pr_reviewed_date &&
+              !prData?.pr_approved_date &&
+              typeof userRole === "number" &&
+              (userRole <= 2 || userRole === 7) && (
+                <Button
+                  type="button"
+                  className="w-60 h-12 text-lg"
+                  onClick={() => onPRReview()}
+                  // DISABLE if submitting OR if BOM is missing
+                  disabled={isSubmitting || isJobWorkMissingBom}
+                >
+                  {isSubmitting ? (
+                    <FaSpinner className="animate-spin mr-2" />
+                  ) : (
+                    "Review PR"
+                  )}
+                </Button>
+              )}
+
+            {/* Approve Button */}
+            {prData?.pr_reviewed_date &&
+              !prData?.pr_approved_date &&
+              typeof userRole === "number" &&
+              (userRole <= 1 || userRole === 7) && (
+                <Button
+                  type="button"
+                  className="w-60 h-12 text-lg"
+                  onClick={() => onPRApprove()}
+                  // DISABLE if approving OR if BOM is missing
+                  disabled={isApproving || isJobWorkMissingBom}
+                >
+                  {isApproving ? (
+                    <FaSpinner className="animate-spin mr-2" />
+                  ) : (
+                    "Approve PR"
+                  )}
+                </Button>
+              )}
+          </div>
+
+          {/* NEW: Warning message shown only when buttons are disabled due to missing BOM */}
+          {isJobWorkMissingBom && (
+            <div className="bg-red-50 border border-red-200 rounded-md p-3 animate-pulse">
+              <p className="text-red-600 font-bold text-sm">
+                BOM Selection Required: Please add BOM details to all Job Work items
+                to proceed with Review/Approval.
+              </p>
+            </div>
+          )}
         </div>
       </form>
     </Form>

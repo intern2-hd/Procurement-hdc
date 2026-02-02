@@ -36,24 +36,63 @@ def po_approval_mail(mrid, po_number, mremail, vendor_code):
     print(f"{mrid} - Approval Email Sent!!!")
 
 
-def po_release_mail(mrid, po_number, mremail, vendor_code, public_url):
+def po_release_mail(
+    mrid,
+    po_number,
+    mremail,
+    vendor_code,
+    public_url,
+    challan_url=None,
+    is_job_work=False,
+):
     mail = setup_mail()
 
     mail_body = f"""
-    <h2> MR Number - {mrid} and PO Number - {po_number} for Vendor: {vendor_code} has been Released. </h2>
-    <br>
-    <b> Click here to download the Approved PO: </b> {public_url}
+    <h2>MR {mrid} | PO {po_number} Released</h2>
+
+    <p><b>Vendor:</b> {vendor_code}</p>
+
+    <p>
+        <b>Approved PO:</b><br>
+        <a href="{public_url}">Download PO</a>
+    </p>
     """
 
-    cc_emails = os.getenv("CC")
-    cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
-    cc_list.append(mremail)
+    if is_job_work and challan_url:
+        mail_body += f"""
+        <p>
+            <b>Material Out Challan:</b><br>
+            <a href="{challan_url}">Download Challan</a>
+        </p>
+        """
+
+    # --- recipients ---
+    recipients = [os.getenv("MAIL_RECIPIENT")]
+    # recipients = ["shiva@hairdramacompany.com"]
+
+    cc_list = []
+    if os.getenv("CC"):
+        cc_list.extend([e.strip() for e in os.getenv("CC").split(",")])
+
+    if mremail:
+        cc_list.append(mremail)
+
+    if is_job_work:
+        cc_list.append("inv.ahmd@hairdramacompany.com")
+
+    # remove duplicates
+    recipients = list(set(recipients))
+    cc_list = list(set(cc_list))
+
     msg = Message(
-        "Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list
+        subject=f"#MR-{mrid} | PO-{po_number} Released",
+        recipients=recipients,
+        cc=cc_list,
+        html=mail_body,
     )
-    msg.subject = f"#MR - {mrid} - {po_number} - Released!!!"
+
     mail.send(msg)
-    print(f"{mrid} - PO Release Email Sent!!!")
+    print(f"PO Release mail sent for MR {mrid} (JobWork={is_job_work})")
 
 
 def send_magic_link_email(email, magic_link_url):
@@ -100,8 +139,8 @@ def mail_structure(
     location,
     paymentTerms,
     PrRemarks,
-):  
-    
+):
+
     pr_remarks_html = ""
 
     if PrRemarks:
@@ -115,7 +154,7 @@ def mail_structure(
         <td style="padding:8px; border:1px solid #000;">PR ID</td>
         <td colspan="7" style="padding:8px; border:1px solid #000;">Remarks</td>
     </tr>
-    """ 
+    """
         for pr in PrRemarks:
             pr_remarks_html += f"""
         <tr>
@@ -173,7 +212,7 @@ def mail_structure(
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Unit</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Quantity</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Rate</td>
-            
+
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Amount Before Tax</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Pr-Remarks</td>
             <td style="padding: 12px; text-align: left; border: 1px solid #000;">Tax</td>
@@ -183,10 +222,10 @@ def mail_structure(
 
     for i in range(0, len(skuData)):
         pr_remark = (
-    PrRemarks[i].get("remarks", "-")
-    if PrRemarks and i < len(PrRemarks)
-    else "-"
-)
+            PrRemarks[i].get("remarks", "-")
+            if PrRemarks and i < len(PrRemarks)
+            else "-"
+        )
 
         if igstData[i] == "":
             table_rows += f"""
@@ -335,8 +374,6 @@ def excelStructure(
         ],
     ]
 
-    
-
     for i in range(0, len(skuData)):
         pr_remark = prRemarks[i] if prRemarks and i < len(prRemarks) else "-"
         if igstData[i] == "":
@@ -397,7 +434,7 @@ def excelStructure(
                         ]
                     )
 
-    data.append(["","", "", "", "", "", "", "Total Amount", grossTotal])
+    data.append(["", "", "", "", "", "", "", "Total Amount", grossTotal])
 
     df = pd.DataFrame(data)
     return df
@@ -501,8 +538,7 @@ def mrsendMail(
         reason,
         location,
         paymentTerms,
-        prRemarks
-        
+        prRemarks,
     )
 
     # Create excel in memory

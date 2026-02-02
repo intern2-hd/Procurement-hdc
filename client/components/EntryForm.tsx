@@ -9,6 +9,21 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
@@ -16,6 +31,8 @@ import { GateEntryPointService } from "@/middleware/services/procurement/gateEnt
 // Zod Schema (Updated)
 // ---------------------
 const gateEntrySchema = z.object({
+  is_inward: z.preprocess((val) => val === "true" || val === true, z.boolean()),
+  location: z.string().min(1, "Location is required"),
   parcel_name: z.string().min(1, "Vendor Name is required"),
   packet_count: z.coerce.number().min(1, "Minimum 1 packet").max(9999),
   bill_no: z.string().min(1, "Bill number is required"),
@@ -32,6 +49,8 @@ export default function EntryForm() {
   const form = useForm<GateEntryFormType>({
     resolver: zodResolver(gateEntrySchema),
     defaultValues: {
+      is_inward: true,
+      location: "Ahmedabad",
       parcel_name: "",
       packet_count: 1,
       bill_no: "",
@@ -44,7 +63,6 @@ export default function EntryForm() {
     try {
       const response: any = await GateEntryPointService.createGateEntry({
         ...data,
-
       });
 
       if (!response || response.error) {
@@ -60,7 +78,6 @@ export default function EntryForm() {
       setTimeout(() => {
         window.location.href = "/procurement/process";
       }, 25000);
-
     } catch (err) {
       console.error(err);
       toast.error("Something went wrong!");
@@ -70,7 +87,7 @@ export default function EntryForm() {
   };
 
   return (
-    <>
+    <Form {...form}>
       {/* FORM */}
       <form
         onSubmit={form.handleSubmit(handleSubmit)}
@@ -80,55 +97,115 @@ export default function EntryForm() {
           <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">
             Add Gate Entry
           </h1>
+          <FormField
+            control={form.control}
+            name="location"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="text-sm font-medium">Location *</FormLabel>
+                <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <FormControl>
+                    <SelectTrigger className="w-full bg-white dark:bg-slate-950 border-slate-300">
+                      <SelectValue placeholder="Select Location" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
+                    <SelectItem value="Delhi">Delhi</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FormMessage className="text-xs text-red-500" />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="is_inward"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="text-sm font-medium">
+                  Gate Pass Type *
+                </FormLabel>
+                <Select
+                  onValueChange={field.onChange}
+                  defaultValue={field.value ? "true" : "false"}
+                >
+                  <FormControl>
+                    <SelectTrigger className="w-full bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-800 focus:ring-2 focus:ring-blue-500">
+                      <SelectValue placeholder="Select type" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value="true" className="cursor-pointer py-2">
+                      <span className="flex items-center gap-2">
+                        Gate IN (Inward)
+                      </span>
+                    </SelectItem>
+                    <SelectItem value="false" className="cursor-pointer py-2">
+                      <span className="flex items-center gap-2">
+                        Gate OUT (Outward)
+                      </span>
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <FormMessage className="text-xs text-red-500" />
+              </FormItem>
+            )}
+          />
 
           {/* Vendor Name */}
-          <div>
-            <label className="text-sm font-medium block mb-1">
-              parcel Name *
-            </label>
-            <Input
-              {...form.register("parcel_name")}
-              placeholder="Enter parcel name"
-            />
-            {form.formState.errors.parcel_name && (
-              <p className="text-red-500 text-xs mt-1">
-                {form.formState.errors.parcel_name.message}
-              </p>
+          <FormField
+            control={form.control}
+            name="parcel_name"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="text-sm font-medium">Party Name *</FormLabel>
+                <FormControl>
+                  <Input {...field} placeholder="Enter party name" />
+                </FormControl>
+                <FormMessage className="text-xs text-red-500" />
+              </FormItem>
             )}
-          </div>
+          />
 
           {/* Packet Count */}
-          <div>
-            <label className="text-sm font-medium block mb-1">
-              No. Of Cartons *
-            </label>
-            <Input
-              type="number"
-              {...form.register("packet_count")}
-              placeholder="Enter packet count"
-            />
-            {form.formState.errors.packet_count && (
-              <p className="text-red-500 text-xs mt-1">
-                {form.formState.errors.packet_count.message}
-              </p>
+          <FormField
+            control={form.control}
+            name="packet_count"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="text-sm font-medium">
+                  No. Of Cartons *
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    type="number"
+                    {...field}
+                    placeholder="Enter packet count"
+                  />
+                </FormControl>
+                <FormMessage className="text-xs text-red-500" />
+              </FormItem>
             )}
-          </div>
+          />
 
           {/* Bill No */}
-          <div>
-            <label className="text-sm font-medium block mb-1">
-              Bill Number *
-            </label>
-            <Input
-              {...form.register("bill_no")}
-              placeholder="Enter bill number"
-            />
-            {form.formState.errors.bill_no && (
-              <p className="text-red-500 text-xs mt-1">
-                {form.formState.errors.bill_no.message}
-              </p>
+          <FormField
+            control={form.control}
+            name="bill_no"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="text-sm font-medium">
+                  Bill Number/Challan/Doc No *
+                </FormLabel>
+                <FormControl>
+                  <Input {...field} placeholder="Enter bill number" />
+                </FormControl>
+                <FormMessage className="text-xs text-red-500" />
+              </FormItem>
             )}
-          </div>
+          />
 
           {/* Submit Button */}
           <div className="pt-4">
@@ -137,17 +214,12 @@ export default function EntryForm() {
               disabled={loading}
               className="w-full h-12 text-lg flex items-center justify-center"
             >
-              {loading ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                "Submit"
-              )}
+              {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : "Submit"}
             </Button>
           </div>
         </div>
       </form>
 
-      
       {successEntry && (
         <div className="fixed inset-0 bg-black bg-opacity-40 flex justify-center items-center z-50 p-4">
           <div className="bg-white dark:bg-gray-900 w-full max-w-md rounded-xl shadow-xl p-6 text-center">
@@ -175,6 +247,6 @@ export default function EntryForm() {
           </div>
         </div>
       )}
-    </>
+    </Form>
   );
 }

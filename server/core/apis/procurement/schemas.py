@@ -59,6 +59,9 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     payment_terms = ma.auto_field()
 
     po_number = ma.auto_field()
+    jobwork_out_order_no = ma.auto_field()
+    material_out_challan_no = ma.auto_field()
+    material_out_challan_drive_id = ma.auto_field()
     po_created_date = ma.auto_field()
     po_created_by = ma.auto_field()
 
@@ -98,6 +101,8 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     location = ma.auto_field()
     payment_terms = ma.auto_field()
     po_number = ma.auto_field()
+    jobwork_out_order_no = ma.auto_field()
+    material_out_challan_no = ma.auto_field()
     po_created_date = ma.auto_field()
     po_created_by = ma.auto_field()
     po_review_date = ma.auto_field()
@@ -477,6 +482,10 @@ class PRSchema(ma.SQLAlchemyAutoSchema):
 
     is_priority = ma.auto_field()
     id = ma.auto_field()
+    location = ma.auto_field()
+    type = ma.auto_field()
+    department = ma.auto_field()
+    reason = ma.auto_field()
     owner = ma.auto_field()
     is_new = ma.auto_field()
     remarks = ma.auto_field()
@@ -498,6 +507,11 @@ class PRListSchema(ma.SQLAlchemyAutoSchema):
         load_instance = True
         include_fk = True
         exclude = ("extra_charges", "job_works")
+
+    location = ma.auto_field()
+    type = ma.auto_field()
+    department = ma.auto_field()
+    reason = ma.auto_field()
 
 
 pr_list_schema = PRListSchema(many=True)

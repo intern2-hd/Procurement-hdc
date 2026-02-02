@@ -1776,7 +1776,6 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         placeholder_mails = [
             "nagji@hairdramacompany.com",
             "sabina.shaikh@hairdramacompany.com",
-            "shiva@hairdramacompany.com",
         ]
 
         cc_list = ["bhaskar@hairdramacompany.com"]
