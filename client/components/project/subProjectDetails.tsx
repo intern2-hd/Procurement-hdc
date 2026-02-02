@@ -78,6 +78,15 @@ const HamleysSection = dynamic(
 )
 
 
+const ExportsSection = dynamic(
+  ()=> import ("@/components/project/ExportsOrders"),
+  {
+    loading: ()=><p className="text-gray-400">Loading Exports-Order section</p>,
+    ssr:false
+  }
+)
+
+
 // --- Interfaces ---
 interface TicketAndSubTickets {
   project_id: number;
@@ -296,65 +305,73 @@ const ProjectSkuMatrix: React.FC<{
   if (uniqueSkus.length === 0) return null;
 
 
-  return (
-    <div className="mt-10">
+ return (
+  <div className="mt-10">
+    <div className="relative overflow-auto max-h-[600px] rounded-2xl border border-gray-300 dark:border-gray-700 shadow-md bg-white dark:bg-gray-900">
+      {/* 1. Use 'border-separate' instead of 'border-collapse'.
+          2. Use 'border-spacing-0' to keep borders aligned. 
+      */}
+      <table className="w-full min-w-[800px] text-sm border-separate border-spacing-0">
+        <thead>
+          <tr>
+            {/* 2. Corner Cell: Highest z-index (50) and sticky in both directions */}
+            <th className="sticky left-0 top-0 z-50 bg-gray-200 dark:bg-gray-800 p-3 border-r border-b font-bold text-left text-zinc-900 dark:text-zinc-100">
+              SKU Name
+            </th>
 
-      <div className="overflow-x-auto rounded-2xl border border-gray-300 dark:border-gray-700 shadow-md bg-white dark:bg-gray-900">
-        <Table className="min-w-[800px] text-sm sm:text-base">
-          <TableHeader>
-            <TableRow>
-              <TableHead className="sticky left-0 z-20 bg-gray-200 dark:bg-gray-700 text-left font-semibold text-xs sm:text-sm p-2 border-r border-b">
-                SKU Name
-              </TableHead>
-
-              {columns.map((col) => (
-                <TableHead key={col.id} className="p-2 text-center border-r border-b whitespace-nowrap">
-  <div className="flex flex-col text-center">
-    <span className="font-semibold text-sm">{col.name}</span>
-    <span className="text-[11px] text-gray-500">Owner: {col.ownerName}</span>
-    <span className="text-[11px] text-gray-500">Req: {col.requesterName}</span>
-    <span className="text-[12px] font-semibold text-red-600">{formatDate(col.deadline)}</span>
-  </div>
-</TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-
-          <TableBody>
-            {uniqueSkus.map((sku) => (
-              <TableRow key={sku.name}>
-                <TableCell className="sticky left-0 bg-gray-100 dark:bg-gray-900 p-2 font-semibold border-r">
-                  {sku.name}
-                </TableCell>
-
-                {columns.map((col) => {
-                  const data = dataMap[sku.name]?.[col.id];
-                  const inventoryQty = inventoryData.get(sku.id) ?? 0;
-                  
-
-
-                  return (
-                    <TableCell key={col.id} className="border-r text-center align-middle">
-                      {data ? (
-                        <QtyMatrixCell
-                          qty={data.qty}
-                          completion_qty={data.completion_qty}
-                          deadline={data.deadline}
-                          inventoryQty={inventoryQty}
-                        />
-                      ) : (
-                        <span className="text-gray-400 text-xs">—</span>
-                      )}
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
+            {/* 3. Top Headers: Sticky top only */}
+            {columns.map((col) => (
+              <th 
+                key={col.id} 
+                className="sticky top-0 z-30 p-2 bg-gray-100 dark:bg-gray-800 text-center border-r border-b whitespace-nowrap"
+              >
+                <div className="flex flex-col text-center space-y-0.5">
+                  <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">{col.name}</span>
+                  <span className="text-[10px] text-gray-500 font-medium leading-none">Owner: {col.ownerName}</span>
+                  <span className="text-[10px] text-gray-500 leading-none">Req: {col.requesterName}</span>
+                  <span className="text-[11px] font-bold text-red-600 bg-red-50 dark:bg-red-900/20 rounded mt-1">
+                    {formatDate(col.deadline)}
+                  </span>
+                </div>
+              </th>
             ))}
-          </TableBody>
-        </Table>
-      </div>
+          </tr>
+        </thead>
+
+        <tbody>
+          {uniqueSkus.map((sku) => (
+            <tr key={sku.name}>
+              {/* 4. Left Column: Sticky left only with z-index 20 */}
+              <td className="sticky left-0 z-20 bg-gray-50 dark:bg-zinc-900 p-3 font-semibold border-r border-b text-zinc-800 dark:text-zinc-200 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                {sku.name}
+              </td>
+
+              {columns.map((col) => {
+                const data = dataMap[sku.name]?.[col.id];
+                const inventoryQty = inventoryData.get(sku.id) ?? 0;
+
+                return (
+                  <td key={col.id} className="border-r border-b text-center align-middle p-2 bg-white dark:bg-gray-900">
+                    {data ? (
+                      <QtyMatrixCell
+                        qty={data.qty}
+                        completion_qty={data.completion_qty}
+                        deadline={data.deadline}
+                        inventoryQty={inventoryQty}
+                      />
+                    ) : (
+                      <span className="text-gray-400 text-xs">—</span>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
-  );
+  </div>
+);
 };
 
 
@@ -406,6 +423,12 @@ const hasHamleys =
 const hasCustomization = 
   mainTicket.ticket_type?.toLowerCase() === "customization" ||
   children.some(t => t.ticket_type?.toLowerCase() === "customization");
+
+
+const hasExportsOrder = 
+    mainTicket.channel?.toLowerCase() === "export-orders" || // Changed to lowercase 'e'
+    children.some(t => t.channel?.toLowerCase() === "export-orders");
+
 
 
 
@@ -1031,6 +1054,21 @@ const getInventoryQty = (skuName: string): number => {
   
 <div className="mt-10">
     <CustomizationSection
+    ticketId={mainTicket.project_id}
+    allSkus={allSkus}
+    ticketDeadline={mainTicket.deadline_date}
+    
+    />
+
+    </div>
+
+     )}
+
+
+     {hasExportsOrder &&(
+  
+<div className="mt-10">
+    <ExportsSection
     ticketId={mainTicket.project_id}
     allSkus={allSkus}
     ticketDeadline={mainTicket.deadline_date}

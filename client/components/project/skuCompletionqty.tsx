@@ -827,6 +827,8 @@ export default function SKUCompletionQtyEditor({
                           "Bulk",
                           "PMN",
                           "PMN-Customer-Query",
+                          "Order-Customer-Query",
+                          "Customization-Customer-Query",
                           "Customization",
                         ].includes(ticketType || "") || department === "Production"
                       ? "Confirm, Lock & Print"

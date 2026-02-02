@@ -50,6 +50,8 @@ const channelTypes = [
   { label: "Amazon-Fba", value: "Amazon-Fba" },
   { label: "Retails-Stores", value: "Retails-Stores" },
   {label: "Hamleys-Stores", value:"Hamleys-Stores"},
+  {label:"Export-orders",value:"Export-orders"},
+  {label:"Amazon-Exports",value:"Amazon-Exports"},
   { label: "Other", value: "Other" },
 ];
 
@@ -334,6 +336,7 @@ const handleFileChange = (index: number, type: 'images' | 'voice', files: FileLi
           // ✅ REQUIRED FIX — Now index is defined and usable
           const currentTicketType = form.watch(`tickets.${index}.ticket_type`);
 
+
           const currentChannelType = form.watch(`tickets.${index}.channel`);
           const isBulk = currentTicketType === "Bulk";
 
@@ -555,7 +558,7 @@ const handleFileChange = (index: number, type: 'images' | 'voice', files: FileLi
                     )}
 
                     {/* State Dropdown (ONLY when Bulk) */}
-                    {currentTicketType === "Bulk" && (
+                    {(["Blinkit", "Amazon-Fba", "Hamleys-Stores"].includes(currentChannelType)) && (
                       <div>
                         <label className="block text-sm font-medium text-gray-900 dark:text-white">
                           Shipped To State *

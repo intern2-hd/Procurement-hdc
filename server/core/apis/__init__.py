@@ -67,6 +67,7 @@ from core.apis.project.Blinkit_file_processing import Blinkit_file_processing_re
 from core.apis.project.Amazon_file_processing import Amazon_file_processing_resources
 from core.apis.project.Pmn_file import Pmn_file_processing_resources
 from core.apis.project.Hamleys_file_processing import Hamleys_file_processing_resources
+from core.apis.project.Social_Ticket import social_ticket_resources
 
 
 ALL_API_ROUTES = [
@@ -117,5 +118,6 @@ ALL_API_ROUTES = [
     (Blinkit_file_processing_resources,"/project/blinkit"),
     (Amazon_file_processing_resources,"/project/amazon"),
     (Pmn_file_processing_resources,"/project/pmn"),
-    (Hamleys_file_processing_resources,"/project/hamleys")
+    (Hamleys_file_processing_resources,"/project/hamleys"),
+    (social_ticket_resources,"/project/socialTicket")
 ]

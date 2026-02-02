@@ -1,0 +1,266 @@
+import json
+import logging
+from flask import Blueprint, request
+from core import db
+from core.models.Project.Social_Ticket import SocialTicket,SocialTicketRemark # Ensure this import is correct
+from core.models.user.user import User
+from core.libs.response import APIResponse
+from core.libs.exceptions import HDCoError
+from core.libs.jwt import check_jwt
+from core.libs.user_helper import role_required
+from core.libs import helpers
+from sqlalchemy.orm import joinedload
+from sqlalchemy import func
+
+social_ticket_resources = Blueprint("social_ticket_resources", __name__)
+
+@social_ticket_resources.route("/social-ticket-creation", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def create_social_tickets(user_id, user_role):
+    tickets_json = request.form.get("tickets_data")
+    if not tickets_json:
+        return APIResponse.respond({"message": "No ticket data provided"}, 400)
+
+    try:
+        tickets_list = json.loads(tickets_json)
+    except Exception:
+        return APIResponse.respond({"message": "Invalid JSON format"}, 400)
+
+    created_tickets = []
+
+    try:
+        for index, data in enumerate(tickets_list):
+            subject = data.get("subject")
+            # 1. Removed strict check for assigned_agent_id
+            if not subject:
+                return APIResponse.respond(
+                    {"message": f"Subject is required at row {index + 1}"}, 400
+                )
+
+            # 2. Handle optional assigned_agent_id
+            agent_id = data.get("assigned_agent_id")
+            # Convert 0 or empty string to None
+            assigned_agent_id = agent_id if agent_id and int(agent_id) > 0 else None
+
+            # 3. Handle optional deadline_date
+            deadline = data.get("deadline_date")
+            deadline_date = deadline if deadline and deadline != "" else None
+
+            new_ticket = SocialTicket(
+                subject=subject,
+                description=data.get("description"),
+                priority=data.get("priority", "Medium"),
+                assigned_agent_id=assigned_agent_id,
+                deadline_date=deadline_date,
+                created_by=user_id,
+                source_platform=data.get("source_platform", "Manual"),
+                status="Recieved"
+            )
+
+            db.session.add(new_ticket)
+            created_tickets.append(new_ticket)
+        
+        db.session.flush()
+        db.session.commit()
+
+        # 4. Optional Notification/Email Logic
+        # Only send if assigned_agent_id exists
+        for ticket in created_tickets:
+            if ticket.assigned_agent_id:
+                # Add notification logic here
+                pass
+
+        return APIResponse.respond({
+            "message": f"Successfully created {len(created_tickets)} social tickets",
+            "ticket_ids": [t.id for t in created_tickets]
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+@social_ticket_resources.route("/get-Allsocial-tickets", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_social_tickets(user_id, user_role):
+    try:
+        status_filter = request.args.get('status')
+        
+        # 1. Build Query with Eager Loading for the Agent and the Creator
+        query = SocialTicket.query.options(
+            joinedload(SocialTicket.assigned_agent),
+            joinedload(SocialTicket.creator_user) 
+        )
+        
+        if status_filter:
+            query = query.filter(SocialTicket.status == status_filter)
+            
+        tickets = query.order_by(SocialTicket.created_at.desc()).all()
+        
+        result = []
+        for t in tickets:
+            # 2. Get the Latest Remark using the dynamic relationship
+            latest = t.remarks_list.order_by(SocialTicketRemark.created_at.desc()).first()
+            
+            result.append({
+                "id": t.id,
+                "ticket_number": t.ticket_number,
+                "subject": t.subject,
+                "description": t.description,
+                "status": t.status,
+                "priority": t.priority,
+                "source_platform": t.source_platform,
+                "deadline_date": t.deadline_date.isoformat() if t.deadline_date else None,
+                "created_at": t.created_at.isoformat(),
+                "assigned_agent": {
+                    "id": t.assigned_agent.id,
+                    "name": t.assigned_agent.name or t.assigned_agent.email.split('@')[0],
+                    "email": t.assigned_agent.email
+                } if t.assigned_agent else None,
+                "created_by": {
+                    "id": t.creator_user.id if t.creator_user else None,
+                    "name": t.creator_user.name or t.creator_user.email.split('@')[0] if t.creator_user else "System",
+                    "email": t.creator_user.email if t.creator_user else None
+                },
+                "latest_remark": {
+                    "text": latest.remark_text,
+                    "user_name": latest.user.name or latest.user.email.split('@')[0],
+                    "created_at": latest.created_at.isoformat()
+                } if latest else None
+            })
+
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error fetching social tickets: {str(e)}")
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@social_ticket_resources.route("/update-social-ticket/<int:ticket_id>", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+def update_social_ticket(user_id, user_role, ticket_id):
+    data = request.json
+    ticket = SocialTicket.query.get_or_404(ticket_id)
+    
+    # Define authorization: Is the user the creator or an Admin?
+    # (Assuming roles 1 and 2 are SuperAdmin/Admin)
+    is_creator = (ticket.created_by == user_id)
+    is_admin = (user_role in [1, 2])
+
+    try:
+        # 1. Update Status (Usually anyone assigned or the creator can do this)
+        if "status" in data:
+            ticket.status = data["status"]
+            # If status becomes "Accepted", you might want to track accepted_at
+            if data["status"] == "Accepted" and not ticket.accepted_at:
+                ticket.accepted_at = helpers.get_ist_now()
+        
+        # 2. Update Deadline (RESTRICTED)
+        if "deadline_date" in data:
+            if not (is_creator or is_admin):
+                return APIResponse.respond({"message": "Only the requester can update the deadline"}, 403)
+            
+            val = data["deadline_date"]
+            ticket.deadline_date = val if val and val != "" else None
+            
+        # 3. Update Owner/Agent (RESTRICTED)
+        if "assigned_agent_id" in data:
+            if not (is_creator or is_admin):
+                return APIResponse.respond({"message": "Only the requester can assign or change the owner"}, 403)
+            
+            agent_id = data["assigned_agent_id"]
+            ticket.assigned_agent_id = agent_id if agent_id and int(agent_id) > 0 else None
+
+        # Audit trailing
+        ticket.updated_by = user_id
+        ticket.updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+        
+        return APIResponse.respond({
+            "message": "Ticket updated successfully",
+            "id": ticket.id
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@social_ticket_resources.route("/add-remark/<int:ticket_id>", methods=["POST"], strict_slashes=False)
+@check_jwt
+def add_social_ticket_remark(user_id, user_role, ticket_id):
+    data = request.json
+    remark_text = data.get("remark_text")
+
+    if not remark_text:
+        return APIResponse.respond({"message": "Remark text is required"}, 400)
+
+    try:
+        # 1. Verify ticket exists
+        ticket = SocialTicket.query.get_or_404(ticket_id)
+
+        # 2. Create the remark
+        new_remark = SocialTicketRemark(
+            ticket_id=ticket_id,
+            user_id=user_id,
+            remark_text=remark_text
+        )
+
+        db.session.add(new_remark)
+        
+        # 3. Optional: Update the main ticket's updated_at timestamp
+        ticket.updated_at = helpers.get_ist_now()
+        ticket.updated_by = user_id
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Remark added successfully",
+            "remark": {
+                "id": new_remark.id,
+                "text": new_remark.remark_text,
+                "created_at": new_remark.created_at.isoformat()
+            }
+        }, 201)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+@social_ticket_resources.route("/get-ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_social_ticket_details(user_id, user_role, ticket_id):
+    try:
+        # REMOVE the .options(joinedload(...)) part
+        ticket = SocialTicket.query.get_or_404(ticket_id)
+
+        # Access remarks_list directly (it creates the query automatically)
+        remarks = []
+        for r in ticket.remarks_list.order_by(SocialTicketRemark.created_at.asc()).all():
+            remarks.append({
+                "id": r.id,
+                "text": r.remark_text,
+                "created_at": r.created_at.isoformat(),
+                "user_name": r.user.name or r.user.email.split('@')[0],
+                "user_email": r.user.email
+            })
+
+        return APIResponse.respond({
+            "id": ticket.id,
+            "subject": ticket.subject,
+            "description": ticket.description,
+            "status": ticket.status,
+            "priority": ticket.priority,
+            "created_at": ticket.created_at.isoformat(),
+            "deadline_date": ticket.deadline_date.isoformat() if ticket.deadline_date else None,
+            "remarks": remarks
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e)

@@ -227,7 +227,7 @@ const InvoiceListSection = ({
               {/* Show which Gate Entry this belongs to in history list */}
               {showGateEntryBadge && (
                 <span className="text-[10px] bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400">
-                  GE #{gateEntryNo}
+                  GE #{inv.gate_entry_id}
                 </span>
               )}
             </div>
@@ -657,29 +657,29 @@ export default function GateEntryBifurcation({ entry }) {
 
   // --- NEW LOGIC: Separate Invoices ---
   const { newlyUploaded, previouslyUploaded } = useMemo(() => {
-    const NOW = Date.now();
-    const FOUR_DAYS_MS = 4 * 24 * 60 * 60 * 1000;
+    const currentGateInvoices = [];
+    const otherPoInvoices = [];
 
-    // Ensure invoiceData is sorted by creation date, descending (newest first)
-    const sortedInvoices = [...invoiceData].sort(
-      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-    );
-
-    const newly = [];
-    const previous = [];
-
-    sortedInvoices.forEach((inv) => {
-      const createdTime = new Date(inv.created_at).getTime();
-      // Use 4 days as the cutoff, as requested by the user
-      if (NOW - createdTime <= FOUR_DAYS_MS) {
-        newly.push(inv);
+    invoiceData.forEach((inv) => {
+      // Check if the invoice's gate_entry_id matches the current gateEntryId
+      // Ensure you use == or Number() if one is a string and the other is a number
+      if (inv.gate_entry_id == entry.id) {
+        currentGateInvoices.push(inv);
       } else {
-        previous.push(inv);
+        // These are invoices for the same PO but uploaded during different entries
+        otherPoInvoices.push(inv);
       }
     });
 
-    return { newlyUploaded: newly, previouslyUploaded: previous };
-  }, [invoiceData]);
+    // Sort both by date descending (newest first)
+    const sortByDate = (a, b) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+
+    return {
+      newlyUploaded: currentGateInvoices.sort(sortByDate),
+      previouslyUploaded: otherPoInvoices.sort(sortByDate),
+    };
+  }, [invoiceData, entry.id]); // Added gateEntryId as a dependency
   // --- END NEW LOGIC ---
 
   const { targetInvoiceForGrn, shouldShowGrnUpload } = useMemo(() => {
