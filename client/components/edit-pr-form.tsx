@@ -98,6 +98,7 @@ const PROCESS_TYPES = [
   "Assembling",
   "Puff Band Finishing",
   "Packaging",
+  "Fabric Printing",
 ];
 
 const prFormSchema = z.object({

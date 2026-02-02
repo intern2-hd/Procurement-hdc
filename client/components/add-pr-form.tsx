@@ -210,6 +210,7 @@ const PROCESS_TYPES = [
   "Assembling",
   "Puff Band Finishing",
   "Packaging",
+  "Fabric Printing",
 ];
 
 export default function AddPRForm({
@@ -324,7 +325,7 @@ export default function AddPRForm({
   // Default form state
   const defaultFormState: Partial<prForm> = {
     is_priority: false,
-    location: "Ahmedabad",
+    location: "",
     type: "",
     department: "",
     reason: "",
@@ -710,19 +711,26 @@ export default function AddPRForm({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel className="text-xs font-semibold text-slate-500">
-                    Location
+                    Purchasing for Location
                   </FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+
+                  <Select
+                    value={field.value} // ✅ controlled
+                    onValueChange={field.onChange}
+                  >
                     <FormControl>
                       <SelectTrigger className="bg-white dark:bg-slate-950 h-9">
                         <SelectValue placeholder="Select Location" />
                       </SelectTrigger>
                     </FormControl>
+
                     <SelectContent>
                       <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
                       <SelectItem value="Delhi">Delhi</SelectItem>
                     </SelectContent>
                   </Select>
+
+                  <FormMessage />
                 </FormItem>
               )}
             />
