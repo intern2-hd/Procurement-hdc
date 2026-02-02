@@ -35,6 +35,7 @@ from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.procurement.payment import POAdvance
 from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
 from core.models.procurement.mr import MR
+from core.models.procurement.job_work import JobWork
 from core.models.procurement.payment import Payment
 from datetime import date as dt_date
 from core.models.procurement.mr_department import MRDepartment
@@ -767,7 +768,9 @@ def mr_review(user_id, user_role, mrid):
 def po_create(user_id, user_role, mrid):
     """Create a PO of an existing MR."""
     data = request.get_json()
-    po_number = data["po_number"]
+    po_number = data.get("po_number")
+    jobwork_out_order_no = data.get("jobwork_out_order_no")
+    material_out_challan_no = data.get("material_out_challan_no")
 
     mr_db = MR.get_by_id(mrid)
 
@@ -781,18 +784,15 @@ def po_create(user_id, user_role, mrid):
         )
 
     try:
-        po_create_query = (
-            update(MR)
-            .where(MR.id == mrid)
-            .values(
-                {
-                    "po_number": po_number,
-                    "po_created_date": get_today_date(),
-                    "po_created_by": user_id,
-                    "updated_by": user_id,
-                }
-            )
-        )
+        update_values = {
+            "po_number": po_number,
+            "jobwork_out_order_no": jobwork_out_order_no,
+            "material_out_challan_no": material_out_challan_no,
+            "po_created_date": get_today_date(),
+            "po_created_by": user_id,
+            "updated_by": user_id,
+        }
+        po_create_query = update(MR).where(MR.id == mrid).values(update_values)
         db.session.execute(po_create_query)
         db.session.commit()
 
@@ -981,6 +981,7 @@ def po_upload(user_id, user_role, mrid):
     """Upload PO of an Existing MR and send the PDF directly to the vendor."""
     force_submit = request.args.get("force", "false").lower() == "true"
     files = request.files
+
     if "file" not in files:
         return APIResponse.respond({"message": "No file was uploaded"}, 400)
 
@@ -989,9 +990,16 @@ def po_upload(user_id, user_role, mrid):
         return APIResponse.respond({"message": "Unsupported File Format"}, 400)
 
     mr = MR.get_by_id(mrid)
+    job_work_type = db.session.query(MRType).filter(MRType.name == "Job Work").first()
+
     if not mr:
         return APIResponse.respond(
-            {"message": f"MR with ID {mrid} does not exist."}, 204
+            {"message": f"MR with ID {mrid} does not exist."}, 404
+        )
+    if mr.type == job_work_type.id and "challan_file" not in files:
+        return APIResponse.respond(
+            {"message": "Material Out Challan is mandatory for Job Work MRs."},
+            400,
         )
 
     # Get vendor data to use for WhatsApp and email
@@ -1005,13 +1013,20 @@ def po_upload(user_id, user_role, mrid):
     # Create a unique, temporary local file path
     os.makedirs("upload", exist_ok=True)
     # unique_name = f"{uuid4().hex}.pdf"
-    filepath = os.path.join("upload", descriptive_filename)
+    po_filepath = os.path.join("upload", descriptive_filename)
+    challan_path = None
+    if "challan_file" in files:
+        challan_name = f"{mr.po_number.replace('/', '_')}_material_out.pdf"
+        challan_path = os.path.join("upload", challan_name)
+        files["challan_file"].save(challan_path)
 
+    po_item_id = None
+    challan_item_id = None
     try:
         # Save the uploaded file to the temporary path
-        file.save(filepath)
+        file.save(po_filepath)
         backend_public_url = f"{request.url_root}upload/{descriptive_filename}"
-        pdf_po, pdf_vendor = extract_po_and_vendor_from_pdf(filepath)
+        pdf_po, pdf_vendor = extract_po_and_vendor_from_pdf(po_filepath)
 
         missing = []
         if not pdf_po:
@@ -1110,26 +1125,53 @@ def po_upload(user_id, user_role, mrid):
                     {"message": "You are not authorized to force submit this PO."},
                     403,
                 )
+        if force_submit and mr.type == job_work_type.id and not challan_path:
+            return APIResponse.respond(
+                {
+                    "status": "blocked",
+                    "message": "Force submit is not allowed without Material Out Challan for Job Work.",
+                },
+                400,
+            )
         # 1. Upload File to OneDrive
         token = get_token()
         purchase_orders_folder_id = os.getenv("ONEDRIVE_PURCHASE_ORDERS_FOLDER_ID")
-        item_id = upload_file_by_id(
+        po_item_id = upload_file_by_id(
             access_token=token,
             folder_id=purchase_orders_folder_id,
-            file_path=filepath,
+            file_path=po_filepath,
             file_name=descriptive_filename,
         )
-        public_url = get_public_link(token, item_id)["link"]["webUrl"] + "?download=1"
+        public_url = (
+            get_public_link(token, po_item_id)["link"]["webUrl"] + "?download=1"
+        )
 
         # 2. Update your Database
         po_drive_id = public_url.split("/")[-1].split("?")[0]
-        db.session.execute(
-            update(MR)
-            .where(MR.id == mrid)
-            .values({"po_drive_id": po_drive_id, "updated_by": user_id})
-        )
+        challan_drive_id = None
+        if mr.type == job_work_type.id:
+            if not challan_path or not os.path.exists(challan_path):
+                raise ValueError("Challan missing for Job Work")
 
-        # 3. Trigger PO Release Mail (as a backup)
+            # Upload Challan (No OCR check)
+            challan_item_id = upload_file_by_id(
+                access_token=token,
+                folder_id=purchase_orders_folder_id,
+                file_path=challan_path,
+                file_name=os.path.basename(challan_path),
+            )
+            challan_public_url = get_public_link(token, challan_item_id)["link"][
+                "webUrl"
+            ]
+            challan_drive_id = challan_public_url.split("/")[-1].split("?")[0]
+
+        update_data = {"po_drive_id": po_drive_id, "updated_by": user_id}
+        if challan_drive_id:
+            update_data["material_out_challan_drive_id"] = challan_drive_id
+
+        db.session.execute(update(MR).where(MR.id == mrid).values(update_data))
+
+        # # 3. Trigger PO Release Mail (as a backup)
         # po_release_mail(
         #     mrid,
         #     mr.po_number,
@@ -1137,26 +1179,18 @@ def po_upload(user_id, user_role, mrid):
         #     vendor_name,
         #     public_url,
         # )
-        email_args = {
-            "mrid": mrid,
-            "po_number": mr.po_number,
-            "mremail": User.get_by_id(mr.owner).email,
-            "vendor_code": User.get_by_id(mr.vendor_code).name,
-            "public_url": public_url,
-        }
-        thread = threading.Thread(
-            target=send_po_release_email_in_background,
-            kwargs=email_args,
-        )
-        thread.start()
-
-        # 4. Send the WhatsApp message using the public URL
-        po_release_sms(
-            name=vendor_name,
-            phone_number=vendor_phone_number,
-            public_url=backend_public_url,
-            mrid=mrid,
-        )
+        # email_args = {
+        #     "mrid": mrid,
+        #     "po_number": mr.po_number,
+        #     "mremail": User.get_by_id(mr.owner).email,
+        #     "vendor_code": User.get_by_id(mr.vendor_code).name,
+        #     "public_url": public_url,
+        # }
+        # thread = threading.Thread(
+        #     target=send_po_release_email_in_background,
+        #     kwargs=email_args,
+        # )
+        # thread.start()
 
         pr_links = (
             db.session.query(SkuPRBifurcation.prid)
@@ -1184,10 +1218,39 @@ def po_upload(user_id, user_role, mrid):
                     )
 
         db.session.commit()
+        # db.session.refresh(mr)
         cache.delete("all_mrs")
         cache.delete("new_mrs")
         cache.delete(f"mr_{mrid}")
         cache.delete(f"vendor_pos_{mr.vendor_code}")
+
+        challan_url = None
+
+        if mr.type == job_work_type.id:
+            challan_url = challan_public_url  # you already generated this
+
+        email_args = {
+            "mrid": mrid,
+            "po_number": mr.po_number,
+            "mremail": User.get_by_id(mr.owner).email,
+            "vendor_code": vendor_name,
+            "public_url": public_url,
+            "challan_url": challan_url,
+            "is_job_work": (mr.type == job_work_type.id),
+        }
+
+        threading.Thread(
+            target=send_po_release_email_in_background,
+            kwargs=email_args,
+        ).start()
+
+        # 4. Send the WhatsApp message using the public URL
+        po_release_sms(
+            name=vendor_name,
+            phone_number=vendor_phone_number,
+            public_url=backend_public_url,
+            mrid=mrid,
+        )
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
 
@@ -1200,7 +1263,9 @@ def po_upload(user_id, user_role, mrid):
         # 5. Clean up: This block ALWAYS runs, ensuring the temp file is deleted
         # if os.path.exists(filepath):
         #     os.remove(filepath)
-        delete_file_later(filepath, delay=120)
+        delete_file_later(po_filepath, delay=120)
+        if challan_path:
+            delete_file_later(challan_path, delay=120)
 
 
 @mr_resources.route(
@@ -1386,6 +1451,29 @@ def po_download(user_id, user_role, mrid):
         po_download_link = f"https://hairdramacompanycom-my.sharepoint.com/:b:/g/personal/intern1_hairdramacompany_com/{po_drive_id}?download=1"
         print(po_download_link)
         return APIResponse.respond({"po_download_link": po_download_link}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@mr_resources.route(
+    "/challan-download/<int:mrid>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def challan_download(user_id, user_role, mrid):
+    """Download Material Out Challan for Job Work."""
+    try:
+        mr = MR.query.filter(MR.id == mrid).first()
+        if not mr or not mr.material_out_challan_drive_id:
+            return APIResponse.respond({"message": "Challan not found"}, 404)
+
+        challan_drive_id = mr.material_out_challan_drive_id
+        # Using the same SharePoint base URL as your PO download
+        challan_download_link = f"https://hairdramacompanycom-my.sharepoint.com/:b:/g/personal/intern1_hairdramacompany_com/{challan_drive_id}?download=1"
+
+        return APIResponse.respond(
+            {"challan_download_link": challan_download_link}, 200
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 

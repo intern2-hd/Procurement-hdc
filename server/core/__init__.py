@@ -38,9 +38,8 @@ app = Flask(__name__)
 #     app,
 #     cors_allowed_origins="*",
 #     message_queue=os.getenv("REDIS_URL"),
-    
-# )
 
+# )
 
 
 # logging config
@@ -54,7 +53,7 @@ app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY")
 app.config["UPLOAD_FOLDER"] = os.getenv("UPLOAD_FOLDER")
 app.config["SQLALCHEMY_ECHO"] = False  # Set True for debugging SQL queries
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False  # Suppress warning
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16MB
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 16MB
 
 db_variant = os.getenv("DB_VARIANT").lower()
 
@@ -84,10 +83,10 @@ elif db_variant == "postgres":
 
     # 1. Option to set the search path to 'public' (Supabase default schema)
     search_path_option = "-c search_path=public"
-    
+
     # 2. Safely encode the option for the URI query string
     quoted_option = urllib.parse.quote_plus(search_path_option)
-    
+
     # 3. Construct the URI including the required 'options' parameter
     app.config["SQLALCHEMY_DATABASE_URI"] = (
         f"postgresql://{pg_user}:{pg_pass}@{pg_host}:{pg_port}/{pg_db}"

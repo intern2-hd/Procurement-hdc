@@ -131,6 +131,8 @@ const mrFormSchema = z
     reason: z.string().min(1, "MR Reason is required"),
     location: z.string().min(1, "MR Location is required"),
     po_number: z.string().optional(),
+    jobwork_out_order_no: z.string().optional(),
+    material_out_challan_no: z.string().optional(),
     remarks: z.string().optional(),
   })
   // Check if sum of Amount Bifurcation is same as Total Amount
@@ -232,6 +234,7 @@ export default function EditMRForm({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [poUploadIssue, setPoUploadIssue] = useState<any | null>(null);
   const [pendingPOFile, setPendingPOFile] = useState<File | null>(null);
+  const [pendingChallanFile, setPendingChallanFile] = useState<File | null>(null);
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -298,6 +301,8 @@ export default function EditMRForm({
     reason: String(mrData.reason),
     location: String(mrData.location),
     po_number: "",
+    jobwork_out_order_no: mrData.jobwork_out_order_no || "",
+    material_out_challan_no: mrData.material_out_challan_no || "",
     remarks: "",
   };
 
@@ -310,6 +315,7 @@ export default function EditMRForm({
   // Watching PO Number and remarks
   const poNumberValue = form.watch("po_number");
   const remarksValue = form.watch("remarks");
+  const isJobWorkType = form.watch("type") === "Job Work";
 
   // Field Array for SKU bifurcation
   const { fields: fieldsSku, insert: insertSku } = useFieldArray({
@@ -408,18 +414,34 @@ export default function EditMRForm({
 
   // PO Create Function
   async function onPOCreated() {
-    if (!poNumberValue) {
+    const values = form.getValues();
+    if (!values.po_number) {
       toast.error("PO Number is required");
       return;
     }
+
+    if (values.type === "Job Work") {
+      if (!values.jobwork_out_order_no || !values.material_out_challan_no) {
+        toast.error("For Job Work, both Order No. and Challan No. are mandatory.");
+        return;
+      }
+    }
+
     setIsSubmitting(true);
-    MRService.patchPOCreate(mrData.id, poNumberValue)
-      .then((response) => {
-        console.log(response);
-        toast.success("PO Created successfully!");
+
+    // Pass the extra fields in the payload
+    const payload = {
+      po_number: values.po_number,
+      jobwork_out_order_no: values.jobwork_out_order_no || null,
+      material_out_challan_no: values.material_out_challan_no || null,
+    };
+
+    MRService.patchPOCreate(mrData.id, payload) // Update your service to accept an object
+      .then(() => {
+        toast.success("PO and Jobwork details updated!");
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error(`PO Create Error: ${err}`))
+      .catch((err) => console.error(err))
       .finally(() => setIsSubmitting(false));
   }
 
@@ -450,14 +472,15 @@ export default function EditMRForm({
   }
 
   // PO Upload Function
-  async function onPOUpload(file: File, force = false) {
+  async function onPOUpload(poFile: File, challanFile?: File, force = false) {
     if (!force) {
-      setPendingPOFile(file);
+      setPendingPOFile(poFile);
+      if (challanFile) setPendingChallanFile(challanFile);
     }
 
     setIsSubmitting(true);
 
-    MRService.patchPOUpload(mrData.id, file, force)
+    MRService.patchPOUpload(mrData.id, poFile, challanFile, force)
       .then(() => {
         toast.success("PO Uploaded Successfully!");
         router.push("/procurement/mrs");
@@ -495,6 +518,21 @@ export default function EditMRForm({
       .finally(() => {
         setIsSubmitting(false);
       });
+  }
+
+  async function onChallanDownload() {
+    setIsSubmitting(true);
+    MRService.getChallanDownload(mrData.id)
+      .then((response) => {
+        if (response.challan_download_link) {
+          window.open(response.challan_download_link, "_blank");
+        }
+      })
+      .catch((err) => {
+        console.error("Challan Download Error: ", err);
+        toast.error("Failed to download Challan");
+      })
+      .finally(() => setIsSubmitting(false));
   }
 
   // Handle form errors and show toasts
@@ -1675,6 +1713,48 @@ export default function EditMRForm({
             </div>
           )}
 
+          {/* NEW: Job Work Specific Fields */}
+          {!mrData.po_created_date &&
+            mrData.mr_review_date &&
+            form.watch("type") === "Job Work" && ( // Adjust "Job Work" to match your actual type label/ID
+              <>
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name="jobwork_out_order_no"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">
+                          Jobwork Out Order No.
+                        </FormLabel>
+                        <FormControl>
+                          <Input placeholder="Enter JW Order No." {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name="material_out_challan_no"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">
+                          Material Out Challan No.
+                        </FormLabel>
+                        <FormControl>
+                          <Input placeholder="Enter Challan No." {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </>
+            )}
+
           {/* PO is Created */}
           {/* PO Number */}
           {mrData.po_created_date && (
@@ -1684,6 +1764,17 @@ export default function EditMRForm({
           {/* PO Created Date */}
           {mrData.po_created_date && (
             <div className="w-full">PO Created Date: {mrData.po_created_date}</div>
+          )}
+
+          {mrData.jobwork_out_order_no && (
+            <div className="w-full">
+              JobWork Out Order No: {mrData.jobwork_out_order_no}
+            </div>
+          )}
+          {mrData.material_out_challan_no && (
+            <div className="w-full">
+              Material Out Challan No: {mrData.material_out_challan_no}
+            </div>
           )}
 
           {/* PO is Reviewed */}
@@ -1815,31 +1906,43 @@ export default function EditMRForm({
                 onUpload={onPOUpload}
                 open={uploadDialogOpen}
                 setOpen={setUploadDialogOpen}
+                isJobWork={isJobWorkType}
               />
             </div>
           )}
 
-          {/* PO Download */}
-          {mrData.po_drive_id ? (
-            <div className="w-full flex justify-center items-center">
+          {/* PO Download and Challan Download Group */}
+          <div className="flex flex-wrap justify-center gap-4">
+            {/* Existing PO Download Button */}
+            {mrData.po_drive_id && (
               <Button
                 type="button"
                 onClick={() => onPODownload()}
-                className="w-60 h-70 text-lg"
+                className="w-60 h-12 text-lg bg-slate-800 hover:bg-slate-900"
               >
                 {isSubmitting ? (
-                  <>
-                    <FaSpinner className="animate-spin mr-2" /> {/* spinner icon */}
-                    Downloading PO ...
-                  </>
+                  <FaSpinner className="animate-spin mr-2" />
                 ) : (
                   "Download PO"
                 )}
               </Button>
-            </div>
-          ) : (
-            <></>
-          )}
+            )}
+
+            {/* NEW: Material Out Download Button */}
+            {mrData.type === "Job Work" && mrData.material_out_challan_drive_id && (
+              <Button
+                type="button"
+                onClick={() => onChallanDownload()}
+                className="w-60 h-12 text-lg bg-slate-800 hover:bg-slate-900"
+              >
+                {isSubmitting ? (
+                  <FaSpinner className="animate-spin mr-2" />
+                ) : (
+                  <>Download Material Out</>
+                )}
+              </Button>
+            )}
+          </div>
         </div>
         {poUploadIssue && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
@@ -1918,9 +2021,13 @@ export default function EditMRForm({
                         toast.error("No file available to force submit");
                         return;
                       }
-
                       setPoUploadIssue(null);
-                      onPOUpload(pendingPOFile, true);
+                      // Trigger upload using BOTH stored pending files
+                      onPOUpload(
+                        pendingPOFile,
+                        pendingChallanFile || undefined,
+                        true,
+                      );
                     }}
                   >
                     Force Submit

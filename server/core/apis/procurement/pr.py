@@ -13,6 +13,9 @@ from sqlalchemy import update
 from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
 from .schemas import pr_schema, prs_schema, pr_list_schema
+from core.models.procurement.mr_department import MRDepartment
+from core.models.procurement.mr_reason import MRReason
+from core.models.procurement.mr_type import MRType
 
 
 # sending mail system
@@ -99,6 +102,14 @@ def list_new(user_id, user_role):
 
         # ---- ADD RFQ STATUS ----
         pr_ids = [pr.id for pr in prs]
+        job_work_type_id = (
+            db.session.query(MRType.id).filter(MRType.name == "Job Work").scalar()
+        )
+
+        if pr_ids and job_work_type_id:
+            bom_issue_map = PR.get_jobwork_bom_issue_for_prs(pr_ids, job_work_type_id)
+        else:
+            bom_issue_map = {}
 
         if pr_ids:
             status_map = PR.get_rfqs_status_for_prs(pr_ids)
@@ -110,6 +121,7 @@ def list_new(user_id, user_role):
         for row in data:
             row["rfq_raised"] = status_map.get(row["id"], False)
             row["mr_raised"] = mr_status_map.get(row["id"], False)
+            row["has_jobwork_bom_issue"] = bom_issue_map.get(row["id"], False)
 
         total_pages = (total + limit - 1) // limit
 
@@ -172,12 +184,19 @@ def create(user_id, user_role):
 
         premail = user.email
         prowner = premail.split("@")[0].split(".")[0]
+        pr_type = MRType.get_by_name(data.get("type"))
+        pr_dept = MRDepartment.get_by_name(data.get("department"))
+        pr_reason = MRReason.get_by_name(data.get("reason"))
 
         # -------------------------------
         # Create PR (not committed yet)
         # -------------------------------
         pr = PR(
             owner=user_id,
+            location=data.get("location", "Ahmedabad"),
+            type=pr_type.id if pr_type else None,
+            department=pr_dept.id if pr_dept else None,
+            reason=pr_reason.id if pr_reason else None,
             date=get_today_date(),
             is_new=True,
             is_priority=data.get("is_priority", False),
@@ -248,7 +267,7 @@ def create(user_id, user_role):
         # -------------------------------
         # Notifications
         # -------------------------------
-        subject = f"A new PR has been created by {prowner}-{prid} {pr.is_priority}"
+        subject = f"A new PR has been created by {prowner}-{prid}"
         body = f"""
 Hello Team,
 
@@ -257,7 +276,11 @@ A new Purchase Requisition (PR) has been created.
 PR ID: {pr.id}
 PR Owner: {prowner}
 Date: {pr.date}
-Prioirty Status: {pr.is_priority}
+Location: {pr.location}
+Type: {data.get("type")}
+Department: {data.get("department")}
+Reason: {data.get("reason")}
+Priority Status: {"URGENT" if pr.is_priority else "Normal"}
 
 Please review it.
 
@@ -287,11 +310,19 @@ def edit(user_id, user_role):
             {"message": f"PR with ID {prid} does not exist"}, 204
         )
 
+    pr_type = MRType.get_by_name(data.get("type"))
+    pr_dept = MRDepartment.get_by_name(data.get("department"))
+    pr_reason = MRReason.get_by_name(data.get("reason"))
+
     # --- NEW: Update PR Level Fields ---
     # This ensures is_priority and any top-level remarks are saved
     pr_update_values = {
         "updated_by": user_id,
         "is_priority": data.get("is_priority", pr_obj.is_priority),
+        "location": data.get("location", pr_obj.location),
+        "type": pr_type.id if pr_type else pr_obj.type,
+        "department": pr_dept.id if pr_dept else pr_obj.department,
+        "reason": pr_reason.id if pr_reason else pr_obj.reason,
     }
 
     # Update the main PR record

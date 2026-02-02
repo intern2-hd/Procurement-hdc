@@ -11,11 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { UsersService } from "@/middleware";
@@ -28,27 +24,27 @@ import GrnUploadComponent from "./grn-upload-invoice";
 import PurchaseBookingComponent from "./purchase-booking-componant";
 import { set } from "date-fns";
 import { Checkbox } from "@radix-ui/react-checkbox";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@radix-ui/react-accordion";
-
-
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@radix-ui/react-accordion";
 
 // --- Custom Components for better UX (Unchanged) ---
 
 // 1. Vendor Selection Popover Component (Unchanged)
-const VendorSelect = ({
-  vendors,
-  selectedVendor,
-  setSelectedVendor,
-  isLocked,
-}) => {
+const VendorSelect = ({ vendors, selectedVendor, setSelectedVendor, isLocked }) => {
   const [vendorSearch, setVendorSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
 
-  const searchedVendors = useMemo(() =>
-    vendors.filter((v) =>
-      v.name?.toLowerCase().includes(vendorSearch.toLowerCase())
-    )
-  , [vendors, vendorSearch]);
+  const searchedVendors = useMemo(
+    () =>
+      vendors.filter(
+        (v) => v.name?.toLowerCase().includes(vendorSearch.toLowerCase()),
+      ),
+    [vendors, vendorSearch],
+  );
 
   const handleSelect = (vendorName) => {
     if (isLocked) return;
@@ -68,7 +64,10 @@ const VendorSelect = ({
           {selectedVendor || "Select Vendor"}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[calc(100vw-32px)] sm:w-[32rem] p-0" align="start">
+      <PopoverContent
+        className="w-[calc(100vw-32px)] sm:w-[32rem] p-0"
+        align="start"
+      >
         <Input
           placeholder="Search vendor..."
           value={vendorSearch}
@@ -102,22 +101,20 @@ const VendorSelect = ({
 };
 
 // 2. PO Selection Popover Component (Unchanged)
-const POSelect = ({
-  poList,
-  selectedVendor,
-  onSelectPO,
-  poLoading,
-  isLocked,
-}) => {
+const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) => {
   const [poSearch, setPoSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
 
   const filteredPO = useMemo(() => {
     return poList.filter((p) => {
-      if (p.party_name?.toLowerCase() !== selectedVendor?.toLowerCase()) return false;
+      if (p.party_name?.toLowerCase() !== selectedVendor?.toLowerCase())
+        return false;
 
       const s = poSearch.toLowerCase();
-      return p.order_number.toLowerCase().includes(s) || p.item_name.toLowerCase().includes(s);
+      return (
+        p.order_number.toLowerCase().includes(s) ||
+        p.item_name.toLowerCase().includes(s)
+      );
     });
   }, [poList, selectedVendor, poSearch]);
 
@@ -139,7 +136,10 @@ const POSelect = ({
           {poLoading ? "Loading POs..." : "Select Purchase Order"}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[calc(100vw-32px)] sm:w-[32rem] p-0" align="start">
+      <PopoverContent
+        className="w-[calc(100vw-32px)] sm:w-[32rem] p-0"
+        align="start"
+      >
         <Input
           placeholder="Search PO (Number or Item)..."
           value={poSearch}
@@ -177,15 +177,24 @@ const POSelect = ({
   );
 };
 
-
-const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDeleteInvoice,showGateEntryBadge,gateEntryNo }) => (
+const InvoiceListSection = ({
+  title,
+  invoices,
+  isLocked,
+  deleteLoading,
+  handleDeleteInvoice,
+  showGateEntryBadge,
+  gateEntryNo,
+}) => (
   <div className="mt-4 space-y-3">
     <p className="font-medium text-sm border-b pb-2 dark:border-gray-700 text-gray-700 dark:text-gray-300">
       {title} ({invoices.length}):
     </p>
 
     {invoices.length === 0 ? (
-      <p className="text-sm text-gray-500 dark:text-gray-400">No {title.toLowerCase()} found.</p>
+      <p className="text-sm text-gray-500 dark:text-gray-400">
+        No {title.toLowerCase()} found.
+      </p>
     ) : (
       invoices.map((inv) => (
         <div
@@ -202,47 +211,48 @@ const InvoiceListSection = ({ title, invoices, isLocked, deleteLoading, handleDe
               onClick={() => window.open(inv.file_url, "_blank")}
             >
               <Search className="w-4 h-4 mr-1 text-blue-500 flex-shrink-0" />
-              <span className="truncate">{inv.file_name}</span> 
+              <span className="truncate">{inv.file_name}</span>
             </Button>
-            
+
             {/* Upload Date */}
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Uploaded: {formatDateGlobal(inv.created_at)}
             </p>
 
             {/* Inside the details div, next to the Upload Date */}
-<div className="flex items-center gap-2 mt-1">
-    <p className="text-[10px] text-gray-500 dark:text-gray-400">
-      Uploaded: {formatDateGlobal(inv.created_at)}
-    </p>
-    {/* Show which Gate Entry this belongs to in history list */}
-    {showGateEntryBadge && (
-      <span className="text-[10px] bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400">
-        GE #{inv.gate_entry_id}
-      </span>
-    )}
-</div>
-            
+            <div className="flex items-center gap-2 mt-1">
+              <p className="text-[10px] text-gray-500 dark:text-gray-400">
+                Uploaded: {formatDateGlobal(inv.created_at)}
+              </p>
+              {/* Show which Gate Entry this belongs to in history list */}
+              {showGateEntryBadge && (
+                <span className="text-[10px] bg-gray-200 dark:bg-gray-700 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-400">
+                  GE #{inv.gate_entry_id}
+                </span>
+              )}
+            </div>
+
             {/* 🚨 CONSOLIDATED GRN DETAILS HERE 🚨 */}
-            {(inv.grn_number && inv.grn_date) && (
+            {inv.grn_number && inv.grn_date && (
               <div className="mt-1 text-xs font-semibold text-green-700 dark:text-green-400 bg-green-100 dark:bg-green-900/50 p-1 rounded-sm inline-block">
                 GRN: {inv.grn_number} (on {formatDateGlobal(inv.grn_date)})
               </div>
             )}
             {/* ------------------------------------ */}
             {/* Purchase Booking Status Badge (NEW) */}
-                {(inv.purchase_booking_number && inv.purchase_booking_date) && (
-                    <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/50 p-1 rounded-sm inline-block">
-                    PB: {inv.purchase_booking_number}
-                  </div>
-                )}
-                
-                {/* Add a pending status if GRN is missing but PB is not yet available (optional) */}
-                {(!inv.grn_number && !inv.purchase_booking_number) && (
-                    <div className="text-xs font-medium text-yellow-700 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/50 p-1 rounded-sm inline-block">
-                    Pending Processing
-                  </div>
-                )}
+            {inv.purchase_booking_number && inv.purchase_booking_date && (
+              <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/50 p-1 rounded-sm inline-block">
+                                    PB: {inv.purchase_booking_number}               
+                 {" "}
+              </div>
+            )}
+
+            {/* Add a pending status if GRN is missing but PB is not yet available (optional) */}
+            {!inv.grn_number && !inv.purchase_booking_number && (
+              <div className="text-xs font-medium text-yellow-700 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/50 p-1 rounded-sm inline-block">
+                                    Pending Processing                  {" "}
+              </div>
+            )}
           </div>
 
           {/* Delete Button Section - This stays on the right and doesn't shrink */}
@@ -279,24 +289,29 @@ const InvoiceManagementSection = ({
   isInvoiceDialogOpen,
   gateEntryNo,
   gateEntryId,
-  invoiceData = [] // Default to empty array
+  invoiceData = [], // Default to empty array
 }) => {
-  const currentInvoices = [...newlyUploaded, ];
+  const currentInvoices = [...newlyUploaded];
 
   // Filter invoices belonging to this PO but DIFFERENT gate entries
-  const historyInvoices = invoiceData.filter(inv => inv.gate_entry_id !== gateEntryId);
+  const historyInvoices = invoiceData.filter(
+    (inv) => inv.gate_entry_id !== gateEntryId,
+  );
 
   return (
     <section className="space-y-4 p-4 border rounded-lg dark:border-gray-700 bg-white dark:bg-zinc-950">
       <div className="flex justify-between items-center">
         <h3 className="font-bold text-lg">Invoice Management 🧾</h3>
-        <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200">
+        <Badge
+          variant="outline"
+          className="bg-purple-50 text-purple-700 border-purple-200"
+        >
           PO Activity
         </Badge>
       </div>
 
-      <Button 
-        className="w-full bg-purple-600 hover:bg-purple-700 text-white transition-colors" 
+      <Button
+        className="w-full bg-purple-600 hover:bg-purple-700 text-white transition-colors"
         disabled={isLocked}
         onClick={() => setIsInvoiceDialogOpen(true)}
       >
@@ -310,9 +325,9 @@ const InvoiceManagementSection = ({
           Current Gate Entry Invoices
         </h4>
         {currentInvoices.length > 0 ? (
-          <InvoiceListSection 
-            invoices={currentInvoices} 
-            title="Active" 
+          <InvoiceListSection
+            invoices={currentInvoices}
+            title="Active"
             isLocked={isLocked}
             deleteLoading={deleteLoading}
             handleDeleteInvoice={handleDeleteInvoice}
@@ -320,14 +335,20 @@ const InvoiceManagementSection = ({
           />
         ) : (
           <div className="p-6 border border-dashed rounded-md text-center bg-gray-50/50 dark:bg-gray-900/20">
-            <p className="text-xs text-gray-500">No invoices attached to this specific gate entry yet.</p>
+            <p className="text-xs text-gray-500">
+              No invoices attached to this specific gate entry yet.
+            </p>
           </div>
         )}
       </div>
 
       {/* --- SECTION B: PO HISTORY (Collapsible) --- */}
       {historyInvoices.length > 0 && (
-        <Accordion type="single" collapsible className="w-full border-t border-gray-100 dark:border-gray-800 pt-2">
+        <Accordion
+          type="single"
+          collapsible
+          className="w-full border-t border-gray-100 dark:border-gray-800 pt-2"
+        >
           <AccordionItem value="history" className="border-none">
             <AccordionTrigger className="hover:no-underline py-2 opacity-70 hover:opacity-100 transition-opacity">
               <span className="text-sm font-medium text-gray-500 flex items-center gap-2">
@@ -337,7 +358,7 @@ const InvoiceManagementSection = ({
             </AccordionTrigger>
             <AccordionContent>
               <div className="space-y-4 bg-gray-50 dark:bg-zinc-900/50 p-3 rounded-xl border dark:border-gray-800">
-                <InvoiceListSection 
+                <InvoiceListSection
                   title="Historical"
                   invoices={historyInvoices}
                   isLocked={true} // Locked because these belong to other entries
@@ -348,7 +369,10 @@ const InvoiceManagementSection = ({
                 />
                 <div className="flex items-start gap-2 text-[10px] text-zinc-400 bg-white dark:bg-zinc-800 p-2 rounded border dark:border-gray-700">
                   <Info className="w-3 h-3 mt-0.5 flex-shrink-0" />
-                  <span>These invoices were uploaded in previous Gate Entries. They are shown here for reference to avoid duplicate processing.</span>
+                  <span>
+                    These invoices were uploaded in previous Gate Entries. They are
+                    shown here for reference to avoid duplicate processing.
+                  </span>
                 </div>
               </div>
             </AccordionContent>
@@ -368,14 +392,13 @@ const InvoiceManagementSection = ({
   );
 };
 
-
 // 3. Main Component
 export default function GateEntryBifurcation({ entry }) {
   const [processType, setProcessType] = useState(entry?.process_type || "");
 
   // Vendor states
   const [vendors, setVendors] = useState([]);
-  const [selectedVendor, setSelectedVendor] = useState(entry?.vendor_name ||"");
+  const [selectedVendor, setSelectedVendor] = useState(entry?.vendor_name || "");
 
   // PO states
   const [poList, setPoList] = useState([]);
@@ -394,10 +417,13 @@ export default function GateEntryBifurcation({ entry }) {
 
   // Lock status (based on if it was already processed)
   const [isLocked, setIsLocked] = useState(Boolean(entry?.process_type));
+  const isJobWorkOut = processType === "job_work" && entry?.is_inward === false;
 
-const [isPhysicalVerified, setIsPhysicalVerified] = useState(entry?.is_physical_invoice_checked || false);
+  const [isPhysicalVerified, setIsPhysicalVerified] = useState(
+    entry?.is_physical_invoice_checked || false,
+  );
 
-const [isGrnRequired, setIsGrnRequired] = useState(true);
+  const [isGrnRequired, setIsGrnRequired] = useState(true);
 
   const [form, setForm] = useState({
     document_remarks: entry?.document_remarks || "",
@@ -441,7 +467,8 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
   const fetchInvoice = useCallback(async (orderNumber) => {
     if (!orderNumber) return setInvoiceData([]);
     try {
-      const list = await ProcurementPoProcessingInvoiceService.getPoInvoice(orderNumber);
+      const list =
+        await ProcurementPoProcessingInvoiceService.getPoInvoice(orderNumber);
       setInvoiceData(list || []);
       console.log("Fetched Invoices:", list);
     } catch {
@@ -450,7 +477,7 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
   }, []);
 
   // UPLOAD INVOICE (Unchanged)
-  const handleInvoiceUpload = async (file,isChallan,gateEntryId) => {
+  const handleInvoiceUpload = async (file, isChallan, gateEntryId) => {
     if (!file || !form.po_number) {
       toast.error("Please select PO first and upload a file.");
       return;
@@ -458,12 +485,11 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
 
     try {
       await ProcurementPoProcessingInvoiceService.uploadPoProcessingInvoice(
-  form.po_number,
-  file,
-  isChallan,
-  gateEntryId
-);
-
+        form.po_number,
+        file,
+        isChallan,
+        gateEntryId,
+      );
 
       toast.success("Invoice uploaded!");
       await fetchInvoice(form.po_number);
@@ -478,9 +504,7 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
     if (isLocked) return;
     setDeleteLoading(invoiceId);
     try {
-      await ProcurementPoProcessingInvoiceService.deletePoInvoice(
-        invoiceId
-      );
+      await ProcurementPoProcessingInvoiceService.deletePoInvoice(invoiceId);
       toast.success("Invoice deleted");
       fetchInvoice(form.po_number);
     } catch {
@@ -493,7 +517,11 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
   // INITIAL LOAD (Unchanged)
   useEffect(() => {
     fetchVendors();
-    if (entry?.process_type && (entry?.process_type === "purchase_goods" || entry?.process_type === "job_work")) {
+    if (
+      entry?.process_type &&
+      (entry?.process_type === "purchase_goods" ||
+        entry?.process_type === "job_work")
+    ) {
       fetchPOs();
     }
   }, [entry, fetchVendors, fetchPOs]);
@@ -515,7 +543,7 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
     if (form.po_number) {
       fetchInvoice(form.po_number);
       // Try to set the selected vendor based on the PO's party_name from poList, if available
-      const po = poList.find(p => p.order_number === form.po_number);
+      const po = poList.find((p) => p.order_number === form.po_number);
       if (po && po.party_name) {
         setSelectedVendor(po.party_name);
       }
@@ -524,94 +552,95 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
     }
   }, [form.po_number, fetchInvoice, poList]);
 
-
   useEffect(() => {
     // 1. Only sync if we have invoices and a PO is selected
     if (invoiceData && invoiceData.length > 0 && form.po_number) {
-        
-        // 2. Find the specific invoice linked to THIS gate entry
-        const linkedInvoice = invoiceData.find(inv => inv.gate_entry_id === entry.id);
+      // 2. Find the specific invoice linked to THIS gate entry
+      const linkedInvoice = invoiceData.find(
+        (inv) => inv.gate_entry_id === entry.id,
+      );
 
-        if (linkedInvoice) {
-            setForm(prev => {
-                // Check if values are actually different to avoid infinite re-renders
-                const hasGrnChanged = linkedInvoice.grn_number && prev.grn_number !== linkedInvoice.grn_number;
-                const hasPbChanged = linkedInvoice.purchase_booking_number && prev.purchase_booking_number !== linkedInvoice.purchase_booking_number;
+      if (linkedInvoice) {
+        setForm((prev) => {
+          // Check if values are actually different to avoid infinite re-renders
+          const hasGrnChanged =
+            linkedInvoice.grn_number &&
+            prev.grn_number !== linkedInvoice.grn_number;
+          const hasPbChanged =
+            linkedInvoice.purchase_booking_number &&
+            prev.purchase_booking_number !== linkedInvoice.purchase_booking_number;
 
-                if (hasGrnChanged || hasPbChanged) {
-                    return {
-                        ...prev,
-                        grn_number: linkedInvoice.grn_number || prev.grn_number,
-                        purchase_booking_number: linkedInvoice.purchase_booking_number || prev.purchase_booking_number
-                    };
-                }
-                return prev;
-            });
-        }
+          if (hasGrnChanged || hasPbChanged) {
+            return {
+              ...prev,
+              grn_number: linkedInvoice.grn_number || prev.grn_number,
+              purchase_booking_number:
+                linkedInvoice.purchase_booking_number ||
+                prev.purchase_booking_number,
+            };
+          }
+          return prev;
+        });
+      }
     }
-}, [invoiceData, entry.id, form.po_number]); // Runs whenever invoices are fetched or PO changes
-
+  }, [invoiceData, entry.id, form.po_number]); // Runs whenever invoices are fetched or PO changes
 
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
+    // ❌ REMOVE ANY AUTO-GRN / AUTO-PB LOGIC
+    // No scanning invoiceData at all.
+    // GRN and PB should only come from dedicated GRN/PB upload actions.
 
-  // ❌ REMOVE ANY AUTO-GRN / AUTO-PB LOGIC
-  // No scanning invoiceData at all.
-  // GRN and PB should only come from dedicated GRN/PB upload actions.
+    const finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
+    const finalPb =
+      form.purchase_booking_number ||
+      targetInvoiceForPB?.purchase_booking_number ||
+      "";
 
-  const finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
-  const finalPb = form.purchase_booking_number || targetInvoiceForPB?.purchase_booking_number || "";
+    const payload: any = {
+      process_type: processType,
+      vendor_name: selectedVendor,
 
-  const payload: any = {
-    process_type: processType,
-    vendor_name: selectedVendor,
+      document_remarks: form.document_remarks,
 
-    document_remarks: form.document_remarks,
+      po_number: form.po_number,
 
-    po_number: form.po_number,
+      grn_number: finalGrn,
+      purchase_booking_number: finalPb,
+      is_physical_invoice_checked: isPhysicalVerified,
 
-    grn_number: finalGrn,
-    purchase_booking_number: finalPb,
-    is_physical_invoice_checked: isPhysicalVerified,
+      is_grn_required: isGrnRequired,
 
-    is_grn_required: isGrnRequired,
-    
-    
+      remarks:
+        processType === "purchase_goods" || processType === "job_work"
+          ? form.remarks
+          : form.document_remarks,
+    };
 
-    remarks:
-      (processType === "purchase_goods" || processType === "job_work")
-        ? form.remarks
-        : form.document_remarks,
-    
-        
+    // ❗ Only if user manually typed in GRN/PB fields (if you have them)
+    if (!payload.grn_number) delete payload.grn_number;
+    if (!payload.purchase_booking_number) delete payload.purchase_booking_number;
+
+    try {
+      setSubmitLoading(true);
+      console.log("Submitting payload:", payload);
+      await GateEntryPointService.updateGateEntry(entry.id, payload);
+      console.log("Process submitted/updated successfully", payload);
+
+      toast.success(isLocked ? "Process updated" : "Process submitted");
+
+      setIsLocked(true);
+
+      setTimeout(() => {
+        window.location.replace("/procurement/process");
+      }, 1000);
+    } catch (err) {
+      console.error(err);
+      toast.error(isLocked ? "Update failed" : "Submit failed");
+    } finally {
+      setSubmitLoading(false);
+    }
   };
-
-  // ❗ Only if user manually typed in GRN/PB fields (if you have them)
-  if (!payload.grn_number) delete payload.grn_number;
-  if (!payload.purchase_booking_number) delete payload.purchase_booking_number;
-
-  try {
-    setSubmitLoading(true);
-    console.log("Submitting payload:", payload);
-    await GateEntryPointService.updateGateEntry(entry.id, payload);
-    console.log("Process submitted/updated successfully", payload);
-
-    toast.success(isLocked ? "Process updated" : "Process submitted");
-
-    setIsLocked(true);
-
-    setTimeout(() => {
-      window.location.replace("/procurement/process");
-    }, 1000);
-
-  } catch (err) {
-    console.error(err);
-    toast.error(isLocked ? "Update failed" : "Submit failed");
-  } finally {
-    setSubmitLoading(false);
-  }
-};
-
 
   const handlePoSelection = (orderNumber) => {
     updateField("po_number", orderNumber);
@@ -621,176 +650,190 @@ const [isGrnRequired, setIsGrnRequired] = useState(true);
     setSelectedVendor("");
     updateField("po_number", "");
     setInvoiceData([]);
-  }
+  };
 
   const [showGrnUI, setShowGrnUI] = useState(true);
   const [showPbUI, setShowPbUI] = useState(true);
 
-
   // --- NEW LOGIC: Separate Invoices ---
   const { newlyUploaded, previouslyUploaded } = useMemo(() => {
-  const currentGateInvoices = [];
-  const otherPoInvoices = [];
+    const currentGateInvoices = [];
+    const otherPoInvoices = [];
 
-  invoiceData.forEach((inv) => {
-    // Check if the invoice's gate_entry_id matches the current gateEntryId
-    // Ensure you use == or Number() if one is a string and the other is a number
-    if (inv.gate_entry_id == entry.id) {
-      currentGateInvoices.push(inv);
-    } else {
-      // These are invoices for the same PO but uploaded during different entries
-      otherPoInvoices.push(inv);
-    }
-  });
+    invoiceData.forEach((inv) => {
+      // Check if the invoice's gate_entry_id matches the current gateEntryId
+      // Ensure you use == or Number() if one is a string and the other is a number
+      if (inv.gate_entry_id == entry.id) {
+        currentGateInvoices.push(inv);
+      } else {
+        // These are invoices for the same PO but uploaded during different entries
+        otherPoInvoices.push(inv);
+      }
+    });
 
-  // Sort both by date descending (newest first)
-  const sortByDate = (a, b) => 
-    new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    // Sort both by date descending (newest first)
+    const sortByDate = (a, b) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
 
-  return { 
-    newlyUploaded: currentGateInvoices.sort(sortByDate), 
-    previouslyUploaded: otherPoInvoices.sort(sortByDate) 
-  };
-}, [invoiceData, entry.id]); // Added gateEntryId as a dependency
+    return {
+      newlyUploaded: currentGateInvoices.sort(sortByDate),
+      previouslyUploaded: otherPoInvoices.sort(sortByDate),
+    };
+  }, [invoiceData, entry.id]); // Added gateEntryId as a dependency
   // --- END NEW LOGIC ---
 
   const { targetInvoiceForGrn, shouldShowGrnUpload } = useMemo(() => {
-    const isInPoFlow = processType === "purchase_goods" || processType === "job_work";
+    const isInPoFlow =
+      processType === "purchase_goods" || processType === "job_work";
     const poSelected = Boolean(form.po_number);
 
     if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
-        return { targetInvoiceForGrn: null, shouldShowGrnUpload: false };
+      return { targetInvoiceForGrn: null, shouldShowGrnUpload: false };
     }
 
     const isInitialSubmission = !entry?.process_type;
     const allInvoices = [...newlyUploaded, ...previouslyUploaded];
 
-    // 1. Try to find an invoice already explicitly linked to this Gate Entry 
+    // 1. Try to find an invoice already explicitly linked to this Gate Entry
     // that still needs a GRN.
-    const linkedInvoiceNeedingGrn = allInvoices.find(inv => 
-        inv.gate_entry_id === entry.id && !inv.grn_number
+    const linkedInvoiceNeedingGrn = allInvoices.find(
+      (inv) => inv.gate_entry_id === entry.id && !inv.grn_number,
     );
 
     // 2. Fallback: Find the first available invoice that has no GRN at all
-    const firstAvailableInvoice = allInvoices.find(inv => 
-        !inv.grn_number && !inv.grn_date 
+    const firstAvailableInvoice = allInvoices.find(
+      (inv) => !inv.grn_number && !inv.grn_date,
     );
 
     // Prioritize the linked one, otherwise take the first available
     const invoiceToProcess = linkedInvoiceNeedingGrn || firstAvailableInvoice;
 
-    const showGrnUpload = Boolean(invoiceToProcess) && !isLocked && !isInitialSubmission && showGrnUI;
+    const showGrnUpload =
+      Boolean(invoiceToProcess) && !isLocked && !isInitialSubmission && showGrnUI;
 
     return {
-        targetInvoiceForGrn: invoiceToProcess,
-        shouldShowGrnUpload: showGrnUpload,
+      targetInvoiceForGrn: invoiceToProcess,
+      shouldShowGrnUpload: showGrnUpload,
     };
-}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData, showGrnUI, entry.id]);
+  }, [
+    processType,
+    form.po_number,
+    newlyUploaded,
+    previouslyUploaded,
+    isLocked,
+    invoiceData,
+    showGrnUI,
+    entry.id,
+  ]);
 
-  
-const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
-    const isInPoFlow = processType === "purchase_goods" || processType === "job_work";
+  const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
+    const isInPoFlow =
+      processType === "purchase_goods" || processType === "job_work";
     const poSelected = Boolean(form.po_number);
 
     if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
-        return { targetInvoiceForPB: null, shouldShowPBUpload: false };
+      return { targetInvoiceForPB: null, shouldShowPBUpload: false };
     }
 
     const allInvoices = [...newlyUploaded, ...previouslyUploaded];
 
     const isInitialSubmission = !entry?.process_type;
 
-
-    
-
     // Find the first invoice that has a GRN but is missing the PB number/date
-    const invoiceToProcess = allInvoices.find(inv => 
+    const invoiceToProcess = allInvoices.find(
+      (inv) =>
         inv.gate_entry_id === entry.id && // Specifically linked to this Gate Entry
-        Boolean(inv.grn_number) &&        // GRN must be done (User 2 finished)
-        !inv.purchase_booking_number      // PB must be empty (User 3 needs to work)
+        Boolean(inv.grn_number) && // GRN must be done (User 2 finished)
+        !inv.purchase_booking_number, // PB must be empty (User 3 needs to work)
     );
 
-    console.log("invoice purchase booking section",invoiceToProcess)
+    console.log("invoice purchase booking section", invoiceToProcess);
 
     // Show the PB component if there's an invoice needing PB, and the form is not locked.
-        const showPBUpload = Boolean(invoiceToProcess) && !isLocked && showPbUI;
+    const showPBUpload = Boolean(invoiceToProcess) && !isLocked && showPbUI;
 
     return {
-        targetInvoiceForPB: invoiceToProcess,
-        shouldShowPBUpload: showPBUpload,
+      targetInvoiceForPB: invoiceToProcess,
+      shouldShowPBUpload: showPBUpload,
     };
-}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, invoiceData,showPbUI,entry.id]);
+  }, [
+    processType,
+    form.po_number,
+    newlyUploaded,
+    previouslyUploaded,
+    isLocked,
+    invoiceData,
+    showPbUI,
+    entry.id,
+  ]);
 
-const handleGrnSuccess = async (grnNumber) => {
-  try {
-    // 1. Update gate entry in backend
-    await GateEntryPointService.updateGateEntryExtra(entry.id, {
-      grn_number: grnNumber
-    });
+  const handleGrnSuccess = async (grnNumber) => {
+    try {
+      // 1. Update gate entry in backend
+      await GateEntryPointService.updateGateEntryExtra(entry.id, {
+        grn_number: grnNumber,
+      });
 
-    // 2. Update LOCAL UI state so UI reflects the change instantly
-    
+      // 2. Update LOCAL UI state so UI reflects the change instantly
 
-    setForm(prev => ({
-      ...prev,
-      grn_number: grnNumber
-    }));
+      setForm((prev) => ({
+        ...prev,
+        grn_number: grnNumber,
+      }));
 
-    
+      toast.success("GRN added to Gate Entry");
 
-    toast.success("GRN added to Gate Entry");
+      // 3. Hide the GRN component smoothly
+      setShowGrnUI(false);
 
-    // 3. Hide the GRN component smoothly
-    setShowGrnUI(false);
+      // 4. Trigger next step:
+      // PB upload if required -> (existing logic will auto detect)
+      fetchInvoice(form.po_number);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to update GRN in Gate Entry");
+    }
+  };
 
-    // 4. Trigger next step:
-    // PB upload if required -> (existing logic will auto detect)
-    fetchInvoice(form.po_number); 
+  const handlePbSucess = async (PbNumber: any) => {
+    try {
+      await GateEntryPointService.updateGateEntryExtra(entry.id, {
+        purchase_booking_number: PbNumber,
+      });
 
-  } catch (err) {
-    console.error(err);
-    toast.error("Failed to update GRN in Gate Entry");
-  }
-};
+      setForm((prev) => ({
+        ...prev,
+        purchase_booking_number: PbNumber,
+      }));
 
+      toast.success("PB number added to Gate Entry");
 
-const handlePbSucess = async (PbNumber:any)=>{
-  try{
-    await GateEntryPointService.updateGateEntryExtra(entry.id,{
-      purchase_booking_number:PbNumber
-    })
+      setShowPbUI(false);
 
-    setForm(prev => ({
-      ...prev,
-      purchase_booking_number: PbNumber
-    }));
+      fetchInvoice(form.po_number);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to update GRN in Gate Entry");
+    }
+  };
+  // --- END NEW LOGIC ---
 
-    toast.success("PB number added to Gate Entry");
+  const currentStatus = entry?.status;
 
-    setShowPbUI(false);
+  const showVerificationAction =
+    currentStatus === "pending_verification" && !isLocked;
 
-    fetchInvoice(form.po_number);
-
-  }
-  catch(err){
-    console.error(err);
-    toast.error("Failed to update GRN in Gate Entry");
-
-  }
-}
-// --- END NEW LOGIC ---
-
-
-const currentStatus = entry?.status;
-
-const showVerificationAction = currentStatus === "pending_verification" && !isLocked;
-
-
-const isAlreadyVerified = ["processed","pending_grn", "pending_pb", "completed","grn_done"].includes(currentStatus);
-// Show the section if a PO is selected and at least one invoice exists
-const hasInvoices = (newlyUploaded?.length || 0) + (previouslyUploaded?.length || 0) > 0;
-const showPhysicalSection = (processType === "purchase_goods" || processType === "job_work") && form.po_number && hasInvoices;
-
+  const isAlreadyVerified =
+    ["processed", "pending_grn", "pending_pb", "completed", "grn_done"].includes(
+      currentStatus,
+    ) || isJobWorkOut;
+  // Show the section if a PO is selected and at least one invoice exists
+  const hasInvoices =
+    (newlyUploaded?.length || 0) + (previouslyUploaded?.length || 0) > 0;
+  const showPhysicalSection =
+    (processType === "purchase_goods" || processType === "job_work") &&
+    form.po_number &&
+    (hasInvoices || isJobWorkOut);
 
   return (
     <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg max-w-lg mx-auto">
@@ -843,9 +886,6 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
         </Select>
       </section>
 
-      
-
-      
       {processType === "document" && (
         <section className="space-y-2">
           <Label htmlFor="doc-remarks">Document Remarks</Label>
@@ -859,10 +899,11 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
         </section>
       )}
 
-      
       {processType === "free_sample" && (
         <section className="space-y-2">
-          <Label htmlFor="sample-remarks">Received Owner Remarks (Free Sample)</Label>
+          <Label htmlFor="sample-remarks">
+            Received Owner Remarks (Free Sample)
+          </Label>
           <Input
             id="sample-remarks"
             value={form.document_remarks}
@@ -883,33 +924,35 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
           <div className="space-y-2">
             <Label>Vendor</Label>
             {selectedVendor && form.po_number ? (
-                <div className="flex items-center justify-between p-3 rounded-md bg-gray-100 dark:bg-gray-800 border dark:border-gray-700">
-                  <p className="font-medium truncate">{selectedVendor}</p>
-                  {isLocked ? (
-                    <Button variant="outline" size="sm" disabled>Locked</Button>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={handleVendorReset}
-                      className="text-red-500 hover:text-red-700"
-                    >
-                      <X className="w-4 h-4" />
-                    </Button>
-                  )}
-                </div>
+              <div className="flex items-center justify-between p-3 rounded-md bg-gray-100 dark:bg-gray-800 border dark:border-gray-700">
+                <p className="font-medium truncate">{selectedVendor}</p>
+                {isLocked ? (
+                  <Button variant="outline" size="sm" disabled>
+                    Locked
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleVendorReset}
+                    className="text-red-500 hover:text-red-700"
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                )}
+              </div>
             ) : (
-                <VendorSelect
-                  vendors={vendors}
-                  selectedVendor={selectedVendor}
-                  setSelectedVendor={(name) => {
-                    setSelectedVendor(name);
-                    // Reset PO if vendor changes
-                    updateField("po_number", "");
-                    setInvoiceData([]);
-                  }}
-                  isLocked={isLocked}
-                />
+              <VendorSelect
+                vendors={vendors}
+                selectedVendor={selectedVendor}
+                setSelectedVendor={(name) => {
+                  setSelectedVendor(name);
+                  // Reset PO if vendor changes
+                  updateField("po_number", "");
+                  setInvoiceData([]);
+                }}
+                isLocked={isLocked}
+              />
             )}
           </div>
 
@@ -920,16 +963,21 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
             {/* Selected PO Display */}
             {form.po_number ? (
               <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex justify-between items-center border border-green-200 dark:border-green-800">
-                <p className="text-xs text-green-600 dark:text-green-400 font-medium">Selected PO:</p>
+                <p className="text-xs text-green-600 dark:text-green-400 font-medium">
+                  Selected PO:
+                </p>
                 <a
-                href={`/procurement/po-processing/${form.po_number}`}
-                target="_blank"
-                className="font-semibold text-green-800 dark:text-green-300 underline hover:text-green-900 dark:hover:text-green-100 truncate"
-                >{form.po_number}
+                  href={`/procurement/po-processing/${form.po_number}`}
+                  target="_blank"
+                  className="font-semibold text-green-800 dark:text-green-300 underline hover:text-green-900 dark:hover:text-green-100 truncate"
+                >
+                  {form.po_number}
                 </a>
                 {isLocked ? (
-                    <Button variant="outline" size="sm" disabled>Locked</Button>
-                  ) : (
+                  <Button variant="outline" size="sm" disabled>
+                    Locked
+                  </Button>
+                ) : (
                   <Button
                     variant="destructive"
                     size="sm"
@@ -943,242 +991,253 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
                 )}
               </div>
             ) : selectedVendor ? (
-                // PO Selection
-                <POSelect
-                  poList={poList}
-                  selectedVendor={selectedVendor}
-                  onSelectPO={handlePoSelection}
-                  poLoading={poLoading}
-                  isLocked={isLocked}
-                />
+              // PO Selection
+              <POSelect
+                poList={poList}
+                selectedVendor={selectedVendor}
+                onSelectPO={handlePoSelection}
+                poLoading={poLoading}
+                isLocked={isLocked}
+              />
             ) : (
-                <Input placeholder="Select a vendor first" disabled className="dark:bg-gray-800 dark:border-gray-700" />
+              <Input
+                placeholder="Select a vendor first"
+                disabled
+                className="dark:bg-gray-800 dark:border-gray-700"
+              />
             )}
           </div>
 
           <div className="space-y-2 pt-2">
-            <Label htmlFor="inward-remarks">Inward Remarks (PO/Job Work)</Label>
-            <Input
-              id="inward-remarks"
-              value={form.remarks}
-              onChange={(e) => updateField("remarks", e.target.value)}
-              className="dark:bg-gray-800 dark:border-gray-700"
-              placeholder="Add any specific remarks for this inward process..."
-              disabled={isLocked}
-            />
-          </div>
+                       {" "}
+            <Label htmlFor="inward-remarks">Inward Remarks (PO/Job Work)</Label>   
+                   {" "}
+            <Input
+              id="inward-remarks"
+              value={form.remarks}
+              onChange={(e) => updateField("remarks", e.target.value)}
+              className="dark:bg-gray-800 dark:border-gray-700"
+              placeholder="Add any specific remarks for this inward process..."
+              disabled={isLocked}
+            />
+                     {" "}
+          </div>
         </section>
       )}
 
       {/* INVOICE UPLOAD & LISTING (Modified) */}
-    
-{/* INVOICE / GRN FLOW - Appears only if PO is selected */}
-{form.po_number && (
-  <section className="space-y-6">
-    {isAlreadyVerified ? (
-      <>
-        {/* --- SMART WORKFLOW SECTION --- */}
-        <div className="flex flex-col gap-6">
-          
-          {/* 1. PURCHASE BOOKING SECTION (Priority for User 3) */}
-          {shouldShowPBUpload && (
-            <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
-              <div className="flex justify-between items-center mb-4">
-                <div className="flex items-center gap-2">
-                  <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
-                  <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
-                    Step 3: Purchase Booking Required
-                  </h4>
-                </div>
-                <button
-                  onClick={() => setShowPbUI(false)}
-                  className="p-1 hover:bg-blue-100 dark:hover:bg-blue-900 rounded-full transition-colors"
-                >
-                  <X className="w-5 h-5 text-blue-600" />
-                </button>
+
+      {/* INVOICE / GRN FLOW - Appears only if PO is selected */}
+      {form.po_number && !isJobWorkOut && (
+        <section className="space-y-6">
+          {isAlreadyVerified ? (
+            <>
+              {/* --- SMART WORKFLOW SECTION --- */}
+              <div className="flex flex-col gap-6">
+                {/* 1. PURCHASE BOOKING SECTION (Priority for User 3) */}
+                {shouldShowPBUpload && (
+                  <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
+                    <div className="flex justify-between items-center mb-4">
+                      <div className="flex items-center gap-2">
+                        <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
+                        <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
+                          Step 3: Purchase Booking Required
+                        </h4>
+                      </div>
+                      <button
+                        onClick={() => setShowPbUI(false)}
+                        className="p-1 hover:bg-blue-100 dark:hover:bg-blue-900 rounded-full transition-colors"
+                      >
+                        <X className="w-5 h-5 text-blue-600" />
+                      </button>
+                    </div>
+
+                    <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-blue-100 dark:border-blue-900">
+                      <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
+                        Target File:{" "}
+                        <span className="font-bold">
+                          {targetInvoiceForPB?.file_name}
+                        </span>
+                      </p>
+                    </div>
+
+                    <PurchaseBookingComponent
+                      invoiceData={targetInvoiceForPB}
+                      onPBSubmitSuccess={handlePbSucess}
+                    />
+                  </div>
+                )}
+
+                {/* 2. GRN UPLOAD SECTION (Priority for User 2) */}
+                {shouldShowGrnUpload && (
+                  <div className="bg-yellow-50 dark:bg-yellow-950/40 p-5 rounded-2xl border-2 border-yellow-200 dark:border-yellow-800 shadow-sm">
+                    <div className="flex justify-between items-center mb-4">
+                      <div className="flex items-center gap-2">
+                        <div className="h-2 w-2 rounded-full bg-yellow-500 animate-pulse" />
+                        <h4 className="font-bold text-yellow-900 dark:text-yellow-200 uppercase tracking-tight">
+                          Step 2: GRN Entry Required
+                        </h4>
+                      </div>
+                      <button
+                        onClick={() => setShowGrnUI(false)}
+                        className="p-1 hover:bg-yellow-100 dark:hover:bg-yellow-900 rounded-full transition-colors"
+                      >
+                        <X className="w-5 h-5 text-yellow-600" />
+                      </button>
+                    </div>
+
+                    <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-yellow-100 dark:border-yellow-900">
+                      <p className="text-xs text-yellow-700 dark:text-yellow-300 font-medium">
+                        Target File:{" "}
+                        <span className="font-bold">
+                          {targetInvoiceForGrn?.file_name}
+                        </span>
+                      </p>
+                    </div>
+
+                    <GrnUploadComponent
+                      gateEntryData={entry}
+                      invoiceData={targetInvoiceForGrn}
+                      onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
+                    />
+                  </div>
+                )}
               </div>
-              
-              <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-blue-100 dark:border-blue-900">
-                <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
-                  Target File: <span className="font-bold">{targetInvoiceForPB?.file_name}</span>
-                </p>
-              </div>
 
-              <PurchaseBookingComponent
-                invoiceData={targetInvoiceForPB} 
-                onPBSubmitSuccess={handlePbSucess}
-              />
-            </div>
-          )}
-
-          {/* 2. GRN UPLOAD SECTION (Priority for User 2) */}
-          {shouldShowGrnUpload && (
-            <div className="bg-yellow-50 dark:bg-yellow-950/40 p-5 rounded-2xl border-2 border-yellow-200 dark:border-yellow-800 shadow-sm">
-              <div className="flex justify-between items-center mb-4">
-                <div className="flex items-center gap-2">
-                  <div className="h-2 w-2 rounded-full bg-yellow-500 animate-pulse" />
-                  <h4 className="font-bold text-yellow-900 dark:text-yellow-200 uppercase tracking-tight">
-                    Step 2: GRN Entry Required
-                  </h4>
-                </div>
-                <button
-                  onClick={() => setShowGrnUI(false)}
-                  className="p-1 hover:bg-yellow-100 dark:hover:bg-yellow-900 rounded-full transition-colors"
-                >
-                  <X className="w-5 h-5 text-yellow-600" />
-                </button>
-              </div>
-
-              <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-yellow-100 dark:border-yellow-900">
-                <p className="text-xs text-yellow-700 dark:text-yellow-300 font-medium">
-                  Target File: <span className="font-bold">{targetInvoiceForGrn?.file_name}</span>
-                </p>
-              </div>
-
-              <GrnUploadComponent
-                gateEntryData={entry}
-                invoiceData={targetInvoiceForGrn}
-                onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* --- INVOICE LIST SECTION --- */}
-        {/* We show this only if we aren't "forced" into an upload UI, 
+              {/* --- INVOICE LIST SECTION --- */}
+              {/* We show this only if we aren't "forced" into an upload UI,
             or you can show it always below the upload boxes for clarity */}
-        {(!shouldShowGrnUpload && !shouldShowPBUpload) || !showGrnUI || !showPbUI ? (
-          <div className="pt-2">
-             <h4 className="text-sm font-semibold mb-3 text-gray-500 uppercase tracking-wider">
-               Associated Documents
-             </h4>
-             <InvoiceManagementSection 
+              {(!shouldShowGrnUpload && !shouldShowPBUpload) ||
+              !showGrnUI ||
+              !showPbUI ? (
+                <div className="pt-2">
+                  <h4 className="text-sm font-semibold mb-3 text-gray-500 uppercase tracking-wider">
+                    Associated Documents
+                  </h4>
+                  <InvoiceManagementSection
+                    newlyUploaded={newlyUploaded}
+                    previouslyUploaded={previouslyUploaded}
+                    isLocked={isLocked}
+                    deleteLoading={deleteLoading}
+                    handleDeleteInvoice={handleDeleteInvoice}
+                    setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
+                    handleInvoiceUpload={handleInvoiceUpload}
+                    isInvoiceDialogOpen={isInvoiceDialogOpen}
+                    gateEntryId={entry?.id}
+                    gateEntryNo={entry?.gate_entry_no}
+                    invoiceData={invoiceData}
+                  />
+                </div>
+              ) : null}
+            </>
+          ) : (
+            /* --- INITIAL UPLOAD STATE (Before Verification) --- */
+            <div className="space-y-4">
+              <div className="p-4 bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-900 rounded-xl">
+                <p className="text-sm text-orange-800 dark:text-orange-300 font-medium">
+                  Please upload the invoice/challan and verify the entry to proceed
+                  with GRN.
+                </p>
+              </div>
+              <InvoiceManagementSection
                 newlyUploaded={newlyUploaded}
                 previouslyUploaded={previouslyUploaded}
                 isLocked={isLocked}
                 deleteLoading={deleteLoading}
                 handleDeleteInvoice={handleDeleteInvoice}
                 setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
-                handleInvoiceUpload={handleInvoiceUpload} 
-                isInvoiceDialogOpen={isInvoiceDialogOpen} 
+                handleInvoiceUpload={handleInvoiceUpload}
+                isInvoiceDialogOpen={isInvoiceDialogOpen}
                 gateEntryId={entry?.id}
                 gateEntryNo={entry?.gate_entry_no}
                 invoiceData={invoiceData}
-             />
-          </div>
-        ) : null}
-      </>
-    ) : (
-      /* --- INITIAL UPLOAD STATE (Before Verification) --- */
-      <div className="space-y-4">
-        <div className="p-4 bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-900 rounded-xl">
-          <p className="text-sm text-orange-800 dark:text-orange-300 font-medium">
-            Please upload the invoice/challan and verify the entry to proceed with GRN.
-          </p>
-        </div>
-        <InvoiceManagementSection 
-            newlyUploaded={newlyUploaded}
-            previouslyUploaded={previouslyUploaded}
-            isLocked={isLocked}
-            deleteLoading={deleteLoading}
-            handleDeleteInvoice={handleDeleteInvoice}
-            setIsInvoiceDialogOpen={setIsInvoiceDialogOpen}
-            handleInvoiceUpload={handleInvoiceUpload} 
-            isInvoiceDialogOpen={isInvoiceDialogOpen} 
-            gateEntryId={entry?.id}
-            gateEntryNo={entry?.gate_entry_no}
-            invoiceData={invoiceData}
-        />
-      </div>
-    )}
-  </section>
-)}
+              />
+            </div>
+          )}
+        </section>
+      )}
 
-
-{/* PHYSICAL VERIFICATION WORKFLOW */}
-{(showVerificationAction || isAlreadyVerified) && (
-  <div
-    className={`mt-6 p-5 rounded-2xl border-2 transition-all ${
-      isAlreadyVerified
-        ? "bg-green-50 border-green-500 dark:bg-green-900/30"
-        : "bg-orange-50 border-orange-500 dark:bg-orange-900/30"
-    }`}
-  >
-    {isAlreadyVerified ? (
-      <div className="flex items-center gap-3 text-green-700 dark:text-green-300 font-semibold">
-        {/* Existing Verified UI */}
-        ✅ Invoice Already Verified
-      </div>
-    ) : (
-      <div className="space-y-5">
-        
-        {/* ✅ Physical Invoice Checkbox */}
-        <div className="flex items-center gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-orange-300">
-          <Checkbox
-            id="physical-check"
-            checked={isPhysicalVerified}
-            onCheckedChange={(checked) => setIsPhysicalVerified(checked)}
-            className="
-              h-6 w-6 
-              border-2 border-orange-600 
+      {/* PHYSICAL VERIFICATION WORKFLOW */}
+      {(showVerificationAction || isAlreadyVerified) && !isJobWorkOut && (
+        <div
+          className={`mt-6 p-5 rounded-2xl border-2 transition-all ${
+            isAlreadyVerified
+              ? "bg-green-50 border-green-500 dark:bg-green-900/30"
+              : "bg-orange-50 border-orange-500 dark:bg-orange-900/30"
+          }`}
+        >
+          {isAlreadyVerified ? (
+            <div className="flex items-center gap-3 text-green-700 dark:text-green-300 font-semibold">
+              {/* Existing Verified UI */}✅ Invoice Already Verified
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {/* ✅ Physical Invoice Checkbox */}
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-orange-300">
+                <Checkbox
+                  id="physical-check"
+                  checked={isPhysicalVerified}
+                  onCheckedChange={(checked) => setIsPhysicalVerified(checked)}
+                  className="
+              h-6 w-6
+              border-2 border-orange-600
               data-[state=checked]:bg-orange-600
               data-[state=checked]:text-white
             "
-          />
-          <label
-            htmlFor="physical-check"
-            className="text-sm font-bold text-orange-900 dark:text-orange-200 cursor-pointer uppercase"
-          >
-            Physical Invoice Received
-          </label>
-        </div>
+                />
+                <label
+                  htmlFor="physical-check"
+                  className="text-sm font-bold text-orange-900 dark:text-orange-200 cursor-pointer uppercase"
+                >
+                  Physical Invoice Received
+                </label>
+              </div>
 
-        {/* ✅ GRN Required Checkbox */}
-        <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
-          <Checkbox
-            id="grn-required-check"
-            checked={isGrnRequired}
-            onCheckedChange={(checked) => setIsGrnRequired(checked)}
-            className="
-              h-6 w-6 
+              {/* ✅ GRN Required Checkbox */}
+              <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
+                <Checkbox
+                  id="grn-required-check"
+                  checked={isGrnRequired}
+                  onCheckedChange={(checked) => setIsGrnRequired(checked)}
+                  className="
+              h-6 w-6
               border-2 border-gray-600
               data-[state=checked]:bg-gray-800
               data-[state=checked]:text-white
             "
-          />
-          <div className="space-y-1">
-            <label
-              htmlFor="grn-required-check"
-              className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
-            >
-              GRN Required?
-            </label>
-            <p className="text-xs text-gray-600 dark:text-gray-400">
-              {isGrnRequired
-                ? "Entry will move to GRN Pending flow"
-                : "GRN will be skipped (Direct Booking / Sample)"}
-            </p>
-          </div>
-        </div>
+                />
+                <div className="space-y-1">
+                  <label
+                    htmlFor="grn-required-check"
+                    className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
+                  >
+                    GRN Required?
+                  </label>
+                  <p className="text-xs text-gray-600 dark:text-gray-400">
+                    {isGrnRequired
+                      ? "Entry will move to GRN Pending flow"
+                      : "GRN will be skipped (Direct Booking / Sample)"}
+                  </p>
+                </div>
+              </div>
 
-        {/* ✅ Action Button */}
-        <Button
-          size="sm"
-          className="w-full h-11 bg-orange-600 hover:bg-orange-700 text-white font-bold tracking-wide"
-          disabled={!isPhysicalVerified || submitLoading}
-          onClick={submitProcess}
-        >
-          {submitLoading ? (
-            <Loader2 className="animate-spin h-5 w-5" />
-          ) : (
-            "VERIFY & COMPLETE ENTRY"
+              {/* ✅ Action Button */}
+              <Button
+                size="sm"
+                className="w-full h-11 bg-orange-600 hover:bg-orange-700 text-white font-bold tracking-wide"
+                disabled={!isPhysicalVerified || submitLoading}
+                onClick={submitProcess}
+              >
+                {submitLoading ? (
+                  <Loader2 className="animate-spin h-5 w-5" />
+                ) : (
+                  "VERIFY & COMPLETE ENTRY"
+                )}
+              </Button>
+            </div>
           )}
-        </Button>
-      </div>
-    )}
-  </div>
-)}
-
+        </div>
+      )}
 
       {/* SUBMIT / UPDATE / UNLOCK BUTTONS (Modified based on new invoice check) */}
       {isLocked ? (
@@ -1196,7 +1255,13 @@ const showPhysicalSection = (processType === "purchase_goods" || processType ===
         <Button
           className="w-full"
           onClick={submitProcess}
-          disabled={!processType || submitLoading || (form.po_number && (newlyUploaded.length + previouslyUploaded.length === 0))} 
+          disabled={
+            !processType ||
+            submitLoading ||
+            (form.po_number &&
+              !isJobWorkOut &&
+              newlyUploaded.length + previouslyUploaded.length === 0)
+          }
         >
           {submitLoading ? (
             <Loader2 className="animate-spin w-4 h-4 mr-2" />

@@ -116,12 +116,16 @@ export class MRService {
   // Create PO of an existing MR
   public static patchPOCreate(
     id: number,
-    po_number: string,
+    body: {
+      po_number: string;
+      jobwork_out_order_no?: string;
+      material_out_challan_no?: string;
+    },
   ): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {
       method: "PATCH",
       url: `/procurement/mr/po-create/${id}`,
-      body: { po_number: po_number },
+      body: body,
       errors: {
         500: "Internal Server Error",
         204: "MR ID does not exist",
@@ -185,7 +189,8 @@ export class MRService {
   // PO Upload of an existing MR
   public static patchPOUpload(
     id: number,
-    file: File,
+    poFile: File,
+    challanFile?: File,
     force: boolean = false,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -193,7 +198,8 @@ export class MRService {
       url: `/procurement/mr/po-upload/${id}`,
       query: force ? { force: true } : undefined,
       formData: {
-        file: file,
+        file: poFile,
+        ...(challanFile && { challan_file: challanFile }),
       },
       errors: {
         400: "PO validation failed",
@@ -210,6 +216,17 @@ export class MRService {
       method: "GET",
       url: `/procurement/mr/po-download/${id}`,
       errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getChallanDownload(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/challan-download/${id}`,
+      errors: {
+        404: "Challan document not found",
         500: "Internal Server Error",
       },
     });

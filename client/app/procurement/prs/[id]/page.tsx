@@ -14,6 +14,9 @@ import { InventoryService } from "@/middleware/services/procurement/InventorySer
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
+import { MRTypeService } from "@/middleware/services/procurement/MRTypeService";
+import { MRReasonService } from "@/middleware/services/procurement/MRReasonService";
+import { MRDepartmentService } from "@/middleware/services/procurement/MRDepartmentService";
 import useStore from "@/stores/authStore";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { usePathname, useRouter } from "next/navigation";
@@ -39,6 +42,9 @@ function PRViewPage() {
   >([]);
   const [jobWork, setJobWork] = useState<JobWork[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [allTypes, setAllTypes] = useState<any[]>([]);
+  const [allDepartments, setAllDepartments] = useState<any[]>([]);
+  const [allReasons, setAllReasons] = useState<any[]>([]);
 
   const { globalSkus, globalOwners, setDropdowns, globalVendors } =
     useProcurementDropdownStore();
@@ -62,6 +68,9 @@ function PRViewPage() {
         extraChargeRes,
         vendorRes,
         jobResRaw,
+        typesRes,
+        deptsRes,
+        reasonsRes,
       ] = await Promise.all([
         fetchIfEmpty(skus, ProductsService.getAllProducts),
         fetchIfEmpty(owners, UsersService.getAllUser),
@@ -74,6 +83,9 @@ function PRViewPage() {
           if (err?.status === 404) return [];
           throw err;
         }),
+        MRTypeService.getAllMRTypes(),
+        MRDepartmentService.getAllMRDepartments(),
+        MRReasonService.getAllMRReasons(),
       ]);
 
       // Normalize Job Work
@@ -139,11 +151,13 @@ function PRViewPage() {
       setAllInventory(inventory);
       setOtherChargesBifurcation(extraChargeRes || []);
       setJobWork(normalizedJobWork);
+      setAllTypes(typesRes || []);
+      setAllDepartments(deptsRes || []);
+      setAllReasons(reasonsRes || []);
       console.log("Job Work: ", normalizedJobWork);
-      console.log("extraCharges",extraChargeRes)
+      console.log("extraCharges", extraChargeRes);
       console.log("Inventory: ", inventory);
       console.log("✅ PR Data loaded successfully.", updatedPR);
-
     } catch (err) {
       console.error("Error loading PR Data:", err);
     } finally {
@@ -178,7 +192,6 @@ function PRViewPage() {
       </div>
     );
   }
- 
 
   return (
     <EditPRForm
@@ -191,6 +204,9 @@ function PRViewPage() {
       allInventory={allInventory}
       extraChargesBifurcation={otherChargesBifurcation}
       jobWork={jobWork}
+      allTypes={allTypes}
+      allDepartments={allDepartments}
+      allReasons={allReasons}
     />
   );
 }

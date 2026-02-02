@@ -3,6 +3,9 @@ from core import db
 from core.libs import helpers
 from core.models.user.user import User
 from sqlalchemy.orm import load_only
+from core.models.procurement.mr_department import MRDepartment
+from core.models.procurement.mr_reason import MRReason
+from core.models.procurement.mr_type import MRType
 
 
 class PR(db.Model):
@@ -18,6 +21,15 @@ class PR(db.Model):
     pr_approved_date = db.Column(db.Date(), nullable=True)
     pr_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     is_priority = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    location = db.Column(db.String(100), server_default="Ahmedabad", nullable=False)
+    type = db.Column(db.Integer, db.ForeignKey(MRType.id), nullable=True)
+    department = db.Column(db.Integer, db.ForeignKey(MRDepartment.id), nullable=True)
+    reason = db.Column(db.Integer, db.ForeignKey(MRReason.id), nullable=True)
+
+    # Relationships for easier querying
+    pr_type = db.relationship("MRType")
+    pr_dept = db.relationship("MRDepartment")
+    pr_rsn = db.relationship("MRReason")
 
     created_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=False, index=True
@@ -191,3 +203,48 @@ class PR(db.Model):
         )
 
         return {row["prid"]: row["po_released"] for row in results}
+
+    @classmethod
+    def get_jobwork_bom_issue_for_prs(cls, pr_ids, job_work_type_id):
+        """
+        Returns: {prid: True/False}
+
+        True  = PR is Job Work type AND
+                at least one job_work row has missing bom_data
+        False = otherwise
+        """
+        results = (
+            db.session.execute(
+                text(
+                    """
+                    SELECT
+                        pr.id AS prid,
+                        CASE
+                            WHEN pr.type = :job_work_type_id
+                                AND COUNT(jw.id) > 0
+                                AND SUM(
+                                    CASE
+                                        WHEN jw.bom_data IS NULL
+                                            OR jw.bom_data::jsonb = '[]'::jsonb
+                                        THEN 1 ELSE 0
+                                    END
+                                ) > 0
+                            THEN TRUE
+                            ELSE FALSE
+                        END AS has_bom_issue
+                    FROM pr
+                    LEFT JOIN job_work jw ON jw.prid = pr.id
+                    WHERE pr.id = ANY(:prids)
+                    GROUP BY pr.id, pr.type
+                """
+                ),
+                {
+                    "prids": pr_ids,
+                    "job_work_type_id": job_work_type_id,
+                },
+            )
+            .mappings()
+            .all()
+        )
+
+        return {row["prid"]: row["has_bom_issue"] for row in results}
