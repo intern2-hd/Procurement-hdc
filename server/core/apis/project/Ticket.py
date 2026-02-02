@@ -194,11 +194,6 @@ def upload_ticket_attachment_to_onedrive(
         return None
 
 
-
-
-
-
-
 @ticket_resources.route("/ticket-creation", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -215,13 +210,10 @@ def ticket_creation(user_id, user_role):
         # 1️⃣ CREATE TICKETS & ATTACHMENTS
         # ---------------------------------
         for index, data in enumerate(tickets_data):
-            
+
             def clean_val(key, default=None):
                 val = data.get(key)
                 return val if val != "" else default
-
-           
-
 
             owner_id = data.get("owner_id")
             project_name = data.get("project_name")
@@ -233,13 +225,18 @@ def ticket_creation(user_id, user_role):
             channel = data.get("channel") if ticket_type == "Bulk" else None
 
             # Shared logic for Bulk/PMN/Customization
-            is_state_required = (
-            ticket_type in ["Bulk", "PMN", "Customization"] or 
-            channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
-                     )
+            is_state_required = ticket_type in [
+                "Bulk",
+                "PMN",
+                "Customization",
+            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
 
-            shipped_to_state_id = clean_val("shipped_to_state_id") if is_state_required else None
-            shipped_to_city = clean_val("shipped_to_city") if is_state_required else None
+            shipped_to_state_id = (
+                clean_val("shipped_to_state_id") if is_state_required else None
+            )
+            shipped_to_city = (
+                clean_val("shipped_to_city") if is_state_required else None
+            )
 
             hamleys_store_id = (
                 data.get("hamleys_store_id")
@@ -1577,7 +1574,20 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         email_sku_list = []
         is_completion_production = (
             ticket.ticket_type
-            in ["Inventory", "Pendency", "PMN", "PMN-Customer-Query", "Customization","Order-Customer-Query","Customization-Customer-Query","Order","NPD","Gate-Pass(GP Returnable)","Gate-Pass-Customer-Query","NPD-Customer-Query"]
+            in [
+                "Inventory",
+                "Pendency",
+                "PMN",
+                "PMN-Customer-Query",
+                "Customization",
+                "Order-Customer-Query",
+                "Customization-Customer-Query",
+                "Order",
+                "NPD",
+                "Gate-Pass(GP Returnable)",
+                "Gate-Pass-Customer-Query",
+                "NPD-Customer-Query",
+            ]
             and ticket.assigned_department == "Production"
         )
 
@@ -1612,7 +1622,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     "NPD",
                     "Gate-Pass(GP Returnable)",
                     "Gate-Pass-Customer-Query",
-                    "NPD-Customer-Query"
+                    "NPD-Customer-Query",
                 ]
             )
 
@@ -1672,7 +1682,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 "NPD",
                 "Gate-Pass(GP Returnable)",
                 "Gate-Pass-Customer-Query",
-                "NPD-Customer-Query"
+                "NPD-Customer-Query",
             ]
             and ticket.status not in ["Completed", "Cancelled"]
             and len(email_sku_list) > 0
@@ -1800,7 +1810,6 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         placeholder_mails = [
             "nagji@hairdramacompany.com",
             "sabina.shaikh@hairdramacompany.com",
-            "shiva@hairdramacompany.com",
         ]
 
         cc_list = ["bhaskar@hairdramacompany.com"]
