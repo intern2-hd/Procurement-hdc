@@ -15,17 +15,20 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 
 interface POUploadDialogProps {
-  onUpload: (file: File) => void;
+  onUpload: (poFile: File, challanFile?: File) => void;
   open: boolean;
   setOpen: (value: boolean) => void;
+  isJobWork: boolean;
 }
 
 export const POUploadDialog: React.FC<POUploadDialogProps> = ({
   onUpload,
   open,
   setOpen,
+  isJobWork,
 }) => {
-  const [file, setFile] = React.useState<File | null>(null);
+  const [poFile, setPoFile] = React.useState<File | null>(null);
+  const [challanFile, setChallanFile] = React.useState<File | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
@@ -33,17 +36,23 @@ export const POUploadDialog: React.FC<POUploadDialogProps> = ({
       toast.error("Only PDF file is allowed.");
       return;
     }
-    setFile(selectedFile || null);
+    setPoFile(selectedFile || null);
   };
 
   const handleUpload = () => {
-    if (!file) {
-      toast.error("Please select a file first.");
+    if (!poFile) {
+      toast.error("Please select the PO file.");
       return;
     }
-    onUpload(file);
-    toast.success(`File "${file.name}" uploaded.`);
-    setFile(null);
+    if (isJobWork && !challanFile) {
+      toast.error("Material Out Challan is required for Job Work.");
+      return;
+    }
+
+    // Pass both files to the handler
+    onUpload(poFile, challanFile || undefined);
+    setPoFile(null);
+    setChallanFile(null);
     setOpen(false);
   };
 
@@ -51,21 +60,37 @@ export const POUploadDialog: React.FC<POUploadDialogProps> = ({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Upload the PO PDF File</DialogTitle>
+          <DialogTitle>Upload Documents</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-4 py-4">
-          <Label htmlFor="file">Choose a file</Label>
-          <Input id="file" type="file" accept=".pdf" onChange={handleFileChange} />
-          {file && (
-            <p className="text-sm text-muted-foreground">Selected: {file.name}</p>
+          <div className="space-y-2">
+            <Label>PO Document (PDF)</Label>
+            <Input
+              type="file"
+              accept=".pdf"
+              onChange={(e) => setPoFile(e.target.files?.[0] || null)}
+            />
+          </div>
+
+          {isJobWork && (
+            <div className="space-y-2 border-t pt-4">
+              <Label className="text-blue-600 font-bold">
+                Material Out Challan (PDF)
+              </Label>
+              <Input
+                type="file"
+                accept=".pdf"
+                onChange={(e) => setChallanFile(e.target.files?.[0] || null)}
+              />
+            </div>
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setFile(null)}>
-            Clear
-          </Button>
-          <Button onClick={handleUpload} disabled={!file}>
-            Upload
+          <Button
+            onClick={handleUpload}
+            disabled={!poFile || (isJobWork && !challanFile)}
+          >
+            Upload {isJobWork ? "Both Files" : "PO"}
           </Button>
         </DialogFooter>
       </DialogContent>
