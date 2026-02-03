@@ -606,7 +606,7 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.process_type = process_type
             entry.document_remarks = document_remarks
 
-        elif process_type in ["purchase_goods", "job_work"]:
+        elif process_type in ["purchase_goods", "job_work", "Service & Expense"]:
             if not po_number:
                 return {"message": "po_number is required"}, 400
 
@@ -630,6 +630,20 @@ def update_gate_entry_status(user_id, user_role, id):
         if is_grn_required_val is not None:
             entry.is_grn_required = is_grn_required_val
 
+            # --- NEW LOGIC START ---
+            # If GRN is not required, auto-fill the grn_number
+            if is_grn_required_val is False:
+                entry.grn_number = "Not Required"
+
+                linked_invoice = PoInvoice.query.filter_by(
+                    gate_entry_id=entry.id
+                ).first()
+                if linked_invoice:
+
+                    linked_invoice.grn_number = "Not Required"
+                    linked_invoice.grn_date = helpers.get_ist_now()
+                    linked_invoice.grn_uploaded_by = user_id
+
         if is_verified and not entry.is_physical_invoice_checked:
             entry.is_physical_invoice_checked = True
             entry.physical_invoice_checked_at = helpers.get_ist_now()
@@ -640,7 +654,7 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.status = "closed"
 
         # 2. Handle Purchase / Job Work procurement flow
-        elif entry.process_type in ["purchase_goods", "job_work"]:
+        elif entry.process_type in ["purchase_goods", "job_work", "Service & Expense"]:
 
             if entry.process_type == "job_work" and entry.is_inward == False:
                 entry.status = "closed"

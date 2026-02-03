@@ -32,47 +32,55 @@ def create_social_tickets(user_id, user_role):
     try:
         for index, data in enumerate(tickets_list):
             subject = data.get("subject")
-            # 1. Removed strict check for assigned_agent_id
             if not subject:
-                return APIResponse.respond(
-                    {"message": f"Subject is required at row {index + 1}"}, 400
-                )
+                return APIResponse.respond({"message": f"Subject required at row {index + 1}"}, 400)
 
-            # 2. Handle optional assigned_agent_id
+            # 1. Handle Recursive Parent Link
+            parent_id = data.get("parent_id")
+            # If parent_id is passed, we fetch the parent to inherit platform/numbering
+            parent_ticket = None
+            if parent_id:
+                parent_ticket = SocialTicket.query.get(parent_id)
+
+            # 2. Handle Optional Fields
             agent_id = data.get("assigned_agent_id")
-            # Convert 0 or empty string to None
             assigned_agent_id = agent_id if agent_id and int(agent_id) > 0 else None
-
-            # 3. Handle optional deadline_date
+            
             deadline = data.get("deadline_date")
             deadline_date = deadline if deadline and deadline != "" else None
 
+            # 3. Create Recursive Ticket
             new_ticket = SocialTicket(
+                parent_id=parent_id if parent_id else None,
                 subject=subject,
                 description=data.get("description"),
                 priority=data.get("priority", "Medium"),
                 assigned_agent_id=assigned_agent_id,
                 deadline_date=deadline_date,
                 created_by=user_id,
-                source_platform=data.get("source_platform", "Manual"),
-                status="Recieved"
+                # Inherit platform from parent if it exists, else use data or default
+                source_platform=parent_ticket.source_platform if parent_ticket else data.get("source_platform", "Manual"),
+                status="Raised"
             )
 
             db.session.add(new_ticket)
             created_tickets.append(new_ticket)
         
-        db.session.flush()
+        db.session.flush() # Flush to generate IDs for ticket numbering
+        
+        # 4. Handle Ticket Numbering (Recursive Format)
+        for ticket in created_tickets:
+            if ticket.parent_id:
+                parent = SocialTicket.query.get(ticket.parent_id)
+                sub_count = parent.sub_tickets.count()
+                ticket.ticket_number = f"{parent.ticket_number}-{sub_count}"
+            else:
+                ticket.ticket_number = f"SOC-{ticket.id}"
+
         db.session.commit()
 
-        # 4. Optional Notification/Email Logic
-        # Only send if assigned_agent_id exists
-        for ticket in created_tickets:
-            if ticket.assigned_agent_id:
-                # Add notification logic here
-                pass
-
         return APIResponse.respond({
-            "message": f"Successfully created {len(created_tickets)} social tickets",
+            "message": f"Successfully created {len(created_tickets)} tickets",
             "ticket_ids": [t.id for t in created_tickets]
         }, 200)
 
@@ -88,8 +96,8 @@ def get_social_tickets(user_id, user_role):
     try:
         status_filter = request.args.get('status')
         
-        # 1. Build Query with Eager Loading for the Agent and the Creator
-        query = SocialTicket.query.options(
+        # 1. Filter only Root Tickets (parent_id is None) to avoid duplicates in the main list
+        query = SocialTicket.query.filter(SocialTicket.parent_id == None).options(
             joinedload(SocialTicket.assigned_agent),
             joinedload(SocialTicket.creator_user) 
         )
@@ -101,8 +109,11 @@ def get_social_tickets(user_id, user_role):
         
         result = []
         for t in tickets:
-            # 2. Get the Latest Remark using the dynamic relationship
             latest = t.remarks_list.order_by(SocialTicketRemark.created_at.desc()).first()
+            
+            # 2. Calculate the number of child tickets
+            # Using .count() on the dynamic relationship 'sub_tickets'
+            sub_ticket_count = t.sub_tickets.count()
             
             result.append({
                 "id": t.id,
@@ -112,6 +123,7 @@ def get_social_tickets(user_id, user_role):
                 "status": t.status,
                 "priority": t.priority,
                 "source_platform": t.source_platform,
+                "sub_ticket_count": sub_ticket_count, # Sending the number to frontend
                 "deadline_date": t.deadline_date.isoformat() if t.deadline_date else None,
                 "created_at": t.created_at.isoformat(),
                 "assigned_agent": {
@@ -137,6 +149,8 @@ def get_social_tickets(user_id, user_role):
         db.session.rollback()
         logging.error(f"Error fetching social tickets: {str(e)}")
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
 
 
 
@@ -237,10 +251,11 @@ def add_social_ticket_remark(user_id, user_role, ticket_id):
 @check_jwt
 def get_social_ticket_details(user_id, user_role, ticket_id):
     try:
-        # REMOVE the .options(joinedload(...)) part
+        # 1. Fetch the ticket or return 404
         ticket = SocialTicket.query.get_or_404(ticket_id)
 
-        # Access remarks_list directly (it creates the query automatically)
+        # 2. Build Remarks List (ordered by time)
+        # We use the backref 'remarks_list' defined in your SocialTicketRemark model
         remarks = []
         for r in ticket.remarks_list.order_by(SocialTicketRemark.created_at.asc()).all():
             remarks.append({
@@ -251,16 +266,35 @@ def get_social_ticket_details(user_id, user_role, ticket_id):
                 "user_email": r.user.email
             })
 
+        # 3. Build Sub-Tickets List (Recursive Children)
+        # We use the backref 'sub_tickets' defined in your SocialTicket model
+        sub_tickets = []
+        for sub in ticket.sub_tickets.all():
+            sub_tickets.append({
+                "id": sub.id,
+                "ticket_number": sub.ticket_number,
+                "subject": sub.subject,
+                "status": sub.status,
+                "priority": sub.priority,
+                "created_at": sub.created_at.isoformat()
+            })
+
+        # 4. Return data with keys that match your Frontend component
         return APIResponse.respond({
             "id": ticket.id,
+            "parent_id": ticket.parent_id,
+            "ticket_number": ticket.ticket_number,
             "subject": ticket.subject,
             "description": ticket.description,
             "status": ticket.status,
             "priority": ticket.priority,
+            "source_platform": ticket.source_platform,
             "created_at": ticket.created_at.isoformat(),
             "deadline_date": ticket.deadline_date.isoformat() if ticket.deadline_date else None,
-            "remarks": remarks
+            "remarks": remarks,  # Key must match Frontend!
+            "sub_tickets": sub_tickets # The list of children
         }, 200)
 
     except Exception as e:
+        db.session.rollback()
         return HDCoError.server_error(error=e)

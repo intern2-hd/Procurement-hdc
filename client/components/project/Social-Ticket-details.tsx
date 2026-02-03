@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Send, User, Clock, MessageSquare, ShieldCheck, Activity } from "lucide-react";
+// Added Plus and Layers icons
+import { Send, User, Clock, MessageSquare, ShieldCheck, Activity, Plus, Layers } from "lucide-react";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation"; // Added for routing
 import { SocialTicketServices } from "@/middleware/services/project-house/SocialTicketServices";
 
 interface Remark {
@@ -14,11 +16,11 @@ interface Remark {
 }
 
 export default function SocialTicketThread({ ticketId, initialRemarks, onRefresh }: any) {
+  const router = useRouter(); // Initialize router
   const [newRemark, setNewRemark] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll to bottom when new remarks arrive
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -45,7 +47,7 @@ export default function SocialTicketThread({ ticketId, initialRemarks, onRefresh
   return (
     <div className="flex flex-col h-[650px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-[2.5rem] shadow-2xl overflow-hidden transition-all">
       
-      {/* --- Header --- */}
+      {/* --- Updated Header --- */}
       <div className="px-8 py-6 border-b border-gray-100 dark:border-gray-800 bg-white/50 dark:bg-gray-900/50 backdrop-blur-md flex justify-between items-center z-10">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-blue-600 rounded-2xl shadow-lg shadow-blue-500/20">
@@ -56,11 +58,24 @@ export default function SocialTicketThread({ ticketId, initialRemarks, onRefresh
             <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Collaboration Thread</p>
           </div>
         </div>
-        <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-2xl border border-gray-100 dark:border-gray-700">
-           <Activity size={12} className="text-emerald-500" />
-           <span className="text-[10px] font-black text-gray-500 dark:text-gray-400 uppercase tracking-tighter">
-             {initialRemarks.length} Updates
-           </span>
+
+        <div className="flex items-center gap-3">
+          {/* --- NEW: Sub-Ticket Button --- */}
+          <button 
+            onClick={() => router.push(`/project-house/add-social-ticket?parent_id=${ticketId}`)}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl border border-blue-100 dark:border-blue-800 hover:bg-blue-600 hover:text-white transition-all group"
+            title="Create Sub-Ticket"
+          >
+            <Plus size={14} className="group-hover:rotate-90 transition-transform" />
+            <span className="text-[10px] font-black uppercase tracking-tight">Sub-Ticket</span>
+          </button>
+
+          <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-2xl border border-gray-100 dark:border-gray-700">
+             <Activity size={12} className="text-emerald-500" />
+             <span className="text-[10px] font-black text-gray-500 dark:text-gray-400 uppercase tracking-tighter">
+               {initialRemarks.length} Updates
+             </span>
+          </div>
         </div>
       </div>
 
@@ -72,7 +87,6 @@ export default function SocialTicketThread({ ticketId, initialRemarks, onRefresh
             
             return (
               <div key={remark.id} className={`flex gap-4 items-start ${isSystem ? 'opacity-80' : ''}`}>
-                {/* Avatar / Icon */}
                 <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border-2 transition-transform hover:scale-105 ${
                   isSystem 
                   ? 'bg-amber-50 border-amber-100 text-amber-600 dark:bg-amber-900/20 dark:border-amber-800' 
@@ -81,7 +95,6 @@ export default function SocialTicketThread({ ticketId, initialRemarks, onRefresh
                   {isSystem ? <Activity size={20} /> : <User size={20} />}
                 </div>
 
-                {/* Content Area */}
                 <div className="flex flex-col gap-2 w-full">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -95,7 +108,6 @@ export default function SocialTicketThread({ ticketId, initialRemarks, onRefresh
                     </div>
                   </div>
 
-                  {/* Text Bubble */}
                   <div className={`p-4 rounded-[1.5rem] rounded-tl-none border transition-all ${
                     isSystem 
                     ? 'bg-amber-50/50 border-amber-100 dark:bg-amber-900/10 dark:border-amber-900/50 border-dashed' 
@@ -108,7 +120,6 @@ export default function SocialTicketThread({ ticketId, initialRemarks, onRefresh
                     </p>
                   </div>
                   
-                  {/* Date Badge */}
                   <span className="text-[9px] text-gray-300 dark:text-gray-600 font-medium px-1">
                     {new Date(remark.created_at).toLocaleDateString()}
                   </span>

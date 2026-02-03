@@ -681,7 +681,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                     )}
 
                     {/* PMN Specific Fields */}
-                    {currentTicketType === "PMN" && (
+                    {["PMN", "PMN-Customer-Query"].includes(currentTicketType) && (
                       <div className="col-span-4 grid grid-cols-1 md:grid-cols-4 gap-4 mt-4 p-4 bg-blue-50/50 dark:bg-blue-900/20 rounded-lg border border-blue-100 dark:border-blue-800">
                         <h3 className="col-span-4 font-semibold text-blue-800 dark:text-blue-300">
                           Customer Details (PMN)

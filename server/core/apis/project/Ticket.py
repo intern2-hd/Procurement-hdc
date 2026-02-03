@@ -229,6 +229,7 @@ def ticket_creation(user_id, user_role):
             is_state_required = ticket_type in [
                 "Bulk",
                 "PMN",
+                "PMN-Customer-Query",
                 "Customization",
             ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
 
@@ -1738,8 +1739,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
         if stock_journal_skus:
             try:
-                # main_recipients = ["bhaskar@hairdramacompany.com"]
-                main_recipients = ["shiva@hairdramacompany.com"]
+                main_recipients = ["bhaskar@hairdramacompany.com"]
+                # main_recipients = ["shiva@hairdramacompany.com"]
                 cc_recipients = []
 
                 updater = db.session.get(User, user_id)

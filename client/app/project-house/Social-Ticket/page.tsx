@@ -51,6 +51,7 @@ export default function SocialTicketsPageClient() {
   if (isTicketsLoading || isUsersLoading) return <SocialTicketsSkeleton />;
 
   const tickets = socialTicketsRes?.data || socialTicketsRes || [];
+  console.log("Social Tickets Data:", tickets);
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-black transition-colors duration-300">

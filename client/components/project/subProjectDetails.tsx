@@ -412,7 +412,8 @@ const hasAmazonFBA =
 
 
 const hasPmn = 
-  mainTicket.ticket_type?.toLowerCase() === "pmn" 
+  mainTicket.ticket_type?.toLowerCase() === "pmn" ||
+  mainTicket.ticket_type === "PMN-Customer-Query"
 
   
 const hasHamleys = 

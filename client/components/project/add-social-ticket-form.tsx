@@ -31,7 +31,7 @@ const socialTicketSchema = z.object({
 
 type SocialTicketFormType = z.infer<typeof socialTicketSchema>;
 
-export default function SocialTicketForm({ allUsers }: { allUsers: User[] }) {
+export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User[],parentId?:number }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<SocialTicketFormType>({
@@ -61,9 +61,10 @@ export default function SocialTicketForm({ allUsers }: { allUsers: User[] }) {
     setIsSubmitting(true);
     
     const formData = new FormData();
-    // 3. Optional: Clean data before stringifying
+    
     const cleanedTickets = data.tickets.map(t => ({
       ...t,
+      parent_id: parentId || null, // Inject the parent_id into every row being created
       assigned_agent_id: t.assigned_agent_id === 0 ? null : t.assigned_agent_id,
       deadline_date: t.deadline_date === "" ? null : t.deadline_date
     }));
@@ -72,8 +73,14 @@ export default function SocialTicketForm({ allUsers }: { allUsers: User[] }) {
 
     try {
       await SocialTicketServices.createSocialTicket(formData);
-      toast.success("Social tickets created successfully!");
-      window.location.href = "/project-house/Social-Ticket";
+      toast.success(parentId ? "Sub-tickets created!" : "Social tickets created!");
+      
+      // If it's a sub-ticket, go back to the parent detail page
+      if (parentId) {
+        window.location.href = `/project-house/Social-Ticket/${parentId}`;
+      } else {
+        window.location.href = "/project-house/Social-Ticket";
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to create tickets");
     } finally {

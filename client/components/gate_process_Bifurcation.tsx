@@ -520,7 +520,10 @@ export default function GateEntryBifurcation({ entry }) {
     if (
       entry?.process_type &&
       (entry?.process_type === "purchase_goods" ||
-        entry?.process_type === "job_work")
+        entry?.process_type === "job_work" ||
+        entry?.process_type === "Service & Expense"
+      
+      )
     ) {
       fetchPOs();
     }
@@ -528,7 +531,7 @@ export default function GateEntryBifurcation({ entry }) {
 
   // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
-    if (processType === "purchase_goods" || processType === "job_work") {
+    if (processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense") {
       fetchPOs();
     } else {
       setPoList([]);
@@ -612,7 +615,7 @@ export default function GateEntryBifurcation({ entry }) {
       is_grn_required: isGrnRequired,
 
       remarks:
-        processType === "purchase_goods" || processType === "job_work"
+        processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense"
           ? form.remarks
           : form.document_remarks,
     };
@@ -728,7 +731,7 @@ export default function GateEntryBifurcation({ entry }) {
 
   const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
     const isInPoFlow =
-      processType === "purchase_goods" || processType === "job_work";
+      processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense";
     const poSelected = Boolean(form.po_number);
 
     if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
@@ -880,6 +883,7 @@ export default function GateEntryBifurcation({ entry }) {
           <SelectContent className="dark:bg-gray-800 dark:text-gray-100">
             <SelectItem value="document">Document</SelectItem>
             <SelectItem value="free_sample">Free Sample</SelectItem>
+            <SelectItem value="Service & Expense">Service & Expense</SelectItem>
             <SelectItem value="purchase_goods">Purchase Goods</SelectItem>
             <SelectItem value="job_work">Job Work</SelectItem>
           </SelectContent>
@@ -916,7 +920,7 @@ export default function GateEntryBifurcation({ entry }) {
       )}
 
       {/* PURCHASE GOODS / JOB WORK FLOW (Unchanged) */}
-      {(processType === "purchase_goods" || processType === "job_work") && (
+      {(processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense") && (
         <section className="space-y-4 border p-4 rounded-lg dark:border-gray-700">
           <h3 className="font-semibold text-base">Inward Details</h3>
 

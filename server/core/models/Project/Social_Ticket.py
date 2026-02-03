@@ -6,6 +6,22 @@ class SocialTicket(db.Model):
     __tablename__ = "social_tickets"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+
+
+
+    parent_id = db.Column(
+        db.Integer, 
+        db.ForeignKey("social_tickets.id"), 
+        nullable=True
+    )
+
+    # Relationship to parent and children
+    # remote_side=[id] tells SQLAlchemy that this is a self-referential link
+    parent = db.relationship(
+        "SocialTicket",
+        remote_side=[id],
+        backref=db.backref("sub_tickets", lazy="dynamic", cascade="all, delete-orphan")
+    )
     
     # Core Identification
     ticket_number = db.Column(db.String(100), unique=True, nullable=True) # e.g., SOC-1001
