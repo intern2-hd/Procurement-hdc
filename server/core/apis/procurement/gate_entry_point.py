@@ -606,7 +606,7 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.process_type = process_type
             entry.document_remarks = document_remarks
 
-        elif process_type in ["purchase_goods", "job_work"]:
+        elif process_type in ["purchase_goods", "job_work", "Service & Expense"]:
             if not po_number:
                 return {"message": "po_number is required"}, 400
 
@@ -653,7 +653,7 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.status = "closed"
 
         # 2. Handle Purchase / Job Work procurement flow
-        elif entry.process_type in ["purchase_goods", "job_work"]:
+        elif entry.process_type in ["purchase_goods", "job_work","Service & Expense"]:
 
             if entry.process_type == "job_work" and entry.is_inward == False:
                 entry.status = "closed"
