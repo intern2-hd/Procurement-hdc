@@ -974,79 +974,104 @@ def get_pendency_summary(user_id, user_role):
         # 5. Sorts by the buckets as requested
         sql_query = text(
             f"""
-        WITH product_types_cte AS (
-            SELECT
-                prod.sku,
-                prod.id AS product_id,
-                STRING_AGG(pt.name, ', ' ORDER BY pt.name) AS aggregated_procurement_types
-            FROM
-                {product_table} AS prod
-            LEFT JOIN
-                {product_procurement_type_table} AS ppt ON prod.id = ppt.product_id
-            LEFT JOIN
-                {procurement_type_table} AS pt ON ppt.procurement_type_id = pt.id
-            GROUP BY
-                prod.sku, prod.id
-        ),
-        ticket_summary_cte AS (
-            SELECT
-                ts.sku_id,
+WITH product_types_cte AS (
+    SELECT
+        prod.sku,
+        prod.id AS product_id,
+        STRING_AGG(pt.name, ', ' ORDER BY pt.name) AS aggregated_procurement_types
+    FROM
+        {product_table} AS prod
+    LEFT JOIN
+        {product_procurement_type_table} AS ppt ON prod.id = ppt.product_id
+    LEFT JOIN
+        {procurement_type_table} AS pt ON ppt.procurement_type_id = pt.id
+    GROUP BY
+        prod.sku, prod.id
+),
+ticket_summary_cte AS (
+    SELECT
+        ts.sku_id,
+        SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.qty ELSE 0 END) AS total_pendency_ticket_qty,
+        SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.completion_qty ELSE 0 END) AS total_pendency_completed_qty,
+        SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.qty ELSE 0 END) AS total_inventory_ticket_qty,
+        SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.completion_qty ELSE 0 END) AS total_inventory_completed_qty
+    FROM
+        {ticket_sku_table} AS ts
+    JOIN
+        {ticket_table} AS t ON ts.ticket_id = t.project_id
+    WHERE
+        t.ticket_type IN ('Pendency', 'Inventory')
+        AND t.status NOT IN ('Completed', 'Cancelled')
+        AND t.parent_id IS NULL
+    GROUP BY
+        ts.sku_id
+),
+order_with_age AS (
+    SELECT
+        p.*,
+        (EXTRACT(DAY FROM NOW() - p.order_date))::int AS age_days
+    FROM
+        {order_sku_table} p
+    WHERE
+        p.app_status != 'Closed'
+)
+SELECT
+    p.sku,
+    pt_cte.aggregated_procurement_types AS procurement_types,
+    COALESCE(prod.available_stock, NULL) AS available_qty,
+    prod.name,
+    prod.image_url,
 
-                SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.qty ELSE 0 END) AS total_pendency_ticket_qty,
-                SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.completion_qty ELSE 0 END) AS total_pendency_completed_qty,
+    SUM(CASE WHEN p.priority_flag = TRUE THEN p.open_qty ELSE 0 END) AS priority_qty,
 
-                SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.qty ELSE 0 END) AS total_inventory_ticket_qty,
-                SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.completion_qty ELSE 0 END) AS total_inventory_completed_qty
+    SUM(CASE WHEN p.age_days > 45 THEN p.open_qty ELSE 0 END) AS days_gt_45,
 
-            FROM
-                {ticket_sku_table} AS ts
-            JOIN
-                {ticket_table} AS t ON ts.ticket_id = t.project_id
-            WHERE
-                t.ticket_type IN ('Pendency', 'Inventory')
-                AND t.status NOT IN ('Completed', 'Cancelled')
-                AND t.parent_id IS NULL
-            GROUP BY
-                ts.sku_id
+SUM(CASE WHEN p.age_days BETWEEN 21 AND 45 THEN p.open_qty ELSE 0 END) AS days_21_45,
+
+SUM(CASE WHEN p.age_days BETWEEN 11 AND 20 THEN p.open_qty ELSE 0 END) AS days_11_20,
+
+SUM(CASE WHEN p.age_days BETWEEN 5 AND 10 THEN p.open_qty ELSE 0 END) AS days_5_10,
+
+SUM(CASE WHEN p.age_days < 5 THEN p.open_qty ELSE 0 END) AS days_lt_5,
+
+
+    SUM(p.open_qty) AS grand_total,
+
+    COALESCE(tsc.total_pendency_ticket_qty, 0) AS total_pendency_ticket_qty,
+    COALESCE(tsc.total_pendency_completed_qty, 0) AS total_pendency_completed_qty,
+    COALESCE(tsc.total_inventory_ticket_qty, 0) AS total_inventory_ticket_qty,
+    COALESCE(tsc.total_inventory_completed_qty, 0) AS total_inventory_completed_qty
+
+FROM
+    order_with_age p
+LEFT JOIN
+    {product_table} prod ON p.sku = prod.sku
+LEFT JOIN
+    product_types_cte pt_cte ON prod.sku = pt_cte.sku
+LEFT JOIN
+    ticket_summary_cte tsc ON pt_cte.product_id = tsc.sku_id
+
+GROUP BY
+    p.sku,
+    pt_cte.aggregated_procurement_types,
+    prod.available_stock,
+    prod.name,
+    prod.image_url,
+    tsc.total_pendency_ticket_qty,
+    tsc.total_pendency_completed_qty,
+    tsc.total_inventory_ticket_qty,
+    tsc.total_inventory_completed_qty
+
+ORDER BY
+    priority_qty DESC,
+    days_gt_45 DESC,
+    days_21_45 DESC,
+    days_11_20 DESC,
+    days_5_10 DESC,
+    days_lt_5 DESC;
+"""
         )
-        SELECT
-            p.sku,
-            pt_cte.aggregated_procurement_types AS procurement_types,
-            COALESCE(prod.available_stock, NULL) AS available_qty,
-            prod.name,
-            prod.image_url,
-            SUM(CASE WHEN p.priority_flag = TRUE THEN p.open_qty ELSE 0 END) AS "priority_qty",
-            SUM(CASE WHEN p.order_date <= (NOW() - INTERVAL '45 days') THEN p.open_qty ELSE 0 END) AS "days_gt_45",
-            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '45 days') AND (NOW() - INTERVAL '30 days') THEN p.open_qty ELSE 0 END) AS "days_30_45",
-            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '30 days') AND (NOW() - INTERVAL '15 days') THEN p.open_qty ELSE 0 END) AS "days_15_30",
-            SUM(CASE WHEN p.order_date BETWEEN (NOW() - INTERVAL '15 days') AND (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_5_15",
-            SUM(CASE WHEN p.order_date >= (NOW() - INTERVAL '5 days') THEN p.open_qty ELSE 0 END) AS "days_lt_5",
-            SUM(p.open_qty) AS "grand_total",
-            COALESCE(tsc.total_pendency_ticket_qty, 0) AS total_pendency_ticket_qty,
-            COALESCE(tsc.total_pendency_completed_qty, 0) AS total_pendency_completed_qty,
-            COALESCE(tsc.total_inventory_ticket_qty, 0) AS total_inventory_ticket_qty,
-            COALESCE(tsc.total_inventory_completed_qty, 0) AS total_inventory_completed_qty
-        FROM
-            {order_sku_table} p
-        LEFT JOIN
-            {product_table} prod ON p.sku = prod.sku
-        LEFT JOIN
-            product_types_cte pt_cte ON prod.sku = pt_cte.sku
-        LEFT JOIN
-            ticket_summary_cte tsc ON pt_cte.product_id = tsc.sku_id
-        WHERE
-            p.app_status != 'Closed'
-        GROUP BY
-            p.sku, pt_cte.aggregated_procurement_types, prod.available_stock, prod.name, prod.image_url, tsc.total_pendency_ticket_qty,tsc.total_pendency_completed_qty,tsc.total_inventory_ticket_qty,tsc.total_inventory_completed_qty
-        ORDER BY
-        "priority_qty" DESC,
-            "days_gt_45" DESC,
-            "days_30_45" DESC,
-            "days_15_30" DESC,
-            "days_5_15" DESC,
-            "days_lt_5" DESC;
-            """
-        )
+
         result = db.session.execute(sql_query).fetchall()
 
         # Convert list of RowProxy objects to a list of dictionaries

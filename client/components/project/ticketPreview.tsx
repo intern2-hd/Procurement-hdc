@@ -106,7 +106,13 @@ export default function TicketPreview({
   const [newStatus, setNewStatus] = useState<string | null>(null);
 
   const [activeFilter, setActiveFilter] = useState<
-    "bulk" | "closed" | "inventory" | "All" | "marketing" | "customer-query"
+    | "bulk"
+    | "closed"
+    | "inventory"
+    | "packaging"
+    | "All"
+    | "marketing"
+    | "customer-query"
   >("bulk");
 
   const openStatuses = ["Accepted", "Raised"];
@@ -155,6 +161,8 @@ export default function TicketPreview({
   const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
   const [activeTicket, setActiveTicket] = useState<TicketBifurcation | null>(null);
   const [statusTickets, setStatusTickets] = useState<TicketBifurcation[]>(tickets);
+  const [voucherDrafts, setVoucherDrafts] = useState<Record<number, string>>({});
+  const showPackagingVoucherColumn = activeFilter === "packaging";
 
   const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
   const printableTypes = [
@@ -180,6 +188,18 @@ export default function TicketPreview({
     setOpenStatusDialog(true);
   };
   const statusSave = async (ticketId: number, status: string, remarks?: string) => {
+    const ticket = statusTickets.find((t) => t.project_id === ticketId);
+
+    if (
+      status === "Completed" &&
+      ticket?.ticket_type === "Packaging" &&
+      !ticket?.tally_voucher_no
+    ) {
+      throw new Error(
+        "Tally Voucher Number is required before completing Packaging ticket",
+      );
+    }
+
     // API body includes remarks when status = Completed/Cancelled
     const body: any = { status };
 
@@ -189,7 +209,9 @@ export default function TicketPreview({
     }
 
     const res = await TicketServices.updateTicketStatus(ticketId, body);
-
+    if (!res) {
+      throw new Error("Status update failed");
+    }
     // update local state here directly (no refresh)
     setStatusTickets((prev) =>
       prev.map((t) =>
@@ -518,6 +540,14 @@ export default function TicketPreview({
           inventoryTypes.includes(ticket.ticket_type),
       );
     }
+    // ✅ PACKAGING TAB
+    else if (activeFilter === "packaging") {
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) &&
+          ticket.ticket_type === "Packaging",
+      );
+    }
 
     // ✅ MARKETING TAB
     else if (activeFilter === "marketing") {
@@ -835,7 +865,14 @@ export default function TicketPreview({
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
         {(
-          ["Bulk", "Inventory", "Marketing", "Customer-Query", "Closed"] as const
+          [
+            "Bulk",
+            "Inventory",
+            "Packaging",
+            "Marketing",
+            "Customer-Query",
+            "Closed",
+          ] as const
         ).map((filter) => (
           <button
             key={filter}
@@ -845,6 +882,7 @@ export default function TicketPreview({
                 filter.toLowerCase() as
                   | "bulk"
                   | "inventory"
+                  | "packaging"
                   | "closed"
                   | "customer-query"
                   | "marketing",
@@ -900,6 +938,12 @@ export default function TicketPreview({
                 <th className="px-6 py-3 text-left min-w-[200px] text-purple-600">
                   Completion Qty
                 </th>
+                {showPackagingVoucherColumn && (
+                  <th className="px-6 py-3 text-left min-w-[160px]">
+                    Tally Voucher
+                  </th>
+                )}
+
                 <th className="px-6 py-3 text-left">Remarks</th>
                 <th className="px-6 py-3 text-left">Start_date</th>
                 <th className="px-6 py-3 text-left">Completion_date</th>
@@ -1149,6 +1193,58 @@ export default function TicketPreview({
                         </button>
                       </div>
                     </td>
+
+                    {showPackagingVoucherColumn && (
+                      <td className="px-4 py-4 min-w-[160px]">
+                        {ticket.tally_voucher_no ? (
+                          // ✅ READ ONLY VIEW
+                          <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                            {ticket.tally_voucher_no}
+                          </span>
+                        ) : (
+                          // ✏️ EDITABLE INPUT (only when empty)
+                          <input
+                            type="text"
+                            placeholder="Enter voucher"
+                            className="w-full border px-2 py-1 rounded text-sm
+                   bg-white dark:bg-gray-800
+                   border-gray-300 dark:border-gray-600
+                   focus:ring-2 focus:ring-blue-500 outline-none"
+                            onKeyDown={async (e) => {
+                              if (e.key !== "Enter") return;
+
+                              const value = e.currentTarget.value.trim();
+                              if (!value) {
+                                toast.error("Voucher number cannot be empty");
+                                return;
+                              }
+
+                              try {
+                                await TicketServices.updateTallyVoucher(
+                                  ticket.project_id,
+                                  {
+                                    tally_voucher_no: value,
+                                  },
+                                );
+
+                                // 🔒 Lock it in UI
+                                setStatusTickets((prev) =>
+                                  prev.map((t) =>
+                                    t.project_id === ticket.project_id
+                                      ? { ...t, tally_voucher_no: value }
+                                      : t,
+                                  ),
+                                );
+
+                                toast.success("Voucher saved");
+                              } catch {
+                                toast.error("Failed to save voucher");
+                              }
+                            }}
+                          />
+                        )}
+                      </td>
+                    )}
 
                     {/* REMARKS COLUMN: Interactive and readable */}
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400 max-w-[220px] align-top">
@@ -1548,10 +1644,10 @@ export default function TicketPreview({
             selectedTicket?.ticket_type === "Pendency" ||
             selectedTicket?.ticket_type === "PMN" ||
             selectedTicket?.ticket_type === "Order" ||
-            selectedTicket?.ticket_type === "Gate-Pass(GP Returnable)"||
-            selectedTicket?.ticket_type === "Gate-Pass-Customer-Query"||
-            selectedTicket?.ticket_type === "NPD"||
-            selectedTicket?.ticket_type === "NPD-Customer-Query"||
+            selectedTicket?.ticket_type === "Gate-Pass(GP Returnable)" ||
+            selectedTicket?.ticket_type === "Gate-Pass-Customer-Query" ||
+            selectedTicket?.ticket_type === "NPD" ||
+            selectedTicket?.ticket_type === "NPD-Customer-Query" ||
             selectedTicket?.ticket_type === "PMN-Customer-Query" ||
             selectedTicket?.ticket_type === "Order-Customer-Query" ||
             selectedTicket?.ticket_type === "Customization-Customer-Query" ||

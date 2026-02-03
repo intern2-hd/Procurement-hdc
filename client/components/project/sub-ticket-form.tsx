@@ -28,16 +28,17 @@ const TICKET_TYPES = [
   { label: "Bulk", value: "Bulk" },
   { label: "Inventory", value: "Inventory" },
   { label: "Pendency", value: "Pendency" },
+  { label: "Packaging", value: "Packaging" },
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },
   { label: "Gate-Pass(GP Returnable)", value: "Gate-Pass(GP Returnable)" },
   { label: "Order", value: "Order" },
-  {label: "PMN-Customer-Query", value:"PMN-Customer-Query"},
-  {label: "Customization-Customer-Query", value:"Customization-Customer-Query"},
-  {label: "Gate-Pass-Customer-Query", value:"Gate-Pass-Customer-Query"},
-  {label: "Order-Customer-Query", value:"Order-Customer-Query"},
-  {label: "NPD-Customer-Query", value:"NPD-Customer-Query"},
+  { label: "PMN-Customer-Query", value: "PMN-Customer-Query" },
+  { label: "Customization-Customer-Query", value: "Customization-Customer-Query" },
+  { label: "Gate-Pass-Customer-Query", value: "Gate-Pass-Customer-Query" },
+  { label: "Order-Customer-Query", value: "Order-Customer-Query" },
+  { label: "NPD-Customer-Query", value: "NPD-Customer-Query" },
 ];
 
 const DEPARTMENTS_TYPES = [
@@ -153,36 +154,36 @@ export default function SubTicketForm({
   };
 
   const handleFormSubmit = async (data: SubTicketFormType) => {
-  setIsSubmitting(true);
-  try {
-    // 1. Prepare the tickets array with the parent_id
-    const ticketsArray = data.tickets.map((ticket) => ({
-      ...ticket,
-      parent_id: initialParentId,
-    }));
+    setIsSubmitting(true);
+    try {
+      // 1. Prepare the tickets array with the parent_id
+      const ticketsArray = data.tickets.map((ticket) => ({
+        ...ticket,
+        parent_id: initialParentId,
+      }));
 
-    // 2. Create FormData to match the backend request.form expectation
-    const formData = new FormData();
-    
-    // 3. Wrap the array in the 'tickets_data' key as a string
-    formData.append("tickets_data", JSON.stringify(ticketsArray));
+      // 2. Create FormData to match the backend request.form expectation
+      const formData = new FormData();
 
-    // 4. Send the FormData
-    await TicketServices.createTicket(formData);
+      // 3. Wrap the array in the 'tickets_data' key as a string
+      formData.append("tickets_data", JSON.stringify(ticketsArray));
 
-    toast.success(
-      `Sub-ticket(s) created successfully under Parent #${initialParentId}!`,
-    );
+      // 4. Send the FormData
+      await TicketServices.createTicket(formData);
 
-    // Redirect back to the parent project
-    window.location.href = `/project-house/sub_project/${initialParentId}`;
-  } catch (error) {
-    console.error("Sub-ticket creation failed:", error);
-    toast.error("Failed to create sub-ticket. Please try again.");
-  } finally {
-    setIsSubmitting(false);
-  }
-};
+      toast.success(
+        `Sub-ticket(s) created successfully under Parent #${initialParentId}!`,
+      );
+
+      // Redirect back to the parent project
+      window.location.href = `/project-house/sub_project/${initialParentId}`;
+    } catch (error) {
+      console.error("Sub-ticket creation failed:", error);
+      toast.error("Failed to create sub-ticket. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   // --- Render ---
   return (
@@ -193,8 +194,8 @@ export default function SubTicketForm({
           <span className="text-indigo-500">#{initialParentId}</span>
         </h2>
         <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
-          Parent Project: **{parentTicket?.project_name || "N/A"}** | Deadline:{" "}
-          **{parentTicket.deadline_date || "N/A"}**
+          Parent Project: **{parentTicket?.project_name || "N/A"}** | Deadline: **
+          {parentTicket.deadline_date || "N/A"}**
         </p>
 
         {/* Dynamic Fields */}
@@ -340,10 +341,7 @@ export default function SubTicketForm({
                 />
                 {form.formState.errors.tickets?.[index]?.deadline_date && (
                   <p className="text-red-500 text-xs mt-1">
-                    {
-                      form.formState.errors.tickets[index].deadline_date
-                        .message
-                    }
+                    {form.formState.errors.tickets[index].deadline_date.message}
                   </p>
                 )}
               </div>

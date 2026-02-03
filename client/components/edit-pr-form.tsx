@@ -1007,7 +1007,7 @@ export default function EditPRForm({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel className="text-xs font-semibold text-slate-500">
-                    Location
+                    Purchasing for Location
                   </FormLabel>
                   <Select
                     onValueChange={field.onChange}

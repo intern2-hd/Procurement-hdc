@@ -161,7 +161,7 @@ def list_po_pending_entries(user_id, user_role):
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.desc())  # Usually better to see newest first
+            .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
         )
@@ -323,7 +323,7 @@ def list_challan_entries(user_id, user_role):
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.desc())
+            .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
         )
@@ -467,7 +467,7 @@ def list_process_closed_entries(user_id, user_role):
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.desc())
+            .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
         )

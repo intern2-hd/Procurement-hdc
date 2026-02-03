@@ -628,6 +628,78 @@ def send_sent_sku_info_email(
         return False
 
 
+def send_packaging_stock_journal_email(
+    main_recipients,
+    cc_recipients,
+    ticket_id,
+    sku_list,
+):
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not sku_list:
+            return False
+
+        subject = "Packaging SKU – Tally Update – Stock Journal Entry Required"
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{item['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">
+                    {item['received_qty']}
+                </td>
+            </tr>
+            """
+            for item in sku_list
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            The following <strong>Packaging SKUs</strong> have been received for
+            <strong>Ticket #{ticket_id}</strong>.
+        </p>
+
+        <p>
+            Please create the <strong>Stock Journal Entry in Tally</strong> and
+            share the corresponding <strong>Voucher Number</strong> so the ticket
+            can be closed.
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:10px;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Received Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Packaging stock journal mail failed: {e}")
+        return False
+
+
 def send_status_update_email(
     recipients, ticket_id, old_status, new_status, project_name, remarks=None
 ):
@@ -1917,8 +1989,7 @@ def normalize_gstin(gstin: str | None) -> str | None:
     gstin = gstin.replace("O", "0")
     gstin = gstin.replace("I", "1")
 
-    return gstin 
-
+    return gstin
 
 
 def customization_ticket_email(ticket, created_by):
@@ -2061,8 +2132,6 @@ def customization_ticket_email(ticket, created_by):
         </p>
     </div>
     """
-     
-    
 
 
 def send_pendency_update_email(
