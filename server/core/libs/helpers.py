@@ -1870,7 +1870,7 @@ def extract_hamleys_po_data(pdf_source):
 
             for i, line in enumerate(lines):
                 # Search for Article Number (starts with 494)
-                article_match = re.search(r"(494\d{6,})", line)
+                article_match = re.search(r"(4\d{6,})", line)
 
                 if article_match:
                     try:
