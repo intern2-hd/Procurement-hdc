@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import SocialTicketForm from "@/components/project/add-social-ticket-form"; // We will create this next
 import { User } from "@/middleware/models/User";
 import { UsersService } from "@/middleware";
-
+import { useSearchParams } from "next/navigation";
 /**
  * Skeleton UI for the Social Ticket Form
  */
@@ -32,17 +32,28 @@ const SocialTicketSkeleton = () => {
 };
 
 export default function AddSocialTicketPage() {
+  // useSearchParams must be inside a Suspense boundary in Next.js Client Components
+  return (
+    <Suspense fallback={<SocialTicketSkeleton />}>
+      <AddSocialTicketContent />
+    </Suspense>
+  );
+}
+
+function AddSocialTicketContent() {
+  const searchParams = useSearchParams();
+  const parentId = searchParams.get("parent_id"); // Get the parent_id from URL
+  
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const loadData = async () => {
       try {
-        // Social tickets usually only need Users (for assignment)
         const users = await UsersService.getAllUser();
         setAllUsers(users);
       } catch (error) {
-        console.error("Error loading users for social ticket", error);
+        console.error("Error loading users", error);
       } finally {
         setLoading(false);
       }
@@ -54,7 +65,8 @@ export default function AddSocialTicketPage() {
 
   return (
     <div className="p-4">
-      <SocialTicketForm allUsers={allUsers} />
+      {/* Pass the parentId down to the form */}
+      <SocialTicketForm allUsers={allUsers} parentId={parentId ? parseInt(parentId) : undefined} />
     </div>
   );
 }

@@ -629,6 +629,19 @@ def update_gate_entry_status(user_id, user_role, id):
 
         if is_grn_required_val is not None:
             entry.is_grn_required = is_grn_required_val
+            
+            # --- NEW LOGIC START ---
+            # If GRN is not required, auto-fill the grn_number
+            if is_grn_required_val is False:
+                entry.grn_number = "Not Required"
+
+
+                linked_invoice = PoInvoice.query.filter_by(gate_entry_id=entry.id).first()
+                if linked_invoice:
+                    
+                    linked_invoice.grn_number = "Not Required"
+                    linked_invoice.grn_date = helpers.get_ist_now()
+                    linked_invoice.grn_uploaded_by = user_id
 
         if is_verified and not entry.is_physical_invoice_checked:
             entry.is_physical_invoice_checked = True

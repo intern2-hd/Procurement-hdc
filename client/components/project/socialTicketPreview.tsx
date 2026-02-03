@@ -4,7 +4,8 @@ import React, { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { 
   Plus, RefreshCcw, Clock, User as UserIcon, Calendar, 
-  Hash, FileText, X, Eye, UserPlus, Search, ExternalLink, Settings2, MessageSquare
+  Hash, FileText, X, Eye, UserPlus, Search, ExternalLink, Settings2, MessageSquare,
+  Layers
 } from "lucide-react";
 import { toast } from "sonner";
 import { SocialTicketServices } from "@/middleware/services/project-house/SocialTicketServices";
@@ -35,7 +36,7 @@ interface Props {
 
 const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState("Recieved");
+  const [activeTab, setActiveTab] = useState("Raised");
   const [selectedDescription, setSelectedDescription] = useState<string | null>(null);
   
   // Dynamic Column State
@@ -47,7 +48,7 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
   const [editType, setEditType] = useState<"status" | "deadline" | "owner" | null>(null);
   const [userSearch, setUserSearch] = useState("");
 
-  const tabs = ["Recieved", "Accepted", "Completed", "Cancelled"];
+  const tabs = ["Raised", "Accepted", "Completed", "Cancelled"];
 
   const filteredTickets = useMemo(() => {
     return tickets.filter(t => t.status.trim() === activeTab);
@@ -147,6 +148,7 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
               <tr className="bg-gray-50/80 dark:bg-gray-900/50 text-gray-500 dark:text-gray-400 text-[11px] uppercase font-black tracking-widest border-b border-gray-200 dark:border-gray-800">
                 <th className="px-6 py-4 w-20 text-center font-bold">ID</th>
                 <th className="px-6 py-4 font-bold">Subject</th>
+                <th className="px-6 py-4 font-bold text-center">Sub-Tasks</th>
                 <th className="px-6 py-4 font-bold">Requester</th>
                 <th className="px-6 py-4 font-bold">Owner</th>
                 <th className="px-6 py-4 font-bold">Timeline</th>
@@ -177,6 +179,16 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
                       </div>
                     </div>
                   </td>
+                  <td className="px-6 py-5 text-center">
+        {ticket.sub_ticket_count > 0 ? (
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800">
+            <Layers size={12} />
+            <span className="text-[11px] font-black">{ticket.sub_ticket_count}</span>
+          </div>
+        ) : (
+          <span className="text-[10px] text-gray-300 font-bold uppercase tracking-tighter">0</span>
+        )}
+      </td>
 
                   <td className="px-6 py-5">
                     <div className="flex flex-col">
