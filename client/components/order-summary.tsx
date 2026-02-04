@@ -19,9 +19,9 @@ import { OrderSku } from "@/middleware/services/project-house/pendencyServices";
 
 type BucketKey =
   | "< 5 days"
-  | "5-15 days"
-  | "15-30 days"
-  | "30-45 days"
+  | "5-10 days"
+  | "11-20 days"
+  | "21-45 days"
   | "> 45 days";
 
 interface BucketData {
@@ -42,22 +42,22 @@ export function OrderSummary({ data }: { data: OrderSku[] }) {
         totalSkus: 0,
         orderColor: "text-red-600",
       },
-      "30-45 days": {
-        label: "30-45 days",
+      "21-45 days": {
+        label: "21-45 days",
         orders: {},
         totalOrders: 0,
         totalSkus: 0,
         orderColor: "text-orange-600",
       },
-      "15-30 days": {
-        label: "15-30 days",
+      "11-20 days": {
+        label: "11-20 days",
         orders: {},
         totalOrders: 0,
         totalSkus: 0,
         orderColor: "text-yellow-600",
       },
-      "5-15 days": {
-        label: "5-15 days",
+      "5-10 days": {
+        label: "5-10 days",
         orders: {},
         totalOrders: 0,
         totalSkus: 0,
@@ -84,10 +84,11 @@ export function OrderSummary({ data }: { data: OrderSku[] }) {
       const age = differenceInDays(now, orderDate);
 
       let key: BucketKey = "> 45 days";
+
       if (age < 5) key = "< 5 days";
-      else if (age < 15) key = "5-15 days";
-      else if (age < 30) key = "15-30 days";
-      else if (age < 45) key = "30-45 days";
+      else if (age <= 10) key = "5-10 days";
+      else if (age <= 20) key = "11-20 days";
+      else if (age <= 45) key = "21-45 days";
 
       if (!buckets[key].orders[item.extern_order_no]) {
         buckets[key].orders[item.extern_order_no] = [];

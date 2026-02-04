@@ -40,7 +40,6 @@ class Ticket(db.Model):
     deadline_date = db.Column(db.Date(), nullable=True)
     remarks = db.Column(db.String(1000), nullable=True)
 
-    
     ticket_type = db.Column(db.String(200), nullable=True, default="General")
     is_final = db.Column(
         db.Boolean,
@@ -54,7 +53,7 @@ class Ticket(db.Model):
     is_locked = db.Column(
         db.Boolean, nullable=False, default=False, server_default=db.text("false")
     )
-
+    tally_voucher_number = db.Column(db.String(250), nullable=True, index=True)
     state = db.Column(
         db.String(50),
         default="raised",
@@ -96,9 +95,11 @@ class Ticket(db.Model):
 
     shipped_to_state = db.relationship("State")
 
-    follow_on_remarks = db.Column(db.String(500),nullable=True)
+    follow_on_remarks = db.Column(db.String(500), nullable=True)
 
-    hamleys_store_id = db.Column(db.Integer, db.ForeignKey("hamleys_stores.id"), nullable=True)
+    hamleys_store_id = db.Column(
+        db.Integer, db.ForeignKey("hamleys_stores.id"), nullable=True
+    )
     hamleys_store = db.relationship("HamleysStore")
 
     # ✅ Add PMN Fields here
@@ -106,7 +107,6 @@ class Ticket(db.Model):
     customer_address = db.Column(db.String(1000), nullable=True)
     customer_pincode = db.Column(db.String(20), nullable=True)
     customer_phone = db.Column(db.String(20), nullable=True)
-    
 
     # Relationships (Existing fields)
     sku = db.relationship("Product")
@@ -138,36 +138,36 @@ class Ticket(db.Model):
             return True
         return False
 
-
-    
-    def add_follow_on_remarks(self,user_name,remark_text):
+    def add_follow_on_remarks(self, user_name, remark_text):
         timestamp = helpers.get_ist_now()
         new_entry = f"[{timestamp} | {user_name}]:{remark_text}"
 
         if self.follow_on_remarks:
             self.follow_on_remarks = f"{self.follow_on_remarks}\n{new_entry}"
         else:
-            self.follow_on_remarks = new_entry        
-
+            self.follow_on_remarks = new_entry
 
 
 class TicketAttachment(db.Model):
     __tablename__ = "ticket_attachments"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    ticket_id = db.Column(db.Integer, db.ForeignKey("tickets.project_id"), nullable=False)
-    
+    ticket_id = db.Column(
+        db.Integer, db.ForeignKey("tickets.project_id"), nullable=False
+    )
+
     # URL from OneDrive or your storage provider
     file_url = db.Column(db.String(500), nullable=False)
     file_name = db.Column(db.String(200), nullable=True)
-    
+
     # Distinguish between 'image' and 'voice_message'
-    file_type = db.Column(db.String(50), nullable=False) 
-    
+    file_type = db.Column(db.String(50), nullable=False)
+
     uploaded_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     uploaded_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
 
     # Relationship back to Ticket
-    ticket = db.relationship("Ticket", backref=db.backref("attachments", cascade="all, delete-orphan"))
+    ticket = db.relationship(
+        "Ticket", backref=db.backref("attachments", cascade="all, delete-orphan")
+    )
     uploader = db.relationship("User")
-    

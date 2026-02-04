@@ -132,7 +132,13 @@ export default function PreviewSubTicket({
   });
 
   const [activeFilter, setActiveFilter] = useState<
-    "bulk" | "closed" | "inventory" | "All" | "marketing" | "customer-query"
+    | "bulk"
+    | "closed"
+    | "inventory"
+    | "All"
+    | "marketing"
+    | "customer-query"
+    | "packaging"
   >("bulk");
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
@@ -236,6 +242,14 @@ export default function PreviewSubTicket({
         (ticket) =>
           openStatuses.includes(getStatus(ticket)) &&
           inventoryTypes.includes(ticket.ticket_type),
+      );
+    }
+    // ✅ PACKAGING TAB
+    else if (activeFilter === "packaging") {
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) &&
+          ticket.ticket_type === "Packaging",
       );
     }
 
@@ -350,6 +364,17 @@ export default function PreviewSubTicket({
   };
 
   const statusSave = async (ticketId: number, status: string, remarks?: string) => {
+    const ticket = statusTickets.find((t) => t.project_id === ticketId);
+
+    if (
+      status === "Completed" &&
+      ticket?.ticket_type === "Packaging" &&
+      !ticket?.tally_voucher_no
+    ) {
+      throw new Error(
+        "Tally Voucher Number is required before completing Packaging ticket",
+      );
+    }
     // API body includes remarks when status = Completed/Cancelled
     const body: any = { status };
 
@@ -359,7 +384,9 @@ export default function PreviewSubTicket({
     }
 
     const res = await TicketServices.updateTicketStatus(ticketId, body);
-
+    if (!res) {
+      throw new Error("Status update failed");
+    }
     // update local state here directly (no refresh)
     setStatusTickets((prev) =>
       prev.map((t) =>
@@ -635,7 +662,14 @@ export default function PreviewSubTicket({
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
         {(
-          ["Bulk", "Inventory", "Marketing", "Customer-Query", "Closed"] as const
+          [
+            "Bulk",
+            "Inventory",
+            "Packaging",
+            "Marketing",
+            "Customer-Query",
+            "Closed",
+          ] as const
         ).map((filter) => (
           <button
             key={filter}
@@ -645,6 +679,7 @@ export default function PreviewSubTicket({
                 filter.toLowerCase() as
                   | "bulk"
                   | "inventory"
+                  | "packaging"
                   | "closed"
                   | "customer-query"
                   | "marketing",
@@ -723,6 +758,12 @@ export default function PreviewSubTicket({
                 <th className="px-6 py-3 text-left font-semibold">
                   Completion Qty
                 </th>
+                {activeFilter === "packaging" && (
+                  <th className="px-6 py-3 text-left font-semibold">
+                    Tally Voucher No
+                  </th>
+                )}
+
                 <th className="px-6 py-3 text-left font-semibold">Remarks</th>
                 <th className="px-6 py-3 text-left font-semibold">Start Date</th>
                 <th className="px-6 py-3 text-left font-semibold">
@@ -928,6 +969,60 @@ export default function PreviewSubTicket({
                         </button>
                       </div>
                     </td>
+                    {activeFilter === "packaging" && (
+                      <td className="px-4 py-4 min-w-[180px]">
+                        {ticket.tally_voucher_no ? (
+                          // 🔒 READ-ONLY once saved
+                          <span className="text-sm font-semibold text-green-400">
+                            {ticket.tally_voucher_no}
+                          </span>
+                        ) : (
+                          // ✏️ EDITABLE only when empty
+                          <input
+                            type="text"
+                            placeholder="Enter voucher no"
+                            className="
+          w-full px-2 py-1 text-sm rounded
+          bg-gray-900 text-gray-100
+          border border-gray-600
+          focus:outline-none focus:ring-2 focus:ring-blue-500
+        "
+                            onKeyDown={async (e) => {
+                              if (e.key !== "Enter") return;
+
+                              const value = e.currentTarget.value.trim();
+                              if (!value) {
+                                toast.error("Voucher number cannot be empty");
+                                return;
+                              }
+
+                              try {
+                                await TicketServices.updateTallyVoucher(
+                                  ticket.project_id,
+                                  {
+                                    tally_voucher_no: value,
+                                  },
+                                );
+
+                                // 🔒 Lock it locally (NO refresh needed)
+                                setStatusTickets((prev) =>
+                                  prev.map((t) =>
+                                    t.project_id === ticket.project_id
+                                      ? { ...t, tally_voucher_no: value }
+                                      : t,
+                                  ),
+                                );
+
+                                toast.success("Tally voucher saved");
+                              } catch (err) {
+                                console.error(err);
+                                toast.error("Failed to save voucher number");
+                              }
+                            }}
+                          />
+                        )}
+                      </td>
+                    )}
 
                     <td className="px-4 py-4 text-gray-400 dark:text-gray-400 text-sm max-w-[220px] align-top">
                       {ticket.remarks ? (

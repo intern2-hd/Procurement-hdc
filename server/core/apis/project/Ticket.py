@@ -15,6 +15,7 @@ from core.libs.helpers import (
     send_status_update_email,
     send_sent_sku_info_email,
     customization_ticket_email,
+    send_packaging_stock_journal_email,
 )
 
 
@@ -225,10 +226,12 @@ def ticket_creation(user_id, user_role):
             channel = data.get("channel") if ticket_type == "Bulk" else None
 
             # Shared logic for Bulk/PMN/Customization
-            is_state_required = (
-            ticket_type in ["Bulk", "PMN", "PMN-Customer-Query","Customization"] or 
-            channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
-                     )
+            is_state_required = ticket_type in [
+                "Bulk",
+                "PMN",
+                "PMN-Customer-Query",
+                "Customization",
+            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
 
             shipped_to_state_id = (
                 clean_val("shipped_to_state_id") if is_state_required else None
@@ -434,6 +437,7 @@ def list_all(user_id, user_role):
                 "follow_on_remarks": t.follow_on_remarks,
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
+                "tally_voucher_no": t.tally_voucher_number,
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,
@@ -828,6 +832,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "updated_at": ticket.updated_at,
             "status_remarks": ticket.status_remarks,
             "assigned_department": ticket.assigned_department,
+            "tally_voucher_no": ticket.tally_voucher_number,
             "start_date": ticket.start_date,
             "completion_date": ticket.completion_date,
             "skus": skus_list,
@@ -885,6 +890,7 @@ def get_all_sub_tickets(user_id, user_role):
                 "completion_date": t.completion_date,
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
+                "tally_voucher_no": t.tally_voucher_number,
                 "skus": [
                     {
                         "id": s.id,
@@ -964,6 +970,14 @@ def update_ticket_status(user_id, user_role, ticket_id):
         previous_status = ticket.status
         ticket.status = new_status
         ticket.updated_by = user_id
+        if new_status == "Completed" and ticket.ticket_type == "Packaging":
+            if not ticket.tally_voucher_number:
+                return APIResponse.respond(
+                    {
+                        "message": "Tally voucher number is required to complete Packaging ticket"
+                    },
+                    400,
+                )
 
         # set dates logic below stays same
 
@@ -1571,6 +1585,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         existing_sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
         email_sku_list = []
+        stock_journal_skus = []
         is_completion_production = (
             ticket.ticket_type
             in ["Inventory", "Pendency", "PMN", "PMN-Customer-Query", "Customization","Order-Customer-Query","Customization-Customer-Query","Order","NPD","Gate-Pass(GP Returnable)","Gate-Pass-Customer-Query","NPD-Customer-Query"]
@@ -1581,6 +1596,25 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             ticket.ticket_type == "Bulk" and ticket.assigned_department == "Production"
         )
 
+        should_lock_ticket = (
+            ticket.assigned_department == "Production"
+            and ticket.ticket_type
+            in [
+                "Inventory",
+                "Pendency",
+                "Bulk",
+                "PMN",
+                "PMN-Customer-Query",
+                "Order-Customer-Query",
+                "Customization-Customer-Query",
+                "Customization",
+                "Order",
+                "NPD",
+                "Gate-Pass(GP Returnable)",
+                "Gate-Pass-Customer-Query",
+                "NPD-Customer-Query",
+            ]
+        )
         # 2. Iterate through input data and update records
         for item in completion_data:
             sku_id = item.get("sku_id")
@@ -1592,25 +1626,6 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 continue
 
             ticket_sku_item = existing_sku_map[sku_id]
-            should_lock_ticket = (
-                ticket.assigned_department == "Production"
-                and ticket.ticket_type
-                in [
-                    "Inventory",
-                    "Pendency",
-                    "Bulk",
-                    "PMN",
-                    "PMN-Customer-Query",
-                    "Order-Customer-Query",
-                    "Customization-Customer-Query",
-                    "Customization",
-                    "Order",
-                    "NPD",
-                    "Gate-Pass(GP Returnable)",
-                    "Gate-Pass-Customer-Query",
-                    "NPD-Customer-Query"
-                ]
-            )
 
             # ---- Update completion qty ----
             if new_completion_qty is not None:
@@ -1621,6 +1636,12 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 # Collect for email only if qty > 0
                 if int(received_qty) > 0:
                     product = db.session.get(Product, sku_id)
+                    stock_journal_skus.append(
+                        {
+                            "sku": product.sku if product else f"ID:{sku_id}",
+                            "received_qty": int(received_qty),
+                        }
+                    )
 
                     if is_completion_production:
                         bin_value = new_bin or (product.bin if product else "N/A")
@@ -1702,6 +1723,32 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 sku_list=email_sku_list,
                 action=email_action,
             )
+
+        if stock_journal_skus:
+            try:
+                main_recipients = ["bhaskar@hairdramacompany.com"]
+                # main_recipients = ["shiva@hairdramacompany.com"]
+                cc_recipients = []
+
+                updater = db.session.get(User, user_id)
+                owner = db.session.get(User, ticket.owner_id)
+
+                if updater and updater.email:
+                    cc_recipients.append(updater.email)
+                if owner and owner.email:
+                    cc_recipients.append(owner.email)
+
+                cc_recipients = list(set(cc_recipients))
+
+                send_packaging_stock_journal_email(
+                    main_recipients=main_recipients,
+                    cc_recipients=cc_recipients,
+                    ticket_id=ticket_id,
+                    sku_list=stock_journal_skus,
+                )
+
+            except Exception as mail_err:
+                print(f"⚠️ Stock journal mail failed: {mail_err}")
 
         return APIResponse.respond(
             {
@@ -1796,7 +1843,6 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         placeholder_mails = [
             "nagji@hairdramacompany.com",
             "sabina.shaikh@hairdramacompany.com",
-            "shiva@hairdramacompany.com",
         ]
 
         cc_list = ["bhaskar@hairdramacompany.com"]
@@ -1893,6 +1939,55 @@ def unlock_ticket(user_id, user_role, ticket_id):
 
 
 @ticket_resources.route(
+    "/update-tally-voucher/<int:ticket_id>",
+    methods=["PUT"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def update_tally_voucher(user_id, user_role, ticket_id):
+    try:
+        data = request.get_json() or {}
+        voucher_no = data.get("tally_voucher_no")
+
+        if not voucher_no or not isinstance(voucher_no, str):
+            return APIResponse.respond(
+                {"message": "Invalid or missing tally_voucher_no"}, 400
+            )
+
+        ticket = Ticket.query.filter_by(project_id=ticket_id).first()
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket {ticket_id} not found"}, 404
+            )
+
+        # 🔐 HARD RULE: only Packaging tickets
+        if ticket.ticket_type != "Packaging":
+            return APIResponse.respond(
+                {"message": "Tally voucher allowed only for Packaging tickets"},
+                400,
+            )
+
+        ticket.tally_voucher_number = voucher_no.strip()
+        ticket.updated_by = user_id
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Tally voucher updated successfully",
+                "ticket_id": ticket_id,
+                "tally_voucher_no": ticket.tally_voucher_number,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@ticket_resources.route(
     "/ticket-and-subtickets/<int:ticket_id>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
@@ -1951,6 +2046,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                     t.completion_date.isoformat() if t.completion_date else None
                 ),
                 "assigned_department": t.assigned_department,
+                "tally_voucher_no": t.tally_voucher_number,
                 "skus": [
                     {
                         "id": ts.id,
@@ -2063,6 +2159,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "completion_date": root.completion_date,
                 "status_remarks": root.status_remarks,
                 "assigned_department": root.assigned_department,
+                "tally_voucher_no": root.tally_voucher_number,
                 # skus for this root (may be empty)
                 "skus": skus_by_ticket.get(root.project_id, []),
                 # will populate direct sub-tickets (one level deep)
@@ -2090,6 +2187,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "completion_date": sub.completion_date,
                     "status_remarks": sub.status_remarks,
                     "assigned_department": sub.assigned_department,
+                    "tally_voucher_no": sub.tally_voucher_number,
                     # skus for this sub-ticket
                     "skus": skus_by_ticket.get(sub.project_id, []),
                 }
