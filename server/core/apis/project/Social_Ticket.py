@@ -247,39 +247,91 @@ def add_social_ticket_remark(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
     
 
-@social_ticket_resources.route("/get-ticket-details/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+from sqlalchemy.orm import joinedload
+
+@social_ticket_resources.route(
+    "/get-ticket-details/<int:ticket_id>",
+    methods=["GET"],
+    strict_slashes=False
+)
 @check_jwt
 def get_social_ticket_details(user_id, user_role, ticket_id):
     try:
-        # 1. Fetch the ticket or return 404
+        # 1. Fetch main ticket (safe, single query)
         ticket = SocialTicket.query.get_or_404(ticket_id)
 
-        # 2. Build Remarks List (ordered by time)
-        # We use the backref 'remarks_list' defined in your SocialTicketRemark model
-        remarks = []
-        for r in ticket.remarks_list.order_by(SocialTicketRemark.created_at.asc()).all():
-            remarks.append({
+        # 2. Fetch remarks + users in ONE query
+        remarks_q = (
+            SocialTicketRemark.query
+            .filter(SocialTicketRemark.ticket_id == ticket.id)
+            .join(User)
+            .order_by(SocialTicketRemark.created_at.asc())
+            .all()
+        )
+
+        remarks = [
+            {
                 "id": r.id,
                 "text": r.remark_text,
                 "created_at": r.created_at.isoformat(),
-                "user_name": r.user.name or r.user.email.split('@')[0],
-                "user_email": r.user.email
-            })
+                "user_name": r.user.name or r.user.email.split("@")[0],
+                "user_email": r.user.email,
+            }
+            for r in remarks_q
+        ]
 
-        # 3. Build Sub-Tickets List (Recursive Children)
-        # We use the backref 'sub_tickets' defined in your SocialTicket model
+        # 3. Fetch sub-tickets (dynamic → manual)
+        subs = ticket.sub_tickets.all()
+
+        # 4. Collect agent IDs (bulk fetch users)
+        agent_ids = {s.assigned_agent_id for s in subs if s.assigned_agent_id}
+        agents = (
+            User.query.filter(User.id.in_(agent_ids)).all()
+            if agent_ids else []
+        )
+        agent_map = {u.id: u for u in agents}
+
+        created_by = {s.created_by for s in subs if s.created_by}
+        creators = (
+            User.query.filter(User.id.in_(created_by)).all()
+            if created_by else []
+        )
+        creator_map = {u.id: u for u in creators}
+
         sub_tickets = []
-        for sub in ticket.sub_tickets.all():
+        for sub in subs:
+            agent = agent_map.get(sub.assigned_agent_id)
+            creator = creator_map.get(sub.created_by)
             sub_tickets.append({
                 "id": sub.id,
                 "ticket_number": sub.ticket_number,
                 "subject": sub.subject,
                 "status": sub.status,
                 "priority": sub.priority,
-                "created_at": sub.created_at.isoformat()
+                "assigned_agent": (
+                    {
+                        "id": agent.id,
+                        "name": agent.name or agent.email.split("@")[0],
+                        "email": agent.email,
+                    }
+                    if agent else None
+                ),
+                "created_by": (
+                    {
+                        "id": creator.id,
+                        "name": creator.name or creator.email.split("@")[0],
+                        "email": creator.email,
+                    }
+                    if creator else {"name": "System"}
+                ),
+                "deadline_date": (
+                    sub.deadline_date.isoformat()
+                    if sub.deadline_date else None
+                ),
+                "created_at": sub.created_at.isoformat(),
             })
 
-        # 4. Return data with keys that match your Frontend component
+        # 5. Final response
         return APIResponse.respond({
             "id": ticket.id,
             "parent_id": ticket.parent_id,
@@ -288,13 +340,16 @@ def get_social_ticket_details(user_id, user_role, ticket_id):
             "description": ticket.description,
             "status": ticket.status,
             "priority": ticket.priority,
-            "source_platform": ticket.source_platform,
             "created_at": ticket.created_at.isoformat(),
-            "deadline_date": ticket.deadline_date.isoformat() if ticket.deadline_date else None,
-            "remarks": remarks,  # Key must match Frontend!
-            "sub_tickets": sub_tickets # The list of children
+            "deadline_date": (
+                ticket.deadline_date.isoformat()
+                if ticket.deadline_date else None
+            ),
+            "remarks": remarks,
+            "sub_tickets": sub_tickets,
         }, 200)
 
     except Exception as e:
         db.session.rollback()
-        return HDCoError.server_error(error=e)
+        return HDCoError.server_error(rollback_db=True, error=e)
+

@@ -1864,6 +1864,10 @@ def trigger_pmn_upload_mail(ticket_id, project_name, remarks, recipient_emails):
     )
 
 
+def to_float(val):
+    return float(val.replace(",", "")) if val else 0.0
+
+
 def extract_hamleys_po_data(pdf_source):
     if pdf_source.startswith("http"):
         response = requests.get(pdf_source)
@@ -1936,44 +1940,45 @@ def extract_hamleys_po_data(pdf_source):
                 )
 
         # --- PAGE 2: TABLE DATA ---
-        if len(pdf.pages) >= 2:
-            page2_text = pdf.pages[1].extract_text()
-            lines = [l.strip() for l in page2_text.split("\n")]
+        for page_index in range(1, len(pdf.pages)):
+            page_text = pdf.pages[page_index].extract_text()
+            if not page_text:
+               continue
+
+            lines = [l.strip() for l in page_text.split("\n") if l.strip()]
 
             for i, line in enumerate(lines):
-                # Search for Article Number (starts with 494)
-                article_match = re.search(r"(4\d{6,})", line)
+        # Article number (Hamleys usually starts with 4xxxxxx)
+                article_match = re.search(r"\b(4\d{6,})\b", line)
+                if not article_match:
+                    continue
 
-                if article_match:
-                    try:
-                        # Scan the current line + next 3 lines for data
-                        lookahead_block = " ".join(lines[i : i + 4])
+                try:
+                    lookahead_block = " ".join(lines[i : i + 4])
 
-                        # Extract 13-digit EAN
-                        ean_match = re.search(r"(\d{13})", lookahead_block)
+                    ean_match = re.search(r"\b(\d{13})\b", lookahead_block)
 
-                        # Extract IGST % (looks for a number followed by % or just the tax rate)
-                        # Usually 5.00, 12.00, or 18.00
-                        tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
+                    tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
 
-                        # Extract Numeric values (Qty, MRP, Base Cost)
-                        # Find all patterns like 6.00, 1,234.00, etc.
-                        nums = re.findall(r"(\d+[\.,]\d{2})", lookahead_block)
+            # FIXED numeric regex (see issue 2)
+                    nums = re.findall(r"\d{1,3}(?:,\d{3})*\.\d{2}", lookahead_block)
 
-                        if ean_match:
-                            item = {
-                                "article_no": article_match.group(1),
-                                "ean_code": ean_match.group(1),
-                                "igst_percent": (
-                                    tax_match.group(1) if tax_match else "0.00"
-                                ),
-                                "qty": nums[0] if len(nums) > 0 else "0.00",
-                                "mrp": nums[1] if len(nums) > 1 else "0.00",
-                                "base_cost": nums[2] if len(nums) > 2 else "0.00",
-                            }
-                            extracted_data["items"].append(item)
-                    except Exception as e:
-                        print(f"Row extraction error: {e}")
+                    if ean_match:
+                       
+                       item = {
+                    "article_no": article_match.group(1),
+                    "ean_code": ean_match.group(1),
+                    "igst_percent": tax_match.group(1) if tax_match else "0.00",
+                    "qty": to_float(nums[0]) if len(nums) > 0 else 0.0,
+                    "mrp": to_float(nums[1]) if len(nums) > 1 else 0.0,
+                    "base_cost": to_float(nums[2]) if len(nums) > 2 else 0.0,
+                      }
+                       extracted_data["items"].append(item)
+
+                except Exception as e:
+                    print(f"Row extraction error on page {page_index + 1}: {e}")
+
+
 
     return extracted_data
 
