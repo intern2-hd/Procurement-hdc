@@ -1588,20 +1588,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         stock_journal_skus = []
         is_completion_production = (
             ticket.ticket_type
-            in [
-                "Inventory",
-                "Pendency",
-                "PMN",
-                "PMN-Customer-Query",
-                "Customization",
-                "Order-Customer-Query",
-                "Customization-Customer-Query",
-                "Order",
-                "NPD",
-                "Gate-Pass(GP Returnable)",
-                "Gate-Pass-Customer-Query",
-                "NPD-Customer-Query",
-            ]
+            in ["Inventory", "Pendency", "PMN", "PMN-Customer-Query", "Customization","Order-Customer-Query","Customization-Customer-Query","Order","NPD","Gate-Pass(GP Returnable)","Gate-Pass-Customer-Query","NPD-Customer-Query"]
             and ticket.assigned_department == "Production"
         )
 
@@ -1702,7 +1689,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 "NPD",
                 "Gate-Pass(GP Returnable)",
                 "Gate-Pass-Customer-Query",
-                "NPD-Customer-Query",
+                "NPD-Customer-Query"
             ]
             and ticket.status not in ["Completed", "Cancelled"]
             and len(email_sku_list) > 0
