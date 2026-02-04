@@ -31,21 +31,24 @@ export type OrderSku = {
 export type SkuSummary = {
   sku: string;
   available_qty: number;
+
   days_gt_45: number;
-  days_30_45: number;
-  days_15_30: number;
-  days_5_15: number;
+  days_21_45: number;
+  days_11_20: number;
+  days_5_10: number;
   days_lt_5: number;
+
   grand_total: number;
   name?: string | null;
   image_url?: string | null;
   procurement_types?: string | null;
+
   total_pendency_ticket_qty: number;
   total_pendency_completed_qty: number;
-
   total_inventory_ticket_qty: number;
   total_inventory_completed_qty: number;
 };
+
 export type SkuTicketDetail = {
   ticket_id: number;
   project_name: string;

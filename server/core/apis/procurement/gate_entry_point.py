@@ -161,7 +161,7 @@ def list_po_pending_entries(user_id, user_role):
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.desc())  # Usually better to see newest first
+            .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
         )
@@ -323,7 +323,7 @@ def list_challan_entries(user_id, user_role):
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.desc())
+            .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
         )
@@ -467,7 +467,7 @@ def list_process_closed_entries(user_id, user_role):
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.desc())
+            .order_by(GateEntry.created_at.asc())
             .limit(limit)
             .offset(offset)
         )
@@ -643,6 +643,20 @@ def update_gate_entry_status(user_id, user_role, id):
                     linked_invoice.grn_date = helpers.get_ist_now()
                     linked_invoice.grn_uploaded_by = user_id
 
+            # --- NEW LOGIC START ---
+            # If GRN is not required, auto-fill the grn_number
+            if is_grn_required_val is False:
+                entry.grn_number = "Not Required"
+
+                linked_invoice = PoInvoice.query.filter_by(
+                    gate_entry_id=entry.id
+                ).first()
+                if linked_invoice:
+
+                    linked_invoice.grn_number = "Not Required"
+                    linked_invoice.grn_date = helpers.get_ist_now()
+                    linked_invoice.grn_uploaded_by = user_id
+
         if is_verified and not entry.is_physical_invoice_checked:
             entry.is_physical_invoice_checked = True
             entry.physical_invoice_checked_at = helpers.get_ist_now()
@@ -653,7 +667,7 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.status = "closed"
 
         # 2. Handle Purchase / Job Work procurement flow
-        elif entry.process_type in ["purchase_goods", "job_work","Service & Expense"]:
+        elif entry.process_type in ["purchase_goods", "job_work", "Service & Expense"]:
 
             if entry.process_type == "job_work" and entry.is_inward == False:
                 entry.status = "closed"

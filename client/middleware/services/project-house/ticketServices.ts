@@ -11,6 +11,10 @@ export type UpdateCompletionSkusPayload = {
   is_final?: boolean;
   completion_skus: SkuCompletionQty[];
 };
+export type UpdateTallyVoucherPayload = {
+  tally_voucher_no: string;
+};
+
 export type UpdateSentSkusPayload = {
   is_final?: boolean; // optional, as discussed
   sent_skus: {
@@ -58,17 +62,17 @@ export class TicketServices {
   }
 
   // Update the 'body' type to allow FormData
-public static createTicket(body: FormData): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/project/ticket/ticket-creation",
-    body: body, // body is now the FormData object containing JSON string + files
-    errors: {
-      403: `Ticket already exists.`,
-      500: `Internal server error.`,
-    },
-  });
-}
+  public static createTicket(body: FormData): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/project/ticket/ticket-creation",
+      body: body, // body is now the FormData object containing JSON string + files
+      errors: {
+        403: `Ticket already exists.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
   // Required structural change in your TicketServices class:
 
   public static getTickets(): CancelablePromise<any> {
@@ -248,11 +252,27 @@ public static createTicket(body: FormData): CancelablePromise<any> {
       },
     });
   }
+  public static updateTallyVoucher(
+    ticketId: number,
+    body: UpdateTallyVoucherPayload,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/update-tally-voucher/${ticketId}`,
+      body,
+      errors: {
+        400: `Invalid voucher or ticket type`,
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
+      },
+    });
+  }
 
   public static addFollowOn(
-    ticket_id:number,
-    body:{follow_on_remarks:string}
-  ): CancelablePromise<any>{
+    ticket_id: number,
+    body: { follow_on_remarks: string },
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: `/project/ticket/ticket-add-follow-on/${ticket_id}`,
@@ -263,7 +283,5 @@ public static createTicket(body: FormData): CancelablePromise<any> {
         500: `Internal server error.`,
       },
     });
-
-
   }
 }

@@ -12,7 +12,7 @@ import {
   TableRow,
   TableHead,
   TableBody,
-  TableCell
+  TableCell,
 } from "@/components/ui/table";
 
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,7 +32,6 @@ type GateEntry = {
   document_remarks?: string;
   process_type?: string;
   purchase_booking_number?: string | null;
- 
 };
 
 export default function GateEntryList({
@@ -49,8 +48,20 @@ export default function GateEntryList({
   entries?: GateEntry[];
   isLoading?: boolean;
   page?: number;
-  activeTab?: "pending" | "invoice-uploaded" |"challan-uploaded" | "grn-uploaded" | "closed";
-  setActiveTab?: (tab: "pending" | "invoice-uploaded" |"challan-uploaded" | "grn-uploaded" | "closed") => void;
+  activeTab?:
+    | "pending"
+    | "invoice-uploaded"
+    | "challan-uploaded"
+    | "grn-uploaded"
+    | "closed";
+  setActiveTab?: (
+    tab:
+      | "pending"
+      | "invoice-uploaded"
+      | "challan-uploaded"
+      | "grn-uploaded"
+      | "closed",
+  ) => void;
   total_count?: number;
   totalPages?: number;
   setPage?: (p: number) => void;
@@ -63,43 +74,50 @@ export default function GateEntryList({
 
   // 🔃 SORTING (asc / desc)
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
-  
-
- 
-  
-
 
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
   // ----------------------------------------------
- const filteredEntries = useMemo(() => {
-  let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
+  const filteredEntries = useMemo(() => {
+    let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
 
-  // 🔍 SEARCH FILTER ONLY
-  if (searchText.trim() !== "") {
-    const t = searchText.toLowerCase();
-    list = list.filter((e) => {
-      return (
-        String(e.vendor_name || "").toLowerCase().includes(t) ||
-        String(e.parcel_name || "").toLowerCase().includes(t) ||
-        String(e.bill_no || "").toLowerCase().includes(t) ||
-        String(e.po_number || "").toLowerCase().includes(t) ||
-        String(e.gate_entry_no || "").toLowerCase().includes(t) ||
-        String(e.id || "").toLowerCase().includes(t)
-      );
+    // 🔍 SEARCH FILTER ONLY
+    if (searchText.trim() !== "") {
+      const t = searchText.toLowerCase();
+      list = list.filter((e) => {
+        return (
+          String(e.vendor_name || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.parcel_name || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.bill_no || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.po_number || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.gate_entry_no || "")
+            .toLowerCase()
+            .includes(t) ||
+          String(e.id || "")
+            .toLowerCase()
+            .includes(t)
+        );
+      });
+    }
+
+    // 🔽 SORT
+    list.sort((a, b) => {
+      const da = new Date(a.created_at || 0).getTime();
+      const db = new Date(b.created_at || 0).getTime();
+
+      return sortOrder === "asc" ? da - db : db - da;
     });
-  }
 
-  // 🔽 SORT
-  list.sort((a, b) => {
-    if (sortOrder === "asc") return (a.id || 0) - (b.id || 0);
-    return (b.id || 0) - (a.id || 0);
-  });
-
-  return list;
-}, [entries, searchText, sortOrder]);
-
-  
+    return list;
+  }, [entries, searchText, sortOrder]);
 
   // small helpers
   const poUploadedIndicator = (poNumber?: string | null) =>
@@ -126,7 +144,10 @@ export default function GateEntryList({
         </div>
 
         <div className="flex gap-2 w-full sm:w-auto">
-          <Button className="w-full sm:w-auto" onClick={() => router.push("/procurement/add-gate-entry")}>
+          <Button
+            className="w-full sm:w-auto"
+            onClick={() => router.push("/procurement/add-gate-entry")}
+          >
             + Add Gate Entry
           </Button>
 
@@ -138,60 +159,57 @@ export default function GateEntryList({
 
       {/* TABS */}
       <div className="flex gap-2 mb-4 flex-wrap">
+        <Button
+          variant={activeTab === "pending" ? "default" : "outline"}
+          onClick={() => {
+            setActiveTab("pending");
+            setPage(1);
+          }}
+        >
+          Parcel Identification Pending (
+          {activeTab === "pending" ? total_count : ""})
+        </Button>
 
-<Button
-  variant={activeTab === "pending" ? "default" : "outline"}
-  onClick={() => {
-    setActiveTab("pending");
-    setPage(1);
-  }}
->
-  Parcel Identification Pending ({activeTab === "pending" ? total_count : ""})
-</Button>
+        <Button
+          variant={activeTab === "invoice-uploaded" ? "default" : "outline"}
+          onClick={() => {
+            setActiveTab("invoice-uploaded");
+            setPage(1);
+          }}
+        >
+          GRN Pending ({activeTab === "invoice-uploaded" ? total_count : ""})
+        </Button>
+        <Button
+          variant={activeTab === "challan-uploaded" ? "default" : "outline"}
+          onClick={() => {
+            setActiveTab("challan-uploaded");
+            setPage(1);
+          }}
+        >
+          Challan Pending ({activeTab === "challan-uploaded" ? total_count : ""})
+        </Button>
 
-<Button
-  variant={activeTab === "invoice-uploaded" ? "default" : "outline"}
-  onClick={() => {
-    setActiveTab("invoice-uploaded");
-    setPage(1);
-  }}
->
-  GRN Pending ({activeTab === "invoice-uploaded" ? total_count : ""})
-</Button>
-<Button
-variant={activeTab === "challan-uploaded" ?"default": "outline"}
-onClick={()=>{
-  setActiveTab("challan-uploaded")
-  setPage(1);
+        <Button
+          variant={activeTab === "grn-uploaded" ? "default" : "outline"}
+          onClick={() => {
+            setActiveTab("grn-uploaded");
+            setPage(1);
+          }}
+        >
+          Purchase Booking Pending (
+          {activeTab === "grn-uploaded" ? total_count : ""})
+        </Button>
 
-}}
->
-  Challan Pending ({activeTab === "challan-uploaded" ? total_count : ""})
-
-</Button>
-
-<Button
-  variant={activeTab === "grn-uploaded" ? "default" : "outline"}
-  onClick={() => {
-    setActiveTab("grn-uploaded");
-    setPage(1);
-  }}
->
-  Purchase Booking Pending ({activeTab === "grn-uploaded" ? total_count : ""})
-</Button>
-
-<Button
-  variant={activeTab === "closed" ? "default" : "outline"}
-  onClick={() => {
-    setActiveTab("closed");
-    setPage(1);
-  }}
->
-  Closed ({activeTab === "closed" ? total_count : ""})
-</Button>
-
-</div>
-
+        <Button
+          variant={activeTab === "closed" ? "default" : "outline"}
+          onClick={() => {
+            setActiveTab("closed");
+            setPage(1);
+          }}
+        >
+          Closed ({activeTab === "closed" ? total_count : ""})
+        </Button>
+      </div>
 
       {/* FILTER BAR */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5 items-start sm:items-center">
@@ -226,7 +244,7 @@ onClick={()=>{
               <TableHead>Name on Parcel</TableHead>
               <TableHead>No. Of Cartons</TableHead>
               <TableHead>Bill No</TableHead>
-              
+
               <TableHead>Invoice Status</TableHead>
               <TableHead>GRN Status</TableHead>
               <TableHead>PB Status</TableHead>
@@ -261,31 +279,47 @@ onClick={()=>{
                     <TableCell>{e.parcel_name || "—"}</TableCell>
                     <TableCell>{e.no_of_packets ?? "—"}</TableCell>
                     <TableCell>{e.bill_no || "—"}</TableCell>
-                    
-                    <TableCell title={e.po_number ? "PO uploaded" : "PO not uploaded"}>
+
+                    <TableCell
+                      title={e.po_number ? "PO uploaded" : "PO not uploaded"}
+                    >
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                          e.po_number
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                         }`}
                       >
                         {poUploadedIndicator(e.po_number)}
                       </span>
                     </TableCell>
 
-                    <TableCell title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}>
+                    <TableCell
+                      title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}
+                    >
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                          e.grn_number
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                         }`}
                       >
                         {grnUploadedIndicator(e.grn_number)}
                       </span>
                     </TableCell>
 
-                    <TableCell title={e.puchase_booking_number ? "GRN uploaded" : "GRN not uploaded"}>
+                    <TableCell
+                      title={
+                        e.puchase_booking_number
+                          ? "GRN uploaded"
+                          : "GRN not uploaded"
+                      }
+                    >
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          e.purchase_booking_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                          e.purchase_booking_number
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                         }`}
                       >
                         {pbUploadedIndicator(e.grn_number)}
@@ -300,7 +334,10 @@ onClick={()=>{
 
                 {filteredEntries.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={COLUMN_COUNT} className="text-center py-6 text-gray-500">
+                    <TableCell
+                      colSpan={COLUMN_COUNT}
+                      className="text-center py-6 text-gray-500"
+                    >
                       No entries found
                     </TableCell>
                   </TableRow>
@@ -346,30 +383,43 @@ onClick={()=>{
                   </div>
                 </div>
                 <div>
-                    <div className="text-sm text-muted-foreground">Inward-Type</div>
-                    <div className="font-semibold text-lg">{e.process_type}</div>
-                  </div>
+                  <div className="text-sm text-muted-foreground">Inward-Type</div>
+                  <div className="font-semibold text-lg">{e.process_type}</div>
+                </div>
 
                 <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
                   <div>
-                    <span className="font-semibold">Vendor:</span> {e.vendor_name || "—"}
+                    <span className="font-semibold">Vendor:</span>{" "}
+                    {e.vendor_name || "—"}
                   </div>
                   <div>
-                    <span className="font-semibold">Name on parcel:</span> {e.parcel_name || "—"}
+                    <span className="font-semibold">Name on parcel:</span>{" "}
+                    {e.parcel_name || "—"}
                   </div>
 
                   <div className="flex items-center justify-between mt-2">
                     <div>
-                      <div><span className="font-semibold">PO No:</span> {e.po_number || "—"}</div>
-                      <div><span className="font-semibold">Grn No:</span> {e.grn_number || "—"}</div>
-                      <div><span className="font-semibold">Pb No:</span> {e.purchase_booking_number || "—"}</div>
+                      <div>
+                        <span className="font-semibold">PO No:</span>{" "}
+                        {e.po_number || "—"}
+                      </div>
+                      <div>
+                        <span className="font-semibold">Grn No:</span>{" "}
+                        {e.grn_number || "—"}
+                      </div>
+                      <div>
+                        <span className="font-semibold">Pb No:</span>{" "}
+                        {e.purchase_booking_number || "—"}
+                      </div>
                     </div>
 
                     <div className="flex flex-col items-end space-y-1">
                       <div>
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                            e.po_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
                           }`}
                         >
                           {poUploadedIndicator(e.po_number)}
@@ -378,7 +428,9 @@ onClick={()=>{
                       <div>
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                            e.grn_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
                           }`}
                         >
                           {grnUploadedIndicator(e.grn_number)}
@@ -388,7 +440,9 @@ onClick={()=>{
                       <div>
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                            e.grn_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
                           }`}
                         >
                           {pbUploadedIndicator(e.purchase_booking_number)}
@@ -398,7 +452,8 @@ onClick={()=>{
                   </div>
 
                   <div className="mt-2">
-                    <span className="font-semibold">Remarks:</span> {e.remarks || e.document_remarks || "—"}
+                    <span className="font-semibold">Remarks:</span>{" "}
+                    {e.remarks || e.document_remarks || "—"}
                   </div>
                 </div>
               </div>

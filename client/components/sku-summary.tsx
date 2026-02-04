@@ -128,9 +128,9 @@ export function SkuSummary({
     const total = {
       priority_qty: 0,
       days_gt_45: 0,
-      days_30_45: 0,
-      days_15_30: 0,
-      days_5_15: 0,
+      days_21_45: 0,
+      days_11_20: 0,
+      days_5_10: 0,
       days_lt_5: 0,
       grand_total: 0,
       available_qty: 0,
@@ -143,9 +143,9 @@ export function SkuSummary({
     filteredData.forEach((row) => {
       total.priority_qty += (row as any).priority_qty || 0;
       total.days_gt_45 += row.days_gt_45 || 0;
-      total.days_30_45 += row.days_30_45 || 0;
-      total.days_15_30 += row.days_15_30 || 0;
-      total.days_5_15 += row.days_5_15 || 0;
+      total.days_21_45 += row.days_21_45 || 0;
+      total.days_11_20 += row.days_11_20 || 0;
+      total.days_5_10 += row.days_5_10 || 0;
       total.days_lt_5 += row.days_lt_5 || 0;
       total.grand_total += row.grand_total || 0;
       total.available_qty += row.available_qty || 0;
@@ -275,13 +275,13 @@ export function SkuSummary({
               {"> 45 days"}
             </TableHead>
             <TableHead className="text-right font-bold text-orange-600 sticky top-[50px] z-20 bg-background">
-              30-45 days
+              21-45 days
             </TableHead>
             <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
-              15-30 days
+              11-20 days
             </TableHead>
             <TableHead className="text-right font-bold sticky top-[50px] z-20 bg-background">
-              5-15 days
+              5-10 days
             </TableHead>
             <TableHead className="text-right font-bold sticky top-[50px]  z-20 bg-background">
               &lt; 5 days
@@ -319,10 +319,10 @@ export function SkuSummary({
               {totals.days_gt_45}
             </TableHead>
             <TableHead className="text-right text-orange-600">
-              {totals.days_30_45}
+              {totals.days_21_45}
             </TableHead>
-            <TableHead className="text-right">{totals.days_15_30}</TableHead>
-            <TableHead className="text-right">{totals.days_5_15}</TableHead>
+            <TableHead className="text-right">{totals.days_11_20}</TableHead>
+            <TableHead className="text-right">{totals.days_5_10}</TableHead>
             <TableHead className="text-right">{totals.days_lt_5}</TableHead>
             <TableHead className="text-right">{totals.grand_total}</TableHead>
             <TableHead className="text-right text-primary">
@@ -466,20 +466,20 @@ export function SkuSummary({
                 <TableCell
                   className={cn(
                     "text-right",
-                    row.days_30_45 > 0 && "font-bold text-orange-600",
+                    row.days_21_45 > 0 && "font-bold text-orange-600",
                   )}
                 >
-                  {row.days_30_45 || "-"}
+                  {row.days_21_45 || "-"}
                 </TableCell>
 
                 <TableCell
-                  className={cn("text-right", row.days_15_30 > 0 && "font-medium")}
+                  className={cn("text-right", row.days_11_20 > 0 && "font-medium")}
                 >
-                  {row.days_15_30 || "-"}
+                  {row.days_11_20 || "-"}
                 </TableCell>
 
                 <TableCell className="text-right text-muted-foreground">
-                  {row.days_5_15 || "-"}
+                  {row.days_5_10 || "-"}
                 </TableCell>
 
                 <TableCell className="text-right text-muted-foreground">
