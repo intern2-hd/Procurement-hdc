@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 import { 
   Plus, RefreshCcw, Clock, User as UserIcon, Calendar, 
   Hash, FileText, X, Eye, UserPlus, Search, ExternalLink, Settings2, MessageSquare,
-  Layers
+  Layers,
+  AlertCircle
 } from "lucide-react";
 import { toast } from "sonner";
 import { SocialTicketServices } from "@/middleware/services/project-house/SocialTicketServices";
 import { User } from "@/middleware/models/User";
+import { formatDateGlobal } from "../ui/GlobalDateFormat";
 
 interface SocialTicket {
   id: number;
@@ -82,6 +84,14 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
       default: return "text-blue-600 bg-blue-50 dark:bg-blue-900/20 dark:text-blue-400 border-blue-200 dark:border-blue-800";
     }
   };
+
+  const isOverdue = (deadline: string | undefined) => {
+  if (!deadline) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0); // Reset time to compare only dates
+  const deadlineDate = new Date(deadline);
+  return deadlineDate < today;
+};
 
   return (
     <div className="w-full space-y-6 bg-white dark:bg-gray-900 p-4 md:p-8 rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm transition-colors">
@@ -214,21 +224,61 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
                     </div>
                   </td>
 
-                  <td className="px-6 py-5">
-                    <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center gap-1.5 text-[10px] text-gray-400">
-                        <Clock size={10} />
-                        <span>Created: {new Date(ticket.created_at).toLocaleDateString()}</span>
-                      </div>
-                      <div 
-                        onClick={(e) => { e.stopPropagation(); setUpdatingId(ticket.id); setEditType("deadline"); }}
-                        className="flex items-center gap-1.5 text-xs font-bold text-orange-600 cursor-pointer hover:underline"
-                      >
-                        <Calendar size={12} />
-                        <span>Due: {ticket.deadline_date ? new Date(ticket.deadline_date).toLocaleDateString() : "Set Date"}</span>
-                      </div>
-                    </div>
-                  </td>
+                 <td className="px-6 py-5">
+  <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
+    {/* 1. Created Date */}
+    <div className="flex items-center gap-1.5 text-[10px] text-gray-500">
+      <Clock size={10} />
+      <span>Created: {formatDateGlobal(ticket.created_at)}</span>
+    </div>
+    
+    {/* 2. Due Date with Fixed Integer Comparison */}
+    {(() => {
+      if (!ticket.deadline_date) {
+        return (
+          <div 
+            onClick={(e) => { e.stopPropagation(); setUpdatingId(ticket.id); setEditType("deadline"); }}
+            className="flex items-center gap-1.5 text-xs font-bold text-orange-600 cursor-pointer hover:underline"
+          >
+            <Calendar size={12} />
+            <span>Set Date</span>
+          </div>
+        );
+      }
+
+      // Create a comparison number for "Today" (e.g., 20260204)
+      const now = new Date();
+      const todayNum = parseInt(
+        `${now.getFullYear()}${(now.getMonth() + 1).toString().padStart(2, '0')}${now.getDate().toString().padStart(2, '0')}`
+      );
+
+      // Create a comparison number for the "Deadline" (e.g., 20260208)
+      // We split the string 'YYYY-MM-DD' to avoid any timezone shifts
+      const [year, month, day] = ticket.deadline_date.split('-').map(Number);
+      const deadlineNum = parseInt(
+        `${year}${month.toString().padStart(2, '0')}${day.toString().padStart(2, '0')}`
+      );
+
+      // LATE logic: Only TRUE if Today is strictly GREATER than the Deadline
+      const isLate = todayNum > deadlineNum && !["Completed", "Cancelled"].includes(ticket.status);
+
+      return (
+        <div 
+          onClick={(e) => { e.stopPropagation(); setUpdatingId(ticket.id); setEditType("deadline"); }}
+          className={`flex items-center gap-1.5 text-xs font-bold cursor-pointer hover:underline transition-colors ${
+            isLate 
+              ? "text-red-600 dark:text-red-400 animate-pulse font-black" 
+              : "text-black-400 dark:text-orange-400"
+          }`}
+        >
+          <Calendar size={12} />
+          <span>Due: {formatDateGlobal(ticket.deadline_date)}</span>
+          {isLate && <AlertCircle size={10} className="ml-1" />}
+        </div>
+      );
+    })()}
+  </div>
+</td>
 
                   <td className="px-6 py-5">
                     <div 
