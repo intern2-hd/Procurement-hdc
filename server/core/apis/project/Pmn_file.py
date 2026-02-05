@@ -405,6 +405,13 @@ def generate_customization_excel(user_id, user_role, ticket_id):
         if not ticket:
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
+        channel = (ticket.channel or "").strip()
+        print("channeltype ",channel)
+
+        is_offline_order = channel == "Offline-Order"
+        is_promotional = channel == "Promotional"
+    
+
         # Ensure we only process customization tickets if needed
         # if ticket.ticket_type != "Customization":
         #     return APIResponse.respond({"message": "This ticket is not a customization type"}, 400)
@@ -420,7 +427,11 @@ def generate_customization_excel(user_id, user_role, ticket_id):
             file_path="GENERATED_FROM_CUSTOMIZATION",
             original_filename=f"Customization_{ticket.project_id}_Export.xlsx",
             uploaded_by=user_id,
-            external_no=PmnFile.generateCustom_next_external_no(), 
+            external_no=(
+    PmnFile.generateCustom_next_external_no()
+    if is_offline_order
+    else PmnFile.generate_next_external_no()
+), 
             remarks=ticket.remarks
         )
         db.session.add(new_file_record)
@@ -470,7 +481,7 @@ def generate_customization_excel(user_id, user_role, ticket_id):
                 "HAIR",                                      
                 "INR",                                       
                 "999999",                                    
-                "Offline Orders",                              # Site Location identified as Custom
+                "Promotional" if is_promotional else "Offline Orders",                              # Site Location identified as Custom
                 "", "", "",                                  
                 "",                                   
                 ticket.customer_name or "",                  

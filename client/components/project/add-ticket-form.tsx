@@ -52,6 +52,8 @@ const channelTypes = [
   { label: "Hamleys-Stores", value: "Hamleys-Stores" },
   { label: "Export-orders", value: "Export-orders" },
   { label: "Amazon-Exports", value: "Amazon-Exports" },
+  {label: "Promotional", value:"Promotional"},
+  {label: "Offline-Order",value:"Offline-Order"},
   { label: "Other", value: "Other" },
 ];
 
@@ -535,7 +537,9 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                     </div>
 
                     {/* Channel (Visible only for Bulk) */}
-                    {currentTicketType === "Bulk" && (
+                    {["Bulk","Customization"].includes(
+                      currentTicketType,
+                    ) && (
                       <div>
                         <label className="block text-sm font-medium text-gray-900 dark:text-white">
                           Channel *
