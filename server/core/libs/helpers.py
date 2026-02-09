@@ -2214,6 +2214,131 @@ def send_pendency_update_email(
         return False
 
 
+
+def extract_pincode_and_city(address: str):
+    """
+    Extracts pincode and city from address string.
+    Example: 'Daimlerstrasse 25 85748 GARCHING BEI MÜNCHEN'
+    """
+    pincode = None
+    city = None
+    if not address:
+        return pincode, city
+
+    # Look for 5-6 digit codes followed by the city name
+    match = re.search(r'(\d{5,6})\s+(.*)', str(address))
+    if match:
+        pincode = match.group(1)
+        city = match.group(2).strip()
+
+    return pincode, city
+
+def extract_export_order_data(download_url: str):
+    response = requests.get(download_url)
+    response.raise_for_status()
+    excel_file = BytesIO(response.content)
+
+    df = pd.read_excel(excel_file, sheet_name=0, header=None)
+    df = df.fillna("")
+    text_matrix = df.astype(str)
+
+    header_data = {}
+    items = []
+
+    for i, row in text_matrix.iterrows():
+        row_list = row.tolist()
+        row_text = " ".join(row_list).upper()
+
+        # 1. Invoice Metadata
+        if "PI.NO" in row_text:
+            header_data["invoice_no"] = row_list[7].strip()
+        if "DATE" in row_text:
+            header_data["invoice_date"] = row_list[5].strip()
+
+        # 2. Names
+        if "CONSIGNEE / BUYER" in row_text:
+            header_data["ship_name"] = row_list[4].strip() 
+        if "NAME" in row_text and i < 10:
+            header_data["buyer_name"] = row_list[4].strip()
+
+        # 3. FIXED: Address Extraction
+        if "INVOICE ADDRESS" in row_text:
+            # Combine company name (current row) + address details (row below)
+            company_line = row_list[4].strip()
+            detail_line = text_matrix.iloc[i+1, 4].strip()
+            full_bill = f"{company_line}\n{detail_line}"
+            header_data["bill_address"] = full_bill
+            
+            pin, city = extract_pincode_and_city(detail_line)
+            header_data["bill_pincode"] = pin
+            # Clean city: Remove VAT/Tax ID patterns
+            header_data["bill_city"] = city.split(',')[0].strip() if city else None
+            
+        if "DELIVERY ADDRESS" in row_text:
+            # FIXED: Per debug, address is in the SAME row at index 4
+            ship_addr_raw = row_list[4].strip()
+            header_data["ship_address"] = ship_addr_raw
+            
+            # Find pincode/city in the multiline block
+            lines = ship_addr_raw.split('\n')
+            for line in lines:
+                pin, city = extract_pincode_and_city(line)
+                if pin:
+                    header_data["ship_pincode"] = pin
+                    header_data["ship_city"] = city.strip()
+                    break
+
+        # 4. Contacts
+        if "PHONE" in row_text:
+            phone_val = row_list[4].strip()
+            if phone_val and not phone_val.startswith("+91"):
+                header_data["bill_phone"] = phone_val
+                header_data["ship_phone"] = phone_val
+
+        if "COUNTRY OF FINAL DESTINATION" in row_text:
+            country = row_list[4].strip()
+            header_data["ship_country"] = country
+            header_data["bill_country"] = country
+            header_data["ship_state"] = country 
+            header_data["bill_state"] = country
+
+        if "EMAIL ADDRESS" in row_text:
+            header_data["bill_email"] = row_list[4].strip()
+
+    # 5. Item Extraction (Columns: 3=Style, 6=Qty, 7=Rate)
+    item_header_idx = None
+    for i, row in text_matrix.iterrows():
+        if "STYLE NO" in " ".join(row).upper():
+            item_header_idx = i
+            break
+
+    if item_header_idx is not None:
+        for i in range(item_header_idx + 1, len(text_matrix)):
+            row_vals = text_matrix.iloc[i].tolist()
+            style_no = str(row_vals[3]).strip()
+            
+            if not style_no or style_no.lower() in ["nan", ""] or "TOTAL" in style_no.upper():
+                continue
+            
+            try:
+                qty = int(float(str(row_vals[6]).strip()))
+                # Strip Euro symbol for calculation
+                rate_raw = str(row_vals[7]).replace('€','').replace(',','').strip()
+                rate = float(rate_raw)
+                
+                items.append({
+                    "style_no": style_no,
+                    "description": str(row_vals[2]).strip(),
+                    "hsn": str(row_vals[5]).strip(),
+                    "qty": qty,
+                    "rate": rate,
+                    "amount": qty * rate
+                })
+            except:
+                continue
+
+    return {"header_data": header_data, "items": items}
+
 #     df.columns = [col.strip() for col in df.columns]
 
 #     # Check for required SKU column

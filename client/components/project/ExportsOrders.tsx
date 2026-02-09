@@ -1,98 +1,142 @@
 "use client";
-import React, { useState } from "react";
-import { FileSpreadsheet, Upload, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { FileSpreadsheet, Upload, CheckCircle, Loader2, ExternalLink, FileText, Download } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { ExportOrderServices } from "@/middleware/services/project-house/ExportOrderServices";
 
 interface ExportsSectionProps {
   ticketId: number;
-  allSkus: any[];
-  ticketDeadline: string;
 }
 
 const ExportsOrderSection: React.FC<ExportsSectionProps> = ({ ticketId }) => {
   const [file, setFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadedFiles, setUploadedFiles] = useState<any[]>([]);
+  const [isLoadingList, setIsLoadingList] = useState(false);
+  const [generatingId, setGeneratingId] = useState<number | null>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (selectedFile) {
-      const ext = selectedFile.name.split(".").pop()?.toLowerCase();
-      if (ext !== "xlsx" && ext !== "xls" && ext !== "csv") {
-        toast.error("Please upload a valid Excel or CSV file");
-        return;
-      }
-      setFile(selectedFile);
+  useEffect(() => {
+    fetchExportFiles();
+  }, [ticketId]);
+
+  const fetchExportFiles = async () => {
+    setIsLoadingList(true);
+    try {
+      const response = await ExportOrderServices.getExportFileInfo(ticketId.toString());
+      setUploadedFiles(Array.isArray(response) ? response : []);
+    } catch (error) {
+      console.error("Failed to fetch files:", error);
+    } finally {
+      setIsLoadingList(false);
     }
   };
 
   const handleUpload = async () => {
     if (!file) return;
-
     setIsUploading(true);
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("ticket_id", ticketId.toString());
-
     try {
-      // Replace with your actual Export Service call
-      // await ExportServices.uploadExportOrders(formData);
-      
-      toast.success("Export orders Excel uploaded and processed successfully!");
+      const response = await ExportOrderServices.uploadExportOrderFile(ticketId.toString(), file);
+      toast.success(`Export processed successfully`);
       setFile(null);
-    } catch (error) {
-      console.error("Upload failed:", error);
-      toast.error("Failed to process Excel file. Check format and try again.");
+      fetchExportFiles(); 
+    } catch (error: any) {
+      toast.error(error?.body?.message || "Upload failed");
     } finally {
       setIsUploading(false);
     }
   };
 
-  return (
-    <Card className="border-l-4 border-l-orange-500 shadow-md dark:bg-zinc-900">
-      <CardHeader>
-        <CardTitle className="text-xl flex items-center gap-2 text-orange-600 dark:text-orange-400">
-          <FileSpreadsheet className="h-6 w-6" />
-          Exports Order Management
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-          <input
-            type="file"
-            id="export-excel-upload"
-            className="hidden"
-            accept=".xlsx, .xls, .csv"
-            onChange={handleFileChange}
-          />
-          <label
-            htmlFor="export-excel-upload"
-            className="cursor-pointer flex flex-col items-center gap-2"
-          >
-            <Upload className="h-10 w-10 text-zinc-400" />
-            <span className="text-sm font-medium text-zinc-600 dark:text-zinc-400">
-              {file ? file.name : "Click to select Export Excel File"}
-            </span>
-          </label>
-        </div>
+  const handleGenerateExcel = async (fileId: number) => {
+    setGeneratingId(fileId);
+    try {
+        // Pass the specific fileId here
+        await ExportOrderServices.generateExportExcel(fileId);
+        toast.success("Excel generated successfully");
+        fetchExportFiles(); 
+    } catch (error: any) {
+        toast.error("Generation failed");
+    } finally {
+        setGeneratingId(null);
+    }
+};
 
-        {file && (
-          <Button 
-            className="w-full bg-orange-600 hover:bg-orange-700 text-white"
-            onClick={handleUpload}
-            disabled={isUploading}
-          >
-            {isUploading ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <CheckCircle className="mr-2 h-4 w-4" />
-            )}
-            {isUploading ? "Processing Excel..." : "Confirm & Process Upload"}
-          </Button>
-        )}
-      </CardContent>
-    </Card>
+  return (
+    <div className="space-y-6">
+      <Card className="border-l-4 border-l-orange-500 shadow-md dark:bg-zinc-900">
+        <CardHeader>
+          <CardTitle className="text-xl flex items-center gap-2 text-orange-600 dark:text-orange-400">
+            <FileSpreadsheet className="h-6 w-6" />
+            Exports Order Management
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+            <input type="file" id="export-excel-upload" className="hidden" accept=".xlsx, .xls, .csv" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+            <label htmlFor="export-excel-upload" className="cursor-pointer flex flex-col items-center gap-2">
+              <Upload className="h-10 w-10 text-zinc-400" />
+              <span className="text-sm font-medium">{file ? file.name : "Click to select Export Excel File"}</span>
+            </label>
+          </div>
+          {file && (
+            <Button className="w-full bg-orange-600" onClick={handleUpload} disabled={isUploading}>
+              {isUploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle className="mr-2 h-4 w-4" />}
+              Process Upload
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="dark:bg-zinc-900">
+        <CardHeader><CardTitle className="text-lg font-semibold">Processed Files</CardTitle></CardHeader>
+        <CardContent>
+          {isLoadingList ? (
+            <div className="flex justify-center p-4"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>
+          ) : (
+            <div className="space-y-4">
+              {uploadedFiles.map((f) => (
+                <div key={f.id} className="flex flex-col p-4 border rounded-lg dark:border-zinc-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <FileText className="h-5 w-5 text-orange-600" />
+                      <div>
+                        <p className="text-sm font-bold">{f.external_order_number}</p>
+                        <p className="text-xs text-zinc-500">{f.original_filename}</p>
+                      </div>
+                    </div>
+                    <Button variant="ghost" size="sm" asChild>
+                      <a href={f.file_url} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4 mr-1"/> Proforma</a>
+                    </Button>
+                  </div>
+
+                  <div className="flex gap-2">
+                    {f.generated_excel_url ? (
+                      <Button variant="outline" size="sm" className="w-full border-green-600 text-green-600 hover:bg-green-50" asChild>
+                        <a href={f.generated_excel_url} target="_blank" rel="noreferrer">
+                          <Download className="h-4 w-4 mr-2" /> Download Generated Excel
+                        </a>
+                      </Button>
+                    ) : (
+                      <Button 
+                        variant="secondary" 
+                        size="sm" 
+                        className="w-full bg-zinc-100 dark:bg-zinc-800"
+                        onClick={() => handleGenerateExcel(f.id)}
+                        disabled={generatingId === f.id}
+                      >
+                        {generatingId === f.id ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <FileSpreadsheet className="h-4 w-4 mr-2" />}
+                        Generate Excel for Vinculum
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 };
 

@@ -50,7 +50,7 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
   const [editType, setEditType] = useState<"status" | "deadline" | "owner" | null>(null);
   const [userSearch, setUserSearch] = useState("");
 
-  const tabs = ["Raised", "Accepted", "Completed", "Cancelled"];
+  const tabs = ["Raised", "Accepted", "Completed","Closed", "Cancelled"];
 
   const filteredTickets = useMemo(() => {
     return tickets.filter(t => t.status.trim() === activeTab);
@@ -85,13 +85,7 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
     }
   };
 
-  const isOverdue = (deadline: string | undefined) => {
-  if (!deadline) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0); // Reset time to compare only dates
-  const deadlineDate = new Date(deadline);
-  return deadlineDate < today;
-};
+ 
 
   return (
     <div className="w-full space-y-6 bg-white dark:bg-gray-900 p-4 md:p-8 rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm transition-colors">
@@ -99,8 +93,8 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
       {/* Header Area */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 px-1">
         <div>
-          <h1 className="text-2xl font-extrabold text-gray-800 dark:text-white tracking-tight">Social Inbox</h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">Manage and track assigned social queries</p>
+          <h1 className="text-2xl font-extrabold text-gray-800 dark:text-white tracking-tight">Content Inbox</h1>
+          <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">Manage and track assigned content queries</p>
         </div>
         <div className="flex gap-3 relative">
           {/* Dynamic Column Settings Toggle */}

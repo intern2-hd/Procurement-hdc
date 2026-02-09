@@ -149,12 +149,19 @@ export default function PreviewSubTicket({
 
   const isSaving = statusUpdating === subTickets.project_id;
   const printableTypes = [
-    "Inventory",
-    "Pendency",
-    "Bulk",
-    "PMN",
-    "PMN-Customer-Query",
-    "Customization",
+   "Inventory",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
   ];
 
   const printableTicket = statusTickets.find((t) => t.project_id === viewTicketId);
@@ -448,7 +455,14 @@ export default function PreviewSubTicket({
           "Pendency",
           "Bulk",
           "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
           "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
           "Customization",
         ].includes(selectedTicket?.ticket_type || "") &&
         selectedTicket?.assigned_department === "Production";
@@ -493,12 +507,19 @@ export default function PreviewSubTicket({
       // );
 
       const printableTypes = [
-        "Inventory",
-        "Pendency",
-        "Bulk",
-        "PMN",
-        "PMN-Customer-Query",
-        "Customization",
+       "Inventory",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
       ];
       const isPrintable =
         printableTypes.includes(selectedTicket?.ticket_type || "") &&
@@ -1294,13 +1315,18 @@ export default function PreviewSubTicket({
           (t) => t.project_id === selectedCompletionTicketId,
         );
         const isCompletionTicket =
-          selectedTicket?.ticket_type === "Inventory" ||
-          selectedTicket?.ticket_type === "Pendency" ||
-          selectedTicket?.ticket_type === "PMN" ||
-          selectedTicket?.ticket_type === "PMN-Customer-Query" ||
-          selectedTicket?.ticket_type === "Order-Customer-Query" ||
-          selectedTicket?.ticket_type === "Customization-Customer-Query" ||
-          selectedTicket?.ticket_type === "Customization";
+            selectedTicket?.ticket_type === "Inventory" ||
+            selectedTicket?.ticket_type === "Pendency" ||
+            selectedTicket?.ticket_type === "PMN" ||
+            selectedTicket?.ticket_type === "Order" ||
+            selectedTicket?.ticket_type === "Gate-Pass(GP Returnable)" ||
+            selectedTicket?.ticket_type === "Gate-Pass-Customer-Query" ||
+            selectedTicket?.ticket_type === "NPD" ||
+            selectedTicket?.ticket_type === "NPD-Customer-Query" ||
+            selectedTicket?.ticket_type === "PMN-Customer-Query" ||
+            selectedTicket?.ticket_type === "Order-Customer-Query" ||
+            selectedTicket?.ticket_type === "Customization-Customer-Query" ||
+            selectedTicket?.ticket_type === "Customization";
         const isLocked = Boolean(selectedTicket?.is_locked);
 
         return (

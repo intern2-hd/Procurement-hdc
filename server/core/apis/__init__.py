@@ -68,6 +68,7 @@ from core.apis.project.Amazon_file_processing import Amazon_file_processing_reso
 from core.apis.project.Pmn_file import Pmn_file_processing_resources
 from core.apis.project.Hamleys_file_processing import Hamleys_file_processing_resources
 from core.apis.project.Social_Ticket import social_ticket_resources
+from core.apis.project.Export_Order import Export_Order_File_Processing
 
 
 ALL_API_ROUTES = [
@@ -119,5 +120,6 @@ ALL_API_ROUTES = [
     (Amazon_file_processing_resources,"/project/amazon"),
     (Pmn_file_processing_resources,"/project/pmn"),
     (Hamleys_file_processing_resources,"/project/hamleys"),
-    (social_ticket_resources,"/project/socialTicket")
+    (social_ticket_resources,"/project/socialTicket"),
+    (Export_Order_File_Processing,"/project/exportOrder")
 ]

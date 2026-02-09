@@ -107,6 +107,10 @@ class Ticket(db.Model):
     customer_address = db.Column(db.String(1000), nullable=True)
     customer_pincode = db.Column(db.String(20), nullable=True)
     customer_phone = db.Column(db.String(20), nullable=True)
+     
+    # ✅ Add Currency field for Export Orders
+    # Default is set to None or 'INR' depending on your preference
+    currency = db.Column(db.String(50), nullable=True)
 
     # Relationships (Existing fields)
     sku = db.relationship("Product")

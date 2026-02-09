@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { AmazonFbaServices } from "@/middleware/services/project-house/AmazonServices";
 import { Button } from "@/components/ui/button";
 import AmazonPrintLabelDialog from "@/components/ui/amazonPrintLabel";
+import { toast } from "sonner";
+import { CheckCircle, Loader2, ExternalLink, Lock, ArrowRight, ShieldCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
 
 export default function AmazonFBASection({
   ticketId,
@@ -20,6 +23,10 @@ export default function AmazonFBASection({
   const [uploadingBoxPdf, setUploadingBoxPdf] = useState(false);
   const [uploadingLabelPdf, setUploadingLabelPdf] = useState(false);
   const [generatingExcel, setGeneratingExcel] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+
+
+  const router = useRouter();
 
   // -------------------------------------------------------------
   // Load Amazon FBA file
@@ -38,7 +45,7 @@ export default function AmazonFBASection({
 
   useEffect(() => {
     loadAmazonFile();
-  }, []);
+  }, [ticketId]);
 
   // -------------------------------------------------------------
   // Upload Amazon Excel
@@ -50,7 +57,10 @@ export default function AmazonFBASection({
     setUploadingExcel(true);
     try {
       await AmazonFbaServices.uploadAmazonFile(ticketId, file);
+      toast.success("Excel uploaded successfully");
       await loadAmazonFile();
+    } catch (error) {
+      toast.error("Upload failed");
     } finally {
       setUploadingExcel(false);
     }
@@ -69,6 +79,7 @@ export default function AmazonFBASection({
         fileData.file_id,
         file
       );
+      toast.success("Challan uploaded");
       await loadAmazonFile();
     } finally {
       setUploadingChallan(false);
@@ -88,6 +99,7 @@ export default function AmazonFBASection({
         fileData.file_id,
         file
       );
+      toast.success("Box PDF uploaded");
       await loadAmazonFile();
     } finally {
       setUploadingBoxPdf(false);
@@ -107,6 +119,7 @@ export default function AmazonFBASection({
         fileData.file_id,
         file
       );
+      toast.success("Label PDF uploaded");
       await loadAmazonFile();
     } finally {
       setUploadingLabelPdf(false);
@@ -122,39 +135,82 @@ export default function AmazonFBASection({
     setGeneratingExcel(true);
     try {
       await AmazonFbaServices.generateAmazonExcel(fileData.file_id);
+      toast.success("Amazon Excel Generated");
       await loadAmazonFile();
+    } catch (error) {
+      toast.error("Generation failed");
     } finally {
       setGeneratingExcel(false);
     }
   };
 
   // -------------------------------------------------------------
+  // Approve and Close Ticket
+  // -------------------------------------------------------------
+  const handleApprovalAndClose = async () => {
+  if (!window.confirm("Are you sure you want to approve this shipment and close the ticket?")) return;
+  
+  setIsClosing(true);
+  try {
+    await AmazonFbaServices.closeTicket(ticketId);
+    
+    // 1. Show success message
+    toast.success("Shipment Approved and Ticket Closed");
+    
+    // 2. Redirect after a short delay so they can read the toast
+    setTimeout(() => {
+      router.push("/project-house/Tickets");
+    }, 1200); 
+
+  } catch (error) {
+    console.error("Closure Error:", error);
+    toast.error("Failed to close ticket. Please try again.");
+  } finally {
+    setIsClosing(false);
+  }
+};
+
+  // -------------------------------------------------------------
   // UI
   // -------------------------------------------------------------
   return (
     <div className="p-6 rounded-2xl border shadow bg-gray-50 dark:bg-gray-900">
-      <h2 className="text-2xl font-semibold mb-4">Amazon FBA Section</h2>
+      <div className="flex justify-between items-center mb-4">
+        <h2 className="text-2xl font-semibold">Amazon FBA Section</h2>
+        {fileData?.ticket_status === "Closed" && (
+          <span className="flex items-center gap-1 text-xs font-bold text-green-600 bg-green-100 px-2 py-1 rounded">
+            <Lock className="w-3 h-3" /> CLOSED
+          </span>
+        )}
+      </div>
 
       {loading && (
-        <p className="text-sm text-gray-500">Loading Amazon FBA data...</p>
+        <div className="flex items-center gap-2 text-sm text-gray-500">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading Amazon FBA data...
+        </div>
       )}
 
       {!loading && !fileData && (
-        <label className="flex flex-col space-y-2">
-          <span className="text-sm">Upload Amazon FBA Excel</span>
-          <input type="file" onChange={handleExcelUpload} />
-        </label>
+        <div className="flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl">
+           <label className="flex flex-col items-center space-y-4 cursor-pointer">
+            <span className="text-sm font-medium text-gray-600">Upload Amazon FBA Excel to start</span>
+            <div className="bg-orange-600 text-white px-4 py-2 rounded-lg hover:bg-orange-700 transition-colors">
+              {uploadingExcel ? "Uploading..." : "Select File"}
+            </div>
+            <input type="file" className="hidden" onChange={handleExcelUpload} disabled={uploadingExcel} />
+          </label>
+        </div>
       )}
 
       {!loading && fileData && (
         <div className="space-y-6">
 
           {/* FILE INFO */}
-          <div className="flex justify-between items-center p-3 bg-gray-200 rounded-lg">
-            <p className="font-medium">{fileData.original_filename}</p>
-            <Button asChild variant="outline">
-              <a href={fileData.file_url} target="_blank">
-                View Excel
+          <div className="flex justify-between items-center p-3 bg-gray-200 dark:bg-gray-800 rounded-lg">
+            <p className="font-medium text-sm truncate max-w-[200px]">{fileData.original_filename}</p>
+            <Button asChild variant="outline" size="sm">
+              <a href={fileData.file_url} target="_blank" rel="noreferrer">
+                <ExternalLink className="w-4 h-4 mr-1" /> View Excel
               </a>
             </Button>
           </div>
@@ -166,6 +222,7 @@ export default function AmazonFBASection({
               fileUrl={fileData.uploaded_pdf_url}
               uploading={uploadingChallan}
               onUpload={handleChallanUpload}
+              isClosed={fileData.ticket_status === "Closed"}
             />
           )}
 
@@ -175,6 +232,7 @@ export default function AmazonFBASection({
             fileUrl={fileData.fba_box_pdf_url}
             uploading={uploadingBoxPdf}
             onUpload={handleUploadBoxPdf}
+            isClosed={fileData.ticket_status === "Closed"}
           />
 
           {/* FBA LABEL PDF */}
@@ -183,60 +241,74 @@ export default function AmazonFBASection({
             fileUrl={fileData.fba_label_pdf_url}
             uploading={uploadingLabelPdf}
             onUpload={handleUploadLabelPdf}
+            isClosed={fileData.ticket_status === "Closed"}
           />
 
-          {/* AMAZON EXCEL */}
+          {/* AMAZON EXCEL & APPROVAL ACTION */}
           {fileData.uploaded_pdf_url && (
-            <div className="p-4 border bg-white rounded-lg">
-              {!fileData.generated_excel_url ? (
-                <Button
-                  onClick={handleGenerateAmazonExcel}
-                  disabled={generatingExcel}
-                >
-                  {generatingExcel ? "Generating…" : "Generate Amazon Excel"}
-                </Button>
-              ) : (
-                <Button asChild variant="outline">
-                  <a
-                    href={fileData.generated_excel_url}
-                    target="_blank"
+            <div className="p-4 border bg-white dark:bg-gray-800 rounded-lg space-y-4">
+               <div className="flex flex-wrap items-center justify-between gap-4">
+                {!fileData.generated_excel_url ? (
+                  <Button
+                    onClick={handleGenerateAmazonExcel}
+                    disabled={generatingExcel || fileData.ticket_status === "Closed"}
                   >
-                    Download Amazon Excel
-                  </a>
-                </Button>
-              )}
+                    {generatingExcel ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                    Generate Amazon Excel
+                  </Button>
+                ) : (
+                  <Button asChild variant="outline" className="border-orange-500 text-orange-600">
+                    <a href={fileData.generated_excel_url} target="_blank" rel="noreferrer">
+                      Download Amazon Excel
+                    </a>
+                  </Button>
+                )}
+
+                {/* APPROVAL BUTTON */}
+                {fileData.generated_excel_url && fileData.ticket_status !== "Closed" && (
+                    <Button 
+                      onClick={handleApprovalAndClose} 
+                      disabled={isClosing}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl px-6 group shadow-lg shadow-emerald-600/20 transition-all hover:scale-[1.02] active:scale-95"
+                    >
+                      {isClosing ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <ShieldCheck className="w-4 h-4 mr-2" />}
+                      Approve & Dispatch
+                      <ArrowRight className="w-3.5 h-3.5 ml-2 opacity-0 -translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 transition-all" />
+                    </Button>
+                  )}
+              </div>
             </div>
           )}
 
-          {/* PRINT LABEL */}
+          {/* PRINT LABEL ACTION */}
           {fileData.items?.length > 0 && (
             <div className="flex justify-end">
-              <Button onClick={() => setShowPrintDialog(true)}>
+              <Button onClick={() => setShowPrintDialog(true)} variant="secondary">
                 Print Labels
               </Button>
             </div>
           )}
 
           {/* ITEMS TABLE */}
-          <div className="overflow-auto border rounded-lg max-h-96">
+          <div className="overflow-auto border rounded-lg max-h-96 bg-white dark:bg-gray-800">
             <table className="w-full text-sm">
-              <thead className="bg-gray-300 sticky top-0">
+              <thead className="bg-gray-100 dark:bg-gray-700 sticky top-0">
                 <tr>
-                  <th className="px-3 py-2">SKU</th>
-                  <th className="px-3 py-2">FNSKU</th>
-                  <th className="px-3 py-2">ASIN</th>
-                  <th className="px-3 py-2">Shipped</th>
-                  <th className="px-3 py-2">COGS</th>
+                  <th className="px-3 py-2 text-left">SKU</th>
+                  <th className="px-3 py-2 text-left">FNSKU</th>
+                  <th className="px-3 py-2 text-left">ASIN</th>
+                  <th className="px-3 py-2 text-center">Shipped</th>
+                  <th className="px-3 py-2 text-right">COGS</th>
                 </tr>
               </thead>
               <tbody>
                 {fileData.items.map((item: any) => (
-                  <tr key={item.id}>
-                    <td className="px-3 py-2">{item.sku}</td>
-                    <td className="px-3 py-2">{item.fnsku}</td>
-                    <td className="px-3 py-2">{item.asin}</td>
-                    <td className="px-3 py-2">{item.shipped_qty}</td>
-                    <td className="px-3 py-2">{item.cogs}</td>
+                  <tr key={item.id} className="border-t dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                    <td className="px-3 py-2 font-mono text-xs">{item.sku}</td>
+                    <td className="px-3 py-2 text-xs">{item.fnsku}</td>
+                    <td className="px-3 py-2 text-xs">{item.asin}</td>
+                    <td className="px-3 py-2 text-center font-semibold">{item.shipped_qty}</td>
+                    <td className="px-3 py-2 text-right">₹{item.cogs}</td>
                   </tr>
                 ))}
               </tbody>
@@ -248,7 +320,7 @@ export default function AmazonFBASection({
       {/* PRINT LABEL DIALOG */}
       <AmazonPrintLabelDialog
         open={showPrintDialog}
-        onClose={setShowPrintDialog}
+        onClose={() => setShowPrintDialog(false)}
         items={fileData?.items || []}
         ticketId={ticketId}
         allSkus={allSkus}
@@ -257,35 +329,46 @@ export default function AmazonFBASection({
   );
 }
 
-/* ---------------- UPLOAD SECTION ---------------- */
+/* ---------------- UPLOAD SECTION COMPONENT ---------------- */
 function UploadSection({
   title,
   fileUrl,
   uploading,
   onUpload,
+  isClosed
 }: any) {
   return (
-    <div className="p-4 rounded-lg border bg-white space-y-3">
+    <div className="p-4 rounded-lg border bg-white dark:bg-gray-800 space-y-3">
       <h4 className="font-semibold text-sm">{title}</h4>
 
       {!fileUrl ? (
-        <input type="file" accept="application/pdf" onChange={onUpload} />
+        <input 
+          type="file" 
+          accept="application/pdf" 
+          onChange={onUpload} 
+          disabled={isClosed}
+          className="text-xs file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 disabled:opacity-50"
+        />
       ) : (
         <div className="flex items-center gap-3">
-          <Button asChild variant="outline">
-            <a href={fileUrl} target="_blank">
-              View
+          <Button asChild variant="outline" size="sm">
+            <a href={fileUrl} target="_blank" rel="noreferrer">
+              View PDF
             </a>
           </Button>
-          <label className="cursor-pointer text-xs text-gray-500">
-            Replace
-            <input type="file" hidden onChange={onUpload} />
-          </label>
+          {!isClosed && (
+            <label className="cursor-pointer text-xs text-blue-500 hover:underline">
+              Replace
+              <input type="file" hidden onChange={onUpload} accept="application/pdf" />
+            </label>
+          )}
         </div>
       )}
 
       {uploading && (
-        <span className="text-xs text-gray-500">Uploading…</span>
+        <div className="flex items-center gap-2 text-xs text-orange-500 animate-pulse">
+          <Loader2 className="w-3 h-3 animate-spin" /> Uploading…
+        </div>
       )}
     </div>
   );

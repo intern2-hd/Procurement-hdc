@@ -128,4 +128,22 @@ public static getGeneratedAmazonExcel(
         },
     });
 }
+
+public static closeTicket(
+    ticket_id: string
+): CancelablePromise<{
+    message: string;
+    excel_url: string;
+}> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/amazon/close/${ticket_id}`,
+        errors: {
+            500: "Internal Server Error",
+            404: "File ID not found",
+            400: "No items found to generate Excel",
+        },
+    });
+}
+
 }
