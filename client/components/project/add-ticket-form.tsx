@@ -116,6 +116,13 @@ const HAMLEYS_STORES = [
   { label: "RBL-HAMLEYS-JWD-MH", value: "15" },
   // Add more stores here...
 ];
+
+const CURRENCY_TYPES = [
+  { label: "Euro (€)", value: "Euro" },
+  { label: "USD ($)", value: "USD" },
+  { label: "GBP (£)", value: "GBP" },
+  { label: "INR (₹)", value: "INR" },
+];
 // Schema
 const ticketFormSchema = z.object({
   tickets: z
@@ -138,6 +145,7 @@ const ticketFormSchema = z.object({
         customer_address: z.string().optional(),
         customer_pincode: z.string().optional(),
         customer_phone: z.string().optional(),
+        currency: z.string().optional(),
       }),
     )
     .min(1, "At least one ticket is required"),
@@ -158,12 +166,14 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
           remarks: "",
           Assigned_department: "",
           channel: "",
+          currency: "",
           shipped_to_state_id: "",
           shipped_to_city: "",
           customer_name: "",
           customer_address: "",
           customer_pincode: "",
           customer_phone: "",
+
         },
       ],
     },
@@ -782,7 +792,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                         </div>
                       </div>
                     )}
-                    {/* Customization Specific Fields: Images & Voice */}
+                    
                     {/* Customization Specific Fields: Optional Images & Voice */}
                     {currentTicketType === "Customization" && (
                       <div className="col-span-4 mt-4 p-6 bg-purple-50/50 dark:bg-purple-900/10 rounded-2xl border border-purple-100 dark:border-purple-800 space-y-6">
@@ -1005,6 +1015,31 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                       </div>
                     )}
                   </div>
+
+                  {/* ✅ NEW: Currency Dropdown (Visible only for Export-orders) */}
+{currentChannelType === "Export-orders" && (
+  <div className="animate-in fade-in slide-in-from-top-1">
+    <label className="block text-sm font-medium text-gray-900 dark:text-white">
+      Order Currency *
+    </label>
+    <Controller
+      name={`tickets.${index}.currency`}
+      control={form.control}
+      render={({ field }) => (
+        <Combobox
+          options={CURRENCY_TYPES}
+          value={field.value || ""}
+          onChange={field.onChange}
+          placeholder="Select Currency"
+          className="w-full border-orange-500" // Highlight to show importance
+        />
+      )}
+    />
+    <p className="text-[10px] text-zinc-500 mt-1 flex items-center gap-1">
+      <Info className="w-3 h-3" /> This will be used for Excel generation.
+    </p>
+  </div>
+)}
 
                   {/* Add/Remove Buttons */}
                   <div className="flex justify-end mt-4">

@@ -335,11 +335,18 @@ export default function SKUCompletionQtyEditor({
   const canPrint = useMemo(() => {
     const printableTypes = [
       "Inventory",
-      "Pendency",
-      "Bulk",
-      "PMN",
-      "PMN-Customer-Query",
-      "Customization",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
     ];
     return printableTypes.includes(ticketType || "") || department === "Production";
   }, [ticketType, department]);
@@ -823,13 +830,18 @@ export default function SKUCompletionQtyEditor({
                     ? "Saving..."
                     : [
                           "Inventory",
-                          "Pendency",
-                          "Bulk",
-                          "PMN",
-                          "PMN-Customer-Query",
-                          "Order-Customer-Query",
-                          "Customization-Customer-Query",
-                          "Customization",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
                         ].includes(ticketType || "") || department === "Production"
                       ? "Confirm, Lock & Print"
                       : "Confirm & Lock Ticket"}

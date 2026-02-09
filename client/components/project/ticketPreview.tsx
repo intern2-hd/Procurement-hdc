@@ -382,11 +382,18 @@ export default function TicketPreview({
 
       const printableTypes = [
         "Inventory",
-        "Pendency",
-        "Bulk",
-        "PMN",
-        "PMN-Customer-Query",
-        "Customization",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
       ];
       const isPrintable =
         printableTypes.includes(selectedTicket?.ticket_type || "") &&

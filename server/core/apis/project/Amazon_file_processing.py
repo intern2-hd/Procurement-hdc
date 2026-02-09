@@ -42,6 +42,8 @@ from core.libs.helpers import extract_amazon_fba_rows,extract_amazon_pdf_fields,
 
 from core.models.Project.Ticket import Ticket
 
+from core.libs.helpers import get_ist_now
+
 
 
 Amazon_file_processing_resources = Blueprint("Amazon_file_processing_resources",__name__)
@@ -659,7 +661,31 @@ def upload_amazon_fba_label_pdf(user_id, user_role, file_id):
             message="Failed to upload FBA Label PDF"
         )
 
-    
+
+
+@Amazon_file_processing_resources.route("/close/<int:ticket_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def close_amazon_ticket(user_id, user_role, ticket_id):
+    try:
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+        
+        # Update status and log who closed it
+        ticket.status = "Completed"
+        ticket.updated_by = user_id
+        ticket.completion_date = get_ist_now()
+        
+        db.session.commit()
+        return APIResponse.respond({"message": "Ticket closed successfully"}, 200)
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e,
+            message="Failed to upload FBA Box PDF"
+        )
+
     
 
 
