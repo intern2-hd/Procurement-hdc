@@ -23,6 +23,43 @@ interface InventoryScorecard {
   zeros: number;
   total_metrics: number;
 }
+export interface ProductionRequirement {
+  sku: string;
+  name: string;
+
+  demand: number;
+  remaining: number;
+
+  available_stock: number;
+  net_required: number;
+
+  is_inhouse: boolean;
+  has_bom: boolean;
+}
+
+export interface BomTreeNode {
+  sku: string;
+  name: string;
+
+  level: string; // "L-1", "L-2"
+  uom: string | null;
+
+  qty_per_unit: number;
+  total_required: number;
+
+  available_stock: number;
+  net_required: number;
+}
+
+export interface MaterialRequirement {
+  sku: string;
+  name: string;
+  uom: string | null;
+  total_required: number;
+  available_stock: number;
+  net_required: number;
+}
+
 export interface BomComponent {
   component_sku: string;
   component_name: string;
@@ -323,6 +360,45 @@ export class DashboardService {
       url: "/api/dashboard/inventory/bundles",
       // Crucially, the 'query' object is now EMPTY (or not included)
       // as we don't want to send end_date, product_type, etc.
+    });
+  }
+
+  public static uploadBOMMaster(file: File): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/api/dashboard/production/upload-bom",
+      body: formData,
+    });
+  }
+  public static getProductionRequirements(): CancelablePromise<{
+    data: ProductionRequirement[];
+    warnings: { sku: string; reason: string }[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/production/sku-planning",
+    });
+  }
+
+  public static getBomTree(
+    sku: string,
+    netRequired?: number,
+  ): CancelablePromise<BomTreeNode[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/api/dashboard/production/bom-tree/${sku}`,
+      query: {
+        net_required: netRequired,
+      },
+    });
+  }
+
+  public static getAggregateMaterials(): CancelablePromise<MaterialRequirement[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/production/raw-materials",
     });
   }
 }

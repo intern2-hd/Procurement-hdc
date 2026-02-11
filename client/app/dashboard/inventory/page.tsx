@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useState, useCallback } from "react";
 import { format } from "date-fns";
 import { toast } from "sonner";
 
@@ -12,6 +12,8 @@ import {
   TrendingUp,
   ThumbsUp,
   Activity,
+  Package2,
+  AlertTriangle,
 } from "lucide-react";
 import {
   DashboardService,
@@ -37,6 +39,7 @@ import GapTicketCreatorModal from "@/components/GapTicketCreatorModal";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
+import TargetInventoryTable from "@/components/TargetInventoryTable";
 import { MultiSelect } from "@/components/ui/multi-select";
 import {
   Select,
@@ -223,7 +226,13 @@ const InventoryDashboardPage = () => {
   );
   const [thirtyDayScorecard, setThirtyDayScorecard] =
     useState<ScorecardData | null>(null);
-  const [activeTab, setActiveTab] = useState<"inventory" | "bundle">("inventory");
+  const [activeTab, setActiveTab] = useState<"inventory" | "bundle" | "production">(
+    "inventory",
+  );
+  const [productionWarnings, setProductionWarnings] = useState<
+    { sku: string; reason: string }[]
+  >([]);
+  const [isBOMUploadOpen, setIsBOMUploadOpen] = useState(false);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
@@ -481,6 +490,20 @@ const InventoryDashboardPage = () => {
     loadUsersAndProducts();
   }, []);
 
+  useEffect(() => {
+    if (activeTab === "production") {
+      setProductionWarnings([]);
+    }
+  }, [activeTab]);
+
+  const handleProductionWarnings = useCallback(
+    (warnings: { sku: string; reason: string }[]) => {
+      const uniq = Array.from(new Map(warnings.map((w) => [w.sku, w])).values());
+      setProductionWarnings(uniq);
+    },
+    [],
+  );
+
   const productLookupMap = React.useMemo(() => {
     return allProducts.reduce(
       (map, product) => {
@@ -734,34 +757,115 @@ const InventoryDashboardPage = () => {
   const currentData = cachedPages[currentPage]?.data || [];
 
   return (
-    <div>
+    <div className="p-6">
       <div className="flex items-center space-x-4 border-b mb-6">
         <h1 className="text-2xl font-bold">Inventory Management</h1>
-        <Button
-          variant="ghost"
-          onClick={() => setActiveTab("inventory")}
-          className={cn(
-            "font-semibold transition-colors rounded-b-none border-b-2",
-            activeTab === "inventory"
-              ? "text-primary border-primary"
-              : "text-muted-foreground border-transparent hover:border-muted",
-          )}
-        >
-          Inventory Dashboard
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => setActiveTab("bundle")}
-          className={cn(
-            "font-semibold transition-colors rounded-b-none border-b-2",
-            activeTab === "bundle"
-              ? "text-primary border-primary"
-              : "text-muted-foreground border-transparent hover:border-muted",
-          )}
-        >
-          Bundle Inventory
-        </Button>
+        {["inventory", "bundle", "production"].map((tab) => (
+          <Button
+            key={tab}
+            variant="ghost"
+            onClick={() => setActiveTab(tab as any)}
+            className={cn(
+              "font-semibold transition-colors rounded-b-none border-b-2 capitalize",
+              activeTab === tab
+                ? "text-primary border-primary"
+                : "text-muted-foreground border-transparent hover:border-muted",
+            )}
+          >
+            {tab === "production" ? "Production Plan" : `${tab} Dashboard`}
+          </Button>
+        ))}
       </div>
+
+      {activeTab === "production" && (
+        <div className="space-y-6">
+          {/* WARNING BANNER */}
+          {productionWarnings.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 p-4 rounded-lg flex items-start gap-3 shadow-sm max-h-40 overflow-y-auto">
+              <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 sticky top-0" />
+              <div>
+                <h4 className="text-sm font-bold text-amber-900">
+                  Missing BOM Recipes ({productionWarnings.length})
+                </h4>
+                <p className="text-[11px] text-amber-800 mb-2">
+                  The following in-house components require a Tally MRA upload to
+                  calculate raw materials:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {productionWarnings.map((w) => (
+                    <span
+                      key={w.sku}
+                      className="text-[10px] font-mono bg-amber-200 text-amber-900 px-2 py-0.5 rounded border border-amber-300"
+                    >
+                      {w.sku}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* HEADER ACTIONS */}
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-lg font-bold">Live Build & Procurement Plan</h3>
+              <p className="text-sm text-muted-foreground">
+                Requirements based on current MTD sales and stock targets.
+              </p>
+            </div>
+
+            <Dialog open={isBOMUploadOpen} onOpenChange={setIsBOMUploadOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline" className="gap-2">
+                  <Package2 className="h-4 w-4" /> Upload Tally MRA
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-[425px]">
+                <DialogHeader>
+                  <DialogTitle>BOM Management</DialogTitle>
+                  <DialogDescription>
+                    Upload your Tally MRA (1-Qty Plan) to refresh production
+                    recipes.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4">
+                  <div className="flex flex-col items-center justify-center border-2 border-dashed rounded-lg p-6 hover:bg-muted/50 transition-colors cursor-pointer relative">
+                    <Input
+                      type="file"
+                      accept=".xlsx, .xls"
+                      className="absolute inset-0 opacity-0 cursor-pointer"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const tId = toast.loading("Processing Tally BOM...");
+                        try {
+                          await DashboardService.uploadBOMMaster(file);
+                          toast.success("Recipes updated successfully!", {
+                            id: tId,
+                          });
+                          setIsBOMUploadOpen(false);
+                          // Optional: trigger refresh of data here
+                        } catch (err) {
+                          toast.error("File processing failed.", { id: tId });
+                        }
+                      }}
+                    />
+                    <Package2 className="h-10 w-10 text-muted-foreground mb-2" />
+                    <p className="text-sm font-medium">
+                      Click or drag Tally Excel here
+                    </p>
+                    <p className="text-[10px] text-muted-foreground mt-1">
+                      Accepts .xlsx and .xls
+                    </p>
+                  </div>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
+
+          <TargetInventoryTable onWarningsFound={handleProductionWarnings} />
+        </div>
+      )}
       <div className="flex justify-end mb-4">
         {/* Move the export button here, but conditionally render it */}
         {activeTab === "inventory" && (
@@ -803,6 +907,7 @@ const InventoryDashboardPage = () => {
           </>
         )}
       </div>
+
       {activeTab === "inventory" && (
         <>
           <form
@@ -1145,6 +1250,7 @@ const InventoryDashboardPage = () => {
           searchTerm={searchTerm}
         />
       )}
+
       <Dialog
         open={modalData.isOpen}
         onOpenChange={(isOpen) => {

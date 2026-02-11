@@ -1741,7 +1741,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             try:
                 main_recipients = ["bhaskar@hairdramacompany.com"]
                 # main_recipients = ["shiva@hairdramacompany.com"]
-                cc_recipients = []
+                cc_recipients = ["tulsiram.prajapat@hairdramacompany.com"]
 
                 updater = db.session.get(User, user_id)
                 owner = db.session.get(User, ticket.owner_id)
