@@ -1,5 +1,5 @@
 from flask import Blueprint, request
-from sqlalchemy import func, case, Float, cast, and_, or_, select, text
+from sqlalchemy import func, case, Float, cast, and_, or_, select, text, exists
 from sqlalchemy.orm import aliased, subqueryload
 from sqlalchemy import literal_column
 from sqlalchemy.dialects.postgresql import array_agg
@@ -13,8 +13,10 @@ from core.models.product.product import (
     ProductUtilizationEnum,
     ProductProcurementType,
     ProcurementType,
+    TypeEnum,
+    ProductStatusEnum,
 )
-from core.models.product.bombing import ProductBombing
+from core.models.product.bombing import ProductBombing, ProductBOM
 from core.models.product.tag import Tag
 from core.models.product.category.category import productCategory
 from core.models.product.category.sub_category import productSubCategory
@@ -27,6 +29,7 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from .schemas import inventory_dashboard_list_schema
 import datetime
+from core.models.sales.sales_data import ProductMTDSales
 
 inventory_dashboard_bp = Blueprint("inventory_dashboard_bp", __name__)
 
@@ -1211,3 +1214,521 @@ def get_bundle_inventory(user_id, user_role):
         )
 
     return APIResponse.respond(response_data, 200)
+
+
+import pandas as pd
+import uuid
+from sqlalchemy.dialects.postgresql import insert
+import re
+
+
+def _extract_qty_and_uom(val):
+    if pd.isna(val) or val == "":
+        return 0.0
+
+    val_str = str(val).strip()
+    # Matches the number part (including decimals)
+    num_match = re.search(r"(\d+(\.\d+)?)", val_str)
+    # Matches the first word/alphabetical part after the number
+    # unit_match = re.search(r"[a-zA-Z]+", val_str)
+
+    qty = float(num_match.group(1)) if num_match else 0.0
+    # uom = unit_match.group(0) if unit_match else None
+    # print(f"[DEBUG] Extracting from '{val_str}': Qty={qty}")
+
+    return qty
+
+
+def _parse_tally_mra_to_bom(file):
+    # Read the file (Handling CSV vs XLSX if needed)
+    df = pd.read_excel(file, skiprows=1)
+    df.columns = [c.strip() for c in df.columns]
+
+    bom_entries = []
+    sku_meta_map = {}
+    parent_stack = {}
+
+    for _, row in df.iterrows():
+        fg_sku = str(row.get("FG Item Name", "")).strip()
+        explode = str(row.get("Explode", "")).strip()
+        group_name = str(row.get("Group Name", "")).strip().lower()
+        rm_sku = str(row.get("Raw Material", "")).strip()
+
+        # ---------- ROOT (Finished Good) ----------
+        if (
+            fg_sku
+            and fg_sku.lower() != "nan"
+            and (not explode or explode.lower() == "nan")
+        ):
+            parent_stack = {0: fg_sku}
+            # Only add to map if not already there, or keep uom None to prevent overwrite
+            if fg_sku not in sku_meta_map:
+                sku_meta_map[fg_sku] = {
+                    "type": TypeEnum.finished_goods,
+                    "uom": None,  # We don't want to extract/overwrite UOM for FG
+                    "is_fg": True,
+                }
+                # print(f"[DEBUG] Found Root FG: {fg_sku}")
+            continue
+
+        # ---------- BOM LEVELS (Components) ----------
+        if explode.startswith("L-"):
+            level = int(explode.split("-")[1])
+            if not rm_sku or rm_sku.lower() == "nan":
+                continue
+
+            p_type = TypeEnum.raw_material
+            if "raw materials" in group_name:
+                p_type = TypeEnum.raw_material
+            elif "wip" in group_name or "semi finished" in group_name:
+                p_type = TypeEnum.semi_finished
+
+            # Extract Qty and UOM only for components
+            qty = _extract_qty_and_uom(row.get("Required"))
+
+            sku_meta_map[rm_sku] = {
+                "type": p_type,
+                "uom": None,
+                "is_fg": False,
+            }
+
+            parent_sku = parent_stack.get(level - 1)
+            if parent_sku:
+                bom_entries.append(
+                    {
+                        "parent_sku": parent_sku,
+                        "component_sku": rm_sku,
+                        "qty_per_unit": qty,
+                        "level": level,
+                        "uom": None,
+                    }
+                )
+            parent_stack[level] = rm_sku
+
+    return bom_entries, sku_meta_map
+
+
+@inventory_dashboard_bp.route("/production/upload-bom", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+def upload_tally_bom_master(user_id, user_role):
+    if "file" not in request.files:
+        return APIResponse.respond({"message": "No file uploaded"}, 400)
+
+    file = request.files["file"]
+
+    try:
+        bom_data, sku_meta_map = _parse_tally_mra_to_bom(file)
+
+        # ---------- 1. UPSERT PRODUCTS ----------
+        product_payload = [
+            {
+                "sku": sku,
+                "name": f"Auto-created from Tally BOM ({sku})",
+                "type": meta["type"],
+                "unit_of_measure": meta["uom"],
+                "status": ProductStatusEnum.active,
+            }
+            for sku, meta in sku_meta_map.items()
+        ]
+
+        if product_payload:
+            # print("\n[DEBUG] --- PRODUCT UPSERT PAYLOAD ---")
+            # for item in product_payload:
+            #     print(
+            #         f"SKU: {item['sku']} | Type: {item['type']} | UOM: {item['unit_of_measure']}"
+            #     )
+            # print("[DEBUG] -------------------------------\n")
+            stmt = insert(Product).values(product_payload)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["sku"],
+                set_={
+                    "type": stmt.excluded.type,
+                },
+            )
+            db.session.execute(stmt)
+
+        # ---------- 2. MAP SKU → ID ----------
+        skus = list(sku_meta_map.keys())
+        products = Product.query.filter(Product.sku.in_(skus)).all()
+        sku_to_id = {p.sku: p.id for p in products}
+
+        # ---------- 3. UPSERT BOM (NO DELETE) ----------
+        if bom_data:
+            bom_payload = [
+                {
+                    "parent_id": sku_to_id[b["parent_sku"]],
+                    "component_id": sku_to_id[b["component_sku"]],
+                    "qty_per_unit": b["qty_per_unit"],
+                    "level": b["level"],
+                }
+                for b in bom_data
+                if b["parent_sku"] in sku_to_id and b["component_sku"] in sku_to_id
+            ]
+
+            if bom_payload:
+                bom_stmt = insert(ProductBOM).values(bom_payload)
+                bom_stmt = bom_stmt.on_conflict_do_update(
+                    index_elements=["parent_id", "component_id"],
+                    set_={
+                        "qty_per_unit": bom_stmt.excluded.qty_per_unit,
+                        "level": bom_stmt.excluded.level,
+                    },
+                )
+                db.session.execute(bom_stmt)
+
+        db.session.commit()
+        cache.clear()
+
+        return APIResponse.respond(
+            {
+                "message": "BOM uploaded successfully",
+                "products_processed": len(sku_meta_map),
+                "bom_relations_processed": len(bom_data),
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+def get_normalized_mtd_demand():
+    """
+    Returns:
+    {
+      sku: {
+        target: float,
+        sales: float
+      }
+    }
+    """
+    rows = (
+        db.session.query(
+            ProductMTDSales.sku,
+            func.sum(ProductMTDSales.target_qty).label("target"),
+            func.sum(ProductMTDSales.qty_mtd).label("sales"),
+        )
+        .group_by(ProductMTDSales.sku)
+        .all()
+    )
+
+    return {
+        r.sku: {
+            "target": float(r.target or 0),
+            "sales": float(r.sales or 0),
+        }
+        for r in rows
+        if (r.target or 0) > 0 or (r.sales or 0) > 0
+    }
+
+
+def resolve_bundle_demand(mtd_map):
+    resolved = {}
+
+    products = (
+        Product.query.filter(Product.sku.in_(mtd_map.keys()))
+        .with_entities(Product.id, Product.sku, Product.is_bundle)
+        .all()
+    )
+
+    bundle_ids = [p.id for p in products if p.is_bundle]
+
+    bom_rows = ProductBombing.query.filter(
+        ProductBombing.product_id.in_(bundle_ids)
+    ).all()
+
+    bom_map = {}
+    for b in bom_rows:
+        bom_map.setdefault(b.product_id, []).append(b)
+
+    prod_lookup = {p.sku: p for p in products}
+
+    for sku, data in mtd_map.items():
+        prod = prod_lookup.get(sku)
+        if not prod:
+            continue
+
+        if prod.is_bundle:
+            for c in bom_map.get(prod.id, []):
+                resolved.setdefault(c.sku, {"target": 0, "sales": 0})
+                resolved[c.sku]["target"] += data["target"] * c.quantity
+                resolved[c.sku]["sales"] += data["sales"] * c.quantity
+        else:
+            resolved.setdefault(sku, {"target": 0, "sales": 0})
+            resolved[sku]["target"] += data["target"]
+            resolved[sku]["sales"] += data["sales"]
+
+    return resolved
+
+
+def get_sku_master(sku_demand_map):
+    skus = list(sku_demand_map.keys())
+
+    is_inhouse_sq = (
+        exists()
+        .where(
+            and_(
+                ProductProcurementType.product_id == Product.id,
+                ProductProcurementType.procurement_type_id == ProcurementType.id,
+                ProcurementType.name.ilike("%In-house%"),
+            )
+        )
+        .correlate(Product)
+    )
+
+    has_bom_sq = exists().where(ProductBOM.parent_id == Product.id).correlate(Product)
+
+    rows = (
+        db.session.query(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.available_stock,
+            Product.max_stock,
+            is_inhouse_sq.label("is_inhouse"),
+            has_bom_sq.label("has_bom"),
+        )
+        .filter(Product.sku.in_(skus))
+        .all()
+    )
+
+    return rows
+
+
+@inventory_dashboard_bp.route("/production/sku-planning", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+@cache.cached(timeout=3600, key_prefix="sku-planning")
+def sku_planning_view(user_id, user_role):
+    mtd = get_normalized_mtd_demand()
+    resolved = resolve_bundle_demand(mtd)
+    rows = get_sku_master(resolved)
+
+    results = []
+    warnings = []
+
+    for r in rows:
+        d = resolved[r.sku]
+        demand = max(d["target"], d["sales"], r.max_stock or 0)
+        remaining = max(0, demand - d["sales"])
+        net_required = max(0, remaining - (r.available_stock or 0))
+
+        if r.is_inhouse and not r.has_bom:
+            warnings.append({"sku": r.sku, "reason": "Missing BOM"})
+
+        results.append(
+            {
+                "sku": r.sku,
+                "name": r.name,
+                "image_url": r.image_url,
+                "is_inhouse": r.is_inhouse,
+                "has_bom": r.has_bom,
+                "planning_demand": demand,
+                "remaining_requirement": remaining,
+                "available_stock": r.available_stock,
+                "net_required": net_required,
+            }
+        )
+
+    return APIResponse.respond({"data": results, "warnings": warnings}, 200)
+
+
+from sqlalchemy.orm import aliased
+
+
+@inventory_dashboard_bp.route("/production/raw-materials", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+@cache.cached(timeout=3600, key_prefix="raw-materials")
+def raw_material_view(user_id, user_role):
+    mtd = get_normalized_mtd_demand()
+    resolved = resolve_bundle_demand(mtd)
+    if not resolved:
+        return APIResponse.respond([], 200)
+
+    rows = get_sku_master(resolved)
+    production_plan = []
+    for r in rows:
+        if not (r.is_inhouse and r.has_bom):
+            continue
+        d = resolved[r.sku]
+        demand = max(d["target"], d["sales"], r.max_stock or 0)
+        remaining = max(0, demand - d["sales"])
+        net_required = max(0, remaining - (r.available_stock or 0))
+        if net_required > 0:
+            production_plan.append((r.id, net_required))
+
+    if not production_plan:
+        return APIResponse.respond([], 200)
+
+    from sqlalchemy import values, column, Integer, Float
+
+    p_data = (
+        values(column("p_id", Integer), column("p_net", Float))
+        .data(production_plan)
+        .alias("p_data")
+    )
+
+    # --- WIP-AWARE RECURSIVE CTE ---
+    # Anchor: Level 1 components
+    bom_tree = (
+        db.session.query(
+            ProductBOM.component_id.label("component_id"),
+            (ProductBOM.qty_per_unit * p_data.c.p_net).label("needed_qty"),
+        )
+        .join(p_data, p_data.c.p_id == ProductBOM.parent_id)
+        .cte("bom_tree", recursive=True)
+    )
+
+    # Recursive part: Subtract stock of the parent before exploding to children
+    ParentProd = aliased(Product)
+    bom_tree = bom_tree.union_all(
+        db.session.query(
+            ProductBOM.component_id,
+            # (Required for parent - Parent's stock) * qty_per_unit
+            (
+                func.greatest(
+                    0,
+                    bom_tree.c.needed_qty
+                    - func.coalesce(ParentProd.available_stock, 0),
+                )
+                * ProductBOM.qty_per_unit
+            ).label("needed_qty"),
+        )
+        .join(bom_tree, ProductBOM.parent_id == bom_tree.c.component_id)
+        .join(ParentProd, ParentProd.id == ProductBOM.parent_id)
+    )
+
+    # Aggregate ONLY raw materials
+    results = (
+        db.session.query(
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.unit_of_measure,
+            Product.available_stock,
+            func.sum(bom_tree.c.needed_qty).label("total_required"),
+        )
+        .join(bom_tree, Product.id == bom_tree.c.component_id)
+        .filter(Product.type == "raw_material")
+        .group_by(Product.id)
+        .all()
+    )
+
+    return APIResponse.respond(
+        [
+            {
+                "sku": r.sku,
+                "name": r.name,
+                "image_url": r.image_url,
+                "uom": r.unit_of_measure,
+                "total_required": round(r.total_required, 2),
+                "available_stock": r.available_stock or 0,
+                "net_required": max(
+                    0, round(r.total_required - (r.available_stock or 0), 2)
+                ),
+            }
+            for r in results
+        ],
+        200,
+    )
+
+
+@inventory_dashboard_bp.route("/production/bom-tree/<string:sku>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+def get_bom_tree(user_id, user_role, sku):
+    from sqlalchemy import literal
+
+    parent_prod = Product.query.filter_by(sku=sku).first()
+    if not parent_prod:
+        return APIResponse.respond([], 200)
+
+    # Pre-calculated Net Required from Frontend
+    net_required_input = request.args.get("net_required", type=float) or 0.0
+
+    ParentProd = aliased(Product)
+
+    # ---------- WIP-AWARE Recursive BOM CTE ----------
+    # Anchor: direct children of the Finished Good
+    bom_cte = (
+        db.session.query(
+            ProductBOM.component_id.label("component_id"),
+            ProductBOM.qty_per_unit.label("qty_per_unit"),
+            ProductBOM.parent_id.label("parent_id"),
+            literal(1).label("depth"),
+            # renamed to cumulative_qty to match your final query expectations
+            (net_required_input * ProductBOM.qty_per_unit).label("cumulative_qty"),
+            cast(ProductBOM.component_id, db.String).label("path"),
+        )
+        .filter(ProductBOM.parent_id == parent_prod.id)
+        .cte(name="bom_tree", recursive=True)
+    )
+
+    # Recursive children: Subtract parent's stock before exploding
+    bom_cte = bom_cte.union_all(
+        db.session.query(
+            ProductBOM.component_id,
+            ProductBOM.qty_per_unit,
+            ProductBOM.parent_id,
+            (bom_cte.c.depth + 1).label("depth"),
+            # (Requirement for parent - what we already have in stock) * qty_per_unit
+            (
+                func.greatest(
+                    0,
+                    bom_cte.c.cumulative_qty
+                    - func.coalesce(ParentProd.available_stock, 0),
+                )
+                * ProductBOM.qty_per_unit
+            ).label("cumulative_qty"),
+            (bom_cte.c.path + "." + cast(ProductBOM.component_id, db.String)).label(
+                "path"
+            ),
+        )
+        .join(bom_cte, ProductBOM.parent_id == bom_cte.c.component_id)
+        .join(ParentProd, ParentProd.id == ProductBOM.parent_id)
+        .filter(bom_cte.c.depth < 10)
+    )
+
+    # Final Select
+    rows = (
+        db.session.query(
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.unit_of_measure.label("uom"),
+            Product.available_stock,
+            bom_cte.c.qty_per_unit,
+            bom_cte.c.cumulative_qty,
+            bom_cte.c.depth,
+        )
+        .join(Product, Product.id == bom_cte.c.component_id)
+        .order_by(bom_cte.c.path)
+        .all()
+    )
+
+    results = []
+    for r in rows:
+        # total_req is now the pre-calculated cumulative_qty from the CTE
+        total_req = float(r.cumulative_qty or 0)
+        stock = float(r.available_stock or 0)
+        gap = max(0, total_req - stock)
+
+        results.append(
+            {
+                "sku": r.sku,
+                "name": r.name,
+                "image_url": r.image_url,
+                "level": f"L-{r.depth}",
+                "uom": r.uom,
+                "qty_per_unit": r.qty_per_unit,
+                "total_required": round(total_req, 2),
+                "available_stock": stock,
+                "net_required": round(gap, 2),  # This is the "SHORT" value in your UI
+            }
+        )
+
+    return APIResponse.respond(results, 200)

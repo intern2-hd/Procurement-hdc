@@ -70,3 +70,34 @@ class ProductBombing(db.Model):
         """Checks if a product has any related bombing/bundle components (used for mandatory bundle check)."""
         # Using count() is generally most efficient for an existence check
         return cls.query.filter(cls.product_id == product_id).count() > 0
+
+
+class ProductBOM(db.Model):
+    __tablename__ = "product_bom"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+
+    # Link to the Parent (Finished Good or Semi-Finished)
+    parent_id = db.Column(
+        db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+    # Link to the Component (Raw Material or Semi-Finished)
+    component_id = db.Column(
+        db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+
+    qty_per_unit = db.Column(db.Float, nullable=False)  # Since Tally plan is for 1 unit
+    level = db.Column(db.Integer, nullable=False)  # 1, 2, 3...
+    uom = db.Column(db.String(50))
+
+    added_on = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+
+    # Relationships for easy access in frontend
+    parent = db.relationship("Product", foreign_keys=[parent_id], backref="bom_parents")
+    component = db.relationship(
+        "Product", foreign_keys=[component_id], backref="bom_components"
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("parent_id", "component_id", name="unique_bom_relation"),
+    )

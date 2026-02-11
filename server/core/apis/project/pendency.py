@@ -9,6 +9,7 @@ from core.models.app_settings import AppSettings
 from core.models.Project.Ticket import Ticket
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.user.user import User
+from core.models.product.product import TypeEnum
 from sqlalchemy import text, tuple_, func, or_
 import pandas as pd
 from psycopg2.extras import execute_values
@@ -302,8 +303,13 @@ def sync_vinculum_stock(user_id, user_role):
         WHERE p.sku = v.sku;
     """
 
-    all_product_skus = set(r[0] for r in db.session.query(Product.sku).all())
-    skus_to_reset = list(all_product_skus - set(uploaded_skus_list))
+    non_rm_skus_query = (
+        db.session.query(Product.sku)
+        .filter(Product.type != TypeEnum.raw_material)
+        .all()
+    )
+    all_non_rm_skus = set(r[0] for r in non_rm_skus_query)
+    skus_to_reset = list(all_non_rm_skus - set(uploaded_skus_list))
     reset_count = len(skus_to_reset)
 
     # Use a single database connection and transaction block for atomicity
@@ -789,11 +795,16 @@ def upload_stock(user_id, user_role):
                 cur = conn.connection.cursor()
                 execute_values(cur, update_sql, update_tuples, template="(%s, %s)")
 
-        all_product_skus = set(r[0] for r in db.session.query(Product.sku).all())
+        non_rm_skus_query = (
+            db.session.query(Product.sku)
+            .filter(Product.type != TypeEnum.raw_material)
+            .all()
+        )
+        all_non_rm_skus = set(r[0] for r in non_rm_skus_query)
 
         uploaded_skus = set(uploaded_skus_list)
 
-        skus_to_reset = list(all_product_skus - uploaded_skus)
+        skus_to_reset = list(all_non_rm_skus - uploaded_skus)
         reset_count = len(skus_to_reset)
 
         if reset_count > 0:
@@ -1527,6 +1538,11 @@ def get_actionable_orders(user_id, user_role):
                 # --- Our new field ---
                 "actionable_date": (
                     sku.actionable_date.isoformat() if sku.actionable_date else None
+                ),
+                "actionable_date_updated_at": (
+                    sku.actionable_date_updated_at.isoformat()
+                    if sku.actionable_date_updated_at
+                    else None
                 ),
                 "image_url": image_url,
                 "product_name": product_name,

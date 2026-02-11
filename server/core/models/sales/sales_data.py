@@ -94,6 +94,7 @@ class ProductMTDSales(db.Model):
 
     qty_mtd = db.Column(db.Float, default=0.0)
     sale_amount_mtd = db.Column(db.Float, default=0.0)
+    target_qty = db.Column(db.Float, default=0.0, server_default="0.0")
     target_amount = db.Column(db.Float, default=0.0)  # Target is kept here
 
     updated_at = db.Column(
