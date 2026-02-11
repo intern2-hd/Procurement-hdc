@@ -93,7 +93,7 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
       {/* Header Block */}
       <div className="flex justify-between items-center bg-white dark:bg-gray-900 p-6 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm transition-colors">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Social Tickets</h2>
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Content Tickets</h2>
           <p className="text-gray-500 dark:text-gray-400 text-sm">Create and assign new support queries</p>
         </div>
         <button

@@ -223,7 +223,9 @@ def ticket_creation(user_id, user_role):
             ticket_type = data.get("ticket_type")
             remarks = data.get("remarks")
             assigned_department = data.get("Assigned_department")
-            channel = data.get("channel") if ticket_type == "Bulk" else None
+            channel = data.get("channel") if ticket_type == "Bulk" or ticket_type == "Customization" else None
+
+            currency = data.get("currency") if channel == "Export-orders" else None
 
             # Shared logic for Bulk/PMN/Customization
             is_state_required = ticket_type in [
@@ -270,6 +272,7 @@ def ticket_creation(user_id, user_role):
                 remarks=remarks,
                 assigned_department=assigned_department,
                 channel=channel,
+                currency=currency,
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
                 hamleys_store_id=hamleys_store_id,
@@ -498,11 +501,18 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             ticket.ticket_type
             in [
                 "Inventory",
-                "Pendency",
-                "Bulk",
-                "PMN",
-                "PMN-Customer-Query",
-                "Customization",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
             ]
             and ticket.assigned_department == "Production"
         )
@@ -1036,11 +1046,18 @@ def update_ticket_status(user_id, user_role, ticket_id):
                 ticket.ticket_type
                 in [
                     "Inventory",
-                    "Pendency",
-                    "Bulk",
-                    "PMN",
-                    "PMN-Customer-Query",
-                    "Customization",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
                 ]
                 and ticket.assigned_department == "Production"
                 and new_status in ["Completed", "Cancelled"]
@@ -1509,11 +1526,18 @@ def direct_update_status():
                         and ticket.ticket_type
                         in [
                             "Inventory",
-                            "Pendency",
-                            "Bulk",
-                            "PMN",
-                            "Customization",
-                            "PMN-Customer-Query",
+          "Pendency",
+          "Bulk",
+          "PMN",
+          "Order",
+          "NPD",
+          "NPD-Customer-Query",
+          "Gate-Pass(GP Returnable)",
+          "PMN-Customer-Query",
+          "Order-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Customization",
                         ]
                     ):
                         recipients.add("nagji@hairdramacompany.com")
@@ -1588,20 +1612,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         stock_journal_skus = []
         is_completion_production = (
             ticket.ticket_type
-            in [
-                "Inventory",
-                "Pendency",
-                "PMN",
-                "PMN-Customer-Query",
-                "Customization",
-                "Order-Customer-Query",
-                "Customization-Customer-Query",
-                "Order",
-                "NPD",
-                "Gate-Pass(GP Returnable)",
-                "Gate-Pass-Customer-Query",
-                "NPD-Customer-Query",
-            ]
+            in ["Inventory", "Pendency", "PMN", "PMN-Customer-Query", "Customization","Order-Customer-Query","Customization-Customer-Query","Order","NPD","Gate-Pass(GP Returnable)","Gate-Pass-Customer-Query","NPD-Customer-Query"]
             and ticket.assigned_department == "Production"
         )
 
@@ -1702,7 +1713,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 "NPD",
                 "Gate-Pass(GP Returnable)",
                 "Gate-Pass-Customer-Query",
-                "NPD-Customer-Query",
+                "NPD-Customer-Query"
             ]
             and ticket.status not in ["Completed", "Cancelled"]
             and len(email_sku_list) > 0

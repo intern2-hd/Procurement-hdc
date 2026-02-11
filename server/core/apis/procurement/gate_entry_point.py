@@ -8,7 +8,7 @@ from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
 from core.models.procurement.gate_entry_point import GateEntry
-from sqlalchemy import func, or_, and_, exists
+from sqlalchemy import func,or_,and_,exists
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from datetime import date
 from core.models.procurement.po_invoice import PoInvoice
@@ -17,13 +17,10 @@ from sqlalchemy.orm import joinedload
 
 gate_entry_resource = Blueprint("gate_entry_resource", __name__)
 
-
 def serialize_gate_entry(g):
     return {
         "id": g.id,
         "gate_entry_no": g.gate_entry_no,
-        "location": g.location,
-        "is_inward": g.is_inward,
         "parcel_name": g.parcel_name,
         "no_of_packets": g.no_of_packets,
         "bill_no": g.bill_no,
@@ -37,50 +34,47 @@ def serialize_gate_entry(g):
         "remarks": g.remarks,
         "vendor_name": g.vendor_name,
         "grn_number": g.grn_number,
-        "purchase_booking_number": g.purchase_booking_number,
+        "purchase_booking_number": g.purchase_booking_number
     }
+
 
 
 @gate_entry_resource.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
-def create_gate_entry(user_id, user_role):
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
+def create_gate_entry(user_id,user_role):
     """Api to create a new gate entry record."""
 
     try:
         data = request.get_json()
         print(data)
 
-        is_inward = data.get("is_inward", True)
-        location = data.get("location", "Ahmedabad")
+       
         parcel_name = data.get("parcel_name")
         packet_count = data.get("packet_count")
         bill_no = data.get("bill_no")
         po_number = data.get("po_number")
+
+
+
+        
 
         if not parcel_name:
             return APIResponse.respond({"message": "Vendor Name is required"}, 400)
 
         if not packet_count:
             return APIResponse.respond({"message": "Packet count is required"}, 400)
+        
 
         last = GateEntry.query.order_by(GateEntry.id.desc()).first()
         next_no = 1500 if not last else last.id + 1500
 
-        type_prefix = "GI" if is_inward else "GO"
-        loc_prefix = "A" if location == "Ahmedabad" else "D"
+        
 
-        # 2. Get Sequence Number
-        last = GateEntry.query.order_by(GateEntry.id.desc()).first()
-        next_no = 1500 if not last else last.id + 1500
-
-        # Result format: GI-A-1501 or GO-D-1501
-        final_entry_no = f"{type_prefix}-{loc_prefix}-{next_no}"
+        final_entry_no =  f"GE{next_no}"
 
         gate_entry = GateEntry(
             gate_entry_no=final_entry_no,
-            is_inward=is_inward,
-            location=location,
             parcel_name=parcel_name,
             no_of_packets=packet_count,
             bill_no=bill_no,
@@ -92,6 +86,7 @@ def create_gate_entry(user_id, user_role):
         db.session.add(gate_entry)
         db.session.commit()
         print("Gate Entry created:", gate_entry)
+
 
         return APIResponse.respond(
             {
@@ -107,6 +102,7 @@ def create_gate_entry(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
+    
 
 
 @gate_entry_resource.route("/list", methods=["GET"], strict_slashes=False)
@@ -125,43 +121,43 @@ def list_po_pending_entries(user_id, user_role):
             # 1. Exclude auto-closed types
             or_(
                 GateEntry.process_type == None,
-                GateEntry.process_type.notin_(["document", "free_sample"]),
+                GateEntry.process_type.notin_(["document", "free_sample"])
             ),
+
             # 2. COMBINED PENDING LOGIC
             or_(
                 # A: NEW DATA - Matches your new status update logic
                 GateEntry.status == "pending_verification",
+                
                 # B: LEGACY/DEFAULT - No status yet
                 and_(
+
                     or_(GateEntry.status == "received", GateEntry.status == None),
                     or_(
                         # No PO assigned yet
                         or_(GateEntry.po_number == None, GateEntry.po_number == ""),
                         # OR physical check is explicitly False
-                        GateEntry.is_physical_invoice_checked == False,
-                    ),
-                ),
+                        GateEntry.is_physical_invoice_checked == False
+                    )
+                )
             ),
+
             # 3. STAGE GATE: THE LIKELY CULPRIT
             # Ensure we check for BOTH None and empty string
             and_(
                 or_(GateEntry.grn_number == None, GateEntry.grn_number == ""),
-                or_(
-                    GateEntry.purchase_booking_number == None,
-                    GateEntry.purchase_booking_number == "",
-                ),
-            ),
+                or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
+            )
         )
 
-        total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
-        )
+
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.asc())
+            .order_by(GateEntry.created_at.desc()) # Usually better to see newest first
             .limit(limit)
             .offset(offset)
         )
@@ -169,19 +165,17 @@ def list_po_pending_entries(user_id, user_role):
         gate_entries = db.session.execute(query).scalars().all()
         serialized = [serialize_gate_entry(g) for g in gate_entries]
 
-        return APIResponse.respond(
-            {
-                "entries": serialized,
-                "page": page,
-                "limit": limit,
-                "total_count": total_count,
-                "total_pages": total_pages,
-            },
-            200,
-        )
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
 
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+    
 
 
 @gate_entry_resource.route("/list/po-uploaded", methods=["GET"], strict_slashes=False)
@@ -197,7 +191,10 @@ def list_po_uploaded_entries(user_id, user_role):
         # 1. Identify Challans to handle routing
         challan_ids_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
+            .filter(
+                PoInvoice.is_challan == True,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
             .scalar_subquery()
         )
 
@@ -209,33 +206,33 @@ def list_po_uploaded_entries(user_id, user_role):
             GateEntry.po_number.isnot(None),
             GateEntry.po_number != "",
             GateEntry.process_type.notin_(["document", "free_sample"]),
+
             # THE CORE CONDITION
             or_(
                 # A: NEW FLOW - Explicitly marked as needing GRN
                 # This covers both Invoice + GRN_Req and Challan + GRN_Req
                 and_(
-                    GateEntry.status == "pending_grn", GateEntry.is_grn_required == True
+                    GateEntry.status == "pending_grn",
+                    GateEntry.is_grn_required == True
                 ),
+
                 # B: LEGACY FALLBACK
                 # Old data that was physically checked but has no status yet
                 and_(
                     or_(GateEntry.status == None, GateEntry.status == ""),
-                    GateEntry.is_physical_invoice_checked == True,
+                    GateEntry.is_physical_invoice_checked == True
                 ),
+
                 # C: COMPATIBILITY - Legacy processed status
-                GateEntry.status == "processed",
+                GateEntry.status == "processed"
             ),
+
             # STAGE GATE: Exclude if GRN or Purchase Booking is already done
             or_(GateEntry.grn_number == None, GateEntry.grn_number == ""),
-            or_(
-                GateEntry.purchase_booking_number == None,
-                GateEntry.purchase_booking_number == "",
-            ),
+            or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
         )
 
-        total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
-        )
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
@@ -249,21 +246,19 @@ def list_po_uploaded_entries(user_id, user_role):
         gate_entries = db.session.execute(query).scalars().all()
         serialized = [serialize_gate_entry(g) for g in gate_entries]
 
-        return APIResponse.respond(
-            {
-                "entries": serialized,
-                "page": page,
-                "limit": limit,
-                "total_count": total_count,
-                "total_pages": total_pages,
-            },
-            200,
-        )
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
 
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+    
 
-
+    
 @gate_entry_resource.route("/list/challan-list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
@@ -276,7 +271,10 @@ def list_challan_entries(user_id, user_role):
         # 1️⃣ IDENTIFY CHALLANS: Subquery for IDs linked to a PoInvoice marked as Challan
         challan_ids_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
+            .filter(
+                PoInvoice.is_challan == True,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
             .scalar_subquery()
         )
 
@@ -284,11 +282,13 @@ def list_challan_entries(user_id, user_role):
         base_filter = and_(
             # Rule 1: Must be a Challan (critical for this tab)
             GateEntry.id.in_(challan_ids_subquery),
+
             # Rule 2: Must NOT be closed (No Purchase Booking number)
             or_(
                 GateEntry.purchase_booking_number == None,
-                GateEntry.purchase_booking_number == "",
+                GateEntry.purchase_booking_number == ""
             ),
+
             # Rule 3: THE QUADRANT & FALLBACK LOGIC
             or_(
                 # --- NEW LOGIC (Quadrant 2 & 4) ---
@@ -296,34 +296,34 @@ def list_challan_entries(user_id, user_role):
                 and_(
                     GateEntry.is_grn_required == True,
                     GateEntry.grn_number.isnot(None),
-                    GateEntry.grn_number != "",
+                    GateEntry.grn_number != ""
                 ),
                 # Q4: GRN Required is False (Skip GRN, show here immediately)
                 and_(
                     GateEntry.is_grn_required == False,
-                    GateEntry.is_physical_invoice_checked == True,
+                    GateEntry.is_physical_invoice_checked == True
                 ),
+
                 # --- LEGACY FALLBACK (Old Live Data) ---
                 # If status/is_grn_required is NULL, show if physically verified
                 and_(
-                    GateEntry.is_grn_required == None,
-                    GateEntry.is_physical_invoice_checked == True,
+                    GateEntry.is_grn_required == None, 
+                    GateEntry.is_physical_invoice_checked == True
                 ),
+                
                 # Compatibility for entries explicitly marked 'processed'
-                GateEntry.status == "processed",
-            ),
+                GateEntry.status == "processed"
+            )
         )
 
         # 3️⃣ COUNT AND FETCH
-        total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
-        )
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.asc())
+            .order_by(GateEntry.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
@@ -331,20 +331,17 @@ def list_challan_entries(user_id, user_role):
         entries = db.session.execute(query).scalars().all()
         serialized = [serialize_gate_entry(g) for g in entries]
 
-        return APIResponse.respond(
-            {
-                "entries": serialized,
-                "page": page,
-                "limit": limit,
-                "total_count": total_count,
-                "total_pages": total_pages,
-            },
-            200,
-        )
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
 
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
-
+    
 
 @gate_entry_resource.route("/list/pb-uploaded", methods=["GET"], strict_slashes=False)
 @check_jwt
@@ -358,12 +355,15 @@ def list_pb_uploaded_entries(user_id, user_role):
         # 1️⃣ Subquery to find all Gate Entries that are Challans (to EXCLUDE them)
         challan_ids_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
+            .filter(
+                PoInvoice.is_challan == True,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
             .scalar_subquery()
         )
 
         # 2️⃣ Build Filter Logic
-
+        
         # Scenario A: Legacy logic + GRN Finished (Quadrant 1)
         standard_pb = and_(
             GateEntry.po_number.isnot(None),
@@ -372,10 +372,7 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.grn_number != "",
             GateEntry.process_type.notin_(["document", "free_sample"]),
             GateEntry.id.notin_(challan_ids_subquery),
-            or_(
-                GateEntry.purchase_booking_number == None,
-                GateEntry.purchase_booking_number == "",
-            ),
+            or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
         )
 
         # Scenario B: New Quadrant Flow - GRN Skipped (Quadrant 3)
@@ -383,25 +380,20 @@ def list_pb_uploaded_entries(user_id, user_role):
         skipped_grn_pb = and_(
             GateEntry.status == "pending_pb",
             GateEntry.is_grn_required == False,
-            GateEntry.id.notin_(challan_ids_subquery),  # Ensure it's not a challan
-            or_(
-                GateEntry.purchase_booking_number == None,
-                GateEntry.purchase_booking_number == "",
-            ),
+            GateEntry.id.notin_(challan_ids_subquery), # Ensure it's not a challan
+            or_(GateEntry.purchase_booking_number == None, GateEntry.purchase_booking_number == "")
         )
 
         # Scenario C: Status based fallback
         status_pb = and_(
-            GateEntry.status == "grn_done"  # Matches your "status_pb" variable name
+            GateEntry.status == "grn_done" # Matches your "status_pb" variable name
         )
 
         # Combine all valid scenarios for the PB tab
         base_filter = or_(standard_pb, skipped_grn_pb, status_pb)
 
         # 3️⃣ Count and Query
-        total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
-        )
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
@@ -415,24 +407,22 @@ def list_pb_uploaded_entries(user_id, user_role):
         gate_entries = db.session.execute(query).scalars().all()
         serialized = [serialize_gate_entry(g) for g in gate_entries]
 
-        return APIResponse.respond(
-            {
-                "entries": serialized,
-                "page": page,
-                "limit": limit,
-                "total_count": total_count,
-                "total_pages": total_pages,
-            },
-            200,
-        )
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
 
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+    
 
 
-@gate_entry_resource.route(
-    "/list/process-closed", methods=["GET"], strict_slashes=False
-)
+
+
+@gate_entry_resource.route("/list/process-closed", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def list_process_closed_entries(user_id, user_role):
@@ -444,66 +434,64 @@ def list_process_closed_entries(user_id, user_role):
         # NEW LOGIC:
         # Standard workflow is finished (PO+GRN+PB)
         standard_closed = and_(
-            GateEntry.po_number.isnot(None),
-            GateEntry.po_number != "",
-            GateEntry.grn_number.isnot(None),
-            GateEntry.grn_number != "",
-            GateEntry.purchase_booking_number.isnot(None),
-            GateEntry.purchase_booking_number != "",
+            GateEntry.po_number.isnot(None), GateEntry.po_number != "",
+            GateEntry.grn_number.isnot(None), GateEntry.grn_number != "",
+            GateEntry.purchase_booking_number.isnot(None), GateEntry.purchase_booking_number != "",
+            
         )
 
-        staus_closed = and_(GateEntry.status == "closed")
+        staus_closed = and_(
+            GateEntry.status == "closed"
+        )
 
         # Special workflow is finished (Document or Free Sample)
         auto_closed = GateEntry.process_type.in_(["document", "free_sample"])
 
-        base_filter = or_(standard_closed, auto_closed, staus_closed)
+        base_filter = or_(standard_closed, auto_closed,staus_closed)
 
-        total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
-        )
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
         query = (
+
             db.select(GateEntry)
             .where(base_filter)
-            .order_by(GateEntry.created_at.asc())
+            .order_by(GateEntry.created_at.desc())
             .limit(limit)
             .offset(offset)
+            
         )
 
         gate_entries = db.session.execute(query).scalars().all()
         serialized = [serialize_gate_entry(g) for g in gate_entries]
 
-        return APIResponse.respond(
-            {
-                "entries": serialized,
-                "page": page,
-                "limit": limit,
-                "total_count": total_count,
-                "total_pages": total_pages,
-            },
-            200,
-        )
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages
+        }, 200)
 
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
 
+    
+    
+
 
 @gate_entry_resource.route("/detail/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
 def gate_entry_detail(user_id, user_role, id):
     try:
         gate_entry = GateEntry.query.filter_by(id=id).first()
         if not gate_entry:
             return APIResponse.respond({"message": "Gate Entry not found"}, 404)
-
+        
         serilized = {
             "id": gate_entry.id,
             "gate_entry_no": gate_entry.gate_entry_no,
-            "location": gate_entry.location,
-            "is_inward": gate_entry.is_inward,
             "parcel_name": gate_entry.parcel_name,
             "no_of_packets": gate_entry.no_of_packets,
             "bill_no": gate_entry.bill_no,
@@ -519,56 +507,53 @@ def gate_entry_detail(user_id, user_role, id):
             "remarks": gate_entry.remarks,
             "is_physical_invoice_checked": gate_entry.is_physical_invoice_checked,
             "is_grn_required": gate_entry.is_grn_required,
-            "physical_invoice_checked_at": (
-                gate_entry.physical_invoice_checked_at.isoformat()
-                if gate_entry.physical_invoice_checked_at
-                else None
-            ),
+            "physical_invoice_checked_at": gate_entry.physical_invoice_checked_at.isoformat() if gate_entry.physical_invoice_checked_at else None,
+            
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
-
+    
 
 @gate_entry_resource.route("/open-po/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10,12])
 def list_open_purchase_orders(user_id, user_role):
     try:
 
         today = date.today()
 
         po_list = OpenPurchaseOrder.query.filter(
-            OpenPurchaseOrder.is_open == True,
+            OpenPurchaseOrder.is_open ==True,
+            
+            
         ).all()
 
-        data = [
-            {
-                "order_number": po.order_number,
-                "item_name": po.item_name,
-                "party_name": po.party_name,
-                "balance_quantity": po.balance_quantity,
-                "overdue": po.overdue,
-                "due_on": po.due_on.isoformat() if po.due_on else None,
-            }
-            for po in po_list
-        ]
+        data = [{
+            "order_number": po.order_number,
+            "item_name": po.item_name,
+            "party_name": po.party_name,
+            "balance_quantity": po.balance_quantity,
+            "overdue": po.overdue,
+            "due_on": po.due_on.isoformat() if po.due_on else None
+        } for po in po_list]
 
         return APIResponse.respond({"open_purchase_orders": data}, 200)
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+    
 
 
-@gate_entry_resource.route(
-    "/update-status/<int:id>", methods=["PUT"], strict_slashes=False
-)
+@gate_entry_resource.route("/update-status/<int:id>", methods=["PUT"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def update_gate_entry_status(user_id, user_role, id):
+    
 
     try:
         gate_data = request.get_json() or {}
+
 
         print("Gate Data:", gate_data)
 
@@ -593,17 +578,18 @@ def update_gate_entry_status(user_id, user_role, id):
         if not entry:
             return {"message": "Gate entry not found"}, 404
 
+       
         if not process_type:
             return {"message": "process_type is required"}, 400
 
         # -------------------------
         # Process Type Logic
         # -------------------------
-        if process_type in ["document", "free_sample"]:
+        if process_type in ["document","free_sample"]:
             if not document_remarks:
                 return {"message": "document_remarks is required"}, 400
 
-            entry.process_type = process_type
+            entry.process_type = process_type 
             entry.document_remarks = document_remarks
 
         elif process_type in ["purchase_goods", "job_work", "Service & Expense"]:
@@ -619,6 +605,7 @@ def update_gate_entry_status(user_id, user_role, id):
             # Job work includes remarks
             entry.remarks = remarks or ""
 
+        
         else:
             return {"message": "Invalid process_type"}, 400
 
@@ -630,20 +617,6 @@ def update_gate_entry_status(user_id, user_role, id):
         if is_grn_required_val is not None:
             entry.is_grn_required = is_grn_required_val
 
-            # --- NEW LOGIC START ---
-            # If GRN is not required, auto-fill the grn_number
-            if is_grn_required_val is False:
-                entry.grn_number = "Not Required"
-
-                linked_invoice = PoInvoice.query.filter_by(
-                    gate_entry_id=entry.id
-                ).first()
-                if linked_invoice:
-
-                    linked_invoice.grn_number = "Not Required"
-                    linked_invoice.grn_date = helpers.get_ist_now()
-                    linked_invoice.grn_uploaded_by = user_id
-
         if is_verified and not entry.is_physical_invoice_checked:
             entry.is_physical_invoice_checked = True
             entry.physical_invoice_checked_at = helpers.get_ist_now()
@@ -652,9 +625,9 @@ def update_gate_entry_status(user_id, user_role, id):
         # Update status only if both process is assigned AND physical check is done
         if entry.process_type in ["document", "free_sample"]:
             entry.status = "closed"
-
+        
         # 2. Handle Purchase / Job Work procurement flow
-        elif entry.process_type in ["purchase_goods", "job_work", "Service & Expense"]:
+        elif entry.process_type in ["purchase_goods", "job_work","Service & Expense"]:
 
             if entry.process_type == "job_work" and entry.is_inward == False:
                 entry.status = "closed"
@@ -664,15 +637,13 @@ def update_gate_entry_status(user_id, user_role, id):
                     entry.physical_invoice_checked_by = user_id
 
             # Check for Purchase Booking (Highest priority/Final step)
-            elif (
-                entry.purchase_booking_number and entry.purchase_booking_number.strip()
-            ):
+            if entry.purchase_booking_number and entry.purchase_booking_number.strip():
                 entry.status = "closed"
-
+            
             # Check for GRN (Middle step)
             elif entry.grn_number and entry.grn_number.strip():
                 entry.status = "grn_done"
-
+            
             # Check for Physical Verification (Initial step)
             elif entry.is_physical_invoice_checked:
                 if entry.is_grn_required:
@@ -681,10 +652,11 @@ def update_gate_entry_status(user_id, user_role, id):
                 else:
                     # Quadrant 3 & 4: Skips GRN, moves to "Purchase Booking" Tab
                     entry.status = "pending_pb"
-
+            
             # Default fallback
             else:
                 entry.status = "pending_verification"
+                
 
         db.session.commit()
 
@@ -700,8 +672,8 @@ def update_gate_entry_status(user_id, user_role, id):
                 "vendor_name": entry.vendor_name,
                 "remarks": entry.remarks,
                 "updated_by": entry.updated_by,
-                "status": entry.status,
-            },
+                "status": entry.status
+            }
         }, 200
 
     except Exception as e:
@@ -710,9 +682,7 @@ def update_gate_entry_status(user_id, user_role, id):
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
-@gate_entry_resource.route(
-    "/update-extra/<int:id>", methods=["PUT"], strict_slashes=False
-)
+@gate_entry_resource.route("/update-extra/<int:id>", methods=["PUT"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def update_gate_entry_extra(user_id, user_role, id):
@@ -733,9 +703,13 @@ def update_gate_entry_extra(user_id, user_role, id):
         # Update only the provided fields
         if grn_number is not None:
             entry.grn_number = grn_number
+            
 
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
+
+            
+
 
         entry.updated_by = user_id
 
@@ -747,14 +721,15 @@ def update_gate_entry_extra(user_id, user_role, id):
                 "id": entry.id,
                 "grn_number": entry.grn_number,
                 "purchase_booking_number": entry.purchase_booking_number,
-                "updated_by": entry.updated_by,
-            },
+                "updated_by": entry.updated_by
+            }
         }, 200
 
     except Exception as e:
         db.session.rollback()
         print("Error:", e)
         return {"message": "Internal Server Error", "error": str(e)}, 500
+
 
 
 @gate_entry_resource.route("/report/all", methods=["GET"])
@@ -766,7 +741,7 @@ def get_all_gate_entries_report():
             and_(
                 PoInvoice.gate_entry_id == GateEntry.id,
                 PoInvoice.purchase_booking_number != None,
-                PoInvoice.purchase_booking_number != "",
+                PoInvoice.purchase_booking_number != ""
             )
         )
 
@@ -775,17 +750,16 @@ def get_all_gate_entries_report():
             .options(joinedload(GateEntry.po_invoices))
             # Filter out documents/samples as they don't follow the PO->GRN->PB flow
             .filter(
-                or_(
-                    GateEntry.process_type.notin_(["document", "free_sample"]),
-                    GateEntry.process_type == None,
-                    GateEntry.purchase_booking_number == "",
-                )
-            )
+        or_(
+            GateEntry.process_type.notin_(["document", "free_sample"]),
+            GateEntry.process_type == None,
+            GateEntry.purchase_booking_number == ""
+        ))
             # Only include records where PB is not yet completed
             .filter(pending_pb_subquery)
             .order_by(GateEntry.created_at.desc())
         )
-
+        
         # Removed hard limit to ensure all pending work is captured
         entries = query.all()
 
@@ -795,46 +769,48 @@ def get_all_gate_entries_report():
             invoice_details = [
                 {
                     "invoice_no": inv.file_name,
-                    "is_challan": inv.is_challan,
+                    "is_challan":inv.is_challan,
                     "grn_no": inv.grn_number if inv.grn_number else "",
-                    "grn_date": (
-                        inv.grn_date.strftime("%Y-%m-%d") if inv.grn_date else None
-                    ),
-                    "pb_no": (
-                        inv.purchase_booking_number
-                        if inv.purchase_booking_number
-                        else ""
-                    ),
-                }
+                    "grn_date": inv.grn_date.strftime("%Y-%m-%d") if inv.grn_date else None,
+                    "pb_no": inv.purchase_booking_number if inv.purchase_booking_number else ""
+                } 
                 for inv in entry.po_invoices
+
             ]
 
-            report_data.append(
-                {
-                    "ge_no": entry.gate_entry_no,
-                    "created_at": entry.created_at.strftime("%Y-%m-%d %H:%M"),
-                    "vendor": entry.vendor_name or entry.parcel_name,
-                    "po_no": entry.po_number if entry.po_number else "",
-                    "status": entry.status,
-                    "inward_type": entry.process_type,  # Added inward_type
-                    "ge_grn_number": entry.grn_number,
-                    "ge_purchase_booking_number": entry.purchase_booking_number,
-                    "verification": {
-                        "verified": entry.is_physical_invoice_checked,
-                        "verified_at": (
-                            entry.physical_invoice_checked_at.strftime("%Y-%m-%d %H:%M")
-                            if entry.physical_invoice_checked_at
-                            else None
-                        ),
-                    },
-                    "processing_details": invoice_details,
-                }
-            )
+            report_data.append({
+                "ge_no": entry.gate_entry_no,
+                "created_at": entry.created_at.strftime("%Y-%m-%d %H:%M"),
+                "vendor": entry.vendor_name or entry.parcel_name,
 
-        return APIResponse.respond(
-            {"total_pending_records": len(report_data), "data": report_data}, 200
-        )
+                "po_no": entry.po_number if entry.po_number else "",
+                "status": entry.status,
+                "inward_type": entry.process_type, # Added inward_type
+
+                "ge_grn_number": entry.grn_number,
+                "ge_purchase_booking_number": entry.purchase_booking_number,
+
+                "verification": {
+                    "verified": entry.is_physical_invoice_checked,
+                    "verified_at": entry.physical_invoice_checked_at.strftime("%Y-%m-%d %H:%M") if entry.physical_invoice_checked_at else None,
+                },
+
+                "processing_details": invoice_details
+            })
+
+        return APIResponse.respond({
+            "total_pending_records": len(report_data),
+
+            "data": report_data
+        }, 200)
 
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
+
+
+
+    
+
+
+

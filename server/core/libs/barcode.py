@@ -3,6 +3,11 @@ import time, os
 from reportlab.graphics.barcode import code128
 from reportlab.lib.units import mm
 
+from reportlab.pdfbase.pdfmetrics import stringWidth
+
+
+
+
 
 def mm_to_points(mm_value):
     return mm_value * mm
@@ -66,6 +71,71 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         c.drawString(x_offset, y_category, f"Category:- {category}")
 
         c.showPage()
+
+
+def draw_Demo_label(c, width, height, copies=1, x_offset=8, y_offset=6):
+
+    for _ in range(copies):
+
+        usable_width = width - (x_offset * 2)
+
+        # ===== TOP ROW =====
+        c.setFont("Helvetica-Bold", 11)
+        top_y = height - y_offset - 7
+
+        # MRP only (no box, no value)
+        # 1. Draw "MRP:"
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(x_offset, top_y, "MRP: Rs.")
+
+# 2. Draw the Rupee Symbol (Vector)
+# Offset it just after the "MRP:" text
+       
+        # Move "(Incl. of all taxes)" slightly inward (not full right)
+        c.setFont("Helvetica", 10)
+        c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
+
+
+        # ===== EXTRA GAP AFTER HEADER (important change) =====
+        y_line = top_y - 26   # Increased gap (was 18)
+
+        # ---- Company Name ----
+        company_text = "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD."
+        font_size = 10
+
+        text_width = stringWidth(company_text, "Helvetica-Bold", font_size)
+
+        while text_width > usable_width and font_size > 7:
+            font_size -= 0.5
+            text_width = stringWidth(company_text, "Helvetica-Bold", font_size)
+
+        c.setFont("Helvetica-Bold", font_size)
+        c.drawString(x_offset, y_line, company_text)
+
+        # ---- Address (more breathing space) ----
+        y_line -= 10
+        c.setFont("Helvetica", 7.0)
+        c.drawString(x_offset, y_line,
+                     "10th Floor, Kataria Arcade, Makarba, Ahmedabad, Gujarat, 380051")
+
+        # ---- Website ----
+        y_line -= 10
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawString(x_offset, y_line, "www.hairdramaco.com")
+
+        # ---- Email ----
+        y_line -= 12
+        c.drawString(x_offset, y_line,
+                     "Customer Care: Email: contact@hairdramaco.com")
+
+        # ---- Phone ----
+        y_line -= 9
+        c.drawString(x_offset, y_line,
+                     "Ph. No.: +91 72290 32443")
+
+        c.showPage()
+
+
 
 
 

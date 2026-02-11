@@ -96,7 +96,7 @@ export const projectNavLinks: NavLink[] = [
     url: "/project-house/project-review",
     roles: [1, 2, 3, 4, 5, 7],
   },
-  {name:"Social-Ticket-Section",
+  {name:"Content-Ticket-Section",
     url:"/project-house/Social-Ticket",
     roles: [1, 2, 3, 4, 5, 7],
   },

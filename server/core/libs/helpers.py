@@ -1716,12 +1716,10 @@ def send_Vinculum_dispatch_approval_mail(
 
 
 @async_task
-def send_approval_mail_async(app, subject, recipients, html_body):
-    # Establish the application context so current_app works inside setup_mail
+def send_approval_mail_async(app, subject, recipients, html_body, attachment_path=None, attachment_filename=None):
     with app.app_context():
         try:
             mail = setup_mail()
-
             msg = Message(
                 subject=subject,
                 recipients=recipients,
@@ -1729,11 +1727,20 @@ def send_approval_mail_async(app, subject, recipients, html_body):
                 sender=app.config.get("MAIL_DEFAULT_SENDER"),
             )
 
+            # --- ATTACHMENT LOGIC ---
+            if attachment_path and os.path.exists(attachment_path):
+                with open(attachment_path, "rb") as fp:
+                    msg.attach(
+                        filename=attachment_filename or "attachment",
+                        content_type="application/octet-stream",
+                        data=fp.read()
+                    )
+
             with mail.connect() as conn:
                 conn.send(msg)
-            print("✅ Background email sent successfully")
+            print(f"✅ Email sent to {recipients}")
         except Exception as e:
-            print(f"❌ Failed to send background email: {str(e)}")
+            print(f"❌ Email failed: {str(e)}")
 
 
 def trigger_eway_bill_approval(user_data, ticket_data):
@@ -1864,6 +1871,101 @@ def trigger_pmn_upload_mail(ticket_id, project_name, remarks, recipient_emails):
     )
 
 
+def render_export_upload_template(ticket_id, project_name, remarks, currency):
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <style>
+            .container {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden; }}
+            .header {{ background-color: #1a1a1a; color: #ffffff; padding: 20px; text-align: center; }}
+            .content {{ padding: 30px; background-color: #ffffff; }}
+            .badge {{ background-color: #10b981; color: white; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: bold; text-transform: uppercase; }}
+            .details-table {{ width: 100%; border-collapse: collapse; margin: 20px 0; }}
+            .details-table td {{ padding: 12px; border-bottom: 1px solid #eee; }}
+            .label {{ font-weight: bold; color: #666; width: 30%; }}
+            .value {{ color: #1a1a1a; }}
+            .footer {{ background-color: #f9fafb; padding: 20px; text-align: center; font-size: 12px; color: #999; }}
+            .attachment-info {{ background-color: #eef2ff; border-left: 4px solid #4f46e5; padding: 15px; margin-top: 20px; border-radius: 4px; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h2 style="margin:0;">HairDrama Co. Internal</h2>
+            </div>
+            <div class="content">
+                <span class="badge">Export Order Updated</span>
+                <h3 style="margin-top: 15px;">New File Uploaded</h3>
+                <p>Hello Team,</p>
+                <p>A new <strong>Export Order Proforma</strong> has been uploaded to the system. The SKUs have been automatically synchronized with the ticket.</p>
+                
+                <table class="details-table">
+                    <tr>
+                        <td class="label">Ticket ID</td>
+                        <td class="value">#{ticket_id}</td>
+                    </tr>
+                    <tr>
+                        <td class="label">Project</td>
+                        <td class="value">{project_name}</td>
+                    </tr>
+                    <tr>
+                        <td class="label">Currency</td>
+                        <td class="value"><strong>{currency}</strong></td>
+                    </tr>
+                    <tr>
+                        <td class="label">Remarks</td>
+                        <td class="value">{remarks or "No remarks provided"}</td>
+                    </tr>
+                </table>
+
+                <div class="attachment-info">
+                    <p style="margin:0; color: #4338ca; font-weight: bold;">📎 Attachment Included</p>
+                    <p style="margin:5px 0 0 0; font-size: 13px;">The original Proforma file is attached to this email for your immediate review.</p>
+                </div>
+
+                <p style="margin-top: 25px;">Please visit the Internal Portal to finalize the dispatch and generate the Packing List.</p>
+            </div>
+            <div class="footer">
+                <p>Automated Notification from HairDrama Tech Team</p>
+                <p>&copy; 2026 HairDrama Company</p>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+def trigger_export_upload_mail(ticket, currency, file_path, original_filename):
+    recipient_emails = [
+        "modiutsav2003@gmail.com",
+        "utsavmodi281@gmail.com"
+    ]
+    
+    # 1. Generate HTML (using the template we discussed)
+    html_content = render_export_upload_template(
+        ticket_id=ticket.project_id, 
+        project_name=ticket.project_name, 
+        remarks=ticket.remarks,
+        currency=currency
+    )
+
+    # 2. Call universal async mailer
+    # Note: Pass 'current_app._get_current_object()' as the first 'app' argument
+    send_approval_mail_async(
+        
+        subject=f"New Export Order Uploaded - Ticket #{ticket.project_id}",
+        recipients=recipient_emails,
+        html_body=html_content,
+        attachment_path=file_path,
+        attachment_filename=original_filename
+    )
+
+
+def to_float(val):
+    return float(val.replace(",", "")) if val else 0.0
+
+
 def extract_hamleys_po_data(pdf_source):
     if pdf_source.startswith("http"):
         response = requests.get(pdf_source)
@@ -1936,44 +2038,45 @@ def extract_hamleys_po_data(pdf_source):
                 )
 
         # --- PAGE 2: TABLE DATA ---
-        if len(pdf.pages) >= 2:
-            page2_text = pdf.pages[1].extract_text()
-            lines = [l.strip() for l in page2_text.split("\n")]
+        for page_index in range(1, len(pdf.pages)):
+            page_text = pdf.pages[page_index].extract_text()
+            if not page_text:
+               continue
+
+            lines = [l.strip() for l in page_text.split("\n") if l.strip()]
 
             for i, line in enumerate(lines):
-                # Search for Article Number (starts with 494)
-                article_match = re.search(r"(4\d{6,})", line)
+        # Article number (Hamleys usually starts with 4xxxxxx)
+                article_match = re.search(r"\b(4\d{6,})\b", line)
+                if not article_match:
+                    continue
 
-                if article_match:
-                    try:
-                        # Scan the current line + next 3 lines for data
-                        lookahead_block = " ".join(lines[i : i + 4])
+                try:
+                    lookahead_block = " ".join(lines[i : i + 4])
 
-                        # Extract 13-digit EAN
-                        ean_match = re.search(r"(\d{13})", lookahead_block)
+                    ean_match = re.search(r"\b(\d{13})\b", lookahead_block)
 
-                        # Extract IGST % (looks for a number followed by % or just the tax rate)
-                        # Usually 5.00, 12.00, or 18.00
-                        tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
+                    tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
 
-                        # Extract Numeric values (Qty, MRP, Base Cost)
-                        # Find all patterns like 6.00, 1,234.00, etc.
-                        nums = re.findall(r"(\d+[\.,]\d{2})", lookahead_block)
+            # FIXED numeric regex (see issue 2)
+                    nums = re.findall(r"\d{1,3}(?:,\d{3})*\.\d{2}", lookahead_block)
 
-                        if ean_match:
-                            item = {
-                                "article_no": article_match.group(1),
-                                "ean_code": ean_match.group(1),
-                                "igst_percent": (
-                                    tax_match.group(1) if tax_match else "0.00"
-                                ),
-                                "qty": nums[0] if len(nums) > 0 else "0.00",
-                                "mrp": nums[1] if len(nums) > 1 else "0.00",
-                                "base_cost": nums[2] if len(nums) > 2 else "0.00",
-                            }
-                            extracted_data["items"].append(item)
-                    except Exception as e:
-                        print(f"Row extraction error: {e}")
+                    if ean_match:
+                       
+                       item = {
+                    "article_no": article_match.group(1),
+                    "ean_code": ean_match.group(1),
+                    "igst_percent": tax_match.group(1) if tax_match else "0.00",
+                    "qty": to_float(nums[0]) if len(nums) > 0 else 0.0,
+                    "mrp": to_float(nums[1]) if len(nums) > 1 else 0.0,
+                    "base_cost": to_float(nums[2]) if len(nums) > 2 else 0.0,
+                      }
+                       extracted_data["items"].append(item)
+
+                except Exception as e:
+                    print(f"Row extraction error on page {page_index + 1}: {e}")
+
+
 
     return extracted_data
 
@@ -2208,6 +2311,131 @@ def send_pendency_update_email(
         print(f"❌ Mail failed: {e}")
         return False
 
+
+
+def extract_pincode_and_city(address: str):
+    """
+    Extracts pincode and city from address string.
+    Example: 'Daimlerstrasse 25 85748 GARCHING BEI MÜNCHEN'
+    """
+    pincode = None
+    city = None
+    if not address:
+        return pincode, city
+
+    # Look for 5-6 digit codes followed by the city name
+    match = re.search(r'(\d{5,6})\s+(.*)', str(address))
+    if match:
+        pincode = match.group(1)
+        city = match.group(2).strip()
+
+    return pincode, city
+
+def extract_export_order_data(download_url: str):
+    response = requests.get(download_url)
+    response.raise_for_status()
+    excel_file = BytesIO(response.content)
+
+    df = pd.read_excel(excel_file, sheet_name=0, header=None)
+    df = df.fillna("")
+    text_matrix = df.astype(str)
+
+    header_data = {}
+    items = []
+
+    for i, row in text_matrix.iterrows():
+        row_list = row.tolist()
+        row_text = " ".join(row_list).upper()
+
+        # 1. Invoice Metadata
+        if "PI.NO" in row_text:
+            header_data["invoice_no"] = row_list[7].strip()
+        if "DATE" in row_text:
+            header_data["invoice_date"] = row_list[5].strip()
+
+        # 2. Names
+        if "CONSIGNEE / BUYER" in row_text:
+            header_data["ship_name"] = row_list[4].strip() 
+        if "NAME" in row_text and i < 10:
+            header_data["buyer_name"] = row_list[4].strip()
+
+        # 3. FIXED: Address Extraction
+        if "INVOICE ADDRESS" in row_text:
+            # Combine company name (current row) + address details (row below)
+            company_line = row_list[4].strip()
+            detail_line = text_matrix.iloc[i+1, 4].strip()
+            full_bill = f"{company_line}\n{detail_line}"
+            header_data["bill_address"] = full_bill
+            
+            pin, city = extract_pincode_and_city(detail_line)
+            header_data["bill_pincode"] = pin
+            # Clean city: Remove VAT/Tax ID patterns
+            header_data["bill_city"] = city.split(',')[0].strip() if city else None
+            
+        if "DELIVERY ADDRESS" in row_text:
+            # FIXED: Per debug, address is in the SAME row at index 4
+            ship_addr_raw = row_list[4].strip()
+            header_data["ship_address"] = ship_addr_raw
+            
+            # Find pincode/city in the multiline block
+            lines = ship_addr_raw.split('\n')
+            for line in lines:
+                pin, city = extract_pincode_and_city(line)
+                if pin:
+                    header_data["ship_pincode"] = pin
+                    header_data["ship_city"] = city.strip()
+                    break
+
+        # 4. Contacts
+        if "PHONE" in row_text:
+            phone_val = row_list[4].strip()
+            if phone_val and not phone_val.startswith("+91"):
+                header_data["bill_phone"] = phone_val
+                header_data["ship_phone"] = phone_val
+
+        if "COUNTRY OF FINAL DESTINATION" in row_text:
+            country = row_list[4].strip()
+            header_data["ship_country"] = country
+            header_data["bill_country"] = country
+            header_data["ship_state"] = country 
+            header_data["bill_state"] = country
+
+        if "EMAIL ADDRESS" in row_text:
+            header_data["bill_email"] = row_list[4].strip()
+
+    # 5. Item Extraction (Columns: 3=Style, 6=Qty, 7=Rate)
+    item_header_idx = None
+    for i, row in text_matrix.iterrows():
+        if "STYLE NO" in " ".join(row).upper():
+            item_header_idx = i
+            break
+
+    if item_header_idx is not None:
+        for i in range(item_header_idx + 1, len(text_matrix)):
+            row_vals = text_matrix.iloc[i].tolist()
+            style_no = str(row_vals[3]).strip()
+            
+            if not style_no or style_no.lower() in ["nan", ""] or "TOTAL" in style_no.upper():
+                continue
+            
+            try:
+                qty = int(float(str(row_vals[6]).strip()))
+                # Strip Euro symbol for calculation
+                rate_raw = str(row_vals[7]).replace('€','').replace(',','').strip()
+                rate = float(rate_raw)
+                
+                items.append({
+                    "style_no": style_no,
+                    "description": str(row_vals[2]).strip(),
+                    "hsn": str(row_vals[5]).strip(),
+                    "qty": qty,
+                    "rate": rate,
+                    "amount": qty * rate
+                })
+            except:
+                continue
+
+    return {"header_data": header_data, "items": items}
 
 #     df.columns = [col.strip() for col in df.columns]
 
