@@ -1378,6 +1378,7 @@ def upload_tally_bom_master(user_id, user_role):
                 db.session.execute(bom_stmt)
 
         db.session.commit()
+        cache.clear()
 
         return APIResponse.respond(
             {
@@ -1500,6 +1501,7 @@ def get_sku_master(sku_demand_map):
 @inventory_dashboard_bp.route("/production/sku-planning", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
+@cache.cached(timeout=3600, key_prefix="sku-planning")
 def sku_planning_view(user_id, user_role):
     mtd = get_normalized_mtd_demand()
     resolved = resolve_bundle_demand(mtd)
@@ -1540,6 +1542,7 @@ from sqlalchemy.orm import aliased
 @inventory_dashboard_bp.route("/production/raw-materials", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
+@cache.cached(timeout=3600, key_prefix="raw-materials")
 def raw_material_view(user_id, user_role):
     mtd = get_normalized_mtd_demand()
     resolved = resolve_bundle_demand(mtd)
