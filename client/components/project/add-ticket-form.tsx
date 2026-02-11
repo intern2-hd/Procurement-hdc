@@ -344,7 +344,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
   };
 
   return (
-    <form onSubmit={form.handleSubmit(handleFormSubmit)} className="p-4">
+<form onSubmit={form.handleSubmit(handleFormSubmit)} className="p-4">
       <div className="border border-gray-700 dark:border-gray-800 p-6 rounded-lg bg-white-900 dark:bg-gray-900 shadow-xl">
         <h2 className="text-xl font-semibold mb-6 text-gray-900 dark:text-white">
           Project Bifurcation

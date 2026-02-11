@@ -224,6 +224,7 @@ export function PrintLabelDialog({
                         <SelectItem value="amazon">Amazon</SelectItem>
                         <SelectItem value="inventory">Inventory</SelectItem>
                         <SelectItem value="FBA_UAE">FBA - UAE</SelectItem>
+                        <SelectItem value="demo">Demo</SelectItem>
 
                       </SelectContent>
                     </Select>

@@ -5,6 +5,7 @@ from core.libs.barcode import (
     delete_file_later,
     draw_amazon_label,
     draw_general_label,
+    draw_Demo_label,
     draw_inventory_label,
     draw_FBA_UAE_label,
     mm_to_points,
@@ -60,6 +61,17 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )
+            elif barcodetype[i] == "demo":
+                draw_Demo_label(
+                    c,
+                    width,
+                    height,
+                    
+                    
+                    copies=quantity[i],
+                   
+                    
+                )    
             elif barcodetype[i] == "amazon":
                 draw_amazon_label(
                     c,

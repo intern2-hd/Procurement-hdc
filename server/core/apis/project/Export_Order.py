@@ -46,7 +46,8 @@ from core.models.Project.Ticket import Ticket
 from core.models.Project.Export_Order import ExportOrderFile,ExportOrderFileItem
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.Project.Ticket import Ticket
-from core.libs import helpers
+from core.libs import helpers 
+from core.libs.helpers import trigger_export_upload_mail
 
 from difflib import SequenceMatcher
 
@@ -201,7 +202,18 @@ def upload_export_order_file(user_id, user_role, ticket_id):
                     sku_map[product.id] = new_ticket_sku
 
         ticket.updated_by = user_id
-        ticket.updated_at = helpers.get_ist_now()            
+        ticket.updated_at = helpers.get_ist_now()  
+
+
+        try:
+            trigger_export_upload_mail(
+               ticket=ticket,
+        currency=currency,
+        file_path=temp_path,
+        original_filename=original_filename
+            )
+        except Exception as mail_err:
+            print(f"Mail failed: {mail_err}")          
 
         db.session.commit()
 
