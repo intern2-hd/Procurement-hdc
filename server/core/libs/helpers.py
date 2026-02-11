@@ -1716,12 +1716,10 @@ def send_Vinculum_dispatch_approval_mail(
 
 
 @async_task
-def send_approval_mail_async(app, subject, recipients, html_body):
-    # Establish the application context so current_app works inside setup_mail
+def send_approval_mail_async(app, subject, recipients, html_body, attachment_path=None, attachment_filename=None):
     with app.app_context():
         try:
             mail = setup_mail()
-
             msg = Message(
                 subject=subject,
                 recipients=recipients,
@@ -1729,11 +1727,20 @@ def send_approval_mail_async(app, subject, recipients, html_body):
                 sender=app.config.get("MAIL_DEFAULT_SENDER"),
             )
 
+            # --- ATTACHMENT LOGIC ---
+            if attachment_path and os.path.exists(attachment_path):
+                with open(attachment_path, "rb") as fp:
+                    msg.attach(
+                        filename=attachment_filename or "attachment",
+                        content_type="application/octet-stream",
+                        data=fp.read()
+                    )
+
             with mail.connect() as conn:
                 conn.send(msg)
-            print("✅ Background email sent successfully")
+            print(f"✅ Email sent to {recipients}")
         except Exception as e:
-            print(f"❌ Failed to send background email: {str(e)}")
+            print(f"❌ Email failed: {str(e)}")
 
 
 def trigger_eway_bill_approval(user_data, ticket_data):
@@ -1861,6 +1868,97 @@ def trigger_pmn_upload_mail(ticket_id, project_name, remarks, recipient_emails):
         subject=f"Notification: PMN File Uploaded - #{ticket_id}",
         recipients=recipient_emails,
         html_body=html_content,
+    )
+
+
+def render_export_upload_template(ticket_id, project_name, remarks, currency):
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <style>
+            .container {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden; }}
+            .header {{ background-color: #1a1a1a; color: #ffffff; padding: 20px; text-align: center; }}
+            .content {{ padding: 30px; background-color: #ffffff; }}
+            .badge {{ background-color: #10b981; color: white; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: bold; text-transform: uppercase; }}
+            .details-table {{ width: 100%; border-collapse: collapse; margin: 20px 0; }}
+            .details-table td {{ padding: 12px; border-bottom: 1px solid #eee; }}
+            .label {{ font-weight: bold; color: #666; width: 30%; }}
+            .value {{ color: #1a1a1a; }}
+            .footer {{ background-color: #f9fafb; padding: 20px; text-align: center; font-size: 12px; color: #999; }}
+            .attachment-info {{ background-color: #eef2ff; border-left: 4px solid #4f46e5; padding: 15px; margin-top: 20px; border-radius: 4px; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h2 style="margin:0;">HairDrama Co. Internal</h2>
+            </div>
+            <div class="content">
+                <span class="badge">Export Order Updated</span>
+                <h3 style="margin-top: 15px;">New File Uploaded</h3>
+                <p>Hello Team,</p>
+                <p>A new <strong>Export Order Proforma</strong> has been uploaded to the system. The SKUs have been automatically synchronized with the ticket.</p>
+                
+                <table class="details-table">
+                    <tr>
+                        <td class="label">Ticket ID</td>
+                        <td class="value">#{ticket_id}</td>
+                    </tr>
+                    <tr>
+                        <td class="label">Project</td>
+                        <td class="value">{project_name}</td>
+                    </tr>
+                    <tr>
+                        <td class="label">Currency</td>
+                        <td class="value"><strong>{currency}</strong></td>
+                    </tr>
+                    <tr>
+                        <td class="label">Remarks</td>
+                        <td class="value">{remarks or "No remarks provided"}</td>
+                    </tr>
+                </table>
+
+                <div class="attachment-info">
+                    <p style="margin:0; color: #4338ca; font-weight: bold;">📎 Attachment Included</p>
+                    <p style="margin:5px 0 0 0; font-size: 13px;">The original Proforma file is attached to this email for your immediate review.</p>
+                </div>
+
+                <p style="margin-top: 25px;">Please visit the Internal Portal to finalize the dispatch and generate the Packing List.</p>
+            </div>
+            <div class="footer">
+                <p>Automated Notification from HairDrama Tech Team</p>
+                <p>&copy; 2026 HairDrama Company</p>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+def trigger_export_upload_mail(ticket, currency, file_path, original_filename):
+    recipient_emails = [
+        "modiutsav2003@gmail.com",
+        "utsavmodi281@gmail.com"
+    ]
+    
+    # 1. Generate HTML (using the template we discussed)
+    html_content = render_export_upload_template(
+        ticket_id=ticket.project_id, 
+        project_name=ticket.project_name, 
+        remarks=ticket.remarks,
+        currency=currency
+    )
+
+    # 2. Call universal async mailer
+    # Note: Pass 'current_app._get_current_object()' as the first 'app' argument
+    send_approval_mail_async(
+        
+        subject=f"New Export Order Uploaded - Ticket #{ticket.project_id}",
+        recipients=recipient_emails,
+        html_body=html_content,
+        attachment_path=file_path,
+        attachment_filename=original_filename
     )
 
 

@@ -40,6 +40,7 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({ ticketId }) => {
       const response = await ExportOrderServices.uploadExportOrderFile(ticketId.toString(), file);
       toast.success(`Export processed successfully`);
       setFile(null);
+      setIsUploading(false);
       fetchExportFiles(); 
     } catch (error: any) {
       toast.error(error?.body?.message || "Upload failed");
