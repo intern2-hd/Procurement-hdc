@@ -21,16 +21,16 @@ import useSearchStore from "@/stores/searchStore";
 
 // --- Type Definitions (From DashboardService for consistency) ---
 interface BomComponent {
-  component_sku: string;
-  component_name: string;
+  component_sku: string | null;
+  component_name: string | null;
   required_qty: number;
   available_qty: number; // Available stock of the component
   image_url: string | null;
 }
 
 interface BundleProduct {
-  sku: string;
-  name: string;
+  sku: string | null;
+  name: string | null;
   image_url: string | null; // Image is optional
   available_qty: number;
   calculated_available_qty: number;
@@ -62,20 +62,18 @@ const BundleInventoryTable: React.FC = () => {
   }, []);
 
   const filteredBundles = useMemo(() => {
-    const search = searchTerm.toLowerCase().trim();
-
+    const search = (searchTerm ?? "").toLowerCase().trim();
     if (!search) return bundleData;
 
     return bundleData.filter((bundle) => {
       const matchesBundle =
-        bundle.sku.toLowerCase().includes(search) ||
-        bundle.name.toLowerCase().includes(search);
+        (bundle.sku ?? "").toLowerCase().includes(search) ||
+        (bundle.name ?? "").toLowerCase().includes(search);
 
-      // Optional: Also search within components
-      const matchesComponent = bundle.bom_components.some(
+      const matchesComponent = bundle.bom_components?.some(
         (comp) =>
-          comp.component_sku.toLowerCase().includes(search) ||
-          comp.component_name.toLowerCase().includes(search),
+          (comp.component_sku ?? "").toLowerCase().includes(search) ||
+          (comp.component_name ?? "").toLowerCase().includes(search),
       );
 
       return matchesBundle || matchesComponent;
