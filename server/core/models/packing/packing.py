@@ -1,5 +1,12 @@
+import enum
 from core import db
 from core.libs import helpers
+
+
+class ImageIssueEnum(enum.Enum):
+    none = "none"
+    missing = "missing"
+    wrong = "wrong"
 
 
 class PackingOrder(db.Model):
@@ -64,6 +71,9 @@ class PackingOrderItem(db.Model):
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
         nullable=False,
+    )
+    image_issue = db.Column(
+        db.Enum(ImageIssueEnum), default=ImageIssueEnum.none, nullable=False
     )
 
     # Relationships
