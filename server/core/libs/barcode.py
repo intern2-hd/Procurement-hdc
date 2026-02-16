@@ -12,6 +12,73 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 def mm_to_points(mm_value):
     return mm_value * mm
 
+# this demo label processing work........ 
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
+#     """
+#     General label drawing with proper left/right margins.
+#     x_offset → left margin
+#     y_offset → bottom margin
+#     """
+
+#     now = datetime.now()
+#     month = now.strftime("%b").upper()
+#     year = now.year
+
+#     for _ in range(copies):
+#         # 1. TOP ROW - Keep high to save space
+#         top_y = height - y_offset - 7 
+#         c.setFont("Helvetica-Bold", 10)
+#         c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}")
+        
+#         c.setFont("Helvetica", 7)
+#         c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
+        
+#         c.setFont("Helvetica-Bold", 9)
+#         c.drawRightString(width - x_offset, top_y, f"{sku}")
+
+#         # 2. BARCODE - Significant height reduction to 0.07
+#         # This is the "emergency brake" to stop content from cutting
+#         barcode = code128.Code128(barcode_data, barHeight=height * 0.07, barWidth=width * 0.006)
+#         bc_x = (width - barcode.width) / 2
+#         bc_y = top_y - 15  # Moved up from 18
+#         barcode.drawOn(c, bc_x, bc_y)
+
+#         # Barcode number text
+#         c.setFont("Helvetica-Bold", 6.5)
+#         bc_text_y = bc_y - 6
+#         c.drawCentredString(width / 2, bc_text_y, barcode_data)
+
+#         # 3. CONTENT BLOCK - Ultra-tight leading (5.5 - 6 pts)
+#         y_line = bc_text_y - 8
+        
+#         c.setFont("Helvetica-Bold", 6.5)
+#         c.drawString(x_offset, y_line, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
+        
+#         y_line -= 6 
+#         c.setFont("Helvetica-Bold", 6.5)
+#         c.drawString(x_offset, y_line, "Mfd. & Mktd. By: HAIRDRAMA CO INDIA PVT. LTD.")
+        
+#         c.setFont("Helvetica", 5.5) # Dropped font size slightly for address
+#         y_line -= 5.5
+#         c.drawString(x_offset, y_line, "10th Floor, Kataria Arcade, Makarba, Ahmedabad, GJ 380051")
+        
+#         y_line -= 5.5
+#         contact_combined = f"Web: hairdramacompany.com | Ph: +91 7228956411"
+#         c.drawString(x_offset, y_line, contact_combined)
+        
+#         y_line -= 5.5
+#         c.drawString(x_offset, y_line, "Mail: contact@hairdramacompany.com")
+
+#         # 4. FOOTER - Now fits because of compression above
+#         y_line -= 7
+#         c.setFont("Helvetica-Bold", 7)
+#         c.drawString(x_offset, y_line, f"Category: {category}")
+        
+#         c.setFont("Helvetica", 6)
+#         c.drawRightString(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
+
+#         c.showPage()
+
 
 def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
     """
@@ -134,6 +201,86 @@ def draw_Demo_label(c, width, height, copies=1, x_offset=8, y_offset=6):
                      "Ph. No.: +91 72290 32443")
 
         c.showPage()
+
+
+
+
+
+def draw_Demo_label(c, width, height, copies=1, x_offset=6, y_offset=4):
+
+    for _ in range(copies):
+
+        usable_width = width - (x_offset * 2)
+
+        # ===== TOP ROW =====
+        c.setFont("Helvetica-Bold", 10)
+        top_y = height - y_offset - 8
+
+        # MRP (keep left if you want)
+        c.drawString(x_offset+10, top_y, "MRP: Rs.")
+
+        # Centered tax text
+        c.setFont("Helvetica-Bold", 9)
+        c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
+
+        # ===== COMPANY DETAILS =====
+        y_line = top_y - 30
+
+                # ---- Company Name ----
+                
+        company_text = "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD."
+        font_size = 8
+
+        text_width = stringWidth(company_text, "Helvetica-Bold", font_size)
+
+        while text_width > usable_width and font_size > 7:
+            font_size -= 0.5
+            text_width = stringWidth(company_text, "Helvetica-Bold", font_size)
+
+        c.setFont("Helvetica-Bold", font_size)
+
+        # Center block calculation (so it looks middle on sticker)
+        center_x = width / 2
+        left_edge = center_x - (text_width / 2)
+
+        # Company Name
+        c.drawString(left_edge, y_line, company_text)
+
+        # Address Line 1
+        y_line -= 7
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(left_edge, y_line,
+                     "10th Floor, Kataria Arcade, Makarba, Ahmedabad,")
+
+        # Address Line 2
+        y_line -= 7
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(left_edge, y_line,
+                     "Gujarat, 380051")
+
+        # Website
+        y_line -= 7
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(left_edge, y_line,
+                     "www.hairdramacompany.com")
+
+        # Space before customer care
+        y_line -= 9
+
+        # Email
+        c.setFont("Helvetica-Bold", 7)
+        c.drawString(left_edge, y_line,
+                     "Customer Care: Email: contact@hairdramacompany.com")
+
+        # Phone
+        y_line -= 7
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(left_edge, y_line,
+                     "Ph. No.: +91 72290 32443")
+
+
+        c.showPage()
+
 
 
 

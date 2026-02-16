@@ -1938,8 +1938,10 @@ def render_export_upload_template(ticket_id, project_name, remarks, currency):
 
 def trigger_export_upload_mail(ticket, currency, file_path, original_filename):
     recipient_emails = [
-        "modiutsav2003@gmail.com",
-        "utsavmodi281@gmail.com"
+        "divya.wattal@hairdramacompany.com",
+        "nagji@hairdramacompany.com",
+        "varun.sahal1@hairdramacompany.com",
+        "utsav@hairdramacompany.com",
     ]
     
     # 1. Generate HTML (using the template we discussed)

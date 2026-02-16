@@ -487,7 +487,7 @@ def generate_customization_excel(user_id, user_role, ticket_id):
                 ticket.customer_name or "",                  
                 addr1,                                       
                 addr2,                                       
-                "7299032443",       
+                ticket.customer_phone or "7299032443",       
                 "mitva.shah@hairdramacompany.com",            # Specific warehouse email
                 "India",                                     
                 state_name or "",                            

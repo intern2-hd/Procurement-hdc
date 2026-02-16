@@ -402,7 +402,7 @@ export default function SubProjectDetails({
   const [skuAllocationDialogOpen,setSkuAllocationDialogOpen] = useState(false);
   const [skuAllocationData, setSkuAllocationData] = useState<AllocationSku[]>([]);
 
-  const hasBlinkit =
+const hasBlinkit =
   mainTicket.channel?.toLowerCase() === "blinkit" ||
   children.some(t => t.channel?.toLowerCase() === "blinkit");
 
@@ -423,7 +423,9 @@ const hasHamleys =
  
 const hasCustomization = 
   mainTicket.ticket_type?.toLowerCase() === "customization" ||
-  children.some(t => t.ticket_type?.toLowerCase() === "customization");
+  children.some(t => t.ticket_type?.toLowerCase() === "customization")
+  ||
+  mainTicket.ticket_type?.toLowerCase() === "customization-customer-query" ;
 
 
 const hasExportsOrder = 

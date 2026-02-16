@@ -11,6 +11,7 @@ from core.libs.user_helper import role_required
 from core.libs import helpers
 from sqlalchemy.orm import joinedload
 from sqlalchemy import func
+from core.models.Project.Notification_ticket import TicketNotification
 
 social_ticket_resources = Blueprint("social_ticket_resources", __name__)
 
@@ -224,17 +225,43 @@ def add_social_ticket_remark(user_id, user_role, ticket_id):
             user_id=user_id,
             remark_text=remark_text
         )
-
         db.session.add(new_remark)
         
-        # 3. Optional: Update the main ticket's updated_at timestamp
+        # 3. Update the main ticket's audit fields
         ticket.updated_at = helpers.get_ist_now()
         ticket.updated_by = user_id
+
+        # --- 🌟 NEW: NOTIFICATION LOGIC 🌟 ---
+        # Identify recipients: Assigned Agent and Ticket Creator
+        # We use a set to ensure if the Creator is also the Agent, they don't get 2 notifications
+        recipients = {ticket.assigned_agent_id, ticket.created_by}
+        
+        # Remove the current user (don't notify yourself) and any None values
+        recipients.discard(user_id)
+        recipients.discard(None)
+
+        author = User.query.get(user_id)
+
+        for recipient_id in recipients:
+            notification = TicketNotification(
+                recipient_id=recipient_id,
+                sender_id=user_id,
+                social_ticket_id=ticket.id, # Ensure you added this column to TicketNotification
+                event_type="SOCIAL_REMARK_ADDED",
+                ticket_type="Social-ticket",
+                title=f"New Remark: {ticket.ticket_number or 'Social Ticket'}",
+                message=f"{author.name or 'Someone'} added a remark: {remark_text[:50]}...",
+                is_read=False,
+                created_at=helpers.get_ist_now()
+            )
+            print(f"Creating notification for recipient_id={recipient_id} about ticket_id={ticket.id},{notification}")
+            db.session.add(notification)
+        # ---------------------------------------
 
         db.session.commit()
 
         return APIResponse.respond({
-            "message": "Remark added successfully",
+            "message": "Remark added and notifications sent",
             "remark": {
                 "id": new_remark.id,
                 "text": new_remark.remark_text,
@@ -247,7 +274,7 @@ def add_social_ticket_remark(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
     
 
-from sqlalchemy.orm import joinedload
+
 
 @social_ticket_resources.route(
     "/get-ticket-details/<int:ticket_id>",
