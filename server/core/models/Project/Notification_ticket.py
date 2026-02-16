@@ -26,6 +26,11 @@ class TicketNotification(db.Model):
         nullable=True,
         index=True # Index for faster lookups based on ticket
     )
+
+    social_ticket_id = db.Column(db.Integer, db.ForeignKey('social_tickets.id'), nullable=True)
+    
+    # Helper to identify what type of ticket it is
+    ticket_type = db.Column(db.String(50), default="STANDARD-Ticket") # 'STANDARD' or 'SOCIAL'
     
     # The user who should receive this notification
     recipient_id = db.Column(

@@ -1,30 +1,37 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
+import { Badge } from "@/components/ui/badge";
 import {
   Bell,
   BellOff,
   CheckCheck,
   Loader2,
   AlertTriangle,
-  WifiOff,
+  MessageSquare,
+  Ticket,
+  Clock,
+  ChevronRight,
+  Zap,
+  Activity,
+  Cpu,
+  Orbit,
+  Scan
 } from "lucide-react";
-import { io, Socket } from "socket.io-client";
 import useAuthStore from "@/stores/authStore";
 import { TicketNotificationServices } from "@/middleware/services/project-house/tikcetNotification";
 
-// 🕒 Helper for human-readable timestamps
-const timeAgo = (date: Date) => {
+const getRelativeTime = (date: Date) => {
   const diff = (Date.now() - date.getTime()) / 1000;
-  if (diff < 60) return "Just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 172800) return "Yesterday";
-  return date.toLocaleDateString();
+  if (diff < 60) return "SYNCED NOW";
+  if (diff < 3600) return `${Math.floor(diff / 60)}M AGO`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}H AGO`;
+  return date.toLocaleDateString([], { month: "short", day: "numeric" }).toUpperCase();
 };
 
 type NotificationItem = {
@@ -33,298 +40,269 @@ type NotificationItem = {
   message: string;
   read: boolean;
   timestamp: Date;
+  eventType?: string;
+  ticketId?: number | string;
+  socialTicketId?: number | string;
 };
 
-const SOCKET_SERVER_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
-
-
 export function NotificationDialog() {
+  const router = useRouter();
   const token = useAuthStore((state) => state.token);
-  const user = useAuthStore((state) => state.user);
-
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [socketError, setSocketError] = useState<string | null>(null);
-  const [socketConnected, setSocketConnected] = useState(false);
+  const [systemStatus, setSystemStatus] = useState("STABLE");
+  const [isSyncing,setIsSyncing] = useState(false);
 
-  const socketRef = useRef<Socket | null>(null);
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
 
-  // ✅ Fetch notifications from API
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (showLoading = true) => {
     if (!token) return;
-    setLoading(true);
-    setErrorMsg(null);
-
+    if (showLoading) setLoading(true);
+    setSystemStatus("SCANNING");
+    
     try {
       const res = await TicketNotificationServices.getNotificationsForUser();
-      console.log("✅ API Response:", res);
-
-      const data = Array.isArray(res) ? res : res.notifications || [];
-      const parsed = data.map((n: any) => ({
+      const data = res.notifications || [];
+      const parsed: NotificationItem[] = data.map((n: any) => ({
         id: n.id,
-        title: n.title ?? "Notification",
-        message: n.message ?? "",
-        read: n.is_read ?? n.read ?? false,
+        title: n.title ?? "ENCRYPTED DATA",
+        message: n.message ?? "NO CONTENT",
+        read: n.is_read ?? false,
         timestamp: new Date(n.created_at ?? Date.now()),
+        eventType: n.event_type,
+        ticketId: n.ticket_id,
+        socialTicketId: n.social_ticket_id,
       }));
-
       setNotifications(parsed);
-    } catch (err: any) {
-      console.error("❌ Error fetching notifications:", err);
-      setErrorMsg("Failed to load notifications. Please try again later.");
+      setSystemStatus("STABLE");
+    } catch (err) {
+      setSystemStatus("ERROR");
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   };
 
-  const handleMarkAsRead = async (id: number | string) => {
-  try {
-    await TicketNotificationServices.markNotificationAsRead(Number(id));
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-    );
-  } catch (err) {
-    console.error("Error marking notification as read:", err);
-  }
-};
-
-  const handleMarkAllAsRead = async () => {
-  try {
-    await TicketNotificationServices.markAllNotificationsAsRead();
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  } catch (err) {
-    console.error("Error marking all notifications as read:", err);
-  }
-};
-
-  // 🧠 Setup socket connection with error handling
-  // useEffect(() => {
-  //   const uniqueUserId = user?.email;
-  //   if (!token || !uniqueUserId) return;
-
-    
-
-  //   const socket: Socket = io(SOCKET_SERVER_URL, {
-  //     transports: ["websocket"],
-  //     auth: { token },
-  //     reconnectionAttempts: 5, // Retry 5 times before failing
-  //     reconnectionDelay: 2000,
-  //   });
-
-  //   socketRef.current = socket;
-
-  //   socket.on("connect", () => {
-  //     console.log("✅ Socket connected:", socket.id);
-  //     setSocketConnected(true);
-  //     setSocketError(null);
-  //     socket.emit("join", { userId: uniqueUserId });
-  //   });
-
-  //   socket.on("disconnect", (reason) => {
-  //     console.warn("⚠️ Socket disconnected:", reason);
-  //     setSocketConnected(false);
-  //     if (reason === "io server disconnect") {
-  //       setSocketError("Disconnected from server. Reconnecting...");
-  //       socket.connect(); // try reconnect
-  //     } else if (reason === "io client disconnect") {
-  //       setSocketError("You have been disconnected.");
-  //     } else {
-  //       setSocketError("Connection lost. Trying to reconnect...");
-  //     }
-  //   });
-
-  //   socket.on("connect_error", (err) => {
-  //     console.error("❌ Socket connection error:", err);
-  //     setSocketError("Failed to connect to live updates. Retrying...");
-  //     setSocketConnected(false);
-  //   });
-
-  //   socket.on("reconnect_attempt", (attempt) => {
-  //     console.log(`🔁 Reconnect attempt #${attempt}`);
-  //   });
-
-  //   socket.on("reconnect_failed", () => {
-  //     console.error("❌ Socket reconnection failed.");
-  //     setSocketError("Could not reconnect to live notifications.");
-  //   });
-
-  //   socket.on(
-  //     "new_notification",
-  //     (data: Omit<NotificationItem, "read" | "timestamp"> & { timestamp: string }) => {
-  //       console.log("📩 Live notification received:", data);
-  //       const newNotification: NotificationItem = {
-  //         id: data.id,
-  //         title: data.title || "Notification",
-  //         message: data.message || "",
-  //         read: false,
-  //         timestamp: new Date(data.timestamp || Date.now()),
-  //       };
-  //       setNotifications((prev) => [newNotification, ...prev]);
-  //     }
-  //   );
-
-  //   return () => {
-  //     console.log("🧹 Cleaning up socket connection...");
-  //     socket.disconnect();
-  //     setSocketConnected(false);
-  //   };
-  // }, [token, user]);
-
-
   useEffect(() => {
-  if (dialogOpen && token) {
     fetchNotifications();
+    // 🌟 UPDATED: 10 Minute Interval (10 * 60 * 1000)
+    const interval = setInterval(() => fetchNotifications(false), 600000);
+    return () => clearInterval(interval);
+  }, [token]);
+
+  const handleAction = async (n: NotificationItem) => {
+    if (!n.read) {
+      setNotifications(prev => prev.map(item => item.id === n.id ? { ...item, read: true } : item));
+      await TicketNotificationServices.markNotificationAsRead(Number(n.id));
+    }
+
+    if (n.socialTicketId || n.eventType?.includes("SOCIAL_REMARK_ADDED")) {
+      router.push(`/project-house/Social-Ticket/${n.socialTicketId}`);
+    } else if (n.ticketId) {
+      router.push(`/project-house/sub_project/${n.ticketId}`);
+    }
+    setDialogOpen(false);
+  };
+
+  const handleManualRefresh = async()=>{
+    setIsSyncing(true);
+    await fetchNotifications(false);
+    setTimeout(() => setIsSyncing(false), 1000);
   }
-}, [dialogOpen]);
-
-
-  // 🔔 Single notification card
-  const NotificationItemComponent = ({
-    notification,
-  }: {
-    notification: NotificationItem;
-  }) => (
-    <div
-      key={notification.id}
-      className={`group relative flex flex-col gap-1 rounded-lg border border-transparent p-4 transition-all cursor-pointer ${
-        notification.read
-          ? "bg-gray-50 dark:bg-gray-900/40 hover:bg-gray-100/70 dark:hover:bg-gray-800/60"
-          : "bg-indigo-50/70 dark:bg-indigo-900/40 border-indigo-300 dark:border-indigo-700 hover:bg-indigo-100/80 dark:hover:bg-indigo-800/60"
-      }`}
-      onClick={() => handleMarkAsRead(notification.id)}
-    >
-      {!notification.read && (
-        <div className="absolute top-3 right-3 w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
-      )}
-      <h4
-        className={`font-semibold text-sm ${
-          notification.read
-            ? "text-gray-700 dark:text-gray-300"
-            : "text-indigo-700 dark:text-indigo-300"
-        }`}
-      >
-        {notification.title}
-      </h4>
-      <p className="text-xs text-gray-600 dark:text-gray-400 leading-snug">
-        {notification.message}
-      </p>
-      <span className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-        {timeAgo(notification.timestamp)}
-      </span>
-    </div>
-  );
 
   return (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-      {/* 🔔 Trigger Button */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="relative ml-2"
-        onClick={() => setDialogOpen(true)}
-      >
-        <Bell className="h-5 w-5" />
-        {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 flex items-center justify-center h-4 w-4 text-[10px] font-semibold text-white bg-red-600 rounded-full shadow-sm">
-            {unreadCount > 9 ? "9+" : unreadCount}
-          </span>
-        )}
-        <VisuallyHidden>Notifications ({unreadCount} unread)</VisuallyHidden>
-      </Button>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="relative rounded-full transition-all duration-500 hover:bg-indigo-500/10 active:scale-90"
+        >
+          <Bell className={`h-5 w-5 transition-transform ${unreadCount > 0 ? "text-indigo-500 animate-pulse" : "text-slate-400"}`} />
+          {unreadCount > 0 && (
+            <div className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400 opacity-75"></span>
+              <span className="relative flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-black text-white">
+                {unreadCount}
+              </span>
+            </div>
+          )}
+        </Button>
+      </DialogTrigger>
 
-      {/* 💬 Dialog */}
-      <DialogContent className="sm:max-w-[420px] w-full h-[520px] flex flex-col overflow-hidden p-0 bg-gradient-to-b from-white to-gray-50 dark:from-gray-900 dark:to-gray-950 shadow-2xl rounded-2xl border border-gray-200 dark:border-gray-700">
-        {/* Header */}
-        {/* Header */}
-<div className="flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-gray-700 bg-gradient-to-r from-indigo-50 to-white dark:from-indigo-900/40 dark:to-gray-900/40 relative">
+      <DialogContent className="max-h-[85vh] min-h-[500px] w-[95vw] border-none bg-slate-950/80 p-0 shadow-[0_0_50px_-12px_rgba(99,102,241,0.5)] backdrop-blur-2xl sm:max-w-[520px] rounded-[2.5rem] overflow-hidden">
+        
+        {/* --- SCANNER --- */}
+        <div className="absolute inset-0 pointer-events-none overflow-hidden opacity-20">
+          <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-indigo-500 to-transparent animate-[scan_3s_linear_infinite]" />
+        </div>
 
-  {/* Left Section */}
-  <DialogTitle className="flex items-center gap-2 text-base font-semibold text-gray-800 dark:text-gray-100">
-    <Bell className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-    Notifications
-    {unreadCount > 0 && (
-      <span className="ml-1 text-xs text-gray-500">
-        ({unreadCount} unread)
-      </span>
+        {/* --- HEADER --- */}
+        <div className="relative border-b border-indigo-500/20 bg-gradient-to-b from-indigo-500/10 to-transparent p-8">
+          <div className="flex items-center justify-between relative z-10">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <div className="rounded-md bg-indigo-500/20 p-1">
+                  <Cpu size={14} className="text-indigo-400" />
+                </div>
+                <span className="text-[10px] font-black tracking-[0.3em] text-indigo-400/80">NOTIFICATION INTERFACE v2.4</span>
+              </div>
+              <DialogTitle className="text-3xl font-black italic tracking-tighter text-white uppercase">
+                TICKET_LOG
+              </DialogTitle>
+              <div className="flex items-center gap-3">
+                <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-[9px] font-bold text-emerald-400">
+                  SYSTEM_{systemStatus}
+                </Badge>
+                <span className="text-[10px] font-bold text-slate-500 tracking-widest">{unreadCount} UNREAD ENTRIES</span>
+              </div>
+            </div>
+            
+            <div className="flex items-center gap-3">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+                  TicketNotificationServices.markAllNotificationsAsRead();
+                }}
+                className="h-14 w-14 rounded-2xl border border-indigo-500/20 bg-indigo-500/5 transition-all hover:bg-indigo-500/20 active:scale-95"
+              >
+                <CheckCheck className="text-indigo-400" size={24} />
+              </Button>
+
+              <Button
+                variant="ghost"
+                onClick={() => setDialogOpen(false)}
+                className="h-14 w-14 rounded-2xl border border-red-500/20 bg-red-500/5 transition-all hover:bg-red-500/20 hover:border-red-500/40 group active:scale-95"
+              >
+                <div className="relative flex items-center justify-center">
+                    <span className="absolute inset-0 rounded-full bg-red-500/20 animate-ping group-hover:block hidden" />
+                    <svg 
+                        width="24" height="24" viewBox="0 0 24 24" fill="none" 
+                        stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" 
+                        className="text-red-400 group-hover:text-red-500 transition-colors"
+                    >
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </div>
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* --- SCROLL AREA --- */}
+        {/* --- DATA STREAM (SCROLL AREA) --- */}
+<ScrollArea className="h-[50vh] w-full px-1">
+  <div className="space-y-4 py-6 pr-4"> {/* Added pr-4 for extra breathing room on the right */}
+    {loading ? (
+      <div className="flex flex-col items-center justify-center py-20">
+        <Orbit className="h-12 w-12 animate-spin text-indigo-500/40" />
+        <p className="mt-4 text-[10px] font-black tracking-[0.5em] text-indigo-400 uppercase">Decrypting...</p>
+      </div>
+    ) : notifications.length > 0 ? (
+      notifications
+        .sort((a, b) => Number(a.read) - Number(b.read) || b.timestamp.getTime() - a.timestamp.getTime())
+        .map((n) => {
+        const isSocial = n.eventType?.includes("SOCIAL_REMARK_ADDED");
+        return (
+          <div
+            key={n.id}
+            onClick={() => handleAction(n)}
+            className={`group relative overflow-hidden rounded-[1.8rem] border p-5 transition-all duration-300 ${
+              n.read
+                ? "border-slate-800/50 bg-slate-900/20 opacity-40 grayscale hover:grayscale-0 hover:opacity-100"
+                : "border-indigo-500/30 bg-indigo-500/5 shadow-[0_8px_32px_rgba(99,102,241,0.1)] hover:border-indigo-400 hover:bg-indigo-500/10"
+            }`}
+          >
+            {!n.read && (
+              <div className="absolute left-0 top-0 h-full w-[4px] bg-indigo-500 shadow-[0_0_15px_rgba(99,102,241,1)]" />
+            )}
+
+            <div className="flex items-start gap-4"> {/* Reduced gap slightly for more space */}
+              {/* Icon Section */}
+              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-transform duration-500 group-hover:rotate-[360deg] ${
+                isSocial 
+                  ? "border-amber-500/30 bg-amber-500/10 text-amber-400" 
+                  : "border-indigo-500/30 bg-indigo-500/10 text-indigo-400"
+              }`}>
+                {isSocial ? <MessageSquare size={20} /> : <Ticket size={20} />}
+              </div>
+
+              {/* 🌟 Content Container: Use min-w-0 to allow internal shrinking 🌟 */}
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <div className="flex items-center justify-between w-full gap-2">
+                  <span className={`text-[9px] font-black tracking-[0.2em] uppercase truncate ${isSocial ? "text-amber-500/80" : "text-indigo-500/80"}`}>
+                    {isSocial ? "SOCIAL_CHANNEL" : "PROJECT_HUB"}
+                  </span>
+                  
+                  {/* 🌟 Timestamp: Use shrink-0 to force it to be visible 🌟 */}
+                  <div className="flex shrink-0 items-center gap-1.5 text-[9px] font-black text-slate-400 italic whitespace-nowrap bg-slate-900/40 px-2 py-0.5 rounded-md border border-slate-800/50">
+                    <Clock size={10} className="text-indigo-400" />
+                    {getRelativeTime(n.timestamp)}
+                  </div>
+                </div>
+
+                <h4 className="truncate text-sm font-black tracking-tight text-white uppercase group-hover:text-indigo-300">
+                  {n.title}
+                </h4>
+                <p className="line-clamp-2 text-[11px] font-medium leading-relaxed text-slate-400">
+                  {n.message}
+                </p>
+              </div>
+
+              <ChevronRight size={16} className="mt-4 shrink-0 text-slate-600 transition-transform group-hover:translate-x-1 group-hover:text-indigo-400" />
+            </div>
+          </div>
+        );
+      })
+    ) : (
+      <div className="flex flex-col items-center justify-center py-20 opacity-20 grayscale">
+        <BellOff size={60} className="text-slate-500" />
+        <p className="mt-6 text-[10px] font-black tracking-[1em] text-slate-400 uppercase">Void_Null</p>
+      </div>
     )}
-  </DialogTitle>
+  </div>
+</ScrollArea>
 
-  {/* Right Section */}
-  <div className="flex items-center gap-2">
-    <Button
-      variant="ghost"
-      size="sm"
-      onClick={handleMarkAllAsRead}
-      disabled={unreadCount === 0}
-      className="text-xs text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100/40 dark:hover:bg-indigo-800/40 flex items-center gap-1"
-    >
-      <CheckCheck className="h-3.5 w-3.5" />
-      Mark all
-    </Button>
-
-    {/* Close Icon */}
-    <button
-      onClick={() => setDialogOpen(false)}
-      className="rounded-full p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-      aria-label="Close"
-    >
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        className="h-4.5 w-4.5"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        strokeWidth={2}
+        {/* --- FOOTER --- */}
+        {/* --- FUTURISTIC STATUS BAR (FOOTER) --- */}
+<div className="border-t border-indigo-500/20 bg-indigo-500/5 p-6">
+  <div className="flex items-center justify-between">
+    <div className="flex items-center gap-4">
+      <div className="flex flex-col">
+        <span className="text-[8px] font-black text-slate-500 uppercase tracking-tighter">Connection_Load</span>
+        <div className="mt-1 h-1.5 w-24 rounded-full bg-slate-800 overflow-hidden">
+          <div 
+            className={`h-full bg-indigo-500 transition-all duration-1000 ${isSyncing ? 'w-full animate-pulse' : 'w-2/3'}`} 
+          />
+        </div>
+      </div>
+      
+      <div className="h-8 w-[1px] bg-indigo-500/20" />
+      
+      {/* 🌟 INTERACTIVE REFRESH BUTTON 🌟 */}
+      <button 
+        onClick={handleManualRefresh}
+        disabled={isSyncing}
+        className="flex items-center gap-2 group cursor-pointer active:scale-95 transition-transform"
       >
-        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-      </svg>
-    </button>
+        <div className="relative">
+          <Activity size={14} className={`${isSyncing ? 'text-indigo-400 animate-spin' : 'text-emerald-500 group-hover:text-indigo-400'}`} />
+          {isSyncing && <Scan size={20} className="absolute -top-[3px] -left-[3px] text-indigo-500/50 animate-pulse" />}
+        </div>
+        <span className={`text-[9px] font-black tracking-widest uppercase transition-colors ${isSyncing ? 'text-indigo-400' : 'text-emerald-500/80 group-hover:text-indigo-400'}`}>
+          {isSyncing ? 'Manual_Sync_Active' : 'Live_Node_Synced'}
+        </span>
+      </button>
+    </div>
+    
+    <div className="text-right">
+      <span className="block text-[8px] font-black text-slate-500 uppercase">Polling_Cycle</span>
+      <span className="text-[10px] font-black text-indigo-400 uppercase tracking-tighter">10.0_MIN_INTERVAL</span>
+    </div>
   </div>
 </div>
-
-
-        {/* Error / Loading / Empty / Notifications */}
-        <ScrollArea className="flex-1 px-4 py-3 space-y-2">
-          {socketError && (
-            <div className="flex items-center gap-2 p-3 bg-red-100 text-red-700 rounded-md text-xs font-medium">
-              <WifiOff className="h-4 w-4" />
-              {socketError}
-            </div>
-          )}
-
-          {loading ? (
-            <div className="flex flex-col items-center justify-center h-full text-gray-400 dark:text-gray-500">
-              <Loader2 className="h-6 w-6 animate-spin mb-3" />
-              <p className="text-sm">Loading notifications...</p>
-            </div>
-          ) : errorMsg ? (
-            <div className="flex flex-col items-center justify-center h-full text-center text-red-500 dark:text-red-400">
-              <AlertTriangle className="h-10 w-10 mb-2" />
-              <p className="text-sm font-medium">{errorMsg}</p>
-            </div>
-          ) : notifications.length > 0 ? (
-            notifications
-              .sort((a, b) => {
-                if (a.read !== b.read) return a.read ? 1 : -1;
-                return b.timestamp.getTime() - a.timestamp.getTime();
-              })
-              .map((n) => (
-                <NotificationItemComponent key={n.id} notification={n} />
-              ))
-          ) : (
-            <div className="flex flex-col items-center justify-center h-full text-center text-gray-400 dark:text-gray-500">
-              <BellOff className="h-12 w-12 mb-3 opacity-50" />
-              <p className="text-sm font-medium">You’re all caught up!</p>
-              <p className="text-xs text-gray-400">No new notifications</p>
-            </div>
-          )}
-        </ScrollArea>
-
-        {/* Subtle Footer */}
-        <div className="h-3 bg-gradient-to-t from-gray-100/80 dark:from-gray-800/80 to-transparent" />
       </DialogContent>
     </Dialog>
   );

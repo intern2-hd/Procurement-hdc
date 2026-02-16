@@ -794,7 +794,7 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
                     )}
                     
                     {/* Customization Specific Fields: Optional Images & Voice */}
-                    {currentTicketType === "Customization" && (
+                    {["Customization", "Customization-Customer-Query"].includes(currentTicketType) && (
                       <div className="col-span-4 mt-4 p-6 bg-purple-50/50 dark:bg-purple-900/10 rounded-2xl border border-purple-100 dark:border-purple-800 space-y-6">
                         <div className="flex items-center gap-2 pb-2 border-b border-purple-100 dark:border-purple-800">
                           <div className="p-2 bg-purple-100 dark:bg-purple-900 rounded-lg">
