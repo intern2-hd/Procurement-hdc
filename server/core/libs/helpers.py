@@ -158,6 +158,37 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
         return False
 
 
+def send_warehouse_email(subject, recipients, html=None, body=None):
+    """
+    Direct email sender for Warehouse module.
+    Bypasses permanent recipients and sends ONLY to the provided list.
+    """
+    try:
+        mail = setup_mail()  # Reuse your existing config logic
+
+        # Create message without looking at os.getenv("MAIL_PERMANENT_RECIPIENT")
+        msg = Message(
+            subject=subject,
+            recipients=recipients if isinstance(recipients, list) else [recipients],
+            sender=current_app.config.get("MAIL_DEFAULT_SENDER"),
+        )
+
+        if html:
+            msg.html = html
+        if body:
+            msg.body = body
+
+        print(f"📧 Sending warehouse-only email to: {recipients}")
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        print("✅ Warehouse email sent successfully")
+        return True
+    except Exception as e:
+        print(f"❌ Warehouse email failed: {e}")
+        return False
+
+
 def send_email_ticket(subject, recipients, body=None, html=None, sender=None):
     try:
         mail = setup_mail()  # ✅ get configured Mail instance
@@ -1716,7 +1747,9 @@ def send_Vinculum_dispatch_approval_mail(
 
 
 @async_task
-def send_approval_mail_async(app, subject, recipients, html_body, attachment_path=None, attachment_filename=None):
+def send_approval_mail_async(
+    app, subject, recipients, html_body, attachment_path=None, attachment_filename=None
+):
     with app.app_context():
         try:
             mail = setup_mail()
@@ -1733,7 +1766,7 @@ def send_approval_mail_async(app, subject, recipients, html_body, attachment_pat
                     msg.attach(
                         filename=attachment_filename or "attachment",
                         content_type="application/octet-stream",
-                        data=fp.read()
+                        data=fp.read(),
                     )
 
             with mail.connect() as conn:
@@ -1900,7 +1933,7 @@ def render_export_upload_template(ticket_id, project_name, remarks, currency):
                 <h3 style="margin-top: 15px;">New File Uploaded</h3>
                 <p>Hello Team,</p>
                 <p>A new <strong>Export Order Proforma</strong> has been uploaded to the system. The SKUs have been automatically synchronized with the ticket.</p>
-                
+
                 <table class="details-table">
                     <tr>
                         <td class="label">Ticket ID</td>
@@ -1936,29 +1969,26 @@ def render_export_upload_template(ticket_id, project_name, remarks, currency):
     </html>
     """
 
+
 def trigger_export_upload_mail(ticket, currency, file_path, original_filename):
-    recipient_emails = [
-        "modiutsav2003@gmail.com",
-        "utsavmodi281@gmail.com"
-    ]
-    
+    recipient_emails = ["modiutsav2003@gmail.com", "utsavmodi281@gmail.com"]
+
     # 1. Generate HTML (using the template we discussed)
     html_content = render_export_upload_template(
-        ticket_id=ticket.project_id, 
-        project_name=ticket.project_name, 
+        ticket_id=ticket.project_id,
+        project_name=ticket.project_name,
         remarks=ticket.remarks,
-        currency=currency
+        currency=currency,
     )
 
     # 2. Call universal async mailer
     # Note: Pass 'current_app._get_current_object()' as the first 'app' argument
     send_approval_mail_async(
-        
         subject=f"New Export Order Uploaded - Ticket #{ticket.project_id}",
         recipients=recipient_emails,
         html_body=html_content,
         attachment_path=file_path,
-        attachment_filename=original_filename
+        attachment_filename=original_filename,
     )
 
 
@@ -2041,12 +2071,12 @@ def extract_hamleys_po_data(pdf_source):
         for page_index in range(1, len(pdf.pages)):
             page_text = pdf.pages[page_index].extract_text()
             if not page_text:
-               continue
+                continue
 
             lines = [l.strip() for l in page_text.split("\n") if l.strip()]
 
             for i, line in enumerate(lines):
-        # Article number (Hamleys usually starts with 4xxxxxx)
+                # Article number (Hamleys usually starts with 4xxxxxx)
                 article_match = re.search(r"\b(4\d{6,})\b", line)
                 if not article_match:
                     continue
@@ -2058,25 +2088,23 @@ def extract_hamleys_po_data(pdf_source):
 
                     tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
 
-            # FIXED numeric regex (see issue 2)
+                    # FIXED numeric regex (see issue 2)
                     nums = re.findall(r"\d{1,3}(?:,\d{3})*\.\d{2}", lookahead_block)
 
                     if ean_match:
-                       
-                       item = {
-                    "article_no": article_match.group(1),
-                    "ean_code": ean_match.group(1),
-                    "igst_percent": tax_match.group(1) if tax_match else "0.00",
-                    "qty": to_float(nums[0]) if len(nums) > 0 else 0.0,
-                    "mrp": to_float(nums[1]) if len(nums) > 1 else 0.0,
-                    "base_cost": to_float(nums[2]) if len(nums) > 2 else 0.0,
-                      }
-                       extracted_data["items"].append(item)
+
+                        item = {
+                            "article_no": article_match.group(1),
+                            "ean_code": ean_match.group(1),
+                            "igst_percent": tax_match.group(1) if tax_match else "0.00",
+                            "qty": to_float(nums[0]) if len(nums) > 0 else 0.0,
+                            "mrp": to_float(nums[1]) if len(nums) > 1 else 0.0,
+                            "base_cost": to_float(nums[2]) if len(nums) > 2 else 0.0,
+                        }
+                        extracted_data["items"].append(item)
 
                 except Exception as e:
                     print(f"Row extraction error on page {page_index + 1}: {e}")
-
-
 
     return extracted_data
 
@@ -2312,7 +2340,6 @@ def send_pendency_update_email(
         return False
 
 
-
 def extract_pincode_and_city(address: str):
     """
     Extracts pincode and city from address string.
@@ -2324,12 +2351,13 @@ def extract_pincode_and_city(address: str):
         return pincode, city
 
     # Look for 5-6 digit codes followed by the city name
-    match = re.search(r'(\d{5,6})\s+(.*)', str(address))
+    match = re.search(r"(\d{5,6})\s+(.*)", str(address))
     if match:
         pincode = match.group(1)
         city = match.group(2).strip()
 
     return pincode, city
+
 
 def extract_export_order_data(download_url: str):
     response = requests.get(download_url)
@@ -2355,7 +2383,7 @@ def extract_export_order_data(download_url: str):
 
         # 2. Names
         if "CONSIGNEE / BUYER" in row_text:
-            header_data["ship_name"] = row_list[4].strip() 
+            header_data["ship_name"] = row_list[4].strip()
         if "NAME" in row_text and i < 10:
             header_data["buyer_name"] = row_list[4].strip()
 
@@ -2363,22 +2391,22 @@ def extract_export_order_data(download_url: str):
         if "INVOICE ADDRESS" in row_text:
             # Combine company name (current row) + address details (row below)
             company_line = row_list[4].strip()
-            detail_line = text_matrix.iloc[i+1, 4].strip()
+            detail_line = text_matrix.iloc[i + 1, 4].strip()
             full_bill = f"{company_line}\n{detail_line}"
             header_data["bill_address"] = full_bill
-            
+
             pin, city = extract_pincode_and_city(detail_line)
             header_data["bill_pincode"] = pin
             # Clean city: Remove VAT/Tax ID patterns
-            header_data["bill_city"] = city.split(',')[0].strip() if city else None
-            
+            header_data["bill_city"] = city.split(",")[0].strip() if city else None
+
         if "DELIVERY ADDRESS" in row_text:
             # FIXED: Per debug, address is in the SAME row at index 4
             ship_addr_raw = row_list[4].strip()
             header_data["ship_address"] = ship_addr_raw
-            
+
             # Find pincode/city in the multiline block
-            lines = ship_addr_raw.split('\n')
+            lines = ship_addr_raw.split("\n")
             for line in lines:
                 pin, city = extract_pincode_and_city(line)
                 if pin:
@@ -2397,7 +2425,7 @@ def extract_export_order_data(download_url: str):
             country = row_list[4].strip()
             header_data["ship_country"] = country
             header_data["bill_country"] = country
-            header_data["ship_state"] = country 
+            header_data["ship_state"] = country
             header_data["bill_state"] = country
 
         if "EMAIL ADDRESS" in row_text:
@@ -2414,28 +2442,35 @@ def extract_export_order_data(download_url: str):
         for i in range(item_header_idx + 1, len(text_matrix)):
             row_vals = text_matrix.iloc[i].tolist()
             style_no = str(row_vals[3]).strip()
-            
-            if not style_no or style_no.lower() in ["nan", ""] or "TOTAL" in style_no.upper():
+
+            if (
+                not style_no
+                or style_no.lower() in ["nan", ""]
+                or "TOTAL" in style_no.upper()
+            ):
                 continue
-            
+
             try:
                 qty = int(float(str(row_vals[6]).strip()))
                 # Strip Euro symbol for calculation
-                rate_raw = str(row_vals[7]).replace('€','').replace(',','').strip()
+                rate_raw = str(row_vals[7]).replace("€", "").replace(",", "").strip()
                 rate = float(rate_raw)
-                
-                items.append({
-                    "style_no": style_no,
-                    "description": str(row_vals[2]).strip(),
-                    "hsn": str(row_vals[5]).strip(),
-                    "qty": qty,
-                    "rate": rate,
-                    "amount": qty * rate
-                })
+
+                items.append(
+                    {
+                        "style_no": style_no,
+                        "description": str(row_vals[2]).strip(),
+                        "hsn": str(row_vals[5]).strip(),
+                        "qty": qty,
+                        "rate": rate,
+                        "amount": qty * rate,
+                    }
+                )
             except:
                 continue
 
     return {"header_data": header_data, "items": items}
+
 
 #     df.columns = [col.strip() for col in df.columns]
 

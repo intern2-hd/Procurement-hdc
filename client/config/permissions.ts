@@ -9,6 +9,9 @@ import {
   MapPin,
   FileText,
   Zap,
+  Box,
+  ClipboardCheck,
+  Search,
 } from "lucide-react";
 
 // ===================================
@@ -64,6 +67,11 @@ export const mainNavLinks: NavLink[] = [
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
   { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7, 10] },
+  {
+    name: "Warehouse",
+    url: "/warehouse/manifest",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
 ];
 
 export const productNavLinks: NavLink[] = [
@@ -96,8 +104,9 @@ export const projectNavLinks: NavLink[] = [
     url: "/project-house/project-review",
     roles: [1, 2, 3, 4, 5, 7],
   },
-  {name:"Content-Ticket-Section",
-    url:"/project-house/Social-Ticket",
+  {
+    name: "Content-Ticket-Section",
+    url: "/project-house/Social-Ticket",
     roles: [1, 2, 3, 4, 5, 7],
   },
   {
@@ -109,7 +118,7 @@ export const projectNavLinks: NavLink[] = [
 
 export const dashboardNavLinks: NavLink[] = [
   { name: "Overview", url: "/dashboard", roles: [1, 2, 3, 5, 7, 10] },
-  { name: "Availability", url: "/dashboard/inventory", roles: [1, 2, 3, 7, 10,5] },
+  { name: "Availability", url: "/dashboard/inventory", roles: [1, 2, 3, 7, 10, 5] },
   {
     name: "Profitability",
     url: "/dashboard/profitability",
@@ -131,6 +140,24 @@ export const procurementNavLinks: NavLink[] = [
   { name: "Process", url: "/procurement/process", roles: [1, 2, 7, 12, 4] },
 
   { name: "Pay", url: "/procurement/pay", roles: [1, 2, 7, 10] },
+];
+
+export const warehouseNavLinks: NavLink[] = [
+  {
+    name: "Manifest",
+    url: "/warehouse/manifest",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    name: "QC & Pack",
+    url: "/warehouse/qc-pack",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11], // Adjust roles (e.g., 11 for Warehouse Op)
+  },
+  {
+    name: "Enquiry",
+    url: "/warehouse/enquiry",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
 ];
 
 // ===================================
@@ -166,6 +193,13 @@ export const mainActionCards: ActionCard[] = [
     url: "/dashboard",
     icon: LayoutDashboard,
     roles: [1, 2, 3, 5, 7, 10],
+  },
+  {
+    title: "Warehouse Management",
+    description: "Handle QC, Packing, Manifests, and Order Enquiry",
+    url: "/warehouse/manifest", // Default entry point
+    icon: Box,
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
 ];
 
