@@ -25,11 +25,12 @@ import {
   projectNavLinks,
   dashboardNavLinks,
   procurementNavLinks,
+  warehouseNavLinks,
 } from "@/config/permissions";
 // import { io } from "socket.io-client"; // SocketIO logic should move to NotificationDialog
 
 // NEW: Import your dedicated notification component
-import {NotificationDialog} from "./ui/notificationDialog"; 
+import { NotificationDialog } from "./ui/notificationDialog";
 
 // Define types for better safety
 type NavLink = {
@@ -37,8 +38,6 @@ type NavLink = {
   url: string;
   roles: number[];
 };
-
-
 
 export function Navigation() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
@@ -53,8 +52,6 @@ export function Navigation() {
   const pathname = usePathname();
 
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
-  
-
 
   useEffect(() => {
     if (searchTerm) {
@@ -66,8 +63,6 @@ export function Navigation() {
   useEffect(() => {
     setInputValue(searchTerm);
   }, [searchTerm]);
-
-  
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newValue = e.target.value;
@@ -85,7 +80,7 @@ export function Navigation() {
       }
     }
   };
-  
+
   const handleLogout = async () => {
     const success = await logout();
     setLogoutDialogOpen(false);
@@ -94,7 +89,7 @@ export function Navigation() {
     } else {
       router.push("/auth/vendor");
     }
-    // Note: If you keep socket in Navigation, re-add disconnect here. 
+    // Note: If you keep socket in Navigation, re-add disconnect here.
     // If you move it to NotificationDialog, you may not need it here.
   };
 
@@ -108,6 +103,8 @@ export function Navigation() {
     contextualNavLinks = productNavLinks;
   } else if (pathname.startsWith("/dashboard")) {
     contextualNavLinks = dashboardNavLinks;
+  } else if (pathname.startsWith("/warehouse")) {
+    contextualNavLinks = warehouseNavLinks;
   }
 
   const renderNavbar = (links: NavLink[], isMobile: boolean = false) => {
@@ -204,11 +201,11 @@ export function Navigation() {
                   />
                 </div>
               </div>
-              
+
               {/* --- NEW: Use the dedicated NotificationDialog component --- */}
               <NotificationDialog />
               {/* -------------------------------------------------------- */}
-              
+
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button

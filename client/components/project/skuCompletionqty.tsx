@@ -17,6 +17,8 @@ import { toast } from "sonner";
 import { formatDateGlobal } from "../ui/GlobalDateFormat";
 import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { ProductCategoriesService } from "@/middleware";
+import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import useStore from "@/stores/authStore";
 
 import { get } from "http";
@@ -73,6 +75,7 @@ export default function SKUCompletionQtyEditor({
   isLocked,
 }: SkuCompletionQtyEditorProps) {
   const [skuList, setSkuList] = useState<SkuCompletionQty[]>([]);
+  const [allCategories, setAllCategories] = useState<ProductCategory[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -120,6 +123,15 @@ export default function SKUCompletionQtyEditor({
 
   useEffect(() => {
     if (!open) return;
+    async function fetchCategories() {
+      try {
+        const categoryData = await ProductCategoriesService.getProductCategories();
+        setAllCategories(categoryData || []);
+      } catch (error) {
+        console.error("Error fetching categories:", error);
+      }
+    }
+    fetchCategories();
 
     setSkuList(initialValues.map((item) => ({ ...item })));
 
@@ -335,52 +347,21 @@ export default function SKUCompletionQtyEditor({
   const canPrint = useMemo(() => {
     const printableTypes = [
       "Inventory",
-          "Pendency",
-          "Bulk",
-          "PMN",
-          "Order",
-          "NPD",
-          "NPD-Customer-Query",
-          "Gate-Pass(GP Returnable)",
-          "PMN-Customer-Query",
-          "Order-Customer-Query",
-          "Customization-Customer-Query",
-          "Gate-Pass-Customer-Query",
-          "Customization",
+      "Pendency",
+      "Bulk",
+      "PMN",
+      "Order",
+      "NPD",
+      "NPD-Customer-Query",
+      "Gate-Pass(GP Returnable)",
+      "PMN-Customer-Query",
+      "Order-Customer-Query",
+      "Customization-Customer-Query",
+      "Gate-Pass-Customer-Query",
+      "Customization",
     ];
     return printableTypes.includes(ticketType || "") || department === "Production";
   }, [ticketType, department]);
-
-  const handleManualPrint = async () => {
-    const itemsToPrint = sortedSkuList.filter((v) => (v.qty || 0) > 0);
-
-    if (itemsToPrint.length === 0) {
-      toast.error("Enter a quantity greater than 0 to print.");
-      return;
-    }
-
-    toast.info("Generating labels...");
-
-    const payload = {
-      sku: itemsToPrint.map((item) => getSkuLabelOnly(item.sku_id)),
-      price: itemsToPrint.map(() => 0),
-      productName: itemsToPrint.map((item) => {
-        const product = allSkus.find((p) => p.id === item.sku_id);
-        return product?.name || product?.sku || "N/A";
-      }),
-      barcode: itemsToPrint.map((item) => getSkuLabelOnly(item.sku_id)),
-      category: itemsToPrint.map(() => ticketType || "General"),
-      barcodetype: itemsToPrint.map(() => "inventory"),
-      quantity: itemsToPrint.map((item) => item.qty),
-    };
-
-    try {
-      const response = await PrintLabelService.generateLabel(payload);
-      PrintLabelService.openPdf(response);
-    } catch (error) {
-      toast.error("Failed to generate labels.");
-    }
-  };
 
   const handleSaveSent = async () => {
     if (isLocked) return;
@@ -447,25 +428,57 @@ export default function SKUCompletionQtyEditor({
 
     toast.info("Generating labels...");
 
-    const payload = {
-      sku: itemsToPrint.map((item) => getSkuLabelOnly(item.sku_id)),
-      price: itemsToPrint.map(() => 0),
-      productName: itemsToPrint.map((item) => {
-        const product = allSkus.find((p) => p.id === item.sku_id);
-        return product?.name || product?.sku || "N/A";
-      }),
-      barcode: itemsToPrint.map((item) => getSkuLabelOnly(item.sku_id)),
-      category: itemsToPrint.map(() => ticketType || "General"),
-      barcodetype: itemsToPrint.map(() => "inventory"),
-      quantity: itemsToPrint.map((item) => reprintQtys[item.sku_id]), // Send user input qty
-    };
-
     try {
+      const payload = {
+        sku: itemsToPrint.map((item) => getSkuLabelOnly(item.sku_id)),
+
+        price: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+
+          if (!product) {
+            throw new Error(`Product not found for SKU ID ${item.sku_id}`);
+          }
+
+          if (product.mrp === undefined || product.mrp === null) {
+            throw new Error(`MRP missing for SKU ${product.sku}`);
+          }
+
+          return Number(product.mrp);
+        }),
+
+        productName: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          let name = product?.name || product?.sku || "N/A";
+
+          if (
+            !name.toLowerCase().includes("hdc") &&
+            !name.toLowerCase().includes("hair drama")
+          ) {
+            name = "Hair Drama Co. " + name;
+          }
+
+          return name;
+        }),
+
+        barcode: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          return product?.barcode || getSkuLabelOnly(item.sku_id);
+        }),
+
+        category: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          const cat = allCategories?.find((c) => c.id === product?.category);
+          return cat?.code || ticketType || "General";
+        }),
+
+        barcodetype: itemsToPrint.map(() => "general"),
+        quantity: itemsToPrint.map((item) => item.qty),
+      };
+
       const response = await PrintLabelService.generateLabel(payload);
       PrintLabelService.openPdf(response);
-      setReprintDialogOpen(false); // Close reprint dialog on success
-    } catch (error) {
-      toast.error("Failed to generate labels.");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to generate labels.");
     }
   };
 
@@ -830,18 +843,18 @@ export default function SKUCompletionQtyEditor({
                     ? "Saving..."
                     : [
                           "Inventory",
-          "Pendency",
-          "Bulk",
-          "PMN",
-          "Order",
-          "NPD",
-          "NPD-Customer-Query",
-          "Gate-Pass(GP Returnable)",
-          "PMN-Customer-Query",
-          "Order-Customer-Query",
-          "Customization-Customer-Query",
-          "Gate-Pass-Customer-Query",
-          "Customization",
+                          "Pendency",
+                          "Bulk",
+                          "PMN",
+                          "Order",
+                          "NPD",
+                          "NPD-Customer-Query",
+                          "Gate-Pass(GP Returnable)",
+                          "PMN-Customer-Query",
+                          "Order-Customer-Query",
+                          "Customization-Customer-Query",
+                          "Gate-Pass-Customer-Query",
+                          "Customization",
                         ].includes(ticketType || "") || department === "Production"
                       ? "Confirm, Lock & Print"
                       : "Confirm & Lock Ticket"}
