@@ -34,7 +34,7 @@ from core.models.Project.Hamleys_Vinculam import (
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 from core.models.Project.Social_Ticket import SocialTicket, SocialTicketRemark
 from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileItem
-from core.models.packing.packing import PackingOrder, PackingOrderItem
+from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 
 
 # Register all routes

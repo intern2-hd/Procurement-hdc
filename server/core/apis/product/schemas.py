@@ -113,6 +113,8 @@ class SkuProductSchema(ma.SQLAlchemyAutoSchema):
     is_bundle = ma.auto_field()
     blinkit_item_code = ma.auto_field()
     category = ma.auto_field()
+    name = ma.auto_field()
+    mrp = ma.auto_field()
     bin = ma.auto_field()
     barcode = ma.auto_field()
 

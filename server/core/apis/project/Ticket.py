@@ -1606,6 +1606,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             return APIResponse.respond(
                 {"message": f"No SKUs found for Ticket {ticket_id}"}, 404
             )
+        is_packaging_ticket = ticket.ticket_type == "Packaging"
 
         existing_sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
@@ -1673,28 +1674,34 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
                 # Collect for email only if qty > 0
                 if int(received_qty) > 0:
+
                     product = db.session.get(Product, sku_id)
-                    stock_journal_skus.append(
-                        {
-                            "sku": product.sku if product else f"ID:{sku_id}",
-                            "received_qty": int(received_qty),
-                        }
-                    )
 
-                    if is_completion_production:
-                        bin_value = new_bin or (product.bin if product else "N/A")
-                    elif is_bulk_production:
-                        bin_value = "Gujarat-Bulk Saleable"
+                    # ---------- PACKAGING JOURNAL FLOW ----------
+                    if is_packaging_ticket:
+                        stock_journal_skus.append(
+                            {
+                                "sku": product.sku if product else f"ID:{sku_id}",
+                                "received_qty": int(received_qty),
+                            }
+                        )
+
+                    # ---------- PRODUCTION COMPLETION FLOW ----------
                     else:
-                        bin_value = "N/A"
+                        if is_completion_production:
+                            bin_value = new_bin or (product.bin if product else "N/A")
+                        elif is_bulk_production:
+                            bin_value = "Gujarat-Bulk Saleable"
+                        else:
+                            bin_value = "N/A"
 
-                    email_sku_list.append(
-                        {
-                            "sku": product.sku if product else f"ID: {sku_id}",
-                            "qty": int(received_qty),
-                            "bin": bin_value,
-                        }
-                    )
+                        email_sku_list.append(
+                            {
+                                "sku": product.sku if product else f"ID: {sku_id}",
+                                "qty": int(received_qty),
+                                "bin": bin_value,
+                            }
+                        )
 
             # ---- Update BIN (Inventory tickets ONLY) ----
             if (
@@ -1762,7 +1769,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 action=email_action,
             )
 
-        if stock_journal_skus:
+        if is_packaging_ticket and stock_journal_skus:
             try:
                 main_recipients = ["bhaskar@hairdramacompany.com"]
                 # main_recipients = ["shiva@hairdramacompany.com"]
