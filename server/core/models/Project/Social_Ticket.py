@@ -1,6 +1,7 @@
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
+from core.models.Project.Notification_ticket import TicketNotification
 
 class SocialTicket(db.Model):
     __tablename__ = "social_tickets"
@@ -75,3 +76,6 @@ class SocialTicketRemark(db.Model):
     # Relationships
     user = db.relationship("User")
     ticket = db.relationship("SocialTicket", backref=db.backref("remarks_list", lazy="dynamic", cascade="all, delete-orphan"))
+    
+
+    

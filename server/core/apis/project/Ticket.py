@@ -223,11 +223,7 @@ def ticket_creation(user_id, user_role):
             ticket_type = data.get("ticket_type")
             remarks = data.get("remarks")
             assigned_department = data.get("Assigned_department")
-            channel = (
-                data.get("channel")
-                if ticket_type == "Bulk" or ticket_type == "Customization"
-                else None
-            )
+            channel = data.get("channel") if ticket_type == "Bulk" or ticket_type == "Customization" else None
 
             currency = data.get("currency") if channel == "Export-orders" else None
 
@@ -364,6 +360,7 @@ def ticket_creation(user_id, user_role):
                 "aarti@hairdramacompany.com",
                 "intern2@hairdramacompany.com",
                 "nagji@hairdramacompany.com",
+                "utsav@hairdramacompany.com",
             ]
             # recipients = [recipient_email,requester_email,"intern1@hairdramacompany.com"]
             # --- BRANCH FOR CUSTOMIZATION TICKETS ---
