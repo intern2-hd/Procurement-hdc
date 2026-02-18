@@ -106,3 +106,4 @@ pdf2image==1.17.0
 pdfplumber==0.11.4
 pytesseract==0.3.13
 pypdf==4.2.0
+lxml==5.2.1
