@@ -357,6 +357,8 @@ class Product(db.Model):
             cls.blinkit_item_code,
             cls.category,
             cls.barcode,
+            cls.name,
+            cls.mrp,
             cls.bin,
         )
 
@@ -379,6 +381,8 @@ class Product(db.Model):
                 "category": r.category,
                 "barcode": r.barcode,  # Fixed: changed comma to colon
                 "bin": r.bin,
+                "mrp": float(r.mrp or 0),
+                "name": r.name,
             }
             for r in rows
         ]

@@ -357,16 +357,16 @@ def email_report(user_id, user_role):
 
     try:
         # 1. Define Recipients (Matching your PR email style)
-        # main_recipients = [
-        #     "aarti@hairdramacompany.com",
-        #     "manali@hairdramacompany.com",
-        #     "Abhishek@hairdramacompany.com",
-        #     "Preksha@hairdramacompany.com",
-        #     "kusum.chauhan@hairdramacompany.com",
-        # ]
+        main_recipients = [
+            "aarti@hairdramacompany.com",
+            "manali@hairdramacompany.com",
+            "Abhishek@hairdramacompany.com",
+            "Preksha@hairdramacompany.com",
+            "kusum.chauhan@hairdramacompany.com",
+        ]
         # cc_recipients = ["vivek.pawar@hairdramacompany.com"]
 
-        main_recipients = ["shiva@hairdramacompany.com"]
+        # main_recipients = ["shiva@hairdramacompany.com"]
         # cc_recipients = ["shiva@hairdramacompany.com"]
 
         subject = f"Priority Action: Image Issue Report ({start} to {end})"

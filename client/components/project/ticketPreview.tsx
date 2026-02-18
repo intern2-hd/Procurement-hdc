@@ -22,9 +22,10 @@ import {
 import { Button } from "@/components/ui/button";
 import SkuQtyEditor from "./SkuQtyEditor";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
-import { Product, ProductsService } from "@/middleware";
+import { Product, ProductsService, ProductCategoriesService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { toast } from "sonner";
+import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { set } from "date-fns";
 import StatusDialog from "./statusDialog";
 import { formatDateGlobal } from "../ui/GlobalDateFormat";
@@ -93,6 +94,7 @@ export default function TicketPreview({
   onRefresh,
 }: TicketPreviewProps) {
   const [allSkus, setAllSkus] = useState<Product[]>([]);
+  const [allCategories, setAllCategories] = useState<ProductCategory[]>([]);
   const [skuDialogOpen, setSkuDialogOpen] = useState(false);
   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
@@ -382,18 +384,18 @@ export default function TicketPreview({
 
       const printableTypes = [
         "Inventory",
-          "Pendency",
-          "Bulk",
-          "PMN",
-          "Order",
-          "NPD",
-          "NPD-Customer-Query",
-          "Gate-Pass(GP Returnable)",
-          "PMN-Customer-Query",
-          "Order-Customer-Query",
-          "Customization-Customer-Query",
-          "Gate-Pass-Customer-Query",
-          "Customization",
+        "Pendency",
+        "Bulk",
+        "PMN",
+        "Order",
+        "NPD",
+        "NPD-Customer-Query",
+        "Gate-Pass(GP Returnable)",
+        "PMN-Customer-Query",
+        "Order-Customer-Query",
+        "Customization-Customer-Query",
+        "Gate-Pass-Customer-Query",
+        "Customization",
       ];
       const isPrintable =
         printableTypes.includes(selectedTicket?.ticket_type || "") &&
@@ -410,17 +412,35 @@ export default function TicketPreview({
               const product = allSkus.find((p) => p.id === item.sku_id);
               return product?.sku || `SKU-${item.sku_id}`;
             }),
-            price: itemsToPrint.map(() => 0),
+            // Logic from Dialog: Use actual product MRP instead of 0
+            price: itemsToPrint.map((item) => {
+              const product = allSkus.find((p) => p.id === item.sku_id);
+              return product?.mrp || 0;
+            }),
+            // Logic from Dialog: Prepend "Hair Drama Co." if not present
             productName: itemsToPrint.map((item) => {
               const product = allSkus.find((p) => p.id === item.sku_id);
-              return product?.name || product?.sku || "N/A";
+              let name = product?.name || product?.sku || "N/A";
+              if (
+                !name.toLowerCase().includes("hdc") &&
+                !name.toLowerCase().includes("hair drama")
+              ) {
+                name = "Hair Drama Co. " + name;
+              }
+              return name;
             }),
             barcode: itemsToPrint.map((item) => {
               const product = allSkus.find((p) => p.id === item.sku_id);
-              return product?.sku || `SKU-${item.sku_id}`;
+              // Note: Using product.barcode if it exists, otherwise fallback to SKU
+              return product?.barcode || product?.sku || `SKU-${item.sku_id}`;
             }),
-            category: itemsToPrint.map(() => "Inventory"),
-            barcodetype: itemsToPrint.map(() => "inventory"),
+            // Logic from Dialog: Map to Category Code if possible
+            category: itemsToPrint.map((item) => {
+              const product = allSkus.find((p) => p.id === item.sku_id);
+              const cat = allCategories.find((c) => c.id === product?.category); // This will crash if allCategories is undefined
+              return cat?.code || "General";
+            }),
+            barcodetype: itemsToPrint.map(() => "general"),
             quantity: itemsToPrint.map((item) => item.received_qty),
           };
 
@@ -428,7 +448,6 @@ export default function TicketPreview({
           PrintLabelService.openPdf(printResponse);
         }
       }
-
       setCompletionDialogOpen(false);
       return true;
     } catch (error) {
@@ -634,8 +653,12 @@ export default function TicketPreview({
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [skus] = await Promise.all([ProductsService.getAllProducts()]);
+        const [skus, categories] = await Promise.all([
+          ProductsService.getAllProducts(),
+          ProductCategoriesService.getProductCategories(),
+        ]);
         setAllSkus(skus);
+        setAllCategories(categories || []);
       } catch (error) {
         console.error("Error loading SKUs", error);
       }

@@ -19,7 +19,8 @@ import {
   TooltipProvider,
 } from "@/components/ui/tooltip";
 import SkuQtyEditor from "./SkuQtyEditor";
-import { Product, ProductsService } from "@/middleware";
+import { Product, ProductsService, ProductCategoriesService } from "@/middleware";
+import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { toast } from "sonner";
@@ -85,6 +86,7 @@ export default function PreviewSubTicket({
   isGlobalView = false,
 }: SubTicketPreviewProps) {
   const [allSkus, setAllSkus] = useState<Product[]>([]);
+  const [allCategories, setAllCategories] = useState<ProductCategory[]>([]);
   const [skuDialogOpen, setSkuDialogOpen] = useState(false);
   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
@@ -149,19 +151,19 @@ export default function PreviewSubTicket({
 
   const isSaving = statusUpdating === subTickets.project_id;
   const printableTypes = [
-   "Inventory",
-          "Pendency",
-          "Bulk",
-          "PMN",
-          "Order",
-          "NPD",
-          "NPD-Customer-Query",
-          "Gate-Pass(GP Returnable)",
-          "PMN-Customer-Query",
-          "Order-Customer-Query",
-          "Customization-Customer-Query",
-          "Gate-Pass-Customer-Query",
-          "Customization",
+    "Inventory",
+    "Pendency",
+    "Bulk",
+    "PMN",
+    "Order",
+    "NPD",
+    "NPD-Customer-Query",
+    "Gate-Pass(GP Returnable)",
+    "PMN-Customer-Query",
+    "Order-Customer-Query",
+    "Customization-Customer-Query",
+    "Gate-Pass-Customer-Query",
+    "Customization",
   ];
 
   const printableTicket = statusTickets.find((t) => t.project_id === viewTicketId);
@@ -343,8 +345,12 @@ export default function PreviewSubTicket({
   useEffect(() => {
     const load = async () => {
       try {
-        const [skus] = await Promise.all([ProductsService.getAllProducts()]);
+        const [skus, categories] = await Promise.all([
+          ProductsService.getAllProducts(),
+          ProductCategoriesService.getProductCategories(),
+        ]);
         setAllSkus(skus);
+        setAllCategories(categories || []);
       } catch (e) {
         console.error("Error loading SKUs", e);
       }
@@ -469,7 +475,6 @@ export default function PreviewSubTicket({
       const isReceivedStage = completion_skus.some((s) => (s.sent_qty || 0) > 0);
       const shouldLock = isLockEligible && isReceivedStage && is_final !== null;
 
-      // 2. Call the new service method
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
         payload,
@@ -507,19 +512,19 @@ export default function PreviewSubTicket({
       // );
 
       const printableTypes = [
-       "Inventory",
-          "Pendency",
-          "Bulk",
-          "PMN",
-          "Order",
-          "NPD",
-          "NPD-Customer-Query",
-          "Gate-Pass(GP Returnable)",
-          "PMN-Customer-Query",
-          "Order-Customer-Query",
-          "Customization-Customer-Query",
-          "Gate-Pass-Customer-Query",
-          "Customization",
+        "Inventory",
+        "Pendency",
+        "Bulk",
+        "PMN",
+        "Order",
+        "NPD",
+        "NPD-Customer-Query",
+        "Gate-Pass(GP Returnable)",
+        "PMN-Customer-Query",
+        "Order-Customer-Query",
+        "Customization-Customer-Query",
+        "Gate-Pass-Customer-Query",
+        "Customization",
       ];
       const isPrintable =
         printableTypes.includes(selectedTicket?.ticket_type || "") &&
@@ -536,17 +541,35 @@ export default function PreviewSubTicket({
               const product = allSkus.find((p) => p.id === item.sku_id);
               return product?.sku || `SKU-${item.sku_id}`;
             }),
-            price: itemsToPrint.map(() => 0),
+            // Logic from Dialog: Use actual product MRP instead of 0
+            price: itemsToPrint.map((item) => {
+              const product = allSkus.find((p) => p.id === item.sku_id);
+              return product?.mrp || 0;
+            }),
+            // Logic from Dialog: Prepend "Hair Drama Co." if not present
             productName: itemsToPrint.map((item) => {
               const product = allSkus.find((p) => p.id === item.sku_id);
-              return product?.name || product?.sku || "N/A";
+              let name = product?.name || product?.sku || "N/A";
+              if (
+                !name.toLowerCase().includes("hdc") &&
+                !name.toLowerCase().includes("hair drama")
+              ) {
+                name = "Hair Drama Co. " + name;
+              }
+              return name;
             }),
             barcode: itemsToPrint.map((item) => {
               const product = allSkus.find((p) => p.id === item.sku_id);
-              return product?.sku || `SKU-${item.sku_id}`;
+              // Note: Using product.barcode if it exists, otherwise fallback to SKU
+              return product?.barcode || product?.sku || `SKU-${item.sku_id}`;
             }),
-            category: itemsToPrint.map(() => "Inventory"),
-            barcodetype: itemsToPrint.map(() => "inventory"),
+            // Logic from Dialog: Map to Category Code if possible
+            category: itemsToPrint.map((item) => {
+              const product = allSkus.find((p) => p.id === item.sku_id);
+              const cat = allCategories.find((c) => c.id === product?.category); // This will crash if allCategories is undefined
+              return cat?.code || "General";
+            }),
+            barcodetype: itemsToPrint.map(() => "general"),
             quantity: itemsToPrint.map((item) => item.received_qty),
           };
 
@@ -554,7 +577,6 @@ export default function PreviewSubTicket({
           PrintLabelService.openPdf(printResponse);
         }
       }
-
       setCompletionDialogOpen(false);
       return true;
     } catch (error) {
@@ -563,6 +585,7 @@ export default function PreviewSubTicket({
       return false;
     }
   };
+
   const handleSaveSentSkus = async (payload) => {
     await TicketServices.updateTicketSentSkus(selectedCompletionTicketId, payload);
 
@@ -1315,18 +1338,18 @@ export default function PreviewSubTicket({
           (t) => t.project_id === selectedCompletionTicketId,
         );
         const isCompletionTicket =
-            selectedTicket?.ticket_type === "Inventory" ||
-            selectedTicket?.ticket_type === "Pendency" ||
-            selectedTicket?.ticket_type === "PMN" ||
-            selectedTicket?.ticket_type === "Order" ||
-            selectedTicket?.ticket_type === "Gate-Pass(GP Returnable)" ||
-            selectedTicket?.ticket_type === "Gate-Pass-Customer-Query" ||
-            selectedTicket?.ticket_type === "NPD" ||
-            selectedTicket?.ticket_type === "NPD-Customer-Query" ||
-            selectedTicket?.ticket_type === "PMN-Customer-Query" ||
-            selectedTicket?.ticket_type === "Order-Customer-Query" ||
-            selectedTicket?.ticket_type === "Customization-Customer-Query" ||
-            selectedTicket?.ticket_type === "Customization";
+          selectedTicket?.ticket_type === "Inventory" ||
+          selectedTicket?.ticket_type === "Pendency" ||
+          selectedTicket?.ticket_type === "PMN" ||
+          selectedTicket?.ticket_type === "Order" ||
+          selectedTicket?.ticket_type === "Gate-Pass(GP Returnable)" ||
+          selectedTicket?.ticket_type === "Gate-Pass-Customer-Query" ||
+          selectedTicket?.ticket_type === "NPD" ||
+          selectedTicket?.ticket_type === "NPD-Customer-Query" ||
+          selectedTicket?.ticket_type === "PMN-Customer-Query" ||
+          selectedTicket?.ticket_type === "Order-Customer-Query" ||
+          selectedTicket?.ticket_type === "Customization-Customer-Query" ||
+          selectedTicket?.ticket_type === "Customization";
         const isLocked = Boolean(selectedTicket?.is_locked);
 
         return (
