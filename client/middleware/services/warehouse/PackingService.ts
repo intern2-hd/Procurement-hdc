@@ -78,4 +78,81 @@ export class PackingService {
       body: body,
     });
   }
+  public static postUploadPickList(file: File): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/packing/upload-picklist",
+      body: formData,
+      errors: {
+        500: "Internal Server Error",
+        403: "Access Denied",
+        400: "Invalid File Format or Missing Columns",
+      },
+    });
+  }
+  public static getPicklists(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/warehouse/packing/picklists",
+    });
+  }
+
+  public static getPicklistDetails(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/warehouse/packing/picklist/${id}`,
+    });
+  }
+  public static updatePickProgress(
+    itemId: number,
+    increment: number,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/warehouse/packing/pick-item/${itemId}`,
+      body: { increment },
+    });
+  }
+  public static reportLabelIssue(itemId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/warehouse/packing/report-label-issue/${itemId}`,
+    });
+  }
+
+  public static finalizePicklist(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/warehouse/packing/finalize-picklist/${id}`,
+    });
+  }
+  public static getManifests(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/warehouse/packing/manifests",
+    });
+  }
+  public static getPendingManifestOrders(
+    manifestNo: string,
+  ): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/warehouse/packing/manifest/${manifestNo}/pending`,
+    });
+  }
+  public static sendManifestIssueEmail(manifestNo: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/warehouse/packing/manifest/${manifestNo}/send-email`,
+    });
+  }
+  public static closeManifest(manifestNo: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/warehouse/packing/manifest/${manifestNo}/close`,
+    });
+  }
 }

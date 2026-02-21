@@ -1,8 +1,9 @@
 import tempfile
 import os
+import pandas as pd
 from lxml import etree
 from flask import Blueprint, request
-from sqlalchemy import text
+from sqlalchemy import text, case
 from core import db
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -15,7 +16,14 @@ from core.libs.helpers import (
     send_warehouse_email,
 )
 from core.models.product.product import Product
-from core.models.warehouse.packing import PackingOrder, PackingOrderItem
+from core.models.warehouse.packing import (
+    PackingOrder,
+    PackingOrderItem,
+    PackingPicklist,
+    PackingPicklistItem,
+    PicklistStatusEnum,
+    ImageIssueEnum,
+)
 
 packing_resources = Blueprint("packing_resources", __name__)
 
@@ -38,17 +46,43 @@ def upload_manifest(user_id, user_role):
         # 2. Parse XML/Spreadsheet
         tree = etree.parse(temp_path)
         ns = {"ss": "urn:schemas-microsoft-com:office:spreadsheet"}
-
-        # Extract Channel (e.g., Shopify, Amazon)
-        channel_node = tree.xpath(
-            "//ss:Data[contains(text(),'Fulfilment location')]", namespaces=ns
-        )
         channel = "UNKNOWN"
-        if channel_node:
-            val = channel_node[0].text
-            if ":" in val:
-                channel = val.split(":")[1].strip()
+        manifest_no = "UNKNOWN"
 
+        # Find all Data nodes
+        # --- 2. Improved Header Extraction ---
+        data_nodes = tree.xpath("//ss:Data", namespaces=ns)
+
+        channel = "UNKNOWN"
+        manifest_no = "UNKNOWN"
+
+        for i, node in enumerate(data_nodes):
+            # Use itertext() to catch text nested inside other tags like <b> or <span>
+            text = "".join(node.itertext()).strip()
+
+            # --- Extract Channel ---
+            if "Fullfilment location" in text:
+                if ":" in text:
+                    parts = text.split(":", 1)
+                    if len(parts) > 1 and parts[1].strip():
+                        channel = parts[1].strip()
+                # If value is in the next cell
+                if channel == "UNKNOWN" and i + 1 < len(data_nodes):
+                    channel = "".join(data_nodes[i + 1].itertext()).strip()
+
+            # --- Extract Manifest No ---
+            if "Manifest No" in text:
+                if ":" in text:
+                    parts = text.split(":", 1)
+                    if len(parts) > 1 and parts[1].strip():
+                        manifest_no = parts[1].strip()
+                # If value is in the next cell
+                if manifest_no == "UNKNOWN" and i + 1 < len(data_nodes):
+                    manifest_no = "".join(data_nodes[i + 1].itertext()).strip()
+
+        # Clean up unwanted characters
+        channel = channel.replace(":", "").strip()
+        manifest_no = manifest_no.replace(":", "").strip()
         # Extract Row Data
         rows = tree.xpath("//ss:Row", namespaces=ns)
         raw_data = []
@@ -71,7 +105,9 @@ def upload_manifest(user_id, user_role):
             if len(row) < 8:
                 continue
 
-            order_no = str(row[1]).strip()
+            order_no = (
+                str(row[1]).replace("\n", "").replace("\r", "").replace(" ", "").strip()
+            )
             barcode = str(row[7]).strip()
             # Clean SKU (Remove spaces/newlines)
             sku_raw = (
@@ -130,6 +166,7 @@ def upload_manifest(user_id, user_role):
                 db.session.add(order)
 
             order.order_no = order_no
+            order.manifest_no = manifest_no
             order.total_qty = o_data["qty"]
             order.channel = channel
             order.status = "pending"
@@ -161,8 +198,216 @@ def upload_manifest(user_id, user_role):
         )
 
     except Exception as e:
-        db.session.rollback()
-        return HDCoError.server_error(error=e)
+        return HDCoError.server_error(error=e, rollback_db=True)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+
+
+import re
+
+
+def extract_digits(val):
+    if not val:
+        return None
+    nums = re.findall(r"\d+", str(val))
+    return nums[0] if nums else None
+
+
+def norm(x):
+    if x is None:
+        return ""
+    return str(x).strip().lower().replace(".", "").replace("\n", "").replace(" ", "")
+
+
+@packing_resources.route("/upload-picklist", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def upload_picklist(user_id, user_role):
+
+    file = request.files.get("file")
+    if not file:
+        return APIResponse.respond({"error": "No file"}, 400)
+
+    temp_path = None
+
+    try:
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".xml") as tmp:
+            file.save(tmp.name)
+            temp_path = tmp.name
+
+        tree = etree.parse(temp_path)
+        ns = {"ss": "urn:schemas-microsoft-com:office:spreadsheet"}
+
+        rows = tree.xpath("//ss:Row", namespaces=ns)
+
+        picklist_no = None
+        total_qty_header = 0
+
+        for r in rows:
+
+            cells = r.xpath(".//ss:Cell", namespaces=ns)
+            vals = [
+                "".join(c.find("ss:Data", namespaces=ns).itertext()).strip()
+                for c in cells
+                if c.find("ss:Data", namespaces=ns) is not None
+            ]
+
+            for i, v in enumerate(vals):
+
+                v_norm = v.lower().strip()
+
+                if "picklist no" in v_norm:
+                    if i + 1 < len(vals):
+                        num = extract_digits(vals[i + 1])
+                        if num:
+                            picklist_no = num
+
+                if "picklist qty" in v_norm:
+                    if i + 1 < len(vals):
+                        num = extract_digits(vals[i + 1])
+                        if num:
+                            total_qty_header = int(num)
+
+        if not picklist_no:
+            return APIResponse.respond(
+                {"error": "Picklist No means extraction failed"}, 400
+            )
+
+        # ---------- TABLE EXTRACTION ----------
+        start_processing = False
+        sku_col_idx = None
+        total_col_idx = None
+
+        picklist_items = []
+        all_skus = set()
+
+        for r in rows:
+
+            cells = r.xpath(".//ss:Cell", namespaces=ns)
+            current_row_map = {}
+            current_idx = 0
+
+            for cell in cells:
+                idx_attr = cell.get(f"{{{ns['ss']}}}Index")
+                if idx_attr:
+                    current_idx = int(idx_attr) - 1
+
+                data_node = cell.find("ss:Data", namespaces=ns)
+                if data_node is not None:
+                    current_row_map[current_idx] = "".join(data_node.itertext()).strip()
+
+                current_idx += 1
+
+            if not current_row_map:
+                continue
+
+            normalized = {k: norm(v) for k, v in current_row_map.items()}
+
+            # ---- HEADER FIND (IGNORE BUNDLE TABLE)
+            if not start_processing:
+
+                if "bundlesku" in normalized.values():
+                    continue
+
+                if "sku" in normalized.values():
+
+                    for idx, val in normalized.items():
+                        if val == "sku":
+                            sku_col_idx = idx
+                        if val in ["total", "totalqty", "qty"]:
+                            total_col_idx = idx
+
+                    if sku_col_idx is not None and total_col_idx is not None:
+                        start_processing = True
+                        continue
+
+            # ---- STOP CONDITION
+            if start_processing:
+
+                if "bundlesku" in normalized.values():
+                    break
+
+                sku_raw = current_row_map.get(sku_col_idx, "")
+                qty_raw = current_row_map.get(total_col_idx)
+
+                sku = norm(sku_raw)
+
+                if sku in ["", "sku"]:
+                    break
+
+                try:
+                    qty = int(float(qty_raw)) if qty_raw else 0
+                except:
+                    continue
+
+                if qty > 0:
+                    sku = sku_raw.replace(" ", "").strip().upper()
+                    picklist_items.append({"sku": sku, "qty": qty})
+                    all_skus.add(sku)
+
+        # ---------- DB UPSERT ----------
+        now = get_ist_now()
+
+        existing_skus = Product.get_existing_skus(list(all_skus))
+
+        for s in all_skus - existing_skus:
+            db.session.add(
+                Product(
+                    sku=s, name=f"Auto-Created: {s}", created_at=now, created_by=user_id
+                )
+            )
+
+        db.session.flush()
+
+        sku_map = {
+            p.sku: p.id
+            for p in db.session.query(Product.id, Product.sku)
+            .filter(Product.sku.in_(list(all_skus)))
+            .all()
+        }
+
+        pl_record = PackingPicklist.query.filter_by(picklist_no=picklist_no).first()
+
+        if not pl_record:
+            pl_record = PackingPicklist(picklist_no=picklist_no, created_at=now)
+            db.session.add(pl_record)
+
+        db.session.flush()  # 🔴 ID must exist before delete
+
+        PackingPicklistItem.query.filter(
+            PackingPicklistItem.picklist_id == pl_record.id
+        ).delete(synchronize_session=False)
+
+        pl_record.total_qty = total_qty_header
+        pl_record.updated_at = now
+        pl_record.status = PicklistStatusEnum.pending
+
+        for item in picklist_items:
+
+            p_id = sku_map.get(item["sku"])
+
+            if p_id:
+                db.session.add(
+                    PackingPicklistItem(
+                        picklist_id=pl_record.id,
+                        product_id=p_id,
+                        total_qty=item["qty"],
+                        status=PicklistStatusEnum.pending,
+                    )
+                )
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"success": True, "picklist_no": picklist_no, "count": len(picklist_items)},
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
+
     finally:
         if temp_path and os.path.exists(temp_path):
             os.unlink(temp_path)
@@ -198,7 +443,7 @@ def get_order(user_id, user_role, barcode):
             200,
         )
     except Exception as e:
-        return HDCoError.server_error(error=e)
+        return HDCoError.server_error(error=e, rollback_db=False)
 
 
 @packing_resources.route("/submit", methods=["POST"])
@@ -229,15 +474,12 @@ def submit_order(user_id, user_role):
                 if item:
                     item.image_issue = status
 
-        # Mark as Packed
         order.packed_at = now
-        order.status = "packed"
 
         db.session.commit()
         return APIResponse.respond({"message": "Order QC Successful"}, 200)
     except Exception as e:
-        db.session.rollback()
-        return HDCoError.server_error(error=e)
+        return HDCoError.server_error(error=e, rollback_db=True)
 
 
 @packing_resources.route("/enquiry/<string:query>", methods=["GET"])
@@ -288,7 +530,7 @@ def order_enquiry(user_id, user_role, query):
             )
         return APIResponse.respond(results, 200)
     except Exception as e:
-        return HDCoError.server_error(error=e)
+        return HDCoError.server_error(error=e, rollback_db=False)
 
 
 @packing_resources.route("/report/image-issues", methods=["GET"])
@@ -430,4 +672,420 @@ def email_report(user_id, user_role):
             return APIResponse.respond({"error": "Failed to send email instance"}, 500)
 
     except Exception as e:
-        return HDCoError.server_error(error=e)
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route("/picklists", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def get_picklist_summary(user_id, user_role):
+    try:
+        results = (
+            db.session.query(
+                PackingPicklist.id,
+                PackingPicklist.picklist_no,
+                PackingPicklist.created_at,
+                PackingPicklist.status,
+                db.func.sum(PackingPicklistItem.total_qty).label("total"),
+                db.func.sum(PackingPicklistItem.picked_qty).label("picked"),
+                db.func.sum(PackingPicklistItem.label_missing_qty).label(
+                    "label_issues"
+                ),  # Added this
+            )
+            .join(PackingPicklistItem)
+            .filter(PackingPicklist.status == "pending")
+            .group_by(PackingPicklist.id)
+            .order_by(PackingPicklist.created_at.desc())
+            .all()
+        )
+
+        picklists = []
+        for r in results:
+            issue_items = (
+                db.session.query(Product.sku, PackingPicklistItem.label_missing_qty)
+                .join(Product, PackingPicklistItem.product_id == Product.id)
+                .filter(PackingPicklistItem.picklist_id == r.id)
+                .filter(PackingPicklistItem.label_missing_qty > 0)
+                .all()
+            )
+
+            issue_list = [
+                {"sku": i.sku, "qty": i.label_missing_qty} for i in issue_items
+            ]
+
+            picklists.append(
+                {
+                    "id": r.id,
+                    "picklist_no": r.picklist_no,
+                    "created_at": r.created_at.strftime("%d %b, %I:%M %p"),
+                    "status": r.status.value,
+                    "progress": f"{int(r.picked)}/{int(r.total)}",
+                    "label_issues": int(r.label_issues or 0),
+                    "issue_details": issue_list,  # 🌟 Send this list to the frontend
+                    "percent": (r.picked / r.total * 100) if r.total > 0 else 0,
+                }
+            )
+
+        return APIResponse.respond(picklists, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route("/picklist/<int:picklist_id>", methods=["GET"])
+@check_jwt
+def get_picklist_details(user_id, user_role, picklist_id):
+    try:
+        picklist = PackingPicklist.query.get_or_404(picklist_id)
+        # Fetch items and join with Product to get Name, Image, and Barcode
+        items = (
+            db.session.query(
+                PackingPicklistItem.id,
+                PackingPicklistItem.total_qty,
+                PackingPicklistItem.picked_qty,
+                Product.sku,
+                Product.name,
+                Product.image_url.label("image"),
+                Product.bin,
+                Product.barcode,
+            )
+            .join(Product, PackingPicklistItem.product_id == Product.id)
+            .filter(PackingPicklistItem.picklist_id == picklist_id)
+            .all()
+        )
+
+        return APIResponse.respond(
+            {
+                "info": {"picklist_no": picklist.picklist_no},
+                "items": [dict(row._asdict()) for row in items],
+            },
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route("/pick-item/<int:item_id>", methods=["POST"])
+@check_jwt
+def update_pick_progress(user_id, user_role, item_id):
+    try:
+        item = PackingPicklistItem.query.get_or_404(item_id)
+        increment = request.json.get("increment", 1)
+
+        if item.picked_qty + increment <= item.total_qty:
+            item.picked_qty += increment
+            if item.picked_qty == item.total_qty:
+                item.status = "picked"
+            db.session.commit()
+            return APIResponse.respond(
+                {"success": True, "new_qty": item.picked_qty}, 200
+            )
+
+        return APIResponse.respond({"error": "Exceeds total quantity"}, 400)
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route("/report-label-issue/<int:item_id>", methods=["POST"])
+@check_jwt
+def report_label_issue(user_id, user_role, item_id):
+    try:
+        item = PackingPicklistItem.query.get_or_404(item_id)
+        # Increment both picked_qty and label_missing_qty
+        if item.picked_qty < item.total_qty:
+            item.picked_qty += 1
+            item.label_missing_qty += 1
+            if item.picked_qty == item.total_qty:
+                item.status = "picked"
+            db.session.commit()
+            return APIResponse.respond({"success": True}, 200)
+        return APIResponse.respond({"error": "Already fully picked"}, 400)
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@packing_resources.route("/finalize-picklist/<int:picklist_id>", methods=["POST"])
+@check_jwt
+def finalize_picklist(user_id, user_role, picklist_id):
+    try:
+        picklist = PackingPicklist.query.get_or_404(picklist_id)
+
+        # Optional: Check if picking is actually complete
+        # if any(item.picked_qty < item.total_qty for item in picklist.items):
+        #     return APIResponse.respond({"error": "Picking not complete"}, 400)
+
+        picklist.status = "picked"  # Ensure your Enum supports this string
+        db.session.commit()
+        return APIResponse.respond({"success": True}, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@packing_resources.route("/manifests", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def get_manifest_summary(user_id, user_role):
+    try:
+        # -------------------------------
+        # ORDER LEVEL AGGREGATION
+        # -------------------------------
+        manifest_orders = (
+            db.session.query(
+                PackingOrder.manifest_no.label("manifest_no"),
+                PackingOrder.channel.label("channel"),
+                db.func.min(PackingOrder.created_at).label("uploaded_at"),
+                db.func.count(PackingOrder.id).label("total_orders"),
+                db.func.count(db.case((PackingOrder.packed_at.isnot(None), 1))).label(
+                    "packed_orders"
+                ),
+                db.func.sum(PackingOrder.total_qty).label("total_qty"),
+            )
+            # 👇 Manifest lifecycle filter
+            .filter(PackingOrder.status == "pending")
+            .group_by(PackingOrder.manifest_no, PackingOrder.channel)
+            .subquery()
+        )
+
+        # -------------------------------
+        # ITEM LEVEL IMAGE ISSUES
+        # -------------------------------
+        manifest_issues = (
+            db.session.query(
+                PackingOrder.manifest_no.label("manifest_no"),
+                db.func.count(PackingOrderItem.id).label("image_issues"),
+            )
+            .join(
+                PackingOrderItem, PackingOrder.id == PackingOrderItem.packing_order_id
+            )
+            .filter(PackingOrderItem.image_issue != ImageIssueEnum.none)
+            .group_by(PackingOrder.manifest_no)
+            .subquery()
+        )
+
+        # -------------------------------
+        # MERGE BOTH
+        # -------------------------------
+        final = (
+            db.session.query(
+                manifest_orders.c.manifest_no,
+                manifest_orders.c.channel,
+                manifest_orders.c.uploaded_at,
+                manifest_orders.c.total_orders,
+                manifest_orders.c.packed_orders,
+                manifest_orders.c.total_qty,
+                db.func.coalesce(manifest_issues.c.image_issues, 0).label(
+                    "image_issues"
+                ),
+            )
+            .outerjoin(
+                manifest_issues,
+                manifest_orders.c.manifest_no == manifest_issues.c.manifest_no,
+            )
+            .order_by(manifest_orders.c.uploaded_at.desc())
+            .all()
+        )
+
+        # -------------------------------
+        # RESPONSE FORMAT
+        # -------------------------------
+        manifests = []
+
+        for r in final:
+            manifests.append(
+                {
+                    "manifest_no": r.manifest_no,
+                    "channel": r.channel,
+                    "created_at": r.uploaded_at.strftime("%d %b, %I:%M %p"),
+                    "progress": f"{int(r.packed_orders)}/{int(r.total_orders)}",
+                    "total_orders": int(r.total_orders or 0),
+                    "total_qty": int(r.total_qty or 0),
+                    "image_issues": int(r.image_issues or 0),
+                    "percent": (
+                        (r.packed_orders / r.total_orders) * 100
+                        if r.total_orders > 0
+                        else 0
+                    ),
+                }
+            )
+
+        return APIResponse.respond(manifests, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route(
+    "/manifest/<string:manifest_no>/pending",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def get_pending_manifest_orders(user_id, user_role, manifest_no):
+    try:
+        orders = (
+            db.session.query(
+                PackingOrder.order_no,
+                PackingOrder.barcode,
+                PackingOrder.channel,
+                PackingOrder.total_qty,
+                PackingOrder.created_at,
+            )
+            .filter(
+                PackingOrder.manifest_no == manifest_no,
+                PackingOrder.packed_at.is_(None),
+            )
+            .order_by(PackingOrder.created_at.asc())
+            .all()
+        )
+
+        pending = []
+
+        for o in orders:
+            pending.append(
+                {
+                    "order_no": o.order_no,
+                    "barcode": o.barcode,
+                    "channel": o.channel,
+                    "total_qty": o.total_qty,
+                    "created_at": o.created_at.strftime("%d %b, %I:%M %p"),
+                }
+            )
+
+        return APIResponse.respond(pending, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route(
+    "/manifest/<string:manifest_no>/send-email",
+    methods=["POST"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def send_manifest_issue_email(user_id, user_role, manifest_no):
+    try:
+        results = (
+            db.session.query(
+                Product.sku,
+                Product.name,
+                PackingOrder.channel,
+                PackingOrderItem.image_issue,
+                db.func.count(PackingOrderItem.id).label("occurrences"),
+            )
+            .join(PackingOrderItem, Product.id == PackingOrderItem.product_id)
+            .join(PackingOrder, PackingOrder.id == PackingOrderItem.packing_order_id)
+            .filter(
+                PackingOrder.manifest_no == manifest_no,
+                PackingOrderItem.image_issue != ImageIssueEnum.none,
+            )
+            .group_by(
+                Product.sku,
+                Product.name,
+                PackingOrder.channel,
+                PackingOrderItem.image_issue,
+            )
+            .all()
+        )
+
+        if not results:
+            return APIResponse.respond({"message": "No issues found"}, 200)
+        channel = results[0].channel
+        # --------------------------
+        # BUILD TABLE ROWS
+        # --------------------------
+        table_rows = ""
+
+        for r in results:
+            issue_str = r.image_issue.value
+            issue_color = "#d97706" if issue_str == "wrong" else "#dc2626"
+
+            table_rows += f"""
+            <tr>
+                <td style="padding:10px; border:1px solid #e2e8f0; font-family:monospace;text-align:center;">
+                    {r.sku}
+                </td>
+                <td style="padding:10px; border:1px solid #e2e8f0; color:{issue_color}; font-weight:bold; text-align:center;">
+                    {issue_str}
+                </td>
+                <td style="padding:10px; border:1px solid #e2e8f0; text-align:center;">
+                    {r.name}
+                </td>
+                <td style="padding:10px; border:1px solid #e2e8f0; text-align:center;">
+                    {r.occurrences}
+                </td>
+            </tr>
+            """
+
+        # --------------------------
+        # BUILD EMAIL OUTSIDE LOOP
+        # --------------------------
+        subject = f"Image Issues - Manifest {manifest_no} - {channel}"
+
+        html_body = f"""
+        <html>
+        <body>
+        <h2 style="color:#2563eb;">Warehouse Image Correction Report</h2>
+            <p>Hello Team,</p>
+            <p>The following SKUs have been flagged by the Warehouse team. Please update the images in the Product Master.</p>
+            <p>Manifest: <b>{manifest_no} - {channel}</b></p>
+            <table style="width:100%; border-collapse:collapse;">
+                <thead>
+                    <tr>
+                        <th style="padding:10px; border:1px solid #e2e8f0;">SKU</th>
+                        <th style="padding:10px; border:1px solid #e2e8f0;">Issue</th>
+                        <th style="padding:10px; border:1px solid #e2e8f0;">Name</th>
+                        <th style="padding:10px; border:1px solid #e2e8f0;">Reports</th>
+                    </tr>
+                </thead>
+                <tbody>{table_rows}</tbody>
+            </table>
+        </body>
+        </html>
+        """
+
+        from core.libs.helpers import send_warehouse_email
+
+        recipients = [
+            "aarti@hairdramacompany.com",
+            "manali@hairdramacompany.com",
+            "Abhishek@hairdramacompany.com",
+            "Preksha@hairdramacompany.com",
+            "kusum.chauhan@hairdramacompany.com",
+        ]
+        # recipients = ["shiva@hairdramacompany.com"]
+        success = send_warehouse_email(
+            subject=subject, recipients=recipients, html=html_body
+        )
+
+        if success:
+            return APIResponse.respond({"message": "Mail Sent"}, 200)
+        else:
+            return APIResponse.respond({"error": "Mail Failed"}, 500)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route(
+    "/manifest/<string:manifest_no>/close",
+    methods=["POST"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def close_manifest(user_id, user_role, manifest_no):
+    try:
+        (
+            db.session.query(PackingOrder)
+            .filter(PackingOrder.manifest_no == manifest_no)
+            .update({"status": "packed"}, synchronize_session=False)
+        )
+
+        db.session.commit()
+
+        return APIResponse.respond({"message": f"{manifest_no} closed"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
