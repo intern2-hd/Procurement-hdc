@@ -605,6 +605,8 @@ def email_report(user_id, user_role):
             "Abhishek@hairdramacompany.com",
             "Preksha@hairdramacompany.com",
             "kusum.chauhan@hairdramacompany.com",
+            "vivek.pawar@hairdramacompany.com",
+            "tulsiram.prajapat@hairdramacompany.com",
         ]
         # cc_recipients = ["vivek.pawar@hairdramacompany.com"]
 
@@ -1053,6 +1055,8 @@ def send_manifest_issue_email(user_id, user_role, manifest_no):
             "Abhishek@hairdramacompany.com",
             "Preksha@hairdramacompany.com",
             "kusum.chauhan@hairdramacompany.com",
+            "vivek.pawar@hairdramacompany.com",
+            "tulsiram.prajapat@hairdramacompany.com",
         ]
         # recipients = ["shiva@hairdramacompany.com"]
         success = send_warehouse_email(
