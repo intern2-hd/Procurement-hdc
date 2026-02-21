@@ -223,11 +223,7 @@ def ticket_creation(user_id, user_role):
             ticket_type = data.get("ticket_type")
             remarks = data.get("remarks")
             assigned_department = data.get("Assigned_department")
-            channel = (
-                data.get("channel")
-                if ticket_type == "Bulk" or ticket_type == "Customization"
-                else None
-            )
+            channel = data.get("channel") if ticket_type == "Bulk" or ticket_type == "Customization" else None
 
             currency = data.get("currency") if channel == "Export-orders" else None
 
