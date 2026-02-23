@@ -85,7 +85,12 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                 // 5. Apply Role-Based Routing
                 if (role === 12) {
                     router.replace("/procurement/process");
-                } else {
+                }else if (role === 13) {
+                // Redirecting to your new worker dashboard
+                router.replace("/workers/workers_page");
+            }
+                
+                else {
                     router.replace("/");
                 }
             }

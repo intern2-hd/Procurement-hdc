@@ -15,6 +15,8 @@ from sqlalchemy import update
 import secrets
 from sqlalchemy import or_
 
+from .role import Role
+
 log_format = "[%(asctime)s] [%(levelname)s] %(message)s"
 logging.basicConfig(
     level=logging.INFO,
@@ -36,23 +38,32 @@ def login():
     """Authenticate a user and return a JWT token."""
     app.logger.info("Trying to login")
     data = request.get_json()
-    user = User.get_by_email(data["email"])
+    
+    # "email" key frontend se aa rahi hai (identifier), 
+    # use generic identifier ki tarah treat karein
+    identifier = data.get("email") # Frontend 'email' bhej raha hai identifier field se
+    password = data.get("password")
+
+    # Email aur Phone dono check karein
+    user = User.get_by_identifier(identifier) 
+    
     is_valid = False
     if user:
-        password_hash = user.password
-        is_valid = check_password(data["password"], password_hash)
+        is_valid = check_password(password, user.password)
     else:
-        return APIResponse.respond({"message": "Incorrect email of password"}, 401)
+        # User hi nahi mila (neither email nor phone matched)
+        return APIResponse.respond({"message": "Incorrect email/phone or password"}, 401)
 
     try:
         if is_valid:
             jwt = create_jwt(user_id=user.id, role=user.role)
             app.logger.info(f"user: {user.id} has logged in.")
             return APIResponse.respond({"token": f"{jwt}"}, 200)
-        return APIResponse.respond({"message": "Incorrect email of password"}, 401)
+            
+        return APIResponse.respond({"message": "Incorrect email/phone or password"}, 401)
 
     except Exception as e:
-        HDCoError.server_error(rollback_db=False, error=e)
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @user_resources.route("/create", methods=["POST"], strict_slashes=False)
@@ -483,3 +494,97 @@ def delete_vendor(user_id, user_role):
         return APIResponse.respond({"message": f"Vendor {vendor_code} is deleted"}, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@user_resources.route("/worker-list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 9])
+def list_roles(user_id, user_role):
+
+    role = Role.get_by_role("Worker(Production)")
+     
+    workers = User.query.filter(User.role == role.id).all()
+
+    if not workers:
+        return APIResponse.respond({"message": "No Worker in Database"}, 204)
+    
+    try:
+        return [
+        {
+            "id": w.id,
+            "name": w.name,
+            "email": w.email,
+            "phone_number": w.phone_number,
+            "department": getattr(w, "department", None)
+        }
+        for w in workers
+    ]
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+@user_resources.route("/create-worker", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 7])  # Admin / Dev
+def create_worker(user_id, user_role):
+    data = request.get_json()
+
+    name = data.get("name")
+    email = data.get("email")
+    phone_number = data.get("phone_number")
+    
+    password = data.get("password")
+
+    # Validation
+    if not name or not phone_number or not password:
+        return APIResponse.respond(
+            {"message": "Name, phone number, and password are required"}, 400
+        )
+
+    if len(password) < 4:
+        return APIResponse.respond(
+            {"message": "Password must be at least 4 characters"}, 400
+        )
+
+    # Check duplicate phone
+    existing_phone = User.query.filter_by(phone_number=phone_number).first()
+    if existing_phone:
+        return APIResponse.respond(
+            {"message": "Phone number already exists"}, 403
+        )
+
+    # Check duplicate email
+    if email:
+        existing_email = User.get_by_email(email)
+        if existing_email:
+            return APIResponse.respond(
+                {"message": "Email already exists"}, 403
+            )
+
+    try:
+        role_obj = Role.get_by_role("Worker(Production)")
+        if not role_obj:
+            return APIResponse.respond(
+                {"message": "Worker role not found"}, 404
+            )
+
+        worker = User(
+            name=name,
+            email=email or None,
+            phone_number=phone_number,
+            
+            role=role_obj.id,
+            password=hash_password(password)
+        )
+
+        db.session.add(worker)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Worker created successfully"}, 200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+

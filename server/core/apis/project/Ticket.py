@@ -41,6 +41,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment
 from io import BytesIO
 
+from sqlalchemy.orm import load_only
+
 from core.libs.one_drive import (
     ensure_nested_folder,
     get_public_link,
@@ -2715,3 +2717,136 @@ def ticket_review(user_id, user_role, ticket_id):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+
+@ticket_resources.route("/production-tickets", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_production_tickets(user_id, user_role):
+    """
+    Dashboard Fetch with Full SKU Details:
+    Retrieves basic ticket info plus full details for every associated SKU.
+    """
+    try:
+        # 1️⃣ Optimization: Eager-load SKUs and the linked Product Master details
+        stmt = (
+            db.select(Ticket)
+            .options(
+                # Load specific Ticket columns
+                load_only(
+                    Ticket.project_id, 
+                    Ticket.project_name, 
+                    Ticket.deadline_date, 
+                    Ticket.status, 
+                    Ticket.state, 
+                    Ticket.created_at,
+                    Ticket.remarks
+                ),
+                # Deep eager-load: Ticket -> TicketSku -> Product (Product Master)
+                selectinload(Ticket.skus).selectinload(TicketSku.sku) 
+            )
+            .filter(Ticket.assigned_department.ilike("production"))
+            .filter(Ticket.status != "Completed")
+            .order_by(Ticket.created_at.desc())
+        )
+
+        tickets = db.session.execute(stmt).scalars().all()
+
+        if not tickets:
+            return APIResponse.respond([], 200)
+
+        # 2️⃣ Comprehensive Serialization
+        result = []
+        for t in tickets:
+            result.append({
+                "ticket_id": t.project_id,
+                "project_name": t.project_name,
+                "deadline_date": str(t.deadline_date) if t.deadline_date else None,
+                "status": t.status,
+                "state": t.state,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+                "remarks": t.remarks,
+                "sku_count": len(t.skus),
+                "skus": [
+                    {
+                        "id": ts.id,
+                        "sku_id": ts.sku_id,
+                        "sku_code": ts.sku.sku if ts.sku else "N/A",
+                        "product_name": ts.sku.name if ts.sku else "Unknown",
+                        "image_url": ts.sku.image_url if ts.sku else None,
+                        "uom": ts.uom or (ts.sku.unit_of_measure if ts.sku else "Nos"),
+                        "qty": ts.qty,
+                        "completion_qty": ts.completion_qty or 0,
+                        "available_stock": ts.sku.available_stock if ts.sku else 0
+                    }
+                    for ts in t.skus
+                ]
+            })
+
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        print(f"Error in detailed production fetch: {str(e)}")
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@ticket_resources.route("/production-ticket-detail/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_production_ticket_detail(user_id, user_role, ticket_id):
+    """
+    Detailed Fetch for a specific Ticket:
+    Retrieves full SKU details, product descriptions, and images.
+    """
+    try:
+        # 1️⃣ Fetch the specific ticket by project_id
+        # Optimized to eager-load SKUs and the linked Product Master details in one go
+        stmt = (
+            db.select(Ticket)
+            .options(
+                selectinload(Ticket.skus)
+                .selectinload(TicketSku.sku) # This links to the Product model
+            )
+            .filter(Ticket.project_id == ticket_id)
+        )
+
+        ticket = db.session.execute(stmt).scalar_one_or_none()
+
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        # 2️⃣ Detailed Serialization
+        # Includes image_url and description from the Product master
+        result = {
+            "ticket_id": ticket.project_id,
+            "project_name": ticket.project_name,
+            "deadline_date": str(ticket.deadline_date) if ticket.deadline_date else None,
+            "status": ticket.status,
+            "state": ticket.state,
+            "created_at": ticket.created_at.isoformat() if ticket.created_at else None,
+            "remarks": ticket.remarks,
+            "skus": [
+                {
+                    "id": ts.id,
+                    "sku_id": ts.sku_id,
+                    "sku_code": ts.sku.sku if ts.sku else "N/A",
+                    "product_name": ts.sku.name if ts.sku else "Unknown",
+                    "image_url": ts.sku.image_url if ts.sku else None,
+                    "description": ts.sku.description if ts.sku else None,
+                    "uom": ts.uom or (ts.sku.unit_of_measure if ts.sku else "Nos"),
+                    "qty": ts.qty,
+                    "completion_qty": ts.completion_qty or 0,
+                    "available_stock": ts.sku.available_stock if ts.sku else 0
+                }
+                for ts in ticket.skus
+            ]
+        }
+
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        print(f"Error fetching ticket details: {str(e)}")
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+

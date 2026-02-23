@@ -9,6 +9,9 @@ class Role(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     role = db.Column(db.String(100), nullable=False, unique=True, index=True)
+    
+    
+
 
     @classmethod
     def filter(cls, *criterion):

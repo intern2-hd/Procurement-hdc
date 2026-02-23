@@ -284,4 +284,32 @@ export class TicketServices {
       },
     });
   }
+
+
+  public static ProductionTicket(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/production-tickets`,
+      
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static ProductionTicketDetails(ticket_id:number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/production-ticket-detail/${ticket_id}`,
+      
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+  
 }
