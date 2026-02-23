@@ -34,6 +34,9 @@ from core.models.Project.Hamleys_Vinculam import (
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 from core.models.Project.Social_Ticket import SocialTicket, SocialTicketRemark
 from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileItem
+
+from core.models.Worker.ProductionTask import ProductionTask
+from core.models.Worker.TaskSession import TaskSession
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 
 

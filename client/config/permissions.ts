@@ -9,6 +9,8 @@ import {
   MapPin,
   FileText,
   Zap,
+  Factory,
+  User,
   Box,
   ClipboardCheck,
   Search,
@@ -67,6 +69,12 @@ export const mainNavLinks: NavLink[] = [
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
   { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7, 10] },
+
+   {
+    name: "Production-mgmt",
+    url: "/worker-task-master",
+    roles: [1, 2, 3, 5, 7, 10],
+   },
   {
     name: "Warehouse",
     url: "/warehouse/manifest",
@@ -87,6 +95,9 @@ export const productNavLinks: NavLink[] = [
   { name: "Sizes", url: "/product-master/sizes", roles: [1, 2, 4, 7] },
   { name: "HSN", url: "/product-master/hsn", roles: [1, 2, 4, 7] },
 ];
+
+
+
 
 export const projectNavLinks: NavLink[] = [
   {
@@ -195,6 +206,13 @@ export const mainActionCards: ActionCard[] = [
     roles: [1, 2, 3, 5, 7, 10],
   },
   {
+    title: "Production",
+    description: "Manage worker allocation, production tasks, and progress tracking",
+    url: "/worker-task-master/production-task",
+    icon: Factory,
+    roles: [1, 2, 3, 5, 7, 10],
+  },
+    {
     title: "Warehouse Management",
     description: "Handle QC, Packing, Manifests, and Order Enquiry",
     url: "/warehouse/manifest", // Default entry point
@@ -210,6 +228,11 @@ export const updateDataLinks: AdminLink[] = [
     path: "/users?tab=vendors",
     icon: Handshake,
     roles: [1, 7, 10],
+  },
+  {title:"Workers",
+    path:"/workers",
+    icon: Users,
+    roles:[1,7,10]
   },
   {
     title: "MR Department",
