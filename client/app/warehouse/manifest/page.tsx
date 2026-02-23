@@ -43,6 +43,21 @@ function WarehouseUploadPage() {
   const [mailLoading, setMailLoading] = useState<string | null>(null);
   const [closeLoading, setCloseLoading] = useState<string | null>(null);
   const [picklistLoading, setPicklistLoading] = useState<number | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+
+  useEffect(() => {
+    const preventDefault = (e: DragEvent) => {
+      e.preventDefault();
+    };
+
+    window.addEventListener("dragover", preventDefault);
+    window.addEventListener("drop", preventDefault);
+
+    return () => {
+      window.removeEventListener("dragover", preventDefault);
+      window.removeEventListener("drop", preventDefault);
+    };
+  }, []);
 
   const loadPicklists = async () => {
     setFetchingList(true);
@@ -112,6 +127,33 @@ function WarehouseUploadPage() {
     allCategories.forEach((c) => map.set(c.id, c.code || "General"));
     return map;
   }, [allCategories]);
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      uploadFile(file);
+    }
+
+    e.dataTransfer.clearData();
+  };
 
   const handlePrintMissing = (pl: any) => {
     if (!pl.issue_details?.length) {
@@ -247,8 +289,16 @@ function WarehouseUploadPage() {
       </div>
 
       <div
-        className="p-12 rounded-[2.5rem] border-4 border-dashed border-muted-foreground/20 bg-card text-center cursor-pointer hover:border-primary/40 transition-all"
         onClick={() => fileInputRef.current?.click()}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={cn(
+          "p-12 rounded-[2.5rem] border-4 border-dashed bg-card text-center cursor-pointer transition-all",
+          dragActive
+            ? "border-primary bg-primary/5"
+            : "border-muted-foreground/20 hover:border-primary/40",
+        )}
       >
         {loading ? (
           <Loader2 className="mx-auto w-12 h-12 text-primary animate-spin mb-4" />
