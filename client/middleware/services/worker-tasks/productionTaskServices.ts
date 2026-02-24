@@ -49,5 +49,15 @@ export class ProductionTaskServices {
         },
     });
   }
+  public static getAdminProductionTasks(): CancelablePromise<ProductionTask[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/productionTask/admin/all-tasks`,
+      errors: {
+        403: `Forbidden`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
   
 }

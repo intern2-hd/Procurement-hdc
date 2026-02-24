@@ -14,7 +14,7 @@ from core.libs import helpers
 from sqlalchemy.orm import joinedload
 from datetime import datetime
 from core.models.Worker.TaskSession import TaskSession
-
+from sqlalchemy import func
 
 
 Production_Task_Routes = Blueprint("ProductionTaskRoutes", __name__)
@@ -234,6 +234,62 @@ def update_task_status(user_id, user_role, task_id):
         db.session.commit()
         return APIResponse.respond({"message": "Success"}, 200)
 
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Production_Task_Routes.route("/admin/all-tasks", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10])
+def get_admin_tasks(user_id, user_role):
+    try:
+        # 🟢 Get filter from query params
+        worker_filter = request.args.get("worker_id")
+
+        query = db.session.query(ProductionTask).options(
+            joinedload(ProductionTask.sku), 
+            joinedload(ProductionTask.worker)
+        )
+
+        if worker_filter:
+            query = query.filter(ProductionTask.worker_id == worker_filter)
+
+        tasks = query.order_by(ProductionTask.created_at.desc()).all()
+        now = datetime.now() 
+
+        result = []
+        for task in tasks:
+            total_time_seconds = db.session.query(
+                func.sum(TaskSession.total_seconds)
+            ).filter(TaskSession.task_id == task.id).scalar() or 0
+
+            active_session = db.session.query(TaskSession).filter_by(
+                task_id=task.id, status='active'
+            ).first()
+
+            if active_session:
+                start_time = active_session.start_time
+                if isinstance(start_time, str):
+                    start_time = datetime.fromisoformat(start_time.replace('Z', ''))
+                live_diff = (now - start_time).total_seconds()
+                total_time_seconds += int(live_diff)
+
+            result.append({
+                "id": task.id,
+                "worker_name": task.worker.name if task.worker else "Unknown",
+                "sku_code": task.sku.sku if task.sku else "N/A",
+                "product_name": task.sku.name if task.sku else "N/A",
+                "image_url": task.sku.image_url if task.sku else None, # ✅ Added Image
+                "assigned_qty": task.assigned_qty,
+                "completed_qty": task.completed_qty or 0,
+                "status": task.status,
+                "total_time_formatted": helpers.format_seconds_to_hms(total_time_seconds),
+                "is_currently_active": active_session is not None,
+                "created_at": task.created_at.isoformat() if task.created_at else None
+            })
+
+        return APIResponse.respond(result, 200)
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
