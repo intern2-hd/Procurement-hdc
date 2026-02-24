@@ -185,7 +185,7 @@ export default function TaskAllocation({
                   <SelectContent>
                     {availableUsers.map((user: any) => (
                       <SelectItem key={user.id} value={user.id.toString()}>
-                        {user.full_name || user.username}
+                        {user.name || user.username}
                       </SelectItem>
                     ))}
                   </SelectContent>

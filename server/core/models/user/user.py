@@ -62,7 +62,12 @@ class User(db.Model):
 
     @classmethod
     def get_all_users(cls):
-        return cls.query.filter(cls.role != 6).all()
+        return (
+           cls.query
+           .filter(cls.role.notin_([6, 13]))   # exclude roles
+           .order_by(cls.name.asc())           # alphabetical order
+           .all()
+        )
 
     @classmethod
     def get_all(cls):
