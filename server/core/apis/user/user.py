@@ -57,6 +57,7 @@ def login():
     try:
         if is_valid:
             jwt = create_jwt(user_id=user.id, role=user.role)
+            print(f"User {user.id} logged in successfully.,{jwt}")
             app.logger.info(f"user: {user.id} has logged in.")
             return APIResponse.respond({"token": f"{jwt}"}, 200)
             

@@ -2477,6 +2477,24 @@ def extract_export_order_data(download_url: str):
     return {"header_data": header_data, "items": items}
 
 
+
+def format_seconds_to_hms(seconds):
+    """
+    Converts seconds into a string format: 02h 45m 10s or 45m 10s
+    """
+    if not seconds:
+        return "00m 00s"
+    
+    seconds = int(seconds)
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+
+    if hours > 0:
+        return f"{hours:02d}h {minutes:02d}m {secs:02d}s"
+    return f"{minutes:02d}m {secs:02d}s"
+
+
 #     df.columns = [col.strip() for col in df.columns]
 
 #     # Check for required SKU column

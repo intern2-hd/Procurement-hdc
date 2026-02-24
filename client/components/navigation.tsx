@@ -25,7 +25,9 @@ import {
   projectNavLinks,
   dashboardNavLinks,
   procurementNavLinks,
+  productionNavLinks,
   warehouseNavLinks,
+
 } from "@/config/permissions";
 // import { io } from "socket.io-client"; // SocketIO logic should move to NotificationDialog
 
@@ -103,7 +105,9 @@ export function Navigation() {
     contextualNavLinks = productNavLinks;
   } else if (pathname.startsWith("/dashboard")) {
     contextualNavLinks = dashboardNavLinks;
-  } else if (pathname.startsWith("/warehouse")) {
+  } else if(pathname.startsWith("/worker-task-master")){
+    contextualNavLinks = productionNavLinks;
+  }else if (pathname.startsWith("/warehouse")) {
     contextualNavLinks = warehouseNavLinks;
   }
 

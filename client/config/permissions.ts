@@ -1,3 +1,4 @@
+import exp from "constants";
 import {
   LucideIcon,
   ShoppingCart,
@@ -72,7 +73,7 @@ export const mainNavLinks: NavLink[] = [
 
    {
     name: "Production-mgmt",
-    url: "/worker-task-master",
+    url: "/worker-task-master/production-task",
     roles: [1, 2, 3, 5, 7, 10],
    },
   {
@@ -153,6 +154,19 @@ export const procurementNavLinks: NavLink[] = [
   { name: "Pay", url: "/procurement/pay", roles: [1, 2, 7, 10] },
 ];
 
+export const productionNavLinks: NavLink[] = [
+  {
+    name: "Production Tasks",
+    url: "/worker-task-master/production-task",
+    roles: [1, 2, 3, 5, 7, 10],
+  },
+  {
+    name: "Admin Dashboard",
+    url: "/worker-task-master/production-dashboard",
+    roles: [1, 7, 10],
+  }
+];
+
 export const warehouseNavLinks: NavLink[] = [
   {
     name: "Manifest",
@@ -169,7 +183,10 @@ export const warehouseNavLinks: NavLink[] = [
     url: "/warehouse/enquiry",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
+
+  
 ];
+
 
 // ===================================
 // 2. HOME PAGE CARDS
