@@ -4,10 +4,10 @@ from core.libs import helpers
 from core.models.product.hsn import hsnCode
 from core.models.user.user import User
 from sqlalchemy.ext.associationproxy import association_proxy
-from sqlalchemy import text, select
+from sqlalchemy import text, select, and_
 
 from .brand import Brand
-from .category.category import productCategory
+from .category.category import productCategory, RawMaterialCategory
 from .category.sub_category import productSubCategory
 from .classification import Classification
 from .size import Size
@@ -212,6 +212,12 @@ class Product(db.Model):
     sub_category = db.Column(
         db.Integer, db.ForeignKey(productSubCategory.id), nullable=True, index=True
     )
+    rm_category_id = db.Column(
+        db.Integer, db.ForeignKey(RawMaterialCategory.id), nullable=True, index=True
+    )
+
+    # Relationship for easy access
+    rm_category = db.relationship("RawMaterialCategory", foreign_keys=[rm_category_id])
 
     barcode = db.Column(db.String(20), unique=True, nullable=True, index=True)
     fnsku = db.Column(db.String(50), unique=True, nullable=True)
@@ -386,6 +392,54 @@ class Product(db.Model):
             }
             for r in rows
         ]
+
+    @classmethod
+    def get_raw_materials_fast(cls, category_id):
+        import re
+
+        """Fast fetch for RM list and sequence calculation."""
+        # We only select the columns needed for the Raw Material list view
+        stmt = select(
+            cls.id,
+            cls.sku,
+            cls.name,
+            cls.unit_of_measure,
+            cls.image_url,
+            cls.cop,
+            cls.color,
+            cls.available_stock,
+        ).where(
+            and_(cls.type == TypeEnum.raw_material, cls.rm_category_id == category_id)
+        )
+
+        rows = db.session.execute(stmt).all()
+
+        products = []
+        highest_num = 0
+
+        for r in rows:
+            products.append(
+                {
+                    "id": r.id,
+                    "sku": r.sku,
+                    "name": r.name,
+                    "unit_of_measure": r.unit_of_measure,
+                    "image_url": r.image_url,
+                    "cop": r.cop or 0,
+                    "color": r.color,
+                    "available_stock": r.available_stock or 0,
+                }
+            )
+
+            # Calculate sequence while we are already looping through the data
+            # Extracts digits from the end of the SKU (e.g., 'STONE016' -> 16)
+            match = re.search(r"(\d+)$", r.sku)
+            if match:
+                val = int(match.group(1))
+                if val > highest_num:
+                    highest_num = val
+
+        return {"products": products, "next_sequence": str(highest_num + 1).zfill(3)}
 
     @classmethod
     def get_existing_skus(cls, skus: list[str]) -> set[str]:

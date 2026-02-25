@@ -9,7 +9,7 @@ from itertools import zip_longest
 import pandas as pd
 from core import db, cache
 from core.models.product.brand import Brand
-from core.models.product.category.category import productCategory
+from core.models.product.category.category import productCategory, RawMaterialCategory
 from core.models.product.category.sub_category import productSubCategory
 from core.models.product.classification import Classification
 from core.models.product.fabric import Fabric
@@ -82,6 +82,7 @@ _FK_FIELDS = {
     "brand": (Brand, "name", "brand"),
     "classification": (Classification, "name", "classification"),
     "category": (productCategory, "code", "category"),
+    "rm_category": (RawMaterialCategory, "code", "rm_category_id"),
     "sub_category": (productSubCategory, "code", "sub_category"),
     "size": (Size, "name", "size"),
     "hsn": (hsnCode, "code", "hsn"),
@@ -287,6 +288,9 @@ def _validate_and_prepare_dataframe(
 
     model_cols = [c.key for c in db.inspect(Product).c]
     col_map = _create_column_mapping(df.columns, model_cols)
+    # Manual mapping for FK alias columns
+    # if "rm_category" in df.columns:
+    #     col_map["rm_category"] = "rm_category"
     if "sku" not in col_map:
         raise ValueError("Missing 'sku' field matching product model")
 
@@ -310,6 +314,8 @@ def _validate_and_prepare_dataframe(
         keep_cols.append(preferred_vendors_col)
     if procurement_types_col:
         keep_cols.append(procurement_types_col)
+    if "rm_category" in df.columns:
+        keep_cols.append("rm_category")
     df = df[keep_cols].dropna(subset=[col_map["sku"]])
 
     # Validate MRP for new SKUs
@@ -845,6 +851,8 @@ def _prepare_product_data(
         elif field in {"barcode", "myntra_style_id"}:
             d[field] = clean_barcode(val)
         elif field in _FK_FIELDS:
+            if _is_empty(val):
+                continue
             fk_col = _FK_FIELDS[field][2]
             fk_id = _resolve_fk(field, val)
             if fk_id is not None:
@@ -858,6 +866,13 @@ def _prepare_product_data(
     # if is_new and not has_valid_mrp:
     #     _audit("product_data_error", import_id=import_id, sku=sku, error="missing_mrp")
     #     raise ValueError(f"SKU '{sku}' does not have a valid MRP in the input data")
+    # --- HANDLE RM CATEGORY (ALIAS FIELD) ---
+    rm_val = rec.get("rm_category")
+
+    if not _is_empty(rm_val):
+        fk_id = _resolve_fk("rm_category", rm_val)
+        if fk_id is not None:
+            d["rm_category_id"] = fk_id
 
     d.setdefault("extra_new_flags", new_flags)
     return d

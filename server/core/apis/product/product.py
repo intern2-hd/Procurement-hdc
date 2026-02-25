@@ -123,6 +123,31 @@ def create(user_id, user_role):
         HDCoError.server_error(rollback_db=True, error=e)
 
 
+import re
+
+
+@product_resources.route("/rm-list-fast", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7])
+def list_rm_fast(user_id, user_role):
+    """Optimized API to get RM list + next sequence."""
+    category_id = request.args.get("category_id")
+    if not category_id:
+        return APIResponse.respond({"message": "rm_category_id is required"}, 400)
+
+    try:
+        # Call the fast model method
+        data = Product.get_raw_materials_fast(category_id=int(category_id))
+
+        if not data["products"]:
+            return APIResponse.respond({"products": [], "next_sequence": "001"}, 200)
+
+        return APIResponse.respond(data, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
 @product_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])

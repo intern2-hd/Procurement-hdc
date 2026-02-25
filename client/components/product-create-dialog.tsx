@@ -119,6 +119,7 @@ interface ProductFormDialogProps {
   fabrics: ProductFabric[];
   setFabrics: (fabrics: ProductFabric[]) => void;
   categories: ProductCategory[];
+  rawMaterialCategories: ProductCategory[];
   subCategories: ProductSubCategory[];
   brands: ProductBrand[];
   sizes: ProductSize[];
@@ -182,6 +183,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   imagePreviews,
   fabrics,
   categories,
+  rawMaterialCategories,
   subCategories,
   brands,
   sizes,
@@ -806,6 +808,11 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
               {[
                 { label: "Category", name: "category", options: categories },
                 {
+                  label: "RM Category",
+                  name: "rm_category_id",
+                  options: rawMaterialCategories,
+                },
+                {
                   label: "Sub Category",
                   name: "sub_category",
                   options: subCategories,
@@ -838,26 +845,44 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   name: "utilization",
                   options: utilizationOptions,
                 },
-              ].map(({ label, name, options }) => (
-                <div className="space-y-2" key={name}>
-                  <Label>{label}</Label>
-                  <Combobox
-                    options={options.map((opt) => ({
-                      value: String(opt.id),
-                      label: (opt as any).name ?? (opt as any).code ?? "Unnamed",
-                    }))}
-                    value={formState[name] ? String(formState[name]) : ""}
-                    onChange={(value) => handleFormChange(name, value)}
-                    placeholder={`Select ${label}`}
-                    searchPlaceholder={`Search ${label}`}
-                    disabled={
-                      name === "sub_category" &&
-                      (!formState.category || formState.category === 0)
-                    }
-                    widthClass="w-full"
-                  />
-                </div>
-              ))}
+              ].map(({ label, name, options }) => {
+                // --- START CONDITIONAL LOGIC ---
+
+                // 1. Hide "RM Category" if the product type is NOT raw_material
+                if (name === "rm_category_id" && formState.type !== "raw_material")
+                  return null;
+
+                // 2. Hide standard "Category" if the product type IS raw_material
+                if (name === "category" && formState.type === "raw_material")
+                  return null;
+
+                // 3. Hide "Sub Category" if raw material (since RM doesn't use sub-categories)
+                if (name === "sub_category" && formState.type === "raw_material")
+                  return null;
+
+                // --- END CONDITIONAL LOGIC ---
+
+                return (
+                  <div className="space-y-2" key={name}>
+                    <Label>{label}</Label>
+                    <Combobox
+                      options={(options || []).map((opt) => ({
+                        value: String(opt.id),
+                        label: (opt as any).name ?? (opt as any).code ?? "Unnamed",
+                      }))}
+                      value={formState[name] ? String(formState[name]) : ""}
+                      onChange={(value) => handleFormChange(name, value)}
+                      placeholder={`Select ${label}`}
+                      searchPlaceholder={`Search ${label}`}
+                      disabled={
+                        name === "sub_category" &&
+                        (!formState.category || formState.category === 0)
+                      }
+                      widthClass="w-full"
+                    />
+                  </div>
+                );
+              })}
               <div className="space-y-2 flex h-10">
                 <div className="flex items-center space-x-2 p-2 border rounded-md h-10 w-full">
                   <input

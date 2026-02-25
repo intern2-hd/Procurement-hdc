@@ -1268,6 +1268,13 @@ def po_upload(user_id, user_role, mrid):
             delete_file_later(challan_path, delay=120)
 
 
+# def get_days_diff(start_date, end_date):
+#     if not start_date or not end_date:
+#         return "N/A"
+#     delta = (end_date - start_date).days
+#     return f"{delta} days" if delta > 0 else "Same day"
+
+
 @mr_resources.route(
     "/mr-vendor-informed/<int:mrid>", methods=["PATCH"], strict_slashes=False
 )
@@ -1370,6 +1377,271 @@ def update_vendor_informed(user_id, user_role, mrid):
 
         # 7. Commit ONCE (atomic)
         db.session.commit()
+
+        try:
+
+            from core.models.procurement.job_work import JobWork
+            from core.models.procurement.rfq import RFQ
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.libs.helpers import send_warehouse_email
+            from datetime import datetime
+
+            def get_audit_info(uid):
+                if uid:
+                    u = User.get_by_id(uid)
+                    return u.email if u else "Unknown"
+                return "N/A"
+
+            def get_days_diff(start, end):
+                if not start or not end:
+                    return 0
+                if isinstance(start, str):
+                    start = datetime.strptime(start, "%Y-%m-%d").date()
+                if isinstance(end, str):
+                    end = datetime.strptime(end, "%Y-%m-%d").date()
+                return (end - start).days
+
+            # -----------------------------
+            # GET TRUE PRs LINKED TO THIS MR
+            # -----------------------------
+            bifurcations = SkuPRBifurcation.get_by_mrid(mrid)
+            pr_ids = list(set([b.prid for b in bifurcations]))
+
+            if not pr_ids:
+                raise Exception(f"No PR linkage found for MR {mrid}")
+
+            prs = PR.query.filter(PR.id.in_(pr_ids)).all()
+
+            # -----------------------------
+            # JOBWORK BOM CHECK
+            # -----------------------------
+            jobwork_map = {}
+            jw_rows = JobWork.query.filter(JobWork.prid.in_(pr_ids)).all()
+
+            for jw in jw_rows:
+                jobwork_map.setdefault(jw.prid, []).append(jw.bom_data)
+
+            # -----------------------------
+            # RFQ DATE FETCH
+            # -----------------------------
+            rfq_date_map = {}
+
+            rfq_rows = (
+                db.session.query(SkuPRBifurcation.prid, RFQ.created_at)
+                .join(RFQ, RFQ.id == SkuPRBifurcation.rfqid)
+                .filter(SkuPRBifurcation.mrid == mrid)
+                .all()
+            )
+
+            for prid, created_at in rfq_rows:
+                if prid not in rfq_date_map:
+                    rfq_date_map[prid] = created_at.date()
+
+            # -----------------------------
+            # REPORT BUILDER
+            # -----------------------------
+            report_data = []
+            # recipients = ["shiva@hairdramacompany.com"]
+            recipients = [
+                "vivek.pawar@hairdramacompany.com",
+                "abhishek.chavda@hairdramacompany.com",
+                "bhavin.solanki@resolutecorp.in",
+                "bhaskar@hairdramacompany.com",
+            ]
+
+            for pr in prs:
+
+                pr_owner = User.get_by_id(pr.owner)
+                if pr_owner and pr_owner.email not in recipients:
+                    recipients.append(pr_owner.email)
+
+                rfq_date = rfq_date_map.get(pr.id)
+
+                has_bom_issue = False
+                if pr.id in jobwork_map:
+                    for bom in jobwork_map[pr.id]:
+                        if bom is None or bom == []:
+                            has_bom_issue = True
+                            break
+
+                gap_review = get_days_diff(pr.date, pr.pr_reviewed_date)
+                gap_approve = get_days_diff(pr.pr_reviewed_date, pr.pr_approved_date)
+                gap_rfq = get_days_diff(pr.pr_approved_date, rfq_date)
+
+                gap_mr_raise = get_days_diff(rfq_date, mr.date)
+                gap_mr_review = get_days_diff(mr.date, mr.mr_review_date)
+
+                gap_po_create = get_days_diff(mr.mr_review_date, mr.po_created_date)
+                gap_po_review = get_days_diff(mr.po_created_date, mr.po_review_date)
+
+                gap_po_approve = get_days_diff(mr.po_review_date, mr.po_approved_date)
+                gap_release = get_days_diff(mr.po_approved_date, get_today_date())
+
+                total_days = get_days_diff(pr.date, get_today_date())
+
+                bom_flag = "⚠️ BOM ISSUE - REVIEW BLOCKED" if has_bom_issue else "OK"
+
+                report_data.append(
+                    {
+                        "pr_id": pr.id,
+                        "priority": pr.is_priority,
+                        "bom_flag": bom_flag,
+                        "total_days": total_days,
+                        "details": [
+                            {
+                                "step": "PR Raised",
+                                "who": get_audit_info(pr.owner),
+                                "date": pr.date,
+                                "gap": "-",
+                            },
+                            {
+                                "step": "BOM Check",
+                                "who": "System",
+                                "date": "Pending" if has_bom_issue else "OK",
+                                "gap": "BLOCKED" if has_bom_issue else "-",
+                            },
+                            {
+                                "step": "PR Reviewed",
+                                "who": get_audit_info(pr.pr_reviewed_by),
+                                "date": pr.pr_reviewed_date,
+                                "gap": f"+{gap_review}d",
+                            },
+                            {
+                                "step": "PR Approved",
+                                "who": get_audit_info(pr.pr_approved_by),
+                                "date": pr.pr_approved_date,
+                                "gap": f"+{gap_approve}d",
+                            },
+                            {
+                                "step": "RFQ Raised",
+                                "who": get_audit_info(RFQ.created_by),
+                                "date": rfq_date,
+                                "gap": f"+{gap_rfq}d",
+                            },
+                            {
+                                "step": "MR Raised",
+                                "who": get_audit_info(mr.created_by),
+                                "date": mr.date,
+                                "gap": f"+{gap_mr_raise}d",
+                            },
+                            {
+                                "step": "MR Reviewed",
+                                "who": get_audit_info(mr.mr_review_by),
+                                "date": mr.mr_review_date,
+                                "gap": f"+{gap_mr_review}d",
+                            },
+                            {
+                                "step": "PO Created",
+                                "who": get_audit_info(mr.po_created_by),
+                                "date": mr.po_created_date,
+                                "gap": f"+{gap_po_create}d",
+                            },
+                            {
+                                "step": "PO Reviewed",
+                                "who": get_audit_info(mr.po_review_by),
+                                "date": mr.po_review_date,
+                                "gap": f"+{gap_po_review}d",
+                            },
+                            {
+                                "step": "PO Approved",
+                                "who": get_audit_info(mr.po_approved_by),
+                                "date": mr.po_approved_date,
+                                "gap": f"+{gap_po_approve}d",
+                            },
+                            {
+                                "step": "Vendor Released",
+                                "who": get_audit_info(user_id),
+                                "date": get_today_date(),
+                                "gap": f"+{gap_release}d",
+                            },
+                        ],
+                    }
+                )
+
+            # -----------------------------
+            # HTML BUILD (Refined UI)
+            # -----------------------------
+            table_content = ""
+
+            for pr_entry in report_data:
+                # 1. Professional Priority Tag
+                priority_tag = (
+                    '<span style="background-color: #fee2e2; color: #dc2626; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px;">🔥 URGENT</span>'
+                    if pr_entry["priority"]
+                    else '<span style="background-color: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 4px; font-size: 11px;">Normal</span>'
+                )
+
+                # 2. BOM Status Color
+                bom_color = "#dc2626" if "ISSUE" in pr_entry["bom_flag"] else "#1e293b"
+
+                table_content += f"""
+                <div style="margin-bottom: 35px; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; background-color: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+                    <div style="background: #f8fafc; padding: 15px; border-bottom: 1px solid #e2e8f0;">
+                        <table width="100%" cellpadding="0" cellspacing="0" border="0">
+                            <tr>
+                                <td style="font-size: 15px; color: #1e293b; font-family: sans-serif;">
+                                    <b>PR #{pr_entry['pr_id']}</b> &nbsp; {priority_tag}
+                                </td>
+                                <td align="right" style="font-size: 13px; color: #64748b; font-family: sans-serif;">
+                                    BOM: <b style="color:{bom_color};">{pr_entry['bom_flag']}</b> | TAT: <b style="color: #16a34a;">{pr_entry['total_days']} Days</b>
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+                    <table width="100%" style="width:100%; border-collapse:collapse; font-size:13px; color: #334155; font-family: sans-serif;">
+                        <thead>
+                            <tr style="background:#f1f5f9; text-align:left;">
+                                <th style="padding: 12px 15px; border-bottom: 2px solid #e2e8f0; color: #475569;">Stage</th>
+                                <th style="padding: 12px 15px; border-bottom: 2px solid #e2e8f0; color: #475569;">Action By</th>
+                                <th style="padding: 12px 15px; border-bottom: 2px solid #e2e8f0; color: #475569;">Date</th>
+                                <th style="padding: 12px 15px; border-bottom: 2px solid #e2e8f0; color: #475569; text-align: center;">Gap</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                """
+
+                for d in pr_entry["details"]:
+                    # Highlight large gaps in red
+                    gap_style = "color: #64748b;"
+                    try:
+                        num = int("".join(filter(str.isdigit, str(d["gap"]))))
+                        if num > 2:
+                            gap_style = "color: #ef4444; font-weight: bold;"
+                    except:
+                        pass
+
+                    table_content += f"""
+                            <tr>
+                                <td style="padding: 12px 15px; border-bottom: 1px solid #f1f5f9; font-weight: 500; color: #1e293b;">{d['step']}</td>
+                                <td style="padding: 12px 15px; border-bottom: 1px solid #f1f5f9; color: #475569;">{d['who']}</td>
+                                <td style="padding: 12px 15px; border-bottom: 1px solid #f1f5f9; color: #64748b;">{d['date'] or 'N/A'}</td>
+                                <td style="padding: 12px 15px; border-bottom: 1px solid #f1f5f9; text-align: center; {gap_style}">{d['gap']}</td>
+                            </tr>
+                    """
+                table_content += "</tbody></table></div>"
+
+            html_body = f"""
+            <html>
+            <body style="font-family: sans-serif; color:#1e293b; padding: 20px; background-color: #f9fafb;">
+                <div style="max-width: 800px; margin: auto;">
+                    <h2 style="color:#2563eb; margin-bottom: 10px;">Procurement Cycle Audit</h2>
+                    <p style="font-size: 14px; color: #64748b; margin-bottom: 25px;">
+                        PO Number: <b style="color: #1e293b;">{mr.po_number}</b> | Vendor: <b style="color: #1e293b;">{party_name}</b><br>
+                        Release Date: <b style="color: #1e293b; margin-top:4px">{get_today_date()}</b>
+                    </p>
+                    {table_content}
+                </div>
+            </body>
+            </html>
+            """
+            send_warehouse_email(
+                subject=f"Full Audit: PO {mr.po_number} Workflow Complete",
+                recipients=recipients,
+                html=html_body,
+            )
+
+        except Exception as mail_e:
+            print(f"Mail notification failed: {mail_e}")
 
         # 8. Cache invalidation
         cache.delete("all_mrs")
