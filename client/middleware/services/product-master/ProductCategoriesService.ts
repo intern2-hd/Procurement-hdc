@@ -69,7 +69,7 @@ export class ProductCategoriesService {
   public static patchProductCategoryEdit(
     id: number,
     code: string,
-    description: string
+    description: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PATCH",
@@ -77,6 +77,65 @@ export class ProductCategoriesService {
       body: { id: id, code: code, description: description },
       errors: {
         403: `Product category does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * List all Raw Material Categories.
+   * @returns any A list of raw material categories.
+   * @throws ApiError
+   */
+  public static getRawMaterialCategories(): CancelablePromise<
+    Array<ProductCategory>
+  > {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/category/rm/list",
+      errors: {
+        500: `Internal server error.`,
+        204: `No RM categories found.`,
+      },
+    });
+  }
+
+  /**
+   * Create a new Raw Material Category.
+   * @returns any RM category created successfully.
+   * @throws ApiError
+   */
+  public static postRawMaterialCategoryCreate(body: {
+    description: string;
+    code: string;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/category/rm/create",
+      body: body,
+      errors: {
+        403: `RM Category code already exists.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Edit an existing Raw Material Category.
+   * @returns any RM category updated successfully.
+   * @throws ApiError
+   */
+  public static patchRawMaterialCategoryEdit(
+    id: number,
+    code: string,
+    description: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/product/category/rm/edit",
+      body: { id: id, code: code, description: description },
+      errors: {
+        403: `RM Category does not exist.`,
         500: `Internal server error.`,
       },
     });

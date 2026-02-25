@@ -67,6 +67,7 @@ def _export_with_single_query():
             c.name as classification,
             cat.code as category,
             sub_cat.code as sub_category,
+            rm_cat.code as rm_category,
             s.name as size,
             h.code as hsn,
             -- Aggregate tags and fabrics
@@ -80,6 +81,7 @@ def _export_with_single_query():
         LEFT JOIN classifications c ON p.classification = c.id
         LEFT JOIN product_category cat ON p.category = cat.id
         LEFT JOIN product_sub_category sub_cat ON p.sub_category = sub_cat.id
+        LEFT JOIN raw_material_category rm_cat ON p.rm_category_id = rm_cat.id
         LEFT JOIN product_size s ON p.size = s.id
         LEFT JOIN hsn_code h ON p.hsn = h.id
         LEFT JOIN product_tags pt ON p.id = pt.product_id
@@ -132,6 +134,7 @@ def _export_with_single_query():
         c.name,
         cat.code,
         sub_cat.code,
+        rm_cat.code,
         s.name,
         h.code
     ORDER BY p.id
@@ -160,6 +163,7 @@ def _export_with_single_query():
         "classification",
         "category",
         "sub_category",
+        "rm_category",
         "barcode",
         "myntra_style_id",
         "asin",
@@ -215,6 +219,7 @@ def _export_with_single_query():
                 row.classification or "",
                 row.category or "",
                 row.sub_category or "",
+                row.rm_category or "",
                 row.barcode or "",
                 row.myntra_style_id or "",
                 row.asin or "",

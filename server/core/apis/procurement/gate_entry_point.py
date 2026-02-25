@@ -12,6 +12,8 @@ from sqlalchemy import func, or_, and_, exists
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from datetime import date
 from core.models.procurement.po_invoice import PoInvoice
+from core.models.procurement.mr import MR
+from core.libs.helpers import send_warehouse_email
 
 from sqlalchemy.orm import joinedload
 
@@ -560,6 +562,43 @@ def list_open_purchase_orders(user_id, user_role):
         return APIResponse.respond({"error": str(e)}, 500)
 
 
+def generate_gate_status_html(entry, updated_by_name):
+    status_display = entry.status.replace("_", " ").upper()
+    return f"""
+    <html>
+    <body style="font-family: sans-serif; color: #1e293b; line-height: 1.6;">
+        <div style="max-width: 600px; border: 1px solid #e2e8f0; padding: 20px; border-radius: 8px;">
+            <h2 style="color: #2563eb; margin-top: 0;">Gate Entry Status Updated</h2>
+            <p>The status for <b>PO #{entry.po_number}</b> has been updated to <span style="background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-weight: bold; color: #1e293b;">{status_display}</span>.</p>
+
+            <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Vendor</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: bold;">{entry.vendor_name or 'N/A'}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">GRN Number</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9;">{entry.grn_number or 'Pending'}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">PB Number</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9;">{entry.purchase_booking_number or 'Pending'}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Updated By</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9;">{updated_by_name}</td>
+                </tr>
+            </table>
+
+            <p style="margin-top: 25px; font-size: 13px; color: #ef4444; font-weight: bold;">
+                Action Required: Please check the portal to perform the next steps.
+            </p>
+        </div>
+    </body>
+    </html>
+    """
+
+
 @gate_entry_resource.route(
     "/update-status/<int:id>", methods=["PUT"], strict_slashes=False
 )
@@ -595,6 +634,8 @@ def update_gate_entry_status(user_id, user_role, id):
 
         if not process_type:
             return {"message": "process_type is required"}, 400
+
+        old_status = entry.status
 
         # -------------------------
         # Process Type Logic
@@ -687,6 +728,65 @@ def update_gate_entry_status(user_id, user_role, id):
                 entry.status = "pending_verification"
 
         db.session.commit()
+        procurement_types = ["purchase_goods", "job_work", "Service & Expense"]
+
+        if entry.process_type in procurement_types and entry.po_number:
+            # 1. Get the PO Owner Email
+            linked_mr = MR.query.filter_by(po_number=entry.po_number).first()
+            owner_email = None
+            if linked_mr:
+                owner = User.get_by_id(linked_mr.owner)
+                owner_email = owner.email if owner else None
+
+            # 2. Get the Updated By Email (The person who just clicked save)
+            updater = User.get_by_id(user_id)
+            updater_email = updater.email if updater else None
+
+            # 3. Define the Accounts/GRN Team (Static list like your example)
+            accounts_team = [
+                "inder@hairdramacompany.com",
+                "abhishek.chavda@hairdramacompany.com",
+            ]  # Add relevant emails
+            grn_team = [
+                "abhishek.chavda@hairdramacompany.com",
+                "warehouse.ahmd@hairdramacompany.com",
+            ]
+
+            recipients = []
+            mail_subject = f"Gate Entry Update: PO {entry.po_number} is {entry.status.replace('_', ' ').upper()}"
+
+            # 4. Routing Logic based on your requirements
+            if entry.status == "closed":
+                if owner_email:
+                    recipients.append(owner_email)
+
+            elif entry.status in ["grn_done", "pending_pb"]:
+                if owner_email:
+                    recipients.append(owner_email)
+                recipients.extend(accounts_team)
+
+            elif entry.status == "processed" and entry.is_grn_required:
+                recipients.extend(grn_team)
+
+            # Add the person who updated it so they stay in the loop
+            if updater_email:
+                recipients.append(updater_email)
+
+            # 5. Send the mail if we have recipients
+            if recipients:
+                unique_recipients = list(set(recipients))  # Remove duplicates
+                html_content = generate_gate_status_html(
+                    entry, updater.email if updater else "System"
+                )
+
+                from core.libs.helpers import send_warehouse_email
+
+                send_warehouse_email(
+                    subject=mail_subject,
+                    recipients=unique_recipients,
+                    html=html_content,
+                )
+        # --- EMAIL TRIGGER LOGIC END ---
 
         return {
             "message": "Gate entry updated successfully",
