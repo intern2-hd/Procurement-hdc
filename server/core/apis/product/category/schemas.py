@@ -1,5 +1,5 @@
 from core import ma
-from core.models.product.category.category import productCategory
+from core.models.product.category.category import productCategory, RawMaterialCategory
 from core.models.product.category.sub_category import productSubCategory
 
 
@@ -42,3 +42,21 @@ class ProductSubCategorySchema(ma.SQLAlchemySchema):
 # import these for creating db dumps
 product_sub_category_schema = ProductSubCategorySchema()
 product_sub_categories_schema = ProductSubCategorySchema(many=True)
+
+
+class RawMaterialCategorySchema(ma.SQLAlchemySchema):
+    class Meta:
+        model = RawMaterialCategory
+        load_instance = True
+
+    id = ma.auto_field()
+    code = ma.auto_field()
+    description = ma.auto_field()
+    created_at = ma.auto_field()
+    created_by = ma.auto_field()
+    updated_by = ma.auto_field()
+
+
+# Dumps for RM categories
+raw_material_category_schema = RawMaterialCategorySchema()
+raw_material_categories_schema = RawMaterialCategorySchema(many=True)

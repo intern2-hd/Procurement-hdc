@@ -95,7 +95,7 @@ export class ProductsService {
      */
 
     brand?: string;
-    blinkit_item_code?:string
+    blinkit_item_code?: string;
 
     /**
      * The category of the product.
@@ -227,7 +227,7 @@ export class ProductsService {
     /**
      * The brand of the product.
      */
-    blinkit_item_code?:string
+    blinkit_item_code?: string;
     brand?: string;
     /**
      * The category of the product.
@@ -394,27 +394,25 @@ export class ProductsService {
     });
   }
 
-
   public static uploadTechFile(
-              product_id:string,
-              pdf:File
-          ): CancelablePromise<any> {
-              return __request(OpenAPI, {
-                  method: "POST",
-                  url: `/product/upload-techfile/${product_id}`,
-                  formData: {
-                      file: pdf, // ✅ MUST match backend "file"  
-                  },
-                  mediaType: "multipart/form-data",
-                  errors: {
-                      500: "Internal Server Error",
-                      404: "Details not found for this order number",
-                      400: "Bad Request",
-                  },
-              });
-          }
+    product_id: string,
+    pdf: File,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/product/upload-techfile/${product_id}`,
+      formData: {
+        file: pdf, // ✅ MUST match backend "file"
+      },
+      mediaType: "multipart/form-data",
+      errors: {
+        500: "Internal Server Error",
+        404: "Details not found for this order number",
+        400: "Bad Request",
+      },
+    });
+  }
 
-          
   public static convertBlob(response: any): any {
     // Create blob from response data
     const blob = new Blob([response], {
@@ -438,5 +436,14 @@ export class ProductsService {
   catch(error: any) {
     console.error("Download failed:", error);
     // Handle error appropriately
+  }
+  public static getRawMaterialsByCategory(
+    categoryId: number,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/rm-list-fast",
+      query: { category_id: categoryId },
+    });
   }
 }

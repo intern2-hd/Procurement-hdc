@@ -72,6 +72,7 @@ const ProductSchema = z.object({
   is_bundle: z.boolean().optional(),
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
+  rm_category_id: z.number().nullable().optional(),
   barcode: z.string().nullable().optional(),
   asin: z.string().nullable().optional(),
   myntra_style_id: z.string().nullable().optional(),
@@ -136,7 +137,7 @@ function ProductsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"card" | "table">("table");
   // const [dropdownsLoading, setDropdownsLoading] = useState(true);
-  const { setDropdowns } = useProductDropdownStore(); // Destructure setDropdowns directly
+  const setDropdowns = useProductDropdownStore((state) => state.setDropdowns);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Pagination state
@@ -145,6 +146,9 @@ function ProductsPage() {
   const [totalItems, setTotalItems] = useState<number>(0);
   const [totalPages, setTotalPages] = useState<number>(0);
   const PER_PAGE = 12; // Number of items per page
+  const [rawMaterialCategories, setRawMaterialCategories] = useState<
+    ProductCategory[]
+  >([]);
 
   // Show Print label Button
   const [showPrintLabelButton, setShowPrintLabelButton] = useState<number[]>([]);
@@ -258,6 +262,12 @@ function ProductsPage() {
       type: "number",
       initialValue: null,
     },
+    {
+      name: "rm_category_id",
+      label: "RM Category",
+      type: "number",
+      initialValue: null,
+    },
     { name: "size", label: "Size", type: "number", initialValue: null },
     { name: "hsn", label: "HSN Code", type: "number", initialValue: null },
     {
@@ -365,6 +375,7 @@ function ProductsPage() {
     try {
       const [
         cats,
+        rmCats,
         brs,
         szs,
         hsn,
@@ -375,6 +386,7 @@ function ProductsPage() {
         procurementTypes,
       ] = await Promise.all([
         ProductCategoriesService.getProductCategories(),
+        ProductCategoriesService.getRawMaterialCategories(),
         ProductBrandsService.getBrands(),
         ProductSizesService.getSizes(),
         HsnCodesService.getCodes(),
@@ -386,6 +398,7 @@ function ProductsPage() {
       ]);
 
       setCategories(cats);
+      setRawMaterialCategories(rmCats || []);
       setBrands(brs);
       setSizes(szs);
       setHsnCodes(hsn);
@@ -634,8 +647,11 @@ function ProductsPage() {
   // Initial data loading for products and all dropdowns
   useEffect(() => {
     loadInitialData(searchTerm.trim());
-    loadAllDropdownData(); // Call the unified dropdown loading function
-  }, [searchTerm, loadAllDropdownData]); // Added loadAllDropdownData to dependency array
+  }, [searchTerm]);
+
+  useEffect(() => {
+    loadAllDropdownData();
+  }, []);
 
   // Fetch subcategories when category changes in the form
   useEffect(() => {
@@ -681,7 +697,7 @@ function ProductsPage() {
     let processedValue = value;
 
     if (fieldConfig.type === "number") {
-      processedValue = value === "" ? 0 : Number(value);
+      processedValue = value === "" ? null : Number(value);
     } else if (fieldConfig.type === "array" && !Array.isArray(value)) {
       // For multi-selects like tags/fabrics where the value might be an array
       // This might need more specific handling based on your Combobox/MultiSelect implementation
@@ -861,6 +877,7 @@ function ProductsPage() {
               fabrics={fabrics}
               setFabrics={setFabrics}
               categories={categories}
+              rawMaterialCategories={rawMaterialCategories}
               subCategories={subCategories}
               brands={brands}
               sizes={sizes}

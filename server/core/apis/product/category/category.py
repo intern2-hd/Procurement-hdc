@@ -2,6 +2,8 @@ from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.models.product.category import productCategory, productSubCategory
+from core.models.product.category.category import RawMaterialCategory
+from .schemas import raw_material_category_schema, raw_material_categories_schema
 from core import db, cache
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
@@ -109,5 +111,78 @@ def list_category(user_id, user_role):
         if not categories:
             return APIResponse.respond({"message": "no Categories in database"}, 204)
         return APIResponse.respond(product_categories_schema.dump(categories), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+
+
+# --- RAW MATERIAL CATEGORY MANAGEMENT ---
+
+
+@product_category_resources.route("/rm/create", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7])
+def create_rm_category(user_id, user_role):
+    """Create a new raw material category."""
+    payload = request.get_json()
+    code = payload["code"]
+    if RawMaterialCategory.get_by_code(code):
+        return APIResponse.respond(
+            {"message": f"RM category code: {code} already exists"}, 403
+        )
+    try:
+        rm_category = RawMaterialCategory(
+            code=code,
+            description=payload.get("description"),
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.session.add(rm_category)
+        db.session.commit()
+        cache.delete("all-rm-category")
+        return APIResponse.respond(raw_material_category_schema.dump(rm_category), 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_category_resources.route("/rm/edit", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7])
+def edit_rm_category(user_id, user_role):
+    """Edit an existing raw material category."""
+    payload = request.get_json()
+    rm_id = payload.get("id")
+    if not RawMaterialCategory.get_by_id(rm_id):
+        return APIResponse.respond(
+            {"message": "Raw Material Category does not exist"}, 403
+        )
+
+    payload.pop("id")
+    payload["updated_by"] = user_id
+    try:
+        update_stmt = (
+            update(RawMaterialCategory)
+            .where(RawMaterialCategory.id == rm_id)
+            .values(payload)
+        )
+        db.session.execute(update_stmt)
+        db.session.commit()
+        cache.delete("all-rm-category")
+        return APIResponse.respond(
+            {"message": "Raw material category updated successfully"}, 200
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_category_resources.route("/rm/list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@cache.cached(timeout=900, key_prefix="all-rm-category")
+def list_rm_category(user_id, user_role):
+    """List all raw material categories."""
+    try:
+        categories = RawMaterialCategory.get_all()
+        if not categories:
+            return APIResponse.respond({"message": "no RM Categories in database"}, 204)
+        return APIResponse.respond(raw_material_categories_schema.dump(categories), 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)

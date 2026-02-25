@@ -108,6 +108,7 @@ const productSchema = z.object({
   brand: z.number().nullable().optional(),
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
+  rm_category_id: z.number().nullable().optional(),
   size: z.number().nullable().optional(),
   hsn: z.number().nullable().optional(),
   classification: z.number().nullable().optional(),
@@ -190,6 +191,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     brand: 0,
     category: 0,
     sub_category: 0,
+    rm_category_id: null,
     barcode: "",
     asin: "",
     blinkit_item_code: "",
@@ -280,7 +282,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [dropdownsLoading, setDropdownsLoading] = useState(true);
   const [showPasteMessage, setShowPasteMessage] = useState(false);
   const imagePreviewRef = useRef<HTMLDivElement | null>(null);
-
+  const [rawMaterialCategories, setRawMaterialCategories] = useState<
+    ProductCategory[]
+  >([]);
   // New state to hold product bombing data
   const [productBombingData, setProductBombingData] =
     useState<bomingForm>(bomingFormState);
@@ -493,6 +497,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const selectedCategory: any = categories.find(
     (cat: any) => cat.id === product?.category,
   );
+  const selectedRMCategory: any = rawMaterialCategories.find(
+    (rm) => rm.id === product?.rm_category_id,
+  );
   const selectedSubcategory: any = subCategories.find(
     (sub: any) => sub.id === product?.sub_category,
   );
@@ -533,14 +540,17 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     }
 
     try {
-      const [cats, szs, fabs, vendors, procurementTypes] = await Promise.all([
-        ProductCategoriesService.getProductCategories(),
-        ProductSizesService.getSizes(),
-        ProductFabricsService.getProductFabrics(),
-        UsersService.getAllVendors(), // Fetch vendors
-        ProcurementTypesService.getProcurementTypes(),
-      ]);
+      const [cats, rmCats, szs, fabs, vendors, procurementTypes] =
+        await Promise.all([
+          ProductCategoriesService.getProductCategories(),
+          ProductCategoriesService.getRawMaterialCategories(),
+          ProductSizesService.getSizes(),
+          ProductFabricsService.getProductFabrics(),
+          UsersService.getAllVendors(), // Fetch vendors
+          ProcurementTypesService.getProcurementTypes(),
+        ]);
       setCategories(cats);
+      setRawMaterialCategories(rmCats || []);
       setBrands(globalbrands);
       setSizes(szs);
       setHsnCodes(globalhsnCodes);
@@ -1179,6 +1189,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         brand: String(parsedForm.brand),
         category: String(parsedForm.category),
         sub_category: String(parsedForm.sub_category),
+        rm_category_id: String(parsedForm.rm_category_id),
         hsn: String(parsedForm.hsn),
         classification: String(parsedForm.classification),
         size: String(parsedForm.size),
@@ -1416,6 +1427,30 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 ) : (
                   <p className="text-muted-foreground">
                     {selectedCategory?.code ?? "N/A"}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-2">
+                <Label className="font-semibold">RM Category:</Label>
+                {isEditing ? (
+                  <Combobox
+                    options={rawMaterialCategories.map((rm: any) => ({
+                      label: rm.code,
+                      value: String(rm.id),
+                    }))}
+                    value={
+                      formState.rm_category_id
+                        ? String(formState.rm_category_id)
+                        : undefined
+                    }
+                    onChange={(value) =>
+                      handleChange("rm_category_id", Number(value))
+                    }
+                    placeholder="Select RM Category"
+                  />
+                ) : (
+                  <p className="text-muted-foreground">
+                    {selectedRMCategory?.code ?? "N/A"}
                   </p>
                 )}
               </div>
