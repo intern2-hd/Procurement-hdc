@@ -12,6 +12,10 @@ class User(db.Model):
     phone_number = db.Column(db.String(100), nullable=True, index=True)
     password = db.Column(db.String(500), nullable=True)
     role = db.Column(db.Integer, db.ForeignKey(Role.id), nullable=False, index=True)
+
+
+    
+    
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
@@ -58,8 +62,19 @@ class User(db.Model):
 
     @classmethod
     def get_all_users(cls):
-        return cls.query.filter(cls.role != 6).all()
+        return (
+           cls.query
+           .filter(cls.role.notin_([6, 13]))   # exclude roles
+           .order_by(cls.name.asc())           # alphabetical order
+           .all()
+        )
 
     @classmethod
     def get_all(cls):
         return cls.query.all()
+
+    @classmethod
+    def get_by_identifier(cls, identifier):
+        return cls.query.filter(
+            (cls.email == identifier) | (cls.phone_number == identifier)
+        ).first()    

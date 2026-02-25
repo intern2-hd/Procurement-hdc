@@ -565,7 +565,7 @@ export default function SKUCompletionQtyEditor({
               </div>
 
               <ScrollArea className="h-[400px] pr-2">
-                {sortedSkuList.map((item, i) => (
+                {skuList.map((item, i) => (
                   <div
                     key={item.sku_id}
                     className={cn(

@@ -22,6 +22,22 @@ export class UsersService {
       },
     });
   }
+
+  /**
+   * List all users.
+   * <br/>
+   * @returns any A list of all users.
+   * @throws ApiError
+   */
+  public static getAllWorkers(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/user/worker-list",
+      errors: {
+        500: `Internal server error.`,
+      },
+    });
+  }
   /**
    * Check if the JWT token is valid.
    * <br/>
@@ -70,6 +86,33 @@ export class UsersService {
       },
     });
   }
+
+
+  /**
+   * Create a new user.
+   * <br/>
+   * @returns any User created successfully.
+   * @throws ApiError
+   */
+  public static postWorkerCreate(body: {
+    name: string;
+    phone_number: string | undefined;
+    email: string | undefined;
+    password: string | undefined;
+    department: number;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/user/create-worker",
+      body: body,
+      errors: {
+        403: `Email already exists.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+
   /**
    * Edit an existing user.
    * <br/>

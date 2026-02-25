@@ -69,6 +69,7 @@ from core.apis.project.Pmn_file import Pmn_file_processing_resources
 from core.apis.project.Hamleys_file_processing import Hamleys_file_processing_resources
 from core.apis.project.Social_Ticket import social_ticket_resources
 from core.apis.project.Export_Order import Export_Order_File_Processing
+from core.apis.Worker.ProductionTask import Production_Task_Routes
 from core.apis.warehouse.packing_resources import packing_resources
 
 
@@ -117,11 +118,12 @@ ALL_API_ROUTES = [
     (pendency_resources, "/project/orders"),
     (gate_entry_resource, "/procurement/gate-entry"),
     (payment_status_resources, "/procurement/payments"),
-    (Blinkit_file_processing_resources, "/project/blinkit"),
-    (Amazon_file_processing_resources, "/project/amazon"),
-    (Pmn_file_processing_resources, "/project/pmn"),
-    (Hamleys_file_processing_resources, "/project/hamleys"),
-    (social_ticket_resources, "/project/socialTicket"),
-    (Export_Order_File_Processing, "/project/exportOrder"),
+    (Blinkit_file_processing_resources,"/project/blinkit"),
+    (Amazon_file_processing_resources,"/project/amazon"),
+    (Pmn_file_processing_resources,"/project/pmn"),
+    (Hamleys_file_processing_resources,"/project/hamleys"),
+    (social_ticket_resources,"/project/socialTicket"),
+    (Export_Order_File_Processing,"/project/exportOrder"),
+    (Production_Task_Routes,"/worker/productionTask"),
     (packing_resources, "/warehouse/packing"),
 ]
