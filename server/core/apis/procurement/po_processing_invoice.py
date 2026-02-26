@@ -39,6 +39,8 @@ import io
 
 from core.libs.helpers import send_email_on_invoice_creation, send_email_on_Grn_creation
 
+from core.models.procurement.gate_entry_point import GateEntry
+
 
 po_processing_invoice_resources = Blueprint("po_processing_invoice_resources", __name__)
 
@@ -65,13 +67,10 @@ def upload_po_invoice(user_id, user_role, order_number):
     gateEntryId = request.form.get("gateEntryId", None)
     files = request.files.get("files")
 
-    print("🔍 Uploading file for is_challan:",is_challan )
-    print("🔍 Uploading file for order_number:", files)
-    
+    document_type = "challan" if is_challan else "invoice"
 
-    print(files)
     if not files:
-        return APIResponse.respond({"message": "Error uploading file to onedrive"}, 400)
+        return APIResponse.respond({"message": "Error uploading file"}, 400)
 
     if not allowed_file(files.filename):
         return APIResponse.respond({"message": "Invalid file format"}, 400)
@@ -79,33 +78,41 @@ def upload_po_invoice(user_id, user_role, order_number):
     try:
         token = get_token()
         safe_order_number = order_number.replace("/", "_")
+
         folder_id = ensure_nested_folder(
             token, "po_processing_invoice", safe_order_number
         )
 
-        # Temp save
+        # -------------------------
+        # File Handling
+        # -------------------------
         original_filename = files.filename
         ext = original_filename.rsplit(".", 1)[1].lower() if "." in original_filename else ""
+
         clean_base_name = original_filename.rsplit(".", 1)[0].replace(" ", "_")
         unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
+
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
+
         temp_path = os.path.join(temp_dir, unique_name)
         files.save(temp_path)
 
         original_base_name = files.filename.rsplit(".", 1)[0].replace(" ", "_")
 
-        if ext in ["jpg",'jpeg','png','webp']:
-            print("Converting image invoice to PDF for consistent viewer...")
+        # Convert image to PDF
+        if ext in ["jpg", "jpeg", "png", "webp"]:
             image = Image.open(temp_path).convert("RGB")
             pdf_name = f"{original_base_name}.pdf"
             pdf_path = os.path.join(temp_dir, pdf_name)
+
             image.save(pdf_path, "PDF", resolution=100.0)
-            os.remove(temp_path)  # remove old image file
+
+            os.remove(temp_path)
             temp_path = pdf_path
             unique_name = pdf_name
-            ext = "pdf"
 
+        # Upload file
         item_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
@@ -118,25 +125,71 @@ def upload_po_invoice(user_id, user_role, order_number):
 
         os.remove(temp_path)
 
+        # -------------------------
+        # Create Invoice Record
+        # -------------------------
         invoice = PoInvoice(
             order_number=order_number,
             file_name=files.filename,
             file_url=view_url,
             download_url=download_url,
             invoice_uploaded_by=user_id,
+            document_type=document_type,
             is_challan=is_challan,
             gate_entry_id=gateEntryId
         )
-        # print(">>> Saving Invoice Data:")
-        # print("Order Number:", invoice.order_number)
-        # print("File Name:", invoice.file_name)
-        # print("File URL:", invoice.file_url)
-        # print("Download URL:", invoice.download_url)
-        # print("invoice_uploaded_by:", user_id)
 
         db.session.add(invoice)
+
+        # -------------------------
+        # 🚀 CHALLAN → INVOICE FLOW
+        # -------------------------
+        grn_synced = False
+
+        if not is_challan and gateEntryId:
+
+            # Find latest challan
+            challan = (
+                PoInvoice.query.filter_by(
+                    gate_entry_id=gateEntryId,
+                    is_challan=True
+                )
+                .order_by(PoInvoice.created_at.desc())
+                .first()
+            )
+
+            if challan:
+                print("✅ Challan found:", challan.id)
+
+                # If GRN already done on challan → copy it
+                if challan.grn_number:
+                    print("🚀 Copying GRN from challan to invoice")
+
+                    invoice.grn_number = challan.grn_number
+                    invoice.grn_date = challan.grn_date
+                    invoice.grn_uploaded_by = challan.grn_uploaded_by
+
+                    # Update Gate Entry
+                    entry = GateEntry.query.filter_by(id=gateEntryId).first()
+
+                    if entry:
+                        entry.grn_number = challan.grn_number
+
+                        # Move to Purchase Booking
+                        entry.status = "pending_pb"
+
+                        entry.updated_by = user_id
+
+                        grn_synced = True
+
+                else:
+                    print("⚠️ Challan exists but GRN not done yet")
+
         db.session.commit()
 
+        # -------------------------
+        # Email Notification
+        # -------------------------
         send_email_on_invoice_creation(
             subject="New PO Invoice Uploaded",
             recipients=["warehouse.ahmd@hairdramacompany.com"],
@@ -144,7 +197,6 @@ def upload_po_invoice(user_id, user_role, order_number):
                 "file_name": invoice.file_name,
                 "invoice_id": invoice.id,
                 "po_number": invoice.order_number,
-                
             },
         )
 
@@ -155,7 +207,8 @@ def upload_po_invoice(user_id, user_role, order_number):
                 "file_url": invoice.file_url,
                 "download_url": invoice.download_url,
                 "is_challan": invoice.is_challan,
-
+                "document_type": document_type,
+                "grn_synced_from_challan": grn_synced
             },
             201,
         )

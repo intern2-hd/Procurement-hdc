@@ -184,10 +184,10 @@ def get_my_tasks(user_id, user_role):
         return HDCoError.server_error(rollback_db=True, error=e)
     
 
-from datetime import datetime
 
 @Production_Task_Routes.route("/update-status/<int:task_id>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
 def update_task_status(user_id, user_role, task_id):
     try:
         data = request.get_json()
@@ -241,7 +241,7 @@ def update_task_status(user_id, user_role, task_id):
 
 @Production_Task_Routes.route("/admin/all-tasks", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7, 10])
+@role_required([1, 2, 7, 10,4,7])
 def get_admin_tasks(user_id, user_role):
     try:
         # 🟢 Get filter from query params

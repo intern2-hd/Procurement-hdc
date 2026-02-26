@@ -217,6 +217,7 @@ def list_po_uploaded_entries(user_id, user_role):
                 # This covers both Invoice + GRN_Req and Challan + GRN_Req
                 and_(
                     GateEntry.status == "pending_grn", GateEntry.is_grn_required == True
+                    
                 ),
                 # B: LEGACY FALLBACK
                 # Old data that was physically checked but has no status yet
@@ -275,53 +276,118 @@ def list_challan_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
-        # 1️⃣ IDENTIFY CHALLANS: Subquery for IDs linked to a PoInvoice marked as Challan
+        # --------------------------------------
+        # 🔹 Subquery: GateEntries having CHALLAN
+        # --------------------------------------
         challan_ids_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
-            .scalar_subquery()
+            .filter(
+                PoInvoice.is_challan == True,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
+            .distinct()
+            .subquery()
         )
 
-        # 2️⃣ BUILD THE HYBRID FILTER
+        # --------------------------------------
+        # 🔹 Subquery: GateEntries having INVOICE (non-challan)
+        # --------------------------------------
+        invoice_ids_subquery = (
+            db.session.query(PoInvoice.gate_entry_id)
+            .filter(
+                PoInvoice.is_challan == False,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
+            .distinct()
+            .subquery()
+        )
+
+        # --------------------------------------
+        # 🔹 MAIN FILTER LOGIC
+        # --------------------------------------
         base_filter = and_(
-            # Rule 1: Must be a Challan (critical for this tab)
+
+            # 1️⃣ Must have challan
             GateEntry.id.in_(challan_ids_subquery),
-            # Rule 2: Must NOT be closed (No Purchase Booking number)
+
+            # 2️⃣ Must NOT be closed (Purchase Booking not done)
             or_(
-                GateEntry.purchase_booking_number == None,
+                GateEntry.purchase_booking_number.is_(None),
                 GateEntry.purchase_booking_number == "",
             ),
-            # Rule 3: THE QUADRANT & FALLBACK LOGIC
+
+            # 3️⃣ FLOW LOGIC (NEW + OLD)
             or_(
-                # --- NEW LOGIC (Quadrant 2 & 4) ---
-                # Q2: GRN Required is True AND GRN has been completed
+
+                # -------------------------
+                # 🆕 CASE 1: Challan uploaded, invoice NOT uploaded
+                # -------------------------
+                GateEntry.id.notin_(invoice_ids_subquery),
+
+                # -------------------------
+                # 🆕 CASE 2: GRN done on challan, invoice still pending
+                # -------------------------
+                and_(
+                    GateEntry.grn_number.isnot(None),
+                    GateEntry.grn_number != "",
+                    GateEntry.id.notin_(invoice_ids_subquery),
+                ),
+
+                # -------------------------
+                # 🆕 CASE 3: GRN NOT REQUIRED
+                # -------------------------
+                and_(
+                    GateEntry.is_grn_required == False,
+                    GateEntry.is_physical_invoice_checked == True,
+                ),
+
+                # -------------------------
+                # 🆕 CASE 4: Explicit new statuses
+                # -------------------------
+                GateEntry.status.in_(["challan_uploaded", "invoice_pending"]),
+
+                # -------------------------
+                # 🧓 OLD FLOW (Backward compatibility)
+                # -------------------------
+
+                # GRN Required + GRN Done
                 and_(
                     GateEntry.is_grn_required == True,
                     GateEntry.grn_number.isnot(None),
                     GateEntry.grn_number != "",
                 ),
-                # Q4: GRN Required is False (Skip GRN, show here immediately)
+
+                # GRN not required + verified
                 and_(
                     GateEntry.is_grn_required == False,
                     GateEntry.is_physical_invoice_checked == True,
                 ),
-                # --- LEGACY FALLBACK (Old Live Data) ---
-                # If status/is_grn_required is NULL, show if physically verified
+
+                # Legacy NULL fallback
                 and_(
-                    GateEntry.is_grn_required == None,
+                    GateEntry.is_grn_required.is_(None),
                     GateEntry.is_physical_invoice_checked == True,
                 ),
-                # Compatibility for entries explicitly marked 'processed'
+
+                # Old processed status
                 GateEntry.status == "processed",
             ),
         )
 
-        # 3️⃣ COUNT AND FETCH
+        # --------------------------------------
+        # 🔹 COUNT
+        # --------------------------------------
         total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
+            db.session.query(func.count(GateEntry.id))
+            .filter(base_filter)
+            .scalar()
         )
+
         total_pages = max((total_count + limit - 1) // limit, 1)
 
+        # --------------------------------------
+        # 🔹 FETCH DATA
+        # --------------------------------------
         query = (
             db.select(GateEntry)
             .where(base_filter)
@@ -331,8 +397,48 @@ def list_challan_entries(user_id, user_role):
         )
 
         entries = db.session.execute(query).scalars().all()
-        serialized = [serialize_gate_entry(g) for g in entries]
 
+        # --------------------------------------
+        # 🔹 SERIALIZE
+        # --------------------------------------
+        serialized = []
+        for entry in entries:
+            data = serialize_gate_entry(entry)
+
+            # 🆕 Add extra flags for frontend (important)
+            has_invoice = (
+                db.session.query(PoInvoice.id)
+                .filter(
+                    PoInvoice.gate_entry_id == entry.id,
+                    PoInvoice.is_challan == False,
+                )
+                .first()
+                is not None
+            )
+
+            has_challan = (
+                db.session.query(PoInvoice.id)
+                .filter(
+                    PoInvoice.gate_entry_id == entry.id,
+                    PoInvoice.is_challan == True,
+                )
+                .first()
+                is not None
+            )
+
+            data["has_invoice"] = has_invoice
+            data["has_challan"] = has_challan
+
+            # Helpful UI state
+            data["flow_status"] = (
+                "waiting_invoice" if not has_invoice else "ready_for_pb"
+            )
+
+            serialized.append(data)
+
+        # --------------------------------------
+        # 🔹 RESPONSE
+        # --------------------------------------
         return APIResponse.respond(
             {
                 "entries": serialized,
@@ -345,8 +451,8 @@ def list_challan_entries(user_id, user_role):
         )
 
     except Exception as e:
+        print("Challan List Error:", e)
         return APIResponse.respond({"error": str(e)}, 500)
-
 
 @gate_entry_resource.route("/list/pb-uploaded", methods=["GET"], strict_slashes=False)
 @check_jwt
@@ -357,52 +463,90 @@ def list_pb_uploaded_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
-        # 1️⃣ Subquery to find all Gate Entries that are Challans (to EXCLUDE them)
-        challan_ids_subquery = (
+        # 🔹 Subquery: Gate entries having invoice
+        invoice_exists_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
-            .scalar_subquery()
+            .filter(
+                PoInvoice.is_challan == False,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
+            .subquery()
         )
 
-        # 2️⃣ Build Filter Logic
+        # 🔹 Subquery: Only challan entries (NO invoice)
+        only_challan_subquery = (
+            db.session.query(PoInvoice.gate_entry_id)
+            .filter(
+                PoInvoice.is_challan == True,
+                PoInvoice.gate_entry_id.isnot(None)
+            )
+            .except_(
+                db.session.query(PoInvoice.gate_entry_id)
+                .filter(
+                    PoInvoice.is_challan == False,
+                    PoInvoice.gate_entry_id.isnot(None)
+                )
+            )
+            .subquery()
+        )
 
-        # Scenario A: Legacy logic + GRN Finished (Quadrant 1)
+        # ---------------------------
+        # Scenario A: Standard PB flow
+        # ---------------------------
         standard_pb = and_(
             GateEntry.po_number.isnot(None),
             GateEntry.po_number != "",
             GateEntry.grn_number.isnot(None),
             GateEntry.grn_number != "",
             GateEntry.process_type.notin_(["document", "free_sample"]),
-            GateEntry.id.notin_(challan_ids_subquery),
+            
+            # ✅ allow entries with invoice OR without challan
+            GateEntry.id.notin_(only_challan_subquery),
+
             or_(
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
             ),
         )
 
-        # Scenario B: New Quadrant Flow - GRN Skipped (Quadrant 3)
-        # Entry has Invoice, Physical Check is done, but GRN is explicitly NOT required
+        # ---------------------------
+        # Scenario B: GRN Skipped flow
+        # ---------------------------
         skipped_grn_pb = and_(
             GateEntry.status == "pending_pb",
             GateEntry.is_grn_required == False,
-            GateEntry.id.notin_(challan_ids_subquery),  # Ensure it's not a challan
+
+            # ✅ same condition
+            GateEntry.id.notin_(only_challan_subquery),
+
             or_(
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
             ),
         )
 
+        # ---------------------------
         # Scenario C: Status based fallback
+        # ---------------------------
         status_pb = and_(
-            GateEntry.status == "grn_done"  # Matches your "status_pb" variable name
+            GateEntry.status == "grn_done",
+
+            # ✅ same condition
+            GateEntry.id.notin_(only_challan_subquery),
         )
 
-        # Combine all valid scenarios for the PB tab
+        # ---------------------------
+        # Combine Filters
+        # ---------------------------
         base_filter = or_(standard_pb, skipped_grn_pb, status_pb)
 
-        # 3️⃣ Count and Query
+        # ---------------------------
+        # Pagination
+        # ---------------------------
         total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
+            db.session.query(func.count(GateEntry.id))
+            .filter(base_filter)
+            .scalar()
         )
         total_pages = max((total_count + limit - 1) // limit, 1)
 
@@ -562,6 +706,16 @@ def list_open_purchase_orders(user_id, user_role):
         return APIResponse.respond({"error": str(e)}, 500)
 
 
+
+def get_invoice_flags(gate_entry_id):
+    invoices = PoInvoice.query.filter_by(gate_entry_id=gate_entry_id).all()
+
+    has_challan = any(i.is_challan for i in invoices)
+    has_invoice = any(not i.is_challan for i in invoices)
+
+    return has_challan, has_invoice
+
+
 def generate_gate_status_html(entry, updated_by_name):
     status_display = entry.status.replace("_", " ").upper()
     return f"""
@@ -597,6 +751,7 @@ def generate_gate_status_html(entry, updated_by_name):
     </body>
     </html>
     """
+
 
 
 @gate_entry_resource.route(
@@ -690,6 +845,8 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.physical_invoice_checked_at = helpers.get_ist_now()
             entry.physical_invoice_checked_by = user_id
 
+        has_challan, has_invoice = get_invoice_flags(entry.id)    
+
         # Update status only if both process is assigned AND physical check is done
         if entry.process_type in ["document", "free_sample"]:
             entry.status = "closed"
@@ -712,13 +869,26 @@ def update_gate_entry_status(user_id, user_role, id):
 
             # Check for GRN (Middle step)
             elif entry.grn_number and entry.grn_number.strip():
-                entry.status = "grn_done"
+                if entry.grn_number == "Not Required":
+
+                    entry.status = "pending_pb"
+
+                elif has_challan and not has_invoice:
+            # GRN done on challan but invoice missing
+                    entry.status = "invoice_pending"   
+                else:
+                    entry.status = "grn_done"     
 
             # Check for Physical Verification (Initial step)
             elif entry.is_physical_invoice_checked:
-                if entry.is_grn_required:
+                if has_challan and not has_invoice:
+                    entry.status = "challan_uploaded"  # Invoice pending after challan upload
                     # Quadrant 1 & 2: Moves to "GRN Pending" Tab
                     entry.status = "processed"
+
+                elif entry.is_grn_required:
+                    # Quadrant 1: GRN Required flow, moves to "GRN Pending" Tab
+                    entry.status = "pending_grn"    
                 else:
                     # Quadrant 3 & 4: Skips GRN, moves to "Purchase Booking" Tab
                     entry.status = "pending_pb"

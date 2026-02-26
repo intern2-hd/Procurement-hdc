@@ -45,6 +45,8 @@ class PoInvoice(db.Model):
 
     gate_entry_id = db.Column(db.Integer, db.ForeignKey("gate_entries.id"),nullable=True)
 
+    document_type = db.Column(db.String(20), nullable=True)
+
 
 
     gate_entry = db.relationship("GateEntry",backref="po_invoices")

@@ -63,6 +63,20 @@ class GateEntry(db.Model):
     is_grn_required_checked_at = db.Column(db.DateTime, nullable=True)
     is_grn_checked_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
+    challan_uploaded_at = db.Column(db.DateTime, nullable=True)
+
+    grn_done_at = db.Column(db.DateTime, nullable=True)
+
+    invoice_received_at = db.Column(db.DateTime, nullable=True)
+
+    purchase_booking_done_at = db.Column(db.DateTime, nullable=True)
+
+    closed_at = db.Column(db.DateTime, nullable=True)
+
+    invoice_received = db.Column(db.Boolean, default=False,nullable=True)
+
+    is_challan_flow = db.Column(db.Boolean, default=False,nullable=True)
+
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])
     updater = db.relationship("User", foreign_keys=[updated_by])
