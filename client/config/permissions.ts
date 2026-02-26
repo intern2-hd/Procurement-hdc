@@ -15,6 +15,7 @@ import {
   Box,
   ClipboardCheck,
   Search,
+  ShoppingBag,
 } from "lucide-react";
 
 // ===================================
@@ -71,11 +72,11 @@ export const mainNavLinks: NavLink[] = [
   },
   { name: "Dashboard", url: "/dashboard", roles: [1, 2, 3, 5, 7, 10] },
 
-   {
+  {
     name: "Production-mgmt",
     url: "/worker-task-master/production-task",
     roles: [1, 2, 3, 5, 7, 10],
-   },
+  },
   {
     name: "Warehouse",
     url: "/warehouse/manifest",
@@ -101,9 +102,6 @@ export const productNavLinks: NavLink[] = [
   { name: "Sizes", url: "/product-master/sizes", roles: [1, 2, 4, 7] },
   { name: "HSN", url: "/product-master/hsn", roles: [1, 2, 4, 7] },
 ];
-
-
-
 
 export const projectNavLinks: NavLink[] = [
   {
@@ -146,6 +144,11 @@ export const dashboardNavLinks: NavLink[] = [
 ];
 
 export const procurementNavLinks: NavLink[] = [
+  {
+    name: "Purchase Lists",
+    url: "/procurement/purchase-list",
+    roles: [1, 2, 4, 7, 10],
+  },
   { name: "PRs", url: "/procurement/prs", roles: [1, 2, 3, 5, 4, 7, 9, 10] },
   { name: "RFQs", url: "/procurement/rfqs", roles: [1, 2, 7] },
   { name: "PO-REQs", url: "/procurement/mrs", roles: [1, 2, 7, 10] },
@@ -169,7 +172,7 @@ export const productionNavLinks: NavLink[] = [
     name: "Admin Dashboard",
     url: "/worker-task-master/production-dashboard",
     roles: [1, 7, 10],
-  }
+  },
 ];
 
 export const warehouseNavLinks: NavLink[] = [
@@ -188,10 +191,7 @@ export const warehouseNavLinks: NavLink[] = [
     url: "/warehouse/enquiry",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
-
-  
 ];
-
 
 // ===================================
 // 2. HOME PAGE CARDS
@@ -229,12 +229,13 @@ export const mainActionCards: ActionCard[] = [
   },
   {
     title: "Production",
-    description: "Manage worker allocation, production tasks, and progress tracking",
+    description:
+      "Manage worker allocation, production tasks, and progress tracking",
     url: "/worker-task-master/production-task",
     icon: Factory,
     roles: [1, 2, 3, 5, 7, 10],
   },
-    {
+  {
     title: "Warehouse Management",
     description: "Handle QC, Packing, Manifests, and Order Enquiry",
     url: "/warehouse/manifest", // Default entry point
@@ -251,10 +252,11 @@ export const updateDataLinks: AdminLink[] = [
     icon: Handshake,
     roles: [1, 7, 10],
   },
-  {title:"Workers",
-    path:"/workers",
+  {
+    title: "Workers",
+    path: "/workers",
     icon: Users,
-    roles:[1,7,10]
+    roles: [1, 7, 10],
   },
   {
     title: "MR Department",
