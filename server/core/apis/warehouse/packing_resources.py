@@ -83,6 +83,14 @@ def upload_manifest(user_id, user_role):
         # Clean up unwanted characters
         channel = channel.replace(":", "").strip()
         manifest_no = manifest_no.replace(":", "").strip()
+
+        if manifest_no == "UNKNOWN" or not manifest_no:
+            return APIResponse.respond(
+                {
+                    "error": "This file does not appear to be a Warehouse Manifest. 'Manifest No' marker not found."
+                },
+                400,
+            )
         # Extract Row Data
         rows = tree.xpath("//ss:Row", namespaces=ns)
         raw_data = []
