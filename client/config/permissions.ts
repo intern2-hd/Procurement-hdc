@@ -75,12 +75,17 @@ export const mainNavLinks: NavLink[] = [
   {
     name: "Production-mgmt",
     url: "/worker-task-master/production-task",
-    roles: [1, 2, 3, 5, 7, 10],
+    roles: [1, 2, 3, 5, 7, 10, 4],
   },
   {
     name: "Warehouse",
     url: "/warehouse/manifest",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    name: "Worker-dashboard",
+    url: "/workers/workers_page",
+    roles: [13],
   },
 ];
 
@@ -166,12 +171,12 @@ export const productionNavLinks: NavLink[] = [
   {
     name: "Production Tasks",
     url: "/worker-task-master/production-task",
-    roles: [1, 2, 3, 5, 7, 10],
+    roles: [1, 2, 3, 5, 7, 10, 4],
   },
   {
     name: "Admin Dashboard",
     url: "/worker-task-master/production-dashboard",
-    roles: [1, 7, 10],
+    roles: [1, 7, 2, 10, 4],
   },
 ];
 
@@ -241,6 +246,13 @@ export const mainActionCards: ActionCard[] = [
     url: "/warehouse/manifest", // Default entry point
     icon: Box,
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    title: "Task DashBoard",
+    description: "View Your Task Progress and Performance Metrics",
+    url: "/workers/workers_page",
+    icon: ClipboardCheck,
+    roles: [13],
   },
 ];
 
