@@ -1,0 +1,663 @@
+"use client";
+
+import { useEffect, useState, useMemo } from "react";
+import { useParams } from "next/navigation";
+import { PurchaseListService } from "@/middleware";
+import { toast } from "sonner";
+import {
+  Loader2,
+  ShoppingBag,
+  Plus,
+  Search,
+  ChevronRight,
+  Store,
+  Check,
+  Info,
+  ArrowLeft,
+  Camera,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Combobox } from "@/components/ui/combobox";
+import Image from "next/image";
+
+export default function MobileShopPage() {
+  const { token } = useParams();
+  const [list, setList] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [vendors, setVendors] = useState<any[]>([]);
+  const [uoms, setUoms] = useState<string[]>([]);
+
+  // Shopping session state
+  const [selectedItems, setSelectedItems] = useState<number[]>([]);
+  const [isBuying, setIsBuying] = useState(false);
+  const [isSubmitLoading, setIsSubmitLoading] = useState(false);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+
+  // Form State for current transaction
+  const [transactionForm, setTransactionForm] = useState({
+    vendor_id: null as number | null,
+    is_professional: false,
+    vendor_name: "",
+    shop_name: "",
+    phone_number: "",
+    items: [] as any[],
+  });
+
+  const fetchData = async () => {
+    try {
+      const listData = await PurchaseListService.getShoppingList(token as string);
+      setList(listData);
+      const vendorData = await PurchaseListService.getVendors();
+      setVendors(vendorData);
+      const uomData = await PurchaseListService.getVendorUoms();
+      setUoms(uomData);
+    } catch (error: any) {
+      toast.error(error.message || "Failed to load shopping list");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, [token]);
+
+  const toggleItemSelection = (itemId: number) => {
+    setSelectedItems((prev) =>
+      prev.includes(itemId)
+        ? prev.filter((id) => id !== itemId)
+        : [...prev, itemId],
+    );
+  };
+
+  const startBuying = () => {
+    if (selectedItems.length === 0) {
+      toast.error("Please select at least one item");
+      return;
+    }
+
+    // Initialize form items based on selection
+    const initialItems = selectedItems.map((id) => {
+      const listItem = list.items.find((i: any) => i.id === id);
+      return {
+        list_item_id: id,
+        sku: listItem.sku,
+        product_name: listItem.product_name,
+        image_url: listItem.image_url,
+        requested_qty: listItem.requested_qty,
+        uom: listItem.uom,
+        qty: 0,
+        rate: 0,
+        vendor_uom: listItem.uom || "pcs",
+      };
+    });
+
+    setTransactionForm((prev) => ({ ...prev, items: initialItems }));
+    setIsBuying(true);
+  };
+
+  const handleTransactionSubmit = async () => {
+    // Validation
+    if (!transactionForm.vendor_name && !transactionForm.vendor_id) {
+      toast.error("Please select or enter a vendor");
+      return;
+    }
+
+    for (const item of transactionForm.items) {
+      if (item.qty <= 0) {
+        toast.error(`Please enter valid quantity for ${item.sku}`);
+        return;
+      }
+    }
+
+    setIsSubmitLoading(true);
+    try {
+      await PurchaseListService.recordTransaction(token as string, {
+        vendor_id: transactionForm.vendor_id as any,
+        is_professional: transactionForm.is_professional,
+        vendor_name: transactionForm.vendor_name,
+        shop_name: transactionForm.shop_name,
+        phone_number: transactionForm.phone_number,
+        items: transactionForm.items.map((i) => ({
+          list_item_id: i.list_item_id,
+          qty: i.qty,
+          rate: i.rate,
+          vendor_uom: i.vendor_uom,
+        })),
+      });
+      toast.success("Transaction recorded successfully!");
+      setIsBuying(false);
+      setSelectedItems([]);
+      fetchData(); // Refresh list to see progress
+    } catch (error: any) {
+      toast.error(error.message || "Failed to save transaction");
+    } finally {
+      setIsSubmitLoading(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-col h-screen items-center justify-center bg-slate-50">
+        <Loader2 className="h-12 w-12 animate-spin text-indigo-600 mb-4" />
+        <p className="text-slate-500 font-medium animate-pulse">
+          Loading your shopping list...
+        </p>
+      </div>
+    );
+  }
+
+  if (!list) return <div className="p-10 text-center">Invalid Link</div>;
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-32">
+      {/* Header */}
+      <div className="bg-indigo-700 text-white p-6 pb-14 sticky top-0 z-10 shadow-lg rounded-b-3xl">
+        <div className="flex justify-between items-start mb-4">
+          <div>
+            <h1 className="text-2xl font-bold">Shopping List</h1>
+            <p className="text-indigo-100 text-sm opacity-90">
+              ID: #{list.id} • {list.department_name}
+            </p>
+          </div>
+          <Badge className="bg-white/20 hover:bg-white/30 text-white border-none backdrop-blur-md">
+            {list.status}
+          </Badge>
+        </div>
+        <div className="flex gap-2 text-xs">
+          <span className="bg-white/10 px-2 py-1 rounded">{list.type_name}</span>
+          <span className="bg-white/10 px-2 py-1 rounded">{list.reason_name}</span>
+        </div>
+      </div>
+
+      {/* Stats Summary */}
+      <div className="px-4 -mt-5 relative z-20">
+        <div className="bg-white rounded-2xl shadow-md p-4 flex justify-around border">
+          <div className="text-center">
+            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">
+              Total Items
+            </p>
+            <p className="text-lg font-bold text-slate-800">
+              {list.items?.length || 0}
+            </p>
+          </div>
+          <div className="w-px bg-slate-100 h-8 self-center"></div>
+          <div className="text-center">
+            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">
+              Remaining
+            </p>
+            <p className="text-lg font-bold text-orange-500">
+              {list.items?.filter((i: any) => i.purchased_qty < i.requested_qty)
+                .length || 0}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Item List */}
+      <div className="p-4 space-y-4">
+        {list.items?.map((item: any) => {
+          const isComplete = item.purchased_qty >= item.requested_qty;
+          const isSelected = selectedItems.includes(item.id);
+
+          return (
+            <div
+              key={item.id}
+              onClick={() => !isComplete && toggleItemSelection(item.id)}
+              className={`relative overflow-hidden bg-white rounded-2xl border transition-all duration-300 transform ${
+                isSelected
+                  ? "border-indigo-500 ring-2 ring-indigo-200 scale-[1.02]"
+                  : "border-slate-200"
+              }`}
+            >
+              {isComplete && (
+                <div className="absolute top-2 right-2 z-10">
+                  <div className="bg-green-500 text-white p-1 rounded-full">
+                    <Check className="h-4 w-4" />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex p-3 gap-4">
+                {/* Product Image */}
+                <div
+                  className="relative h-24 w-24 rounded-xl bg-slate-100 overflow-hidden flex-shrink-0 border cursor-pointer active:scale-95 transition-transform"
+                  onClick={(e) => {
+                    if (item.image_url) {
+                      e.stopPropagation();
+                      setSelectedImage(item.image_url);
+                    }
+                  }}
+                >
+                  {item.image_url ? (
+                    <>
+                      <img
+                        src={item.image_url}
+                        alt={item.product_name}
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute top-1 right-1 bg-black/50 p-1 rounded-md">
+                        <Search className="h-3 w-3 text-white" />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-full w-full flex items-center justify-center text-slate-300">
+                      <ShoppingBag className="h-8 w-8" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Content */}
+                <div className="flex-1 min-w-0 py-1">
+                  <h3 className="font-bold text-slate-800 truncate leading-tight mb-1">
+                    {item.product_name}
+                  </h3>
+                  <p className="text-xs font-mono text-indigo-600 mb-2 uppercase tracking-tighter">
+                    {item.sku}
+                  </p>
+
+                  <div className="flex items-end justify-between">
+                    <div>
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase">
+                        Quantity Req.
+                      </p>
+                      <p className="text-base font-bold text-slate-900 leading-none">
+                        {item.requested_qty}{" "}
+                        <span className="text-xs font-normal text-slate-500">
+                          {item.uom}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase">
+                        Purchased
+                      </p>
+                      <p
+                        className={`text-base font-bold leading-none ${
+                          isComplete ? "text-green-600" : "text-slate-900"
+                        }`}
+                      >
+                        {item.purchased_qty}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Progress Bar */}
+              <div className="h-1 bg-slate-100 w-full mt-1">
+                <div
+                  className={`h-full transition-all duration-500 ${
+                    isComplete ? "bg-green-500" : "bg-indigo-500"
+                  }`}
+                  style={{
+                    width: `${Math.min(
+                      (item.purchased_qty / item.requested_qty) * 100,
+                      100,
+                    )}%`,
+                  }}
+                />
+              </div>
+
+              {isSelected && (
+                <div className="absolute inset-0 bg-indigo-600/5 pointer-events-none" />
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Floating Action Bar */}
+      {selectedItems.length > 0 && (
+        <div className="fixed bottom-0 inset-x-0 p-4 bg-white border-t border-slate-100 shadow-[0_-10px_20px_rgba(0,0,0,0.05)] z-20 transition-all animate-in slide-in-from-bottom duration-300">
+          <div className="max-w-md mx-auto flex items-center gap-4">
+            <div className="flex-1">
+              <p className="text-xs text-slate-500 font-medium">
+                Buying {selectedItems.length} items
+              </p>
+              <div className="flex -space-x-2 overflow-hidden mt-1">
+                {selectedItems.slice(0, 5).map((id) => {
+                  const itm = list.items.find((i: any) => i.id === id);
+                  return (
+                    <div
+                      key={id}
+                      className="inline-block h-8 w-8 rounded-full ring-2 ring-white bg-slate-200 overflow-hidden border flex items-center justify-center"
+                    >
+                      {itm.image_url ? (
+                        <img
+                          src={itm.image_url}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <ShoppingBag className="h-4 w-4 text-slate-400" />
+                      )}
+                    </div>
+                  );
+                })}
+                {selectedItems.length > 5 && (
+                  <div className="inline-block h-8 w-8 rounded-full ring-2 ring-white bg-indigo-50 flex items-center justify-center text-[10px] font-bold text-indigo-600 border border-indigo-100">
+                    +{selectedItems.length - 5}
+                  </div>
+                )}
+              </div>
+            </div>
+            <Button
+              onClick={startBuying}
+              className="bg-indigo-600 hover:bg-indigo-700 h-12 px-6 rounded-xl font-bold shadow-lg shadow-indigo-200"
+            >
+              Enter Shop Details <ChevronRight className="h-4 w-4 ml-1" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Transaction Modal */}
+      <Dialog open={isBuying} onOpenChange={setIsBuying}>
+        <DialogContent className="max-w-full h-full sm:h-auto sm:max-w-2xl overflow-y-auto p-0 gap-0 border-none sm:rounded-3xl">
+          <div className="sticky top-0 bg-white z-10 border-b p-4 flex items-center gap-4">
+            <Button variant="ghost" size="icon" onClick={() => setIsBuying(false)}>
+              <ArrowLeft className="h-5 w-5" />
+            </Button>
+            <DialogTitle className="text-lg font-bold">
+              Shopping Details
+            </DialogTitle>
+          </div>
+
+          <div className="p-6 space-y-8 pb-32">
+            {/* Vendor Section */}
+            <section className="space-y-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="h-8 w-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                  <Store className="h-5 w-5" />
+                </div>
+                <h3 className="text-slate-800 font-bold">Vendor Information</h3>
+              </div>
+
+              <div className="grid gap-4">
+                <div className="space-y-2">
+                  <Label>Select Vendor</Label>
+                  <Combobox
+                    options={vendors.map((v) => ({
+                      label: `${v.name} (${v.shop_name})`,
+                      value: String(v.id),
+                    }))}
+                    value={String(transactionForm.vendor_id || "")}
+                    onChange={(val) => {
+                      const v = vendors.find((vend) => String(vend.id) === val);
+                      if (v) {
+                        setTransactionForm((prev) => ({
+                          ...prev,
+                          vendor_id: v.id,
+                          vendor_name: v.name,
+                          shop_name:
+                            v.shop_name === "Registered" ? "" : v.shop_name,
+                          is_professional: v.is_professional,
+                        }));
+                      }
+                    }}
+                    placeholder="Search existing vendors..."
+                  />
+                </div>
+
+                <div className="relative">
+                  <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t border-slate-100" />
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-white px-2 text-slate-400 font-bold">
+                      Or Enter New
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid gap-4">
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold uppercase text-slate-500">
+                      Contact Person Name
+                    </Label>
+                    <Input
+                      placeholder="e.g. Ramesh Bhai"
+                      value={transactionForm.vendor_name}
+                      onChange={(e) =>
+                        setTransactionForm((prev) => ({
+                          ...prev,
+                          vendor_name: e.target.value,
+                          is_professional: true,
+                          vendor_id: null,
+                        }))
+                      }
+                      className="rounded-xl border-slate-200 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold uppercase text-slate-500">
+                      Shop / Business Name
+                    </Label>
+                    <Input
+                      placeholder="e.g. Jai Shri Fabrics"
+                      value={transactionForm.shop_name}
+                      onChange={(e) =>
+                        setTransactionForm((prev) => ({
+                          ...prev,
+                          shop_name: e.target.value,
+                        }))
+                      }
+                      className="rounded-xl border-slate-200"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold uppercase text-slate-500">
+                      WhatsApp / Phone No.
+                    </Label>
+                    <Input
+                      placeholder="+91 99999 00000"
+                      value={transactionForm.phone_number}
+                      onChange={(e) =>
+                        setTransactionForm((prev) => ({
+                          ...prev,
+                          phone_number: e.target.value,
+                        }))
+                      }
+                      className="rounded-xl border-slate-200"
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Items Entry Section */}
+            <section className="space-y-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="h-8 w-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                  <ShoppingBag className="h-5 w-5" />
+                </div>
+                <h3 className="text-slate-800 font-bold">Purchased Items</h3>
+              </div>
+
+              <div className="space-y-6">
+                {transactionForm.items.map((item, idx) => (
+                  <div
+                    key={item.list_item_id}
+                    className="bg-slate-50 p-4 rounded-2xl border border-slate-100 space-y-4"
+                  >
+                    <div className="flex gap-3">
+                      {/* Small Image */}
+                      <div
+                        className="h-16 w-16 rounded-xl bg-white border overflow-hidden flex-shrink-0 cursor-pointer active:scale-95 transition-transform"
+                        onClick={() =>
+                          item.image_url && setSelectedImage(item.image_url)
+                        }
+                      >
+                        {item.image_url ? (
+                          <img
+                            src={item.image_url}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="h-full w-full flex items-center justify-center text-slate-300">
+                            <ShoppingBag className="h-6 w-6" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <p className="font-bold text-slate-800 text-sm leading-tight">
+                              {item.product_name}
+                            </p>
+                            <p className="text-[10px] font-mono text-indigo-600 uppercase mt-0.5">
+                              {item.sku}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-[10px] uppercase font-bold text-slate-400">
+                              Required
+                            </p>
+                            <p className="text-sm font-bold text-slate-900">
+                              {item.requested_qty}{" "}
+                              <span className="text-[10px] font-normal text-slate-500 uppercase">
+                                {item.uom}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400">
+                          Buying Quantity
+                        </Label>
+                        <Input
+                          type="number"
+                          placeholder="0"
+                          value={item.qty || ""}
+                          onChange={(e) => {
+                            const newItems = [...transactionForm.items];
+                            newItems[idx].qty = Number(e.target.value);
+                            setTransactionForm((prev) => ({
+                              ...prev,
+                              items: newItems,
+                            }));
+                          }}
+                          className="bg-white border-none shadow-sm rounded-xl h-11"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400">
+                          Rate (₹)
+                        </Label>
+                        <Input
+                          type="number"
+                          placeholder="0.00"
+                          value={item.rate || ""}
+                          onChange={(e) => {
+                            const newItems = [...transactionForm.items];
+                            newItems[idx].rate = Number(e.target.value);
+                            setTransactionForm((prev) => ({
+                              ...prev,
+                              items: newItems,
+                            }));
+                          }}
+                          className="bg-white border-none shadow-sm rounded-xl h-11"
+                        />
+                      </div>
+                      <div className="col-span-2 space-y-1.5">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400">
+                          Vendor UOM (Weight/PCS etc)
+                        </Label>
+                        <Input
+                          placeholder="e.g. Kilograms"
+                          value={item.vendor_uom}
+                          list="uom-suggestions"
+                          onChange={(e) => {
+                            const newItems = [...transactionForm.items];
+                            newItems[idx].vendor_uom = e.target.value;
+                            setTransactionForm((prev) => ({
+                              ...prev,
+                              items: newItems,
+                            }));
+                          }}
+                          className="bg-white border-none shadow-sm rounded-xl h-11"
+                        />
+                        <p className="text-[10px] text-slate-400">
+                          Stock Unit:{" "}
+                          {
+                            list.items.find((i: any) => i.id === item.list_item_id)
+                              ?.uom
+                          }
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <datalist id="uom-suggestions">
+                  {uoms.map((uom) => (
+                    <option key={uom} value={uom} />
+                  ))}
+                </datalist>
+              </div>
+            </section>
+          </div>
+
+          <div className="fixed bottom-0 inset-x-0 p-4 bg-white border-t sm:relative sm:border-t-0 flex flex-col gap-3">
+            <Button
+              onClick={handleTransactionSubmit}
+              disabled={isSubmitLoading}
+              className="h-14 rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold text-lg shadow-xl shadow-indigo-100"
+            >
+              {isSubmitLoading ? (
+                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+              ) : (
+                "Save Receipt & Continue"
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      {/* Image Preview Dialog */}
+      <Dialog
+        open={!!selectedImage}
+        onOpenChange={(open) => !open && setSelectedImage(null)}
+      >
+        <DialogContent className="max-w-[95vw] p-0 overflow-hidden bg-transparent border-none shadow-none focus:outline-none">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Image Preview</DialogTitle>
+          </DialogHeader>
+          {selectedImage && (
+            <div className="relative w-full h-full flex items-center justify-center p-4">
+              <img
+                src={selectedImage}
+                alt="Product Preview"
+                className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl"
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                className="absolute top-6 right-6 bg-black/20 text-white rounded-full hover:bg-black/40"
+                onClick={() => setSelectedImage(null)}
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

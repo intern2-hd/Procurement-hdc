@@ -1,0 +1,84 @@
+from core import ma
+from marshmallow import fields
+from core.models.purchase_list.purchase_list import (
+    PurchaseList,
+    PurchaseListItem,
+    ProfessionalVendor,
+    PurchaseListAccessToken,
+    PurchaseListTransaction,
+    PurchaseListTransactionItem,
+)
+from core.models.product.product import Product
+
+
+class ProfessionalVendorSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = ProfessionalVendor
+        load_instance = True
+
+
+class PurchaseListItemSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = PurchaseListItem
+        load_instance = True
+
+    product_name = fields.String(attribute="product.name", dump_only=True)
+    sku = fields.String(attribute="product.sku", dump_only=True)
+    image_url = fields.String(attribute="product.image_url", dump_only=True)
+    uom = fields.String(attribute="product.unit_of_measure", dump_only=True)
+
+
+class PurchaseListSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = PurchaseList
+        load_instance = True
+        include_relationships = True
+
+    type_name = fields.String(attribute="type.name", dump_only=True)
+    reason_name = fields.String(attribute="reason.name", dump_only=True)
+    location_name = fields.String(attribute="location.name", dump_only=True)
+    department_name = fields.String(attribute="department.name", dump_only=True)
+    created_by_name = fields.String(attribute="created_by.name", dump_only=True)
+    approved_by_name = fields.String(attribute="approved_by.name", dump_only=True)
+    items = ma.Nested(PurchaseListItemSchema, many=True)
+
+
+class PurchaseListTransactionItemSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = PurchaseListTransactionItem
+        load_instance = True
+
+    sku = fields.String(attribute="purchase_list_item.product.sku", dump_only=True)
+    product_name = fields.String(
+        attribute="purchase_list_item.product.name", dump_only=True
+    )
+
+
+class PurchaseListTransactionSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = PurchaseListTransaction
+        load_instance = True
+
+    details = ma.Nested(PurchaseListTransactionItemSchema, many=True)
+    vendor_name = fields.Method("get_vendor_name")
+
+    def get_vendor_name(self, obj):
+        if obj.is_professional_vendor:
+            vendor = ProfessionalVendor.query.get(obj.vendor_id)
+            return vendor.name if vendor else "Unknown"
+        else:
+            from core.models.user.user import User
+
+            vendor = User.query.get(obj.vendor_id)
+            return vendor.name if vendor else "Unknown"
+
+
+# Instance exports
+purchase_list_schema = PurchaseListSchema()
+purchase_lists_schema = PurchaseListSchema(many=True)
+purchase_list_item_schema = PurchaseListItemSchema()
+purchase_list_items_schema = PurchaseListItemSchema(many=True)
+professional_vendor_schema = ProfessionalVendorSchema()
+professional_vendors_schema = ProfessionalVendorSchema(many=True)
+purchase_list_transaction_schema = PurchaseListTransactionSchema()
+purchase_list_transactions_schema = PurchaseListTransactionSchema(many=True)

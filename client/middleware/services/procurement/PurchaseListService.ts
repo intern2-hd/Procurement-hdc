@@ -1,0 +1,148 @@
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+export class PurchaseListService {
+  public static createList(body: {
+    type: string;
+    reason: string;
+    location: string;
+    department: string;
+    items: Array<{ sku: string; qty: number }>;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/purchase-list/create",
+      body: body,
+      errors: {
+        400: "Invalid Metadata",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static updateList(
+    id: number,
+    body: {
+      type: string;
+      reason: string;
+      location: string;
+      department: string;
+      items: Array<{ sku: string; qty: number }>;
+    },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/purchase-list/update/${id}`,
+      body: body,
+      errors: {
+        400: "Invalid Metadata or Status",
+        404: "List Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getAllLists(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/purchase-list/all",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getListDetails(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/purchase-list/${id}`,
+      errors: {
+        404: "List Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static approveList(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/purchase-list/approve/${id}`,
+      errors: {
+        404: "List Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static generateToken(
+    id: number,
+  ): CancelablePromise<{ token: string; expires_at: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/purchase-list/generate-token/${id}`,
+      errors: {
+        400: "Invalid Status",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getShoppingList(token: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/purchase-list/shop/${token}`,
+      errors: {
+        401: "Invalid/Expired Token",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static recordTransaction(
+    token: string,
+    body: {
+      vendor_id?: number;
+      is_professional: boolean;
+      vendor_name?: string;
+      shop_name?: string;
+      phone_number?: string;
+      items: Array<{
+        list_item_id: number;
+        qty: number;
+        rate: number;
+        vendor_uom?: string;
+      }>;
+    },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/purchase-list/shop/${token}/transaction`,
+      body: body,
+      errors: {
+        401: "Invalid/Expired Token",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getVendors(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/purchase-list/vendors",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getVendorUoms(): CancelablePromise<string[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/purchase-list/vendor-uom/list",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+}

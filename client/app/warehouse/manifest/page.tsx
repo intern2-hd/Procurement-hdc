@@ -241,21 +241,49 @@ function WarehouseUploadPage() {
 
   const uploadFile = async (file: File) => {
     if (!file || loading) return;
+
+    // Quick client-side check to prevent obvious mismatches mentioned by user
+    const fileName = file.name.toLowerCase();
+    const isPicklistFile =
+      fileName.includes("picklist") || fileName.includes("pick_list");
+    const isManifestFile = fileName.includes("manifest");
+
+    if (uploadType === "manifest" && isPicklistFile && !isManifestFile) {
+      toast.error("File Mismatch", {
+        description:
+          "You are attempting to upload a Picklist in the Manifest tab. Please switch to the Pick List tab first.",
+      });
+      return;
+    }
+
+    if (uploadType === "picklist" && isManifestFile && !isPicklistFile) {
+      toast.error("File Mismatch", {
+        description:
+          "You are attempting to upload a Manifest in the Pick List tab. Please switch to the Manifest tab first.",
+      });
+      return;
+    }
+
     setLoading(true);
     try {
       if (uploadType === "manifest") {
         await PackingService.postUploadManifest(file);
-        toast.success("Manifest Uploaded.");
+        toast.success("Manifest Uploaded Successfully");
         loadManifests();
       } else {
         await PackingService.postUploadPickList(file);
-        toast.success("Pick List Uploaded.");
+        toast.success("Pick List Uploaded Successfully");
         loadPicklists();
       }
     } catch (err: any) {
-      toast.error("Upload Failed", { description: err.message });
+      // The backend now returns a specific error if manifest markers are missing
+      toast.error("Upload Failed", {
+        description: err.message || "Invalid file format for this tab.",
+      });
     } finally {
       setLoading(false);
+      // Reset input value so same file can be uploaded again if needed
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
