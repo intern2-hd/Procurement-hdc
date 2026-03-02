@@ -278,7 +278,7 @@ def generate_export_excel(user_id, user_role, file_id):
         
 
         # Symbol Logic
-        currency_symbols = {"Euro": "€", "USD": "$", "INR": "₹", "GBP": "£"}
+        currency_symbols = {"Eur": "€", "USD": "$", "INR": "₹", "GBP": "£"}
         symbol = currency_symbols.get(file_record.currency, "€")
 
         # 3. Excel Setup
@@ -342,7 +342,7 @@ def generate_export_excel(user_id, user_role, file_id):
                 file_record.bill_state if file_record.bill_state else "",
                 file_record.ship_city if file_record.ship_city else "",
                 file_record.ship_pincode if file_record.ship_pincode else "",
-                "", "", "", "", "", "", "", "", "", "",
+                "", "", "", "", "", "Gujarat-Bulk", "", "", "", "",
                 "Confirmed",
                 order_date,
                 item.item_code if item.item_code else "",
