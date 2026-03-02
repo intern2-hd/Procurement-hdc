@@ -137,6 +137,48 @@ export class UsersService {
       },
     });
   }
+
+
+  /**
+   * Update a worker's details.
+   * <br/>
+   * @returns any Worker updated successfully.
+   * @throws ApiError
+   */
+  public static putWorkerUpdate(worker_id: number, body: {
+    name: string | undefined;
+    phone_number: string | undefined;
+    email: string | undefined;
+    password: string | undefined;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/user/update-worker/${worker_id}`,
+      body: body,
+      errors: {
+        403: `Worker does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Delete a Worker by ID.
+   * <br/>
+   * @returns any User deleted successfully.
+   * @throws ApiError
+   */
+  public static deleteWorker(user: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/user/delete-worker/${user}`,
+      errors: {
+        403: `The worker does not exist.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
   /**
    * Delete a user by ID.
    * <br/>

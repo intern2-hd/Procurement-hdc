@@ -60,4 +60,70 @@ export class ProductionTaskServices {
     });
   }
   
+
+  public static getSkuRemarks(
+    skuId: number, 
+    ticketId?: number
+  ): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/productionTask/sku-remarks/${skuId}`,
+      query: {
+        ticket_id: ticketId,
+      },
+      errors: {
+        403: `Forbidden`,
+        404: `SKU not found`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
+  /**
+   * Post a new remark for an SKU.
+   * If ticket_id is null, the remark is treated as "General".
+   */
+  public static postSkuRemark(
+    skuId: number, 
+    data: { remark: string; ticket_id?: number | null }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/productionTask/sku-remarks/${skuId}`,
+      body: data,
+      errors: {
+        400: `Bad Request - Remark cannot be empty`,
+        403: `Forbidden`,
+        404: `SKU or Ticket not found`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+  public static postWorkerRemark(taskId: number, remark: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/worker/productionTask/worker/add-task-remark/${taskId}`,
+        body: { remark },
+        errors: {
+            400: `Remark is empty`,
+            404: `Task not found`,
+            500: `Server Error`,
+        },
+    });
+}
+/**
+ * Fetches detailed allocation history for an SKU to show on hover/popover
+ */
+public static getSkuAllocationDetails(skuId: number): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/productionTask/sku-allocation-details/${skuId}`,
+        errors: {
+            403: `Forbidden`,
+            404: `SKU not found`,
+            500: `Internal Server Error`,
+        },
+    });
+}
+
 }

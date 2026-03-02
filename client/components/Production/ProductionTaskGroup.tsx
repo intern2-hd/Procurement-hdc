@@ -18,6 +18,15 @@ import {
 } from "lucide-react";
 
 import WorkerTaskDialog from "./worker-task-dialog";
+import ProductionRemarksDialog from "./production-remarks-dialog";
+import { ProductionTaskServices } from "@/middleware/services/worker-tasks/productionTaskServices";
+
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
+import { Loader2, User, Calendar, CheckSquare } from "lucide-react";
 
 export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
   const router = useRouter();
@@ -28,12 +37,96 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
   const [isWorkerDialogOpen, setIsWorkerDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState(""); // 🔍 Search State
 
+  // 2. Add a state to store the hovered SKU details
+  const [hoveredSkuDetails, setHoveredSkuDetails] = useState<any[]>([]);
+  const [isHoverLoading, setIsHoverLoading] = useState(false);
+  
+  const fetchAllocationDetails = async (skuId: number) => {
+  try {
+    setIsHoverLoading(true);
+    const res = await ProductionTaskServices.getSkuAllocationDetails(skuId);
+    setHoveredSkuDetails(res || []);
+  } catch (err) {
+    console.error("Failed to fetch details", err);
+  } finally {
+    setIsHoverLoading(false);
+  }
+};
   // Remark States
-  const [isRemarkOpen, setIsRemarkOpen] = useState(false);
-  const [activeRemarkSku, setActiveRemarkSku] = useState<string | null>(null);
-  const [tempRemark, setTempRemark] = useState("");
-  const [skuRemarks, setSkuRemarks] = useState<Record<string, string>>({});
+ const [isRemarkOpen, setIsRemarkOpen] = useState(false);
 
+const [tempRemark, setTempRemark] = useState("");
+const [skuRemarks, setSkuRemarks] = useState<
+  Record<string, Record<string, string>>
+>({});
+const [activeRemarkData, setActiveRemarkData] = useState<any>(null);
+
+const [remarksList, setRemarksList] = useState<any[]>([]);
+
+const openRemarkDialog = async (sku: any, ticket?: any) => {
+  // 1. Determine the correct ID (explicitly handle 0 or null)
+  const ticketId = ticket?.ticket_id ?? null;
+
+  // 2. Prepare the data object immediately (don't rely on state for the API call)
+  const remarkMeta = {
+    sku_id: sku.sku_id,
+    sku_code: sku.sku_code,
+    product_name: sku.product_name,
+    ticket_id: ticketId,
+    ticket_name: ticket?.project_name || "General Instructions",
+  };
+
+  setActiveRemarkData(remarkMeta);
+
+  try {
+    // 3. Use the local variable 'ticketId' instead of state
+    const res = await ProductionTaskServices.getSkuRemarks(sku.sku_id, ticketId);
+    setRemarksList(res || []);
+    console.log("Fetched Remarks:", res);
+    setIsRemarkOpen(true);
+  } catch (err) {
+    console.error("Fetch failed:", err);
+    setRemarksList([]);
+    setIsRemarkOpen(true); // Open anyway so they can add a new one
+  }
+};
+
+const handleSaveRemark = async (remarkText: string) => {
+  if (!activeRemarkData || !remarkText.trim()) return;
+
+  try {
+    // 1️⃣ Backend Sync
+    await ProductionTaskServices.postSkuRemark(activeRemarkData.sku_id, {
+      remark: remarkText,
+      ticket_id: activeRemarkData.ticket_id
+    });
+
+    // 2️⃣ Local State Sync (Update the blue icon status)
+    const key = activeRemarkData.ticket_id ? activeRemarkData.ticket_id.toString() : "general";
+    
+    setSkuRemarks(prev => ({
+      ...prev,
+      [activeRemarkData.sku_code]: {
+        ...(prev[activeRemarkData.sku_code] || {}),
+        [key]: remarkText
+      }
+    }));
+
+    // 3️⃣ Refresh the list within the dialog
+    const updatedList = await ProductionTaskServices.getSkuRemarks(
+      activeRemarkData.sku_id, 
+      activeRemarkData.ticket_id
+    );
+    setRemarksList(updatedList);
+    console.log("Updated Remarks List:", updatedList);
+    
+    // Optional: Close modal or keep open to see the history update
+    // setIsRemarkOpen(false); 
+
+  } catch (err) {
+    alert("Could not save remark. Please try again.");
+  }
+};
   // 🧠 Extract unique SKUs and filter by search query
   const filteredSkus = useMemo(() => {
     const allUniqueSkus = Array.from(
@@ -53,18 +146,7 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
     );
   }, [tickets, searchQuery]);
 
-  const openRemarkDialog = (skuCode: string) => {
-    setActiveRemarkSku(skuCode);
-    setTempRemark(skuRemarks[skuCode] || "");
-    setIsRemarkOpen(true);
-  };
-
-  const saveRemark = () => {
-    if (activeRemarkSku) {
-      setSkuRemarks(prev => ({ ...prev, [activeRemarkSku]: tempRemark }));
-    }
-    setIsRemarkOpen(false);
-  };
+  
 
   const handleAssignClick = () => {
     setIsWorkerDialogOpen(true);
@@ -73,6 +155,17 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
     // If you want to keep them selected, do NOT clear this here.
     // setSelectedSkus([]); 
   };
+
+  const hasRemark = (skuCode: string, ticketId?: number) => {
+  const remarks = skuRemarks[skuCode];
+  if (!remarks) return false;
+
+  if (!ticketId) {
+    return Object.keys(remarks).length > 0;
+  }
+
+  return !!remarks[ticketId];
+};
 
   return (
     <div className="container mx-auto py-8 px-4 bg-white rounded-lg shadow-sm border relative">
@@ -188,22 +281,106 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
                   </div>
                 </TableCell>
 
-                <TableCell className="sticky left-[270px] z-20 bg-white group-hover:bg-slate-50 text-center border-r shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] transition-colors">
-                  {(() => {
-                    const totalNeeded = tickets.reduce((acc: number, t: any) => {
-                      const match = t.skus?.find((s: any) => s.sku_code === sku.sku_code);
-                      return acc + (match?.qty || 0);
-                    }, 0);
-                    return <span className="text-[11px] font-bold text-slate-700">{sku.completion_qty || 0} / {totalNeeded}</span>;
-                  })()}
-                </TableCell>
+                <TableCell className="sticky left-[270px] z-30 bg-white group-hover:bg-slate-50 text-center border-r shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] transition-colors">
+  <HoverCard openDelay={200} closeDelay={100} onOpenChange={(open) => open && fetchAllocationDetails(sku.sku_id)}>
+    <HoverCardTrigger asChild>
+      <div className="cursor-help py-2 w-full h-full flex flex-col items-center justify-center">
+        {(() => {
+          const totalNeeded = tickets.reduce((acc: number, t: any) => {
+            const match = t.skus?.find((s: any) => s.sku_code === sku.sku_code);
+            return acc + (match?.qty || 0);
+          }, 0);
+          return (
+            <div className="flex flex-col items-center gap-1">
+              <span className="text-[11px] font-bold text-slate-700">
+                {sku.completion_qty || 0} / {totalNeeded}
+              </span>
+              <div className="w-12 h-1 bg-slate-100 rounded-full overflow-hidden">
+                <div 
+                  className="h-full bg-blue-500 transition-all duration-500" 
+                  style={{ width: `${Math.min(((sku.completion_qty || 0) / totalNeeded) * 100, 100)}%` }}
+                />
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+    </HoverCardTrigger>
+    
+    {/* Using a high z-index and side offset to prevent overlapping sticky columns */}
+    <HoverCardContent 
+      side="right" 
+      align="start" 
+      sideOffset={15}
+      className="w-80 z-[100] p-0 bg-white shadow-2xl rounded-xl border border-slate-200 overflow-hidden"
+    >
+      <div className="bg-slate-50 border-b border-slate-100 p-3">
+        <h4 className="text-xs font-bold uppercase text-slate-500 flex items-center gap-2">
+          <ClipboardList size={14} className="text-blue-600" /> Karigar Allocations
+        </h4>
+      </div>
+      
+      <div className="p-3">
+        {isHoverLoading ? (
+          <div className="flex flex-col items-center justify-center py-6 gap-2">
+            <Loader2 className="animate-spin text-blue-500" size={20} />
+            <span className="text-[10px] text-slate-400 font-medium">Fetching Karigars...</span>
+          </div>
+        ) : hoveredSkuDetails.length === 0 ? (
+          <div className="flex flex-col items-center py-4 text-slate-400">
+            <User size={24} strokeWidth={1.5} className="mb-1 opacity-20" />
+            <p className="text-[11px]">No active tasks found</p>
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-60 overflow-y-auto pr-1 scrollbar-thin">
+            {hoveredSkuDetails.map((task) => (
+              <div key={task.task_id} className="p-2.5 rounded-lg bg-white border border-slate-100 hover:border-blue-200 transition-colors space-y-2 shadow-sm">
+                <div className="flex justify-between items-start">
+                  <div className="flex items-center gap-2">
+                    <div className="h-6 w-6 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
+                      <User size={12} />
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-800 truncate max-w-[120px]">
+                      {task.worker_name}
+                    </span>
+                  </div>
+                  <Badge className={`text-[9px] font-bold px-1.5 py-0 h-4 uppercase ${
+                    task.status === 'in_progress' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'
+                  }`}>
+                    {task.status}
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-500">
+                  <div className="flex items-center gap-1 bg-slate-50 p-1 rounded">
+                    <CheckSquare size={10} className="text-slate-400" /> 
+                    <span className="font-bold text-slate-700">{task.completed_qty}</span>/{task.assigned_qty}
+                  </div>
+                  <div className="flex items-center gap-1 bg-slate-50 p-1 rounded">
+                    <Calendar size={10} className="text-slate-400" /> 
+                    {task.assigned_date}
+                  </div>
+                </div>
+                
+                <div className="text-[9px] text-blue-600 font-bold bg-blue-50/50 px-2 py-1 rounded truncate">
+                  Ticket: {task.ticket_name}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </HoverCardContent>
+  </HoverCard>
+</TableCell>
 
                 <TableCell className="sticky left-[390px] z-20 bg-white group-hover:bg-slate-50 border-r text-center transition-colors">
                     <Button 
                       variant="ghost" 
                       size="icon" 
-                      className={`h-7 w-7 rounded-full ${skuRemarks[sku.sku_code] ? 'text-blue-600 bg-blue-50' : 'text-slate-300'}`}
-                      onClick={() => openRemarkDialog(sku.sku_code)}
+className={`h-7 w-7 rounded-full ${
+  hasRemark(sku.sku_code) ? 'text-blue-600 bg-blue-50' : 'text-slate-300'
+}`}                      onClick={() => openRemarkDialog(sku)}
                     >
                       <MessageSquare size={14} />
                     </Button>
@@ -215,6 +392,14 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
                     <TableCell key={ticket.ticket_id} className="text-center border-r last:border-r-0">
                       {ticketSku ? (
                         <div className="flex flex-col items-center py-1">
+                          <Button
+      size="icon"
+      variant="ghost"
+      className="mt-1"
+      onClick={() => openRemarkDialog(sku, ticket)}
+    >
+      <MessageSquare size={12} />
+    </Button>
                           <div className="h-10 w-10 rounded-full border-2 border-slate-100 flex items-center justify-center bg-white shadow-sm ring-1 ring-slate-50">
                             <span className="text-red-500 font-bold text-[10px] tracking-tighter">
                                 {ticketSku.completion_qty || 0}/{ticketSku.qty}
@@ -263,29 +448,15 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
 </AnimatePresence>
 
       {/* Remark Dialog */}
-      <Dialog open={isRemarkOpen} onOpenChange={setIsRemarkOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ClipboardList className="text-blue-600" size={20}/>
-              SKU Remark: <span className="text-blue-600">{activeRemarkSku}</span>
-            </DialogTitle>
-          </DialogHeader>
-          <div className="py-4">
-            <textarea
-              className="w-full min-h-[120px] p-3 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-              placeholder="Enter production instructions or quality notes for this SKU..."
-              value={tempRemark}
-              onChange={(e) => setTempRemark(e.target.value)}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsRemarkOpen(false)}>Cancel</Button>
-            <Button onClick={saveRemark} className="bg-blue-600">Save Remark</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
+          <ProductionRemarksDialog
+  isOpen={isRemarkOpen}
+  onClose={() => setIsRemarkOpen(false)}
+  data={activeRemarkData}
+  remarksList={remarksList}
+  onSave={handleSaveRemark}
+/>
+      
+      {/* task assign dialog */}
       <WorkerTaskDialog 
         isOpen={isWorkerDialogOpen} 
         onClose={() => setIsWorkerDialogOpen(false)}
@@ -293,6 +464,8 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
         allUsers={allUsers}
         remarks={skuRemarks}
       />
+
+  
 
       {/* Global Image Viewer */}
       <Dialog open={!!activeImage} onOpenChange={() => setActiveImage(null)}>

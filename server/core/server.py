@@ -38,6 +38,7 @@ from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileIte
 from core.models.Worker.ProductionTask import ProductionTask
 from core.models.Worker.TaskSession import TaskSession
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
+from core.models.Worker.ProductionRemarks import ProductionRemark
 
 
 # Register all routes
@@ -66,3 +67,5 @@ def ready():
             "ip": f"{request.remote_addr}",
         }
     )
+
+
