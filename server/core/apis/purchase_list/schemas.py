@@ -43,6 +43,20 @@ class PurchaseListSchema(ma.SQLAlchemyAutoSchema):
     items = ma.Nested(PurchaseListItemSchema, many=True)
 
 
+class PurchaseListSummarySchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = PurchaseList
+        load_instance = True
+        exclude = ("items",)
+
+    type_name = fields.String(attribute="type.name", dump_only=True)
+    reason_name = fields.String(attribute="reason.name", dump_only=True)
+    location_name = fields.String(attribute="location.name", dump_only=True)
+    department_name = fields.String(attribute="department.name", dump_only=True)
+    created_by_name = fields.String(attribute="created_by.name", dump_only=True)
+    approved_by_name = fields.String(attribute="approved_by.name", dump_only=True)
+
+
 class PurchaseListTransactionItemSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = PurchaseListTransactionItem
@@ -75,7 +89,7 @@ class PurchaseListTransactionSchema(ma.SQLAlchemyAutoSchema):
 
 # Instance exports
 purchase_list_schema = PurchaseListSchema()
-purchase_lists_schema = PurchaseListSchema(many=True)
+purchase_lists_schema = PurchaseListSummarySchema(many=True)
 purchase_list_item_schema = PurchaseListItemSchema()
 purchase_list_items_schema = PurchaseListItemSchema(many=True)
 professional_vendor_schema = ProfessionalVendorSchema()

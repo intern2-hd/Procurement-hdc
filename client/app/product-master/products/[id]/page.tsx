@@ -100,9 +100,9 @@ const productSchema = z.object({
 
   // Required fields
   // name: z.string().min(1, "Name is required"),
-  // mrp: z.number().min(0, "MRP is required"),
+  mrp: z.number().nullable().optional(),
   cop: z.number().min(0, "COP is required"),
-  // asp: z.number().min(0, "ASP is required"),
+  asp: z.number().nullable().optional(),
 
   // Nullable optional fields based on selectedX logic
   brand: z.number().nullable().optional(),
@@ -246,10 +246,13 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   const [bomingSkus, setBombingSkus] = useState<any[]>([]);
   const [isLoadingSkus, setIsLoadingSkus] = useState(false);
-  const [bombingMessage, setBombingMessage] = useState<{
-    type: string;
-    text: string;
-  } | null>(null);
+  const [bombingMessage, setBombingMessage] = useState<
+    | {
+        type: string;
+        text: string;
+      }
+    | undefined
+  >(undefined);
 
   // BOM form state is driven by productBombingData
   const [bombingFormState, setBombingFormState] = useState<{
@@ -286,8 +289,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     ProductCategory[]
   >([]);
   // New state to hold product bombing data
-  const [productBombingData, setProductBombingData] =
-    useState<bomingForm>(bomingFormState);
+  const [productBombingData, setProductBombingData] = useState<any[]>([]);
 
   const [isCarouselOpen, setIsCarouselOpen] = useState(false);
   const [carouselImages, setCarouselImages] = useState<string[]>([]);
@@ -351,7 +353,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   const handleSkuBombingChange = (selectedValues: any) => {
     const options = selectedValues.map((item: any) => item.value);
-    handleBomingChange("selectedSkus", options);
+    handleBombingFormChange("selectedSkus", options);
 
     if (options.length > 0) {
       const firstSelectedSku = bomingSkus.find((sku) => sku.sku === options[0]);
@@ -405,7 +407,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   // New handler to update the quantity for a specific SKU in the table
   const handleQuantityChange = (skuToUpdate: any, newQuantity: any) => {
-    const updatedBombingData = bombingFormState.bombingData.map((item) =>
+    const updatedBombingData = bombingFormState.bombingData.map((item: any) =>
       item.sku === skuToUpdate ? { ...item, quantity: Number(newQuantity) } : item,
     );
     handleBombingFormChange("bombingData", updatedBombingData);
@@ -1175,6 +1177,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         name: formState.name || "",
         mrp: formState.mrp ?? 0,
         cop: formState.cop ?? 0,
+        asp: formState.asp ?? 0,
         fabricIds: selectedFabrics,
         tagIds: selectedTags,
         owner: selectedOwner,
@@ -1211,7 +1214,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       });
 
       // 2. Then save the product
-      await ProductsService.patchProductEdit(adjustedForm);
+      await ProductsService.patchProductEdit(adjustedForm as any);
 
       const reloadedProduct = await ProductsService.getProductGet(id);
       await loadProductFabrics(id);
@@ -1219,8 +1222,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       await loadProductBombingData(id); // Reload BOM table
 
       // 🌟 FIX 1B: Use the fresh data to update both states 🌟
-      setProduct(reloadedProduct);
-      setFormState(reloadedProduct); // This contains the fresh, saved is_bundle status
+      setProduct(reloadedProduct as any);
+      setFormState(reloadedProduct as any); // This contains the fresh, saved is_bundle status
 
       setIsEditing(false);
       toast.success("Product and BOM saved successfully");

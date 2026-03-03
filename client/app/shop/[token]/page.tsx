@@ -15,6 +15,7 @@ import {
   Info,
   ArrowLeft,
   Camera,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +43,7 @@ export default function MobileShopPage() {
   const [isBuying, setIsBuying] = useState(false);
   const [isSubmitLoading, setIsSubmitLoading] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Form State for current transaction
   const [transactionForm, setTransactionForm] = useState({
@@ -71,6 +73,17 @@ export default function MobileShopPage() {
   useEffect(() => {
     fetchData();
   }, [token]);
+
+  const filteredItems = useMemo(() => {
+    if (!list?.items) return [];
+    if (!searchQuery.trim()) return list.items;
+    const query = searchQuery.toLowerCase();
+    return list.items.filter(
+      (item: any) =>
+        (item.product_name || "").toLowerCase().includes(query) ||
+        (item.sku || "").toLowerCase().includes(query),
+    );
+  }, [list?.items, searchQuery]);
 
   const toggleItemSelection = (itemId: number) => {
     setSelectedItems((prev) =>
@@ -204,9 +217,46 @@ export default function MobileShopPage() {
         </div>
       </div>
 
+      {/* Search Bar */}
+      <div className="px-4 mt-4">
+        <div className="relative group">
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 transition-colors group-focus-within:text-indigo-500" />
+          <Input
+            placeholder="Search by name or SKU..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-11 h-12 bg-white border-slate-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-sm"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery("")}
+              className="absolute right-4 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-slate-100 transition-colors"
+            >
+              <X className="h-3 w-3 text-slate-400" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Item List */}
       <div className="p-4 space-y-4">
-        {list.items?.map((item: any) => {
+        {filteredItems.length === 0 && (
+          <div className="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-200">
+            <div className="bg-slate-50 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3">
+              <Search className="h-6 w-6 text-slate-300" />
+            </div>
+            <p className="text-slate-500 text-sm font-medium">
+              No items found matching "{searchQuery}"
+            </p>
+            <button
+              onClick={() => setSearchQuery("")}
+              className="text-indigo-600 text-xs font-bold mt-2 uppercase tracking-wider"
+            >
+              Clear Search
+            </button>
+          </div>
+        )}
+        {filteredItems.map((item: any) => {
           const isComplete = item.purchased_qty >= item.requested_qty;
           const isSelected = selectedItems.includes(item.id);
 
