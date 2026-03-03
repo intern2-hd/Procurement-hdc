@@ -58,13 +58,18 @@ import BulkPrintLabelDialog from "@/components/BulkPrintLabelDialog";
 
 import imageCompression from "browser-image-compression";
 
+type MessageState = {
+  type: "success" | "error";
+  text: string;
+};
+
 // Schema
 const ProductSchema = z.object({
   sku: z.string().min(1, "SKU is required"),
   // name: z.string().min(1, "Name is required"),
-  // mrp: z.number().min(0, "MRP is required"),
+  mrp: z.number().nullable().optional(),
   cop: z.number().min(0, "COP is required"),
-  // asp: z.number().min(0, "ASP is required"),
+  asp: z.number().nullable().optional(),
 
   // Optional fields
   fnsku: z.string().optional().nullable(),
@@ -180,15 +185,20 @@ function ProductsPage() {
   const [bombingSkus, setBombingSkus] = useState<ProductBombingSku[]>([]);
   const [bombingMessage, setBombingMessage] = useState<MessageState | null>(null);
   const [isLoadingSkus, setIsLoadingSkus] = useState(false);
-  const [bombingFormState, setBombingFormState] = useState({
+  const [bombingFormState, setBombingFormState] = useState<{
+    selectedSkus: string[];
+    quantity: string;
+    unitOfMeasure: string;
+    imageUrl: string;
+    bombingData: any[];
+  }>({
     selectedSkus: [],
     quantity: "",
     unitOfMeasure: "",
-
     imageUrl: "",
-
     bombingData: [],
   });
+
   const [showBulkPrintLabelDialog, setShowBulkPrintLabelDialog] = useState(false);
 
   // Define form fields in a dictionary-like structure
@@ -578,9 +588,9 @@ function ProductsPage() {
         // Use Promise.all to save all bombing data entries concurrently
         // This maps each item in bombingData to an async API call
         await Promise.all(
-          bombingFormState.bombingData.map((bomItem) =>
+          bombingFormState.bombingData.map((bomItem: any) =>
             ProductBomingService.postProductionBoming({
-              product_id: productIdRef.current, // Pass the correct product ID
+              product_id: productIdRef.current as number, // Pass the correct product ID
               skus: bomItem.sku, // Pass the SKU directly as a string
               unit_of_measure: bomItem.unit_of_measure,
               quantity: Number(bomItem.quantity),
@@ -872,8 +882,6 @@ function ProductsPage() {
               handleImageChange={handleImageChange}
               handleSave={handleSaveProduct}
               imagePreviews={imagePreviews}
-              tags={tags}
-              setTags={setTags}
               fabrics={fabrics}
               setFabrics={setFabrics}
               categories={categories}

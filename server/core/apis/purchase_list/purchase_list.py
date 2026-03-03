@@ -2,6 +2,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta
 from flask import Blueprint, request
+from sqlalchemy.orm import joinedload, selectinload
 from core import db
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
@@ -81,7 +82,19 @@ def create_list(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
 def get_all_lists(user_id, user_role):
-    lists = PurchaseList.query.order_by(PurchaseList.created_at.desc()).all()
+    # Use summary schema and joinedload to prevent N+1 queries
+    lists = (
+        PurchaseList.query.options(
+            joinedload(PurchaseList.type),
+            joinedload(PurchaseList.reason),
+            joinedload(PurchaseList.location),
+            joinedload(PurchaseList.department),
+            joinedload(PurchaseList.created_by),
+            joinedload(PurchaseList.approved_by),
+        )
+        .order_by(PurchaseList.created_at.desc())
+        .all()
+    )
     return APIResponse.respond(purchase_lists_schema.dump(lists), 200)
 
 
@@ -89,7 +102,20 @@ def get_all_lists(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
 def get_list_details(user_id, user_role, id):
-    purchase_list = PurchaseList.query.get(id)
+    # Use joinedload and selectinload for optimized detail fetching
+    purchase_list = (
+        PurchaseList.query.options(
+            joinedload(PurchaseList.type),
+            joinedload(PurchaseList.reason),
+            joinedload(PurchaseList.location),
+            joinedload(PurchaseList.department),
+            joinedload(PurchaseList.created_by),
+            joinedload(PurchaseList.approved_by),
+            selectinload(PurchaseList.items).joinedload(PurchaseListItem.product),
+        )
+        .filter_by(id=id)
+        .first()
+    )
     if not purchase_list:
         return APIResponse.respond({"message": "List not found"}, 404)
     return APIResponse.respond(purchase_list_schema.dump(purchase_list), 200)
@@ -173,10 +199,17 @@ def generate_token(user_id, user_role, id):
         return APIResponse.respond({"message": "List not found or not approved"}, 400)
 
     token_entry = PurchaseListAccessToken.query.filter_by(purchase_list_id=id).first()
-    if token_entry:
+
+    # If a valid token exists, reuse it. Only regenerate if expired or missing.
+    if token_entry and token_entry.expires_at > get_ist_now_datetime():
+        # Valid token exists, we just use it
+        pass
+    elif token_entry:
+        # Token exists but expired, renew it
         token_entry.token = str(uuid.uuid4())
         token_entry.expires_at = get_ist_now_datetime() + timedelta(hours=72)
     else:
+        # No token at all, create new
         token_entry = PurchaseListAccessToken(
             purchase_list_id=id,
             token=str(uuid.uuid4()),
