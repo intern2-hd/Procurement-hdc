@@ -85,4 +85,4 @@ class PurchaseOrderRemarks(db.Model):
         )
         db.session.add(purchase_order_remarks)
         db.session.commit()
-        return purchase_order_remarks
+        return purchase_order_remarks    

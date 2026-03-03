@@ -24,3 +24,5 @@ class ProductionTask(db.Model):
     sku = db.relationship("Product")
     worker = db.relationship("User")
     ticket = db.relationship("Ticket")
+
+    

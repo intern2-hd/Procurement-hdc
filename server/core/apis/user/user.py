@@ -14,6 +14,8 @@ from flask import Blueprint, request
 from sqlalchemy import update
 import secrets
 from sqlalchemy import or_
+from core.models.Worker.ProductionTask import ProductionTask
+from core.models.Worker.TaskSession import TaskSession
 
 from .role import Role
 
@@ -587,5 +589,88 @@ def create_worker(user_id, user_role):
         )
 
     except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@user_resources.route("/update-worker/<int:worker_id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 7])  # Admin / Dev
+def update_worker(user_id, user_role, worker_id):
+    data = request.get_json()
+    worker = User.query.get(worker_id)
+
+    if not worker:
+        return APIResponse.respond({"message": "Worker not found"}, 404)
+
+    name = data.get("name")
+    email = data.get("email")
+    phone_number = data.get("phone_number")
+    password = data.get("password")
+
+    # 1. Check if phone number is being changed to one that already exists
+    if phone_number and phone_number != worker.phone_number:
+        existing_phone = User.query.filter_by(phone_number=phone_number).first()
+        if existing_phone:
+            return APIResponse.respond({"message": "Phone number already exists"}, 403)
+        worker.phone_number = phone_number
+
+    # 2. Check if email is being changed
+    if email and email != worker.email:
+        existing_email = User.get_by_email(email)
+        if existing_email:
+            return APIResponse.respond({"message": "Email already exists"}, 403)
+        worker.email = email
+
+    # 3. Update basic fields
+    if name:
+        worker.name = name
+    
+    # 4. Update password ONLY if provided and valid
+    if password:
+        if len(password) < 4:
+            return APIResponse.respond({"message": "Password must be at least 4 characters"}, 400)
+        worker.password = hash_password(password)
+
+    try:
+        db.session.commit()
+        return APIResponse.respond({"message": "Worker updated successfully"}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@user_resources.route("/delete-worker/<int:worker_id>", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1, 7])  # Admin / Dev
+def delete_worker(user_id, user_role, worker_id):
+    # 1. Find the worker
+    worker = User.query.get(worker_id)
+
+    if not worker:
+        return APIResponse.respond({"message": "Worker not found"}, 404)
+
+    try:
+        # 2. Delete from 'task_sessions' (The furthest child)
+        # Note: We use .delete() on the query level for efficiency
+         # Import here to avoid circular imports
+        
+        TaskSession.query.filter_by(worker_id=worker_id).delete()
+
+        # 3. Delete from 'production_tasks'
+        ProductionTask.query.filter_by(worker_id=worker_id).delete()
+
+        # 4. Finally, delete the worker from 'users'
+        db.session.delete(worker)
+
+        # 5. Commit everything at once
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Worker and all associated tasks/sessions deleted successfully"}, 
+            200
+        )
+
+    except Exception as e:
+        # If anything fails, rollback prevents partial deletion
         return HDCoError.server_error(rollback_db=True, error=e)
 

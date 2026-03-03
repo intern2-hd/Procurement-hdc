@@ -118,7 +118,7 @@ const HAMLEYS_STORES = [
 ];
 
 const CURRENCY_TYPES = [
-  { label: "Euro (€)", value: "Euro" },
+  { label: "Euro (€)", value: "Eur" },
   { label: "USD ($)", value: "USD" },
   { label: "GBP (£)", value: "GBP" },
   { label: "INR (₹)", value: "INR" },

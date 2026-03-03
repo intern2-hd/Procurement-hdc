@@ -1972,9 +1972,7 @@ def render_export_upload_template(ticket_id, project_name, remarks, currency):
 
 def trigger_export_upload_mail(ticket, currency, file_path, original_filename):
     recipient_emails = [
-        "divya.wattal@hairdramacompany.com",
-        "nagji@hairdramacompany.com",
-        "varun.sahal1@hairdramacompany.com",
+       
         "utsav@hairdramacompany.com",
     ]
 
@@ -2369,6 +2367,7 @@ def extract_export_order_data(download_url: str):
     response.raise_for_status()
     excel_file = BytesIO(response.content)
 
+    # Read excel without headers to scan manually
     df = pd.read_excel(excel_file, sheet_name=0, header=None)
     df = df.fillna("")
     text_matrix = df.astype(str)
@@ -2376,101 +2375,112 @@ def extract_export_order_data(download_url: str):
     header_data = {}
     items = []
 
+    def get_value_after_keyword(row_list, keyword):
+        """Finds a keyword in a row and returns the first non-empty cell following it."""
+        for idx, cell in enumerate(row_list):
+            if keyword.upper() in str(cell).upper():
+                # Look at subsequent cells in the same row
+                for next_cell in row_list[idx + 1:]:
+                    val = str(next_cell).strip()
+                    # Ignore other labels that might be in the same row
+                    if val and val.upper() not in ["NAME", "DATE", "PI.NO", "PHONE", "EMAIL ADDRESS"]:
+                        return val
+        return ""
+
+    # 1. Generic Header Extraction
     for i, row in text_matrix.iterrows():
         row_list = row.tolist()
         row_text = " ".join(row_list).upper()
+        print("Scanning Row for Header Data:", row_text)
 
-        # 1. Invoice Metadata
+        # Metadata
         if "PI.NO" in row_text:
-            header_data["invoice_no"] = row_list[7].strip()
-        if "DATE" in row_text:
-            header_data["invoice_date"] = row_list[5].strip()
+            header_data["invoice_no"] = get_value_after_keyword(row_list, "PI.NO")
+        if "DATE" in row_text and "invoice_date" not in header_data:
+            header_data["invoice_date"] = get_value_after_keyword(row_list, "DATE")
 
-        # 2. Names
+        # Names & Addresses
+        if "NAME" in row_text and i < 15:
+             # Check if it's the Buyer name or Consigner name based on context
+             val = get_value_after_keyword(row_list, "NAME")
+             if val: header_data["buyer_name"] = val
+
         if "CONSIGNEE / BUYER" in row_text:
-            header_data["ship_name"] = row_list[4].strip()
-        if "NAME" in row_text and i < 10:
-            header_data["buyer_name"] = row_list[4].strip()
+            header_data["ship_name"] = get_value_after_keyword(row_list, "BUYER")
 
-        # 3. FIXED: Address Extraction
         if "INVOICE ADDRESS" in row_text:
-            # Combine company name (current row) + address details (row below)
-            company_line = row_list[4].strip()
-            detail_line = text_matrix.iloc[i + 1, 4].strip()
-            full_bill = f"{company_line}\n{detail_line}"
-            header_data["bill_address"] = full_bill
-
-            pin, city = extract_pincode_and_city(detail_line)
-            header_data["bill_pincode"] = pin
-            # Clean city: Remove VAT/Tax ID patterns
-            header_data["bill_city"] = city.split(",")[0].strip() if city else None
+            header_data["bill_address"] = get_value_after_keyword(row_list, "INVOICE ADDRESS")
 
         if "DELIVERY ADDRESS" in row_text:
-            # FIXED: Per debug, address is in the SAME row at index 4
-            ship_addr_raw = row_list[4].strip()
-            header_data["ship_address"] = ship_addr_raw
+            ship_addr = get_value_after_keyword(row_list, "DELIVERY ADDRESS")
+            header_data["ship_address"] = ship_addr
+            if ship_addr:
+                pin, city = extract_pincode_and_city(ship_addr)
+                header_data["ship_pincode"] = pin
+                header_data["ship_city"] = city
 
-            # Find pincode/city in the multiline block
-            lines = ship_addr_raw.split("\n")
-            for line in lines:
-                pin, city = extract_pincode_and_city(line)
-                if pin:
-                    header_data["ship_pincode"] = pin
-                    header_data["ship_city"] = city.strip()
-                    break
-
-        # 4. Contacts
-        if "PHONE" in row_text:
-            phone_val = row_list[4].strip()
-            if phone_val and not phone_val.startswith("+91"):
-                header_data["bill_phone"] = phone_val
-                header_data["ship_phone"] = phone_val
-
+        # Contacts & Destination
         if "COUNTRY OF FINAL DESTINATION" in row_text:
-            country = row_list[4].strip()
+            country = get_value_after_keyword(row_list, "DESTINATION")
             header_data["ship_country"] = country
             header_data["bill_country"] = country
             header_data["ship_state"] = country
             header_data["bill_state"] = country
 
-        if "EMAIL ADDRESS" in row_text:
-            header_data["bill_email"] = row_list[4].strip()
+        if "PHONE" in row_text:
+            phone = get_value_after_keyword(row_list, "PHONE")
+            # Filter out your company internal numbers if they are caught
+            if phone and not any(x in phone for x in ["9873776819", "7229032443"]):
+                header_data["ship_phone"] = phone
+                header_data["bill_phone"] = phone
 
-    # 5. Item Extraction (Columns: 3=Style, 6=Qty, 7=Rate)
+        if "EMAIL ADDRESS" in row_text:
+            email = get_value_after_keyword(row_list, "EMAIL ADDRESS")
+            if email and "HAIRDRAMACOMPANY" not in email.upper():
+                header_data["bill_email"] = email
+
+    # 2. Dynamic Item Column Mapping
     item_header_idx = None
+    col_map = {}
+
     for i, row in text_matrix.iterrows():
-        if "STYLE NO" in " ".join(row).upper():
+        row_upper = [str(cell).upper() for cell in row.tolist()]
+        if "STYLE NO" in " ".join(row_upper):
             item_header_idx = i
+            # Identify which column index holds which data
+            for idx, cell in enumerate(row_upper):
+                if "STYLE" in cell: col_map["style"] = idx
+                if "QTY" in cell: col_map["qty"] = idx
+                if "RATE" in cell: col_map["rate"] = idx
+                if "DESCRIPTION" in cell: col_map["desc"] = idx
+                if "HSN" in cell: col_map["hsn"] = idx
             break
 
+    # 3. Extraction using the Dynamic Map
     if item_header_idx is not None:
         for i in range(item_header_idx + 1, len(text_matrix)):
             row_vals = text_matrix.iloc[i].tolist()
-            style_no = str(row_vals[3]).strip()
+            
+            # Use map with fallback to your original indices if map fails
+            style_idx = col_map.get("style", 3)
+            style_no = str(row_vals[style_idx]).strip()
 
-            if (
-                not style_no
-                or style_no.lower() in ["nan", ""]
-                or "TOTAL" in style_no.upper()
-            ):
+            if not style_no or style_no.lower() in ["nan", ""] or "TOTAL" in style_no.upper():
                 continue
 
             try:
-                qty = int(float(str(row_vals[6]).strip()))
-                # Strip Euro symbol for calculation
-                rate_raw = str(row_vals[7]).replace("€", "").replace(",", "").strip()
+                qty = int(float(str(row_vals[col_map.get("qty", 6)]).strip()))
+                rate_raw = str(row_vals[col_map.get("rate", 7)]).replace("€", "").replace(",", "").strip()
                 rate = float(rate_raw)
 
-                items.append(
-                    {
-                        "style_no": style_no,
-                        "description": str(row_vals[2]).strip(),
-                        "hsn": str(row_vals[5]).strip(),
-                        "qty": qty,
-                        "rate": rate,
-                        "amount": qty * rate,
-                    }
-                )
+                items.append({
+                    "style_no": style_no,
+                    "description": str(row_vals[col_map.get("desc", 2)]).strip(),
+                    "hsn": str(row_vals[col_map.get("hsn", 5)]).strip(),
+                    "qty": qty,
+                    "rate": rate,
+                    "amount": qty * rate,
+                })
             except:
                 continue
 

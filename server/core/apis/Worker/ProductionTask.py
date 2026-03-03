@@ -15,6 +15,7 @@ from sqlalchemy.orm import joinedload
 from datetime import datetime
 from core.models.Worker.TaskSession import TaskSession
 from sqlalchemy import func
+from core.models.Worker.ProductionRemarks import ProductionRemark
 
 
 Production_Task_Routes = Blueprint("ProductionTaskRoutes", __name__)
@@ -293,3 +294,160 @@ def get_admin_tasks(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@Production_Task_Routes.route("/sku-remarks/<int:sku_id>", methods=["GET", "POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
+def handle_remarks(user_id, user_role, sku_id):
+    try:
+        # Check if the SKU exists before proceeding
+        product = Product.query.get(sku_id)
+        if not product:
+            return APIResponse.respond({"message": f"SKU with ID {sku_id} not found"}, 404)
+
+        if request.method == "GET":
+            t_id = request.args.get("ticket_id")
+            
+            # Using joinedload for 'author' to make the query faster (avoids N+1)
+            query = ProductionRemark.query.options(joinedload(ProductionRemark.author)).filter_by(sku_id=sku_id)
+            
+            if t_id:
+                # Filter for ticket-specific OR general remarks
+                query = query.filter((ProductionRemark.ticket_id == t_id) | (ProductionRemark.ticket_id == None))
+            
+            remarks = query.order_by(ProductionRemark.created_at.desc()).all()
+            
+            result = [{
+                "id": r.id,
+                "remark": r.remark,
+                "is_general": r.ticket_id is None,
+                "ticket_id": r.ticket_id,
+                "author": r.author.name or r.author.email if r.author else "System",
+                "created_at": r.created_at.strftime("%b %d, %Y %H:%M") # Full date for clarity
+            } for r in remarks]
+
+            
+            
+            return APIResponse.respond(result, 200)
+
+        if request.method == "POST":
+            data = request.get_json()
+            if not data:
+                return APIResponse.respond({"message": "No input data provided"}, 400)
+
+            remark_text = data.get("remark", "").strip()
+            target_ticket = data.get("ticket_id") 
+
+            if not remark_text:
+                return APIResponse.respond({"message": "Remark text is required and cannot be empty"}, 400)
+
+            # Optional: Validate Ticket existence if target_ticket is provided
+            if target_ticket:
+                ticket_exists = Ticket.query.filter_by(project_id=target_ticket).first()
+                if not ticket_exists:
+                    return APIResponse.respond({"message": f"Ticket ID {target_ticket} not found"}, 404)
+
+            new_entry = ProductionRemark(
+                sku_id=sku_id,
+                ticket_id=target_ticket,
+                created_by=user_id,
+                remark=remark_text
+            )
+            
+            db.session.add(new_entry)
+            print(f"Adding new remark: {new_entry.created_by}")
+            db.session.commit()
+            
+            return APIResponse.respond({"message": "Remark saved successfully"}, 201) # 201 Created
+
+    except Exception as e:
+        db.session.rollback()
+        # Log the error for internal tracking
+        print(f"Error in handle_remarks: {str(e)}")
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@Production_Task_Routes.route("/worker/add-task-remark/<int:task_id>", methods=["POST"])
+@check_jwt
+@role_required([13]) 
+def add_worker_task_remark(user_id, user_role, task_id):
+    try:
+        data = request.get_json()
+        remark_text = data.get("remark", "").strip()
+        print("worker remark data", data)
+
+        if not remark_text:
+            return APIResponse.respond({"message": "Remark cannot be empty"}, 400)
+
+        # 1. Verify the task belongs to this worker and get SKU/Ticket details
+        task = ProductionTask.query.filter_by(id=task_id, worker_id=user_id).first()
+        if not task:
+            return APIResponse.respond({"message": "Task not found or access denied"}, 404)
+
+        # 2. Add to the central ProductionRemark table for Manager visibility
+        new_remark = ProductionRemark(
+            sku_id=task.sku_id,
+            ticket_id=task.ticket_id,
+            created_by=user_id,
+            remark=f"[Worker Note]: {remark_text}"
+        )
+        db.session.add(new_remark)
+
+        # 3. Update the latest active session with this note (Optional/Traceability)
+        active_session = TaskSession.query.filter_by(
+            task_id=task_id, 
+            worker_id=user_id, 
+            status='active'
+        ).first()
+        
+        if active_session:
+            active_session.worker_remarks = remark_text
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Remark synced to production log"}, 201)
+
+    except Exception as e:
+        db.session.rollback()
+        print(f"Worker Remark Error: {str(e)}")
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@Production_Task_Routes.route("/sku-allocation-details/<int:sku_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 4]) # Admin / Dev / Production Manager
+def get_sku_allocation_details(user_id, user_role, sku_id):
+    try:
+        # 1. Fetch all production tasks for this specific SKU
+        # We include 'worker' and 'ticket' to show full context in the hover popup
+        tasks = ProductionTask.query.filter_by(sku_id=sku_id).options(
+            joinedload(ProductionTask.worker),
+            joinedload(ProductionTask.ticket)
+        ).order_by(ProductionTask.created_at.desc()).all()
+
+        if not tasks:
+            return APIResponse.respond([], 200)
+
+        result = []
+        for task in tasks:
+            result.append({
+                "task_id": task.id,
+                "worker_name": task.worker.name if task.worker else "Unknown",
+                "ticket_id": task.ticket_id,
+                "ticket_name": task.ticket.project_name if task.ticket else "General",
+                "assigned_qty": task.assigned_qty,
+                "completed_qty": task.completed_qty or 0,
+                "status": task.status,
+                "assigned_date": task.created_at.strftime("%d %b, %Y"), # e.g., 27 Feb, 2026
+                "is_active": task.status in ['assigned', 'in_progress']
+            })
+
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        print(f"Worker Remark Error: {str(e)}")
+        return HDCoError.server_error(rollback_db=True, error=e)      
