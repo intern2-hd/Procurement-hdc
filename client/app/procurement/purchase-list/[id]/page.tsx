@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { PurchaseListService, ProductsService } from "@/middleware";
+import useStore from "@/stores/authStore";
 import { withAuth } from "@/components/auth/withAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -44,7 +45,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatCustomDate } from "@/lib/utils";
-import useStore from "@/stores/authStore";
 import {
   Dialog,
   DialogContent,
@@ -74,6 +74,9 @@ function PurchaseListDetailPage() {
     reason: "",
     location: "",
   });
+  const [searchQuery, setSearchQuery] = useState("");
+  const userId = useStore((state) => state.user?.id);
+  const canApprove = [11, 203].includes(userId || 0);
 
   const {
     globalMRType,
@@ -146,6 +149,49 @@ function PurchaseListDetailPage() {
     }
   };
 
+  const filteredViewItems = useMemo(() => {
+    if (!list?.items) return [];
+    if (!searchQuery.trim()) return list.items;
+    const query = searchQuery.toLowerCase();
+    return list.items.filter(
+      (item: any) =>
+        (item.sku || "").toLowerCase().includes(query) ||
+        (item.product_name || "").toLowerCase().includes(query),
+    );
+  }, [list?.items, searchQuery]);
+
+  const filteredEditItems = useMemo(() => {
+    if (!isEditing) return [];
+
+    // Always include originalIndex so that handlers work correctly
+    const indexedItems = editItems.map((item, originalIndex) => ({
+      ...item,
+      originalIndex,
+    }));
+
+    if (!searchQuery.trim()) return indexedItems;
+
+    const query = searchQuery.toLowerCase();
+    return indexedItems.filter((item: any) => {
+      const productName = globalSkus.find((s) => s.sku === item.sku)?.name || "";
+      return (
+        (item.sku || "").toLowerCase().includes(query) ||
+        productName.toLowerCase().includes(query)
+      );
+    });
+  }, [editItems, searchQuery, isEditing, globalSkus]);
+
+  const duplicateSkus = useMemo(() => {
+    if (!isEditing) return new Set();
+    const seen = new Set();
+    const duplicates = new Set();
+    editItems.forEach((item) => {
+      if (item.sku && seen.has(item.sku)) duplicates.add(item.sku);
+      seen.add(item.sku);
+    });
+    return duplicates;
+  }, [editItems, isEditing]);
+
   const startEditing = async () => {
     await fetchDropdowns();
     setEditMetadata({
@@ -173,8 +219,14 @@ function PurchaseListDetailPage() {
       toast.error("List must have at least one item");
       return;
     }
-    if (editItems.some((i) => !i.sku || i.qty <= 0)) {
+    if (editItems.some((i: any) => !i.sku || i.qty <= 0)) {
       toast.error("All items must have a valid SKU and quantity");
+      return;
+    }
+
+    const uniqueSkus = new Set(editItems.map((i: any) => i.sku).filter(Boolean));
+    if (uniqueSkus.size !== editItems.filter((i: any) => i.sku).length) {
+      toast.error("Duplicate SKUs are not allowed in the same list");
       return;
     }
 
@@ -357,7 +409,7 @@ function PurchaseListDetailPage() {
                         <Pencil className="h-4 w-4 mr-2" /> Edit List
                       </Button>
                     )}
-                    {[1, 2, 7, 10].includes(userRole as number) && (
+                    {([7].includes(userRole as number) || canApprove) && (
                       <Button
                         onClick={handleApprove}
                         disabled={isApproving}
@@ -382,13 +434,15 @@ function PurchaseListDetailPage() {
                     >
                       <ShoppingBasket className="h-4 w-4 mr-2" /> Go Shopping
                     </Button>
-                    <Button
-                      onClick={handleShare}
-                      variant="outline"
-                      className="border-blue-200 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 shadow-sm"
-                    >
-                      <Share2 className="h-4 w-4 mr-2" /> Share Link
-                    </Button>
+                    {canApprove && (
+                      <Button
+                        onClick={handleShare}
+                        variant="outline"
+                        className="border-blue-200 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 shadow-sm"
+                      >
+                        <Share2 className="h-4 w-4 mr-2" /> Share Link
+                      </Button>
+                    )}
                   </>
                 )}
 
@@ -563,6 +617,29 @@ function PurchaseListDetailPage() {
               </Button>
             )}
           </div>
+
+          {/* Search Bar */}
+          <div className="p-4 border-b bg-muted/10">
+            <div className="relative max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search items by SKU or Name..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-10 h-10 bg-background"
+              />
+              {searchQuery && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 hover:bg-transparent"
+                >
+                  <X className="h-4 w-4 text-muted-foreground" />
+                </Button>
+              )}
+            </div>
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -579,10 +656,11 @@ function PurchaseListDetailPage() {
             </TableHeader>
             <TableBody>
               {isEditing
-                ? editItems.map((item, index) => {
+                ? filteredEditItems.map((item, idx) => {
+                    const originalIndex = (item as any).originalIndex;
                     const imageUrl = skuToImage[item.sku];
                     return (
-                      <TableRow key={index}>
+                      <TableRow key={originalIndex}>
                         <TableCell>
                           <div
                             className={`h-10 w-10 rounded border bg-muted flex items-center justify-center overflow-hidden transition-all ${
@@ -604,20 +682,30 @@ function PurchaseListDetailPage() {
                           </div>
                         </TableCell>
                         <TableCell className="min-w-[200px]">
-                          <div className="flex items-center gap-2">
-                            <OptimizedCombobox
-                              options={skuOptions}
-                              value={item.sku}
-                              onChange={(val) =>
-                                handleItemChange(index, "sku", val)
-                              }
-                              placeholder={
-                                isFetchingDropdowns ? "Loading..." : "Search SKU..."
-                              }
-                              disabled={isFetchingDropdowns}
-                            />
-                            {isFetchingDropdowns && (
-                              <Loader2 className="h-3 w-3 animate-spin" />
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center gap-2">
+                              <OptimizedCombobox
+                                options={skuOptions}
+                                value={item.sku}
+                                onChange={(val) =>
+                                  handleItemChange(originalIndex, "sku", val)
+                                }
+                                placeholder={
+                                  isFetchingDropdowns
+                                    ? "Loading..."
+                                    : "Search SKU..."
+                                }
+                                disabled={isFetchingDropdowns}
+                              />
+                              {isFetchingDropdowns && (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              )}
+                            </div>
+                            {duplicateSkus.has(item.sku) && (
+                              <span className="text-[10px] font-bold text-red-500 uppercase flex items-center gap-1 mt-0.5">
+                                <span className="h-1 w-1 rounded-full bg-red-500 animate-pulse" />
+                                Product already added
+                              </span>
                             )}
                           </div>
                         </TableCell>
@@ -633,7 +721,11 @@ function PurchaseListDetailPage() {
                               type="number"
                               value={item.qty}
                               onChange={(e) =>
-                                handleItemChange(index, "qty", e.target.value)
+                                handleItemChange(
+                                  originalIndex,
+                                  "qty",
+                                  e.target.value,
+                                )
                               }
                               className="w-20 text-right font-bold"
                               min="1"
@@ -647,7 +739,7 @@ function PurchaseListDetailPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => handleRemoveItem(index)}
+                            onClick={() => handleRemoveItem(originalIndex)}
                             disabled={editItems.length === 1}
                             className="text-red-500 hover:text-red-700 hover:bg-red-50"
                           >
@@ -657,7 +749,7 @@ function PurchaseListDetailPage() {
                       </TableRow>
                     );
                   })
-                : list.items?.map((item: any) => {
+                : filteredViewItems?.map((item: any) => {
                     const remains = item.requested_qty - item.purchased_qty;
                     return (
                       <TableRow key={item.id}>

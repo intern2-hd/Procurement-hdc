@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { PurchaseListService } from "@/middleware";
+import useStore from "@/stores/authStore";
 import { withAuth } from "@/components/auth/withAuth";
 import {
   Table,
@@ -25,6 +26,8 @@ function PurchaseListPage() {
   const [processingListId, setProcessingListId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("pending");
+  const userId = useStore((state) => state.user?.id);
+  const canApprove = [11, 203].includes(userId || 0);
 
   const filteredLists = useMemo(() => {
     return lists.filter((list) => {
@@ -224,15 +227,17 @@ function PurchaseListPage() {
                           >
                             <ShoppingBasket className="h-4 w-4" />
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            title="Copy Share Link"
-                            onClick={() => handleGenerateToken(list.id)}
-                            className="h-8 w-8 text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-900/20"
-                          >
-                            <Share2 className="h-4 w-4" />
-                          </Button>
+                          {canApprove && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              title="Copy Share Link"
+                              onClick={() => handleGenerateToken(list.id)}
+                              className="h-8 w-8 text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                            >
+                              <Share2 className="h-4 w-4" />
+                            </Button>
+                          )}
                         </>
                       )}
                     </div>

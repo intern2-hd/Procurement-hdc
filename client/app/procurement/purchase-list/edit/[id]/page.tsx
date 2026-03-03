@@ -41,7 +41,18 @@ const purchaseListSchema = z.object({
         uom: z.string().optional(),
       }),
     )
-    .min(1, "At least one item is required"),
+    .min(1, "At least one item is required")
+    .superRefine((items, ctx) => {
+      const skus = items.map((i) => i.sku).filter(Boolean);
+      const uniqueSkus = new Set(skus);
+      if (uniqueSkus.size !== skus.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Duplicate SKUs are not allowed",
+          path: [],
+        });
+      }
+    }),
 });
 
 type PurchaseListFormValues = z.infer<typeof purchaseListSchema>;
@@ -135,6 +146,18 @@ function EditPurchaseListPage() {
     });
     return map;
   }, [globalSkus]);
+
+  const duplicateSkus = useMemo(() => {
+    const items = form.watch("items") || [];
+    const skus = items.map((i) => i.sku).filter(Boolean);
+    const seen = new Set();
+    const duplicates = new Set();
+    skus.forEach((sku) => {
+      if (seen.has(sku)) duplicates.add(sku);
+      seen.add(sku);
+    });
+    return duplicates;
+  }, [form.watch("items")]);
 
   async function onSubmit(values: PurchaseListFormValues) {
     setIsSubmitting(true);
@@ -290,6 +313,12 @@ function EditPurchaseListPage() {
                             }}
                             placeholder="Select SKU"
                           />
+                          {duplicateSkus.has(field.value) && (
+                            <p className="text-[10px] font-bold text-red-500 mt-1 uppercase tracking-tight flex items-center gap-1">
+                              <span className="h-1 w-1 rounded-full bg-red-500 animate-pulse" />
+                              Product already added
+                            </p>
+                          )}
                           <FormMessage />
                         </FormItem>
                       )}
