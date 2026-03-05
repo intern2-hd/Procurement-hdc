@@ -371,7 +371,7 @@ def get_sku_list(u_id, u_role):
         return HDCoError.server_error(False, e)
 
 
-@issue_resources.route("/send-issues-digest", methods=["POST"])
+@issue_resources.route("/send-issues-digest", methods=["POST"], strict_slashes=False)
 @api_key_required
 def send_issues_digest_api():
     """
@@ -582,7 +582,9 @@ def send_issues_digest_api():
         return HDCoError.server_error(False, e)
 
 
-@issue_resources.route("/direct-sync-image-issues", methods=["POST"])
+@issue_resources.route(
+    "/direct-sync-image-issues", methods=["POST"], strict_slashes=False
+)
 @api_key_required
 def direct_sync_image_issues_route():
     return _execute_sync()
