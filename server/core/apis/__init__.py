@@ -129,5 +129,5 @@ ALL_API_ROUTES = [
     (Production_Task_Routes, "/worker/productionTask"),
     (packing_resources, "/warehouse/packing"),
     (purchase_list_resources, "/purchase-list"),
-    (issue_resources, "/api/issues"),
+    (issue_resources, "/issues"),
 ]
