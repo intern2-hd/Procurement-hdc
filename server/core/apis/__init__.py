@@ -72,6 +72,7 @@ from core.apis.project.Export_Order import Export_Order_File_Processing
 from core.apis.Worker.ProductionTask import Production_Task_Routes
 from core.apis.warehouse.packing_resources import packing_resources
 from core.apis.purchase_list.purchase_list import purchase_list_resources
+from core.apis.issue.issue_resources import issue_resources
 
 
 ALL_API_ROUTES = [
@@ -128,4 +129,5 @@ ALL_API_ROUTES = [
     (Production_Task_Routes, "/worker/productionTask"),
     (packing_resources, "/warehouse/packing"),
     (purchase_list_resources, "/purchase-list"),
+    (issue_resources, "/api/issues"),
 ]

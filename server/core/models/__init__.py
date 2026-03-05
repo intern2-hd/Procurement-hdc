@@ -6,3 +6,4 @@ from .app_settings import AppSettings
 from .Project import *
 from .warehouse.packing import PackingOrder, PackingOrderItem
 from .purchase_list.purchase_list import *
+from .issue import *
