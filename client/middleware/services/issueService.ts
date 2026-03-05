@@ -14,7 +14,7 @@ export class IssueService {
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/api/issues/",
+      url: "/issues/",
       query: params,
       errors: {
         500: `Internal server error.`,
@@ -30,7 +30,7 @@ export class IssueService {
   public static getStats(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/api/issues/stats",
+      url: "/issues/stats",
       errors: {
         500: `Internal server error.`,
       },
@@ -50,7 +50,7 @@ export class IssueService {
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
-      url: "/api/issues/batch-update",
+      url: "/issues/batch-update",
       body: body,
       errors: {
         500: `Internal server error.`,
@@ -71,7 +71,7 @@ export class IssueService {
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
-      url: "/api/issues/",
+      url: "/issues/",
       body: body,
       errors: {
         500: `Internal server error.`,
@@ -92,7 +92,7 @@ export class IssueService {
   public static getSkus(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/api/issues/skus",
+      url: "/issues/skus",
       errors: {
         500: `Internal server error.`,
       },
@@ -107,7 +107,7 @@ export class IssueService {
   public static syncImageIssues(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
-      url: "/api/issues/sync-image-issues",
+      url: "/issues/sync-image-issues",
       errors: {
         500: `Internal server error.`,
       },

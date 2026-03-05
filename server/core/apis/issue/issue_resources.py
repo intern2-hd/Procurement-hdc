@@ -17,17 +17,23 @@ from core.libs.helpers import get_ist_now_datetime, setup_mail
 issue_resources = Blueprint("issue_resources", __name__)
 
 
+# @issue_resources.route("/sync-image-issues", methods=["POST"], strict_slashes=False)
+
+# @check_jwt
+# @role_required([1, 2, 7, 10])
+# def sync_image_issues(user_id, user_role):
+#     return _execute_sync()
+
+
 @issue_resources.route(
-    "/direct-sync-image-issues", methods=["GET", "POST"], strict_slashes=False
+    "/direct-sync-image-issues", methods=["POST"], strict_slashes=False
 )
 @api_key_required
 def direct_sync_image_issues_route():
     return _execute_sync()
 
 
-@issue_resources.route(
-    "/send-issues-digest", methods=["GET", "POST"], strict_slashes=False
-)
+@issue_resources.route("/send-issues-digest", methods=["POST"], strict_slashes=False)
 @api_key_required
 def send_issues_digest_api():
     """
