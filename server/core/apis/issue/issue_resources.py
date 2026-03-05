@@ -17,6 +17,229 @@ from core.libs.helpers import get_ist_now_datetime, setup_mail
 issue_resources = Blueprint("issue_resources", __name__)
 
 
+@issue_resources.route(
+    "/direct-sync-image-issues", methods=["GET", "POST"], strict_slashes=False
+)
+@api_key_required
+def direct_sync_image_issues_route():
+    return _execute_sync()
+
+
+@issue_resources.route(
+    "/send-issues-digest", methods=["GET", "POST"], strict_slashes=False
+)
+@api_key_required
+def send_issues_digest_api():
+    """
+    Sends an email digest of issues.
+    Table 1: Unresolved issues (All time backlog + highlight last 7 days?)
+    Table 2: Resolved issues in last 7 days.
+    """
+    try:
+        now = get_ist_now_datetime()
+        seven_days_ago = now - timedelta(days=7)
+
+        # 1. Fetch Data
+        unresolved_issues = (
+            Issue.query.filter(
+                Issue.status.in_([IssueStatus.OPEN, IssueStatus.IN_PROGRESS])
+            )
+            .order_by(Issue.priority.asc(), Issue.created_at.asc())
+            .all()
+        )
+
+        resolved_last_7 = (
+            Issue.query.filter(
+                Issue.status == IssueStatus.RESOLVED,
+                Issue.resolved_at >= seven_days_ago,
+            )
+            .order_by(Issue.resolved_at.desc())
+            .all()
+        )
+
+        total_unresolved = len(unresolved_issues)
+
+        # 2. Build HTML Body
+        html_body = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
+            <div style="max-width: 900px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px; background-color: #f9f9f9;">
+                <h2 style="color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px;">Issues Digest Report</h2>
+                <p style="font-size: 14px; color: #7f8c8d;">Generated on: {now.strftime('%d-%m-%Y %H:%M')}</p>
+
+                <div style="background-color: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); margin-bottom: 30px;">
+                    <h3 style="color: #e74c3c; margin-top: 0;">1. Open & In-Progress Issues (Total: {total_unresolved})</h3>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+                        <thead>
+                            <tr style="background-color: #34495e; color: #fff; text-align: left;">
+                                <th style="padding: 10px; border: 1px solid #ddd;">ID</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Type</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">SKU</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Description</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Assigned To</th>
+                                <th style="padding: 10px; border: 1px solid #ddd; text-align: center;">Reps</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Status</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Priority</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Raised</th>
+                                <th style="padding: 10px; border: 1px solid #ddd; text-align: center;">Age (Days)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+        """
+
+        if not unresolved_issues:
+            html_body += '<tr><td colspan="10" style="padding: 20px; text-align: center; color: #7f8c8d;">No unresolved issues found. Great job!</td></tr>'
+        else:
+            for issue in unresolved_issues:
+                days_ago = (now - issue.created_at).days
+                row_bg = "#fff"
+                if days_ago >= 7:
+                    row_bg = "#fff5f5"  # Highlight stale issues
+
+                owner_name = (
+                    issue.owner.name
+                    if issue.owner and issue.owner.name
+                    else (
+                        issue.owner.email.split("@")[0]
+                        if issue.owner and issue.owner.email
+                        else "Unassigned"
+                    )
+                )
+
+                priority_color = "#333"
+                if issue.priority == IssuePriority.URGENT:
+                    priority_color = "#c0392b; font-weight: bold;"
+                elif issue.priority == IssuePriority.HIGH:
+                    priority_color = "#d35400;"
+
+                html_body += f"""
+                            <tr style="background-color: {row_bg};">
+                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">#{issue.id}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.issue_type}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace;">{issue.reference_id}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.description or '-'}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{owner_name}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">{issue.report_count}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;"><span style="text-transform: capitalize;">{issue.status.value.replace('_', ' ')}</span></td>
+                                <td style="padding: 8px; border: 1px solid #ddd; color: {priority_color}">{issue.priority.value.upper()}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.created_at.strftime('%d-%m-%Y')}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd; text-align: center; font-weight: bold;">{days_ago}</td>
+                            </tr>
+                """
+
+        html_body += f"""
+                        </tbody>
+                    </table>
+                </div>
+
+                <div style="background-color: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+                    <h3 style="color: #27ae60; margin-top: 0;">2. Recently Resolved (Last 7 Days: {len(resolved_last_7)})</h3>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+                        <thead>
+                            <tr style="background-color: #2ecc71; color: #fff; text-align: left;">
+                                <th style="padding: 10px; border: 1px solid #ddd;">ID</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Type</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">SKU</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Resolved By</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Raised</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Resolved</th>
+                                <th style="padding: 10px; border: 1px solid #ddd;">Priority</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+        """
+
+        if not resolved_last_7:
+            html_body += '<tr><td colspan="7" style="padding: 20px; text-align: center; color: #7f8c8d;">No issues resolved in the last 7 days.</td></tr>'
+        else:
+            for issue in resolved_last_7:
+                owner_name = (
+                    issue.owner.name
+                    if issue.owner and issue.owner.name
+                    else (
+                        issue.owner.email.split("@")[0]
+                        if issue.owner and issue.owner.email
+                        else "System"
+                    )
+                )
+                html_body += f"""
+                            <tr>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">#{issue.id}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.issue_type}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace;">{issue.reference_id}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{owner_name}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.created_at.strftime('%d-%m-%Y')}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.resolved_at.strftime('%d-%m-%Y') if issue.resolved_at else '-'}</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.priority.value.upper()}</td>
+                            </tr>
+                """
+
+        html_body += """
+                        </tbody>
+                    </table>
+                </div>
+
+                <p style="margin-top: 30px; font-size: 12px; color: #95a5a6; text-align: center;">
+                    This is an automated system report from the HairDrama Technical Dashboard.
+                </p>
+            </div>
+        </body>
+        </html>
+        """
+
+        # 3. Send Email
+        mail = setup_mail()
+        recipient_main = [
+            "shiva@hairdramacompany.com",
+            "shweta.sharma@hairdramacompany.com",
+            "kusum.chauhan@hairdramacompany.com",
+            "Preksha@hairdramacompany.com",
+            "dharmendra.kumar@infotelgroup.in",
+            "bhaskar@hairdramacompany.com",
+            "Abhishek@hairdramacompany.com",
+            "sanket@hairdramacompany.com",
+            "mitva.shah@hairdramacompany.com",
+            "sohan.lal@hairdramacompany.com",
+            "aarti@hairdramacompany.com",
+            "varun.sahal1@hairdramacompany.com",
+            "priyanka@hairdramacompany.com",
+            "chintan.bhatt@sharesquare.ae",
+            "inder@hairdramacompany.com",
+            "nagji@hairdramacompany.com",
+            "deven.panchal@hairdramacompany.com",
+            "shubhangin.mehta@hairdramacompany.com",
+            "tulsiram.prajapat@hairdramacompany.com",
+            "megha.mohandas@infotelgroup.in",
+            "manali@hairdramacompany.com",
+            "veerendra.kumar@hairdramacompany.com",
+            "divya.wattal@hairdramacompany.com",
+            "sandhya@hairdramacompany.com",
+        ]
+        cc_list = ["vivek.pawar@hairdramacompany.com"]
+        # recipient_main = ["shiva@hairdramacompany.com"]
+        # cc_list = ["shiva@hairdramacompany.com"]
+
+        msg = Message(
+            subject=f"🔍 Issue Tracker Digest: {total_unresolved} Pending | {len(resolved_last_7)} Resolved",
+            recipients=recipient_main,
+            cc=cc_list,
+            html=html_body,
+        )
+
+        mail.send(msg)
+        return APIResponse.respond(
+            {
+                "message": "Digest email sent successfully",
+                "unresolved": total_unresolved,
+                "resolved": len(resolved_last_7),
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(False, e)
+
+
 @issue_resources.route("/", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -369,225 +592,6 @@ def get_sku_list(u_id, u_role):
         return APIResponse.respond([{"id": r.id, "sku": r.sku} for r in results], 200)
     except Exception as e:
         return HDCoError.server_error(False, e)
-
-
-@issue_resources.route("/send-issues-digest", methods=["POST"], strict_slashes=False)
-@api_key_required
-def send_issues_digest_api():
-    """
-    Sends an email digest of issues.
-    Table 1: Unresolved issues (All time backlog + highlight last 7 days?)
-    Table 2: Resolved issues in last 7 days.
-    """
-    try:
-        now = get_ist_now_datetime()
-        seven_days_ago = now - timedelta(days=7)
-
-        # 1. Fetch Data
-        unresolved_issues = (
-            Issue.query.filter(
-                Issue.status.in_([IssueStatus.OPEN, IssueStatus.IN_PROGRESS])
-            )
-            .order_by(Issue.priority.asc(), Issue.created_at.asc())
-            .all()
-        )
-
-        resolved_last_7 = (
-            Issue.query.filter(
-                Issue.status == IssueStatus.RESOLVED,
-                Issue.resolved_at >= seven_days_ago,
-            )
-            .order_by(Issue.resolved_at.desc())
-            .all()
-        )
-
-        total_unresolved = len(unresolved_issues)
-
-        # 2. Build HTML Body
-        html_body = f"""
-        <html>
-        <body style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
-            <div style="max-width: 900px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px; background-color: #f9f9f9;">
-                <h2 style="color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px;">Issues Digest Report</h2>
-                <p style="font-size: 14px; color: #7f8c8d;">Generated on: {now.strftime('%d-%m-%Y %H:%M')}</p>
-
-                <div style="background-color: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); margin-bottom: 30px;">
-                    <h3 style="color: #e74c3c; margin-top: 0;">1. Open & In-Progress Issues (Total: {total_unresolved})</h3>
-                    <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
-                        <thead>
-                            <tr style="background-color: #34495e; color: #fff; text-align: left;">
-                                <th style="padding: 10px; border: 1px solid #ddd;">ID</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Type</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">SKU</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Description</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Assigned To</th>
-                                <th style="padding: 10px; border: 1px solid #ddd; text-align: center;">Reps</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Status</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Priority</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Raised</th>
-                                <th style="padding: 10px; border: 1px solid #ddd; text-align: center;">Age (Days)</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-        """
-
-        if not unresolved_issues:
-            html_body += '<tr><td colspan="10" style="padding: 20px; text-align: center; color: #7f8c8d;">No unresolved issues found. Great job!</td></tr>'
-        else:
-            for issue in unresolved_issues:
-                days_ago = (now - issue.created_at).days
-                row_bg = "#fff"
-                if days_ago >= 7:
-                    row_bg = "#fff5f5"  # Highlight stale issues
-
-                owner_name = (
-                    issue.owner.name
-                    if issue.owner and issue.owner.name
-                    else (
-                        issue.owner.email.split("@")[0]
-                        if issue.owner and issue.owner.email
-                        else "Unassigned"
-                    )
-                )
-
-                priority_color = "#333"
-                if issue.priority == IssuePriority.URGENT:
-                    priority_color = "#c0392b; font-weight: bold;"
-                elif issue.priority == IssuePriority.HIGH:
-                    priority_color = "#d35400;"
-
-                html_body += f"""
-                            <tr style="background-color: {row_bg};">
-                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">#{issue.id}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.issue_type}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace;">{issue.reference_id}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.description or '-'}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{owner_name}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">{issue.report_count}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;"><span style="text-transform: capitalize;">{issue.status.value.replace('_', ' ')}</span></td>
-                                <td style="padding: 8px; border: 1px solid #ddd; color: {priority_color}">{issue.priority.value.upper()}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.created_at.strftime('%d-%m-%Y')}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd; text-align: center; font-weight: bold;">{days_ago}</td>
-                            </tr>
-                """
-
-        html_body += f"""
-                        </tbody>
-                    </table>
-                </div>
-
-                <div style="background-color: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-                    <h3 style="color: #27ae60; margin-top: 0;">2. Recently Resolved (Last 7 Days: {len(resolved_last_7)})</h3>
-                    <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
-                        <thead>
-                            <tr style="background-color: #2ecc71; color: #fff; text-align: left;">
-                                <th style="padding: 10px; border: 1px solid #ddd;">ID</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Type</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">SKU</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Resolved By</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Raised</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Resolved</th>
-                                <th style="padding: 10px; border: 1px solid #ddd;">Priority</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-        """
-
-        if not resolved_last_7:
-            html_body += '<tr><td colspan="7" style="padding: 20px; text-align: center; color: #7f8c8d;">No issues resolved in the last 7 days.</td></tr>'
-        else:
-            for issue in resolved_last_7:
-                owner_name = (
-                    issue.owner.name
-                    if issue.owner and issue.owner.name
-                    else (
-                        issue.owner.email.split("@")[0]
-                        if issue.owner and issue.owner.email
-                        else "System"
-                    )
-                )
-                html_body += f"""
-                            <tr>
-                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">#{issue.id}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.issue_type}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace;">{issue.reference_id}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{owner_name}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.created_at.strftime('%d-%m-%Y')}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.resolved_at.strftime('%d-%m-%Y') if issue.resolved_at else '-'}</td>
-                                <td style="padding: 8px; border: 1px solid #ddd;">{issue.priority.value.upper()}</td>
-                            </tr>
-                """
-
-        html_body += """
-                        </tbody>
-                    </table>
-                </div>
-
-                <p style="margin-top: 30px; font-size: 12px; color: #95a5a6; text-align: center;">
-                    This is an automated system report from the HairDrama Technical Dashboard.
-                </p>
-            </div>
-        </body>
-        </html>
-        """
-
-        # 3. Send Email
-        mail = setup_mail()
-        recipient_main = [
-            "shiva@hairdramacompany.com",
-            "shweta.sharma@hairdramacompany.com",
-            "kusum.chauhan@hairdramacompany.com",
-            "Preksha@hairdramacompany.com",
-            "dharmendra.kumar@infotelgroup.in",
-            "bhaskar@hairdramacompany.com",
-            "Abhishek@hairdramacompany.com",
-            "sanket@hairdramacompany.com",
-            "mitva.shah@hairdramacompany.com",
-            "sohan.lal@hairdramacompany.com",
-            "aarti@hairdramacompany.com",
-            "varun.sahal1@hairdramacompany.com",
-            "priyanka@hairdramacompany.com",
-            "chintan.bhatt@sharesquare.ae",
-            "inder@hairdramacompany.com",
-            "nagji@hairdramacompany.com",
-            "deven.panchal@hairdramacompany.com",
-            "shubhangin.mehta@hairdramacompany.com",
-            "tulsiram.prajapat@hairdramacompany.com",
-            "megha.mohandas@infotelgroup.in",
-            "manali@hairdramacompany.com",
-            "veerendra.kumar@hairdramacompany.com",
-            "divya.wattal@hairdramacompany.com",
-            "sandhya@hairdramacompany.com",
-        ]
-        cc_list = ["vivek.pawar@hairdramacompany.com"]
-
-        msg = Message(
-            subject=f"🔍 Issue Tracker Digest: {total_unresolved} Pending | {len(resolved_last_7)} Resolved",
-            recipients=recipient_main,
-            cc=cc_list,
-            html=html_body,
-        )
-
-        mail.send(msg)
-        return APIResponse.respond(
-            {
-                "message": "Digest email sent successfully",
-                "unresolved": total_unresolved,
-                "resolved": len(resolved_last_7),
-            },
-            200,
-        )
-
-    except Exception as e:
-        return HDCoError.server_error(False, e)
-
-
-@issue_resources.route(
-    "/direct-sync-image-issues", methods=["POST"], strict_slashes=False
-)
-@api_key_required
-def direct_sync_image_issues_route():
-    return _execute_sync()
 
 
 # @issue_resources.route("/sync-image-issues", methods=["POST"])
