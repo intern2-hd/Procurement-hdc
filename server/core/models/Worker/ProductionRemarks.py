@@ -15,6 +15,13 @@ class ProductionRemark(db.Model):
     remark = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now, index=True)
 
+    # 🟢 Priority: urgent, medium, low
+    priority = db.Column(db.String(20), default="medium", index=True,nullable=True) 
+    
+    # 🟢 Work Type: maintenance, customization, production, sampling
+    work_type = db.Column(db.String(50), default="production", index=True,nullable=True)
+    
+
     # Relationships
     author = db.relationship("User")
 

@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { 
   Send, Users, X, UserPlus, Info, 
-  CheckCircle2, Search, Briefcase 
+  CheckCircle2, Search, Briefcase ,Zap
 } from "lucide-react";
 import { ProductionTaskServices } from "@/middleware/services/worker-tasks/productionTaskServices";
 import { toast } from "sonner";
@@ -24,9 +24,16 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
   const [workerSearch, setWorkerSearch] = useState(""); // 🔍 Worker Search State
   const [draftSkus, setDraftSkus] = useState<any[]>([]);
 
+
+  const [priority, setPriority] = useState<"urgent" | "medium" | "low">("medium");
+  const [workType, setWorkType] = useState<string>("production");
+
   useEffect(() => {
     if (isOpen && selectedSkus.length > 0) {
       setDraftSkus([...selectedSkus]);
+      setPriority("medium"); // Reset to default
+      setWorkType("production");
+      
       const initial: Record<number, string> = {};
       selectedSkus.forEach((sku: any) => {
         initial[sku.sku_id] = ""; 
@@ -73,7 +80,10 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
       const allocationPromises = selectedWorkerIds.map(wId => {
         const payload = {
           worker_id: parseInt(wId),
-          tasks: taskItems
+          tasks: taskItems,
+          work_type: workType,   // 🟢 PASSING TO BACKEND
+          priority: priority,
+          
         };
         return ProductionTaskServices.createProductionTask(payload);
       });
@@ -176,6 +186,52 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
                 );
               })}
             </div>
+          </div>
+
+          <div className="space-y-4 animate-in fade-in slide-in-from-top-4 duration-500">
+             <label className="text-[11px] font-black uppercase text-slate-400 tracking-widest flex items-center gap-2">
+                <div className="h-4 w-1 bg-amber-500 rounded-full" />
+                2. Configuration & Priority
+             </label>
+
+             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Priority Selection */}
+                <div className="space-y-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase ml-1">Task Priority</span>
+                  <div className="flex bg-slate-100 p-1 rounded-2xl gap-1">
+                    {(['low', 'medium', 'urgent'] as const).map((p) => (
+                      <button
+                        key={p}
+                        onClick={() => setPriority(p)}
+                        className={`flex-1 py-2 px-3 rounded-xl text-[10px] font-black uppercase transition-all flex items-center justify-center gap-1.5 ${
+                          priority === p 
+                            ? p === 'urgent' ? 'bg-red-600 text-white shadow-lg' : 'bg-slate-900 text-white shadow-lg'
+                            : 'text-slate-500 hover:bg-slate-200'
+                        }`}
+                      >
+                        {p === 'urgent' && <Zap size={12} />}
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Work Type Selection */}
+                <div className="space-y-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase ml-1">Work Classification</span>
+                  <Select value={workType} onValueChange={setWorkType}>
+                    <SelectTrigger className="h-12 border-slate-200 rounded-2xl bg-slate-50 font-bold text-slate-700 focus:ring-blue-500">
+                      <SelectValue placeholder="Select type..." />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-2xl border-slate-100">
+                      <SelectItem value="production" className="py-3 rounded-xl">Production (Standard)</SelectItem>
+                      <SelectItem value="customization" className="py-3 rounded-xl">Customization (New)</SelectItem>
+                      <SelectItem value="maintenance" className="py-3 rounded-xl">Maintenance (Fix)</SelectItem>
+                      <SelectItem value="sampling" className="py-3 rounded-xl">Sampling (Proto)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+             </div>
           </div>
 
           {/* Section 2: SKU Workload */}

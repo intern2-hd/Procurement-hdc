@@ -76,8 +76,8 @@ export const mainNavLinks: NavLink[] = [
   {
     name: "Production-mgmt",
     url: "/worker-task-master/production-task",
-    roles: [1, 2, 3, 5, 7, 10, 4],
-  },
+    roles: [1, 2, 3, 5, 7, 10,4],
+   },
   {
     name: "Warehouse",
     url: "/warehouse/manifest",
@@ -177,13 +177,18 @@ export const productionNavLinks: NavLink[] = [
   {
     name: "Production Tasks",
     url: "/worker-task-master/production-task",
-    roles: [1, 2, 3, 5, 7, 10, 4],
+    roles: [1, 2, 7, 10,4],
   },
   {
     name: "Admin Dashboard",
     url: "/worker-task-master/production-dashboard",
-    roles: [1, 7, 10],
+    roles: [1, 7, 10,4,2],
   },
+  {
+    name: "Daily Display Board",
+    url: "/worker-task-master/production-tv-view",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  }
 ];
 
 export const warehouseNavLinks: NavLink[] = [

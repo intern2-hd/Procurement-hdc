@@ -471,9 +471,22 @@ def generate_customization_excel(user_id, user_role, ticket_id):
         addr2 = full_addr[45:90]
         state_name = ticket.shipped_to_state.state_name if ticket.shipped_to_state else ""
 
+        
+
         # 4. Process Rows
         for ts in ticket_skus:
             product = ts.sku
+
+            if product:
+                if is_promotional:
+                    price = product.cogs or 0
+                elif is_offline_order:
+                    price = product.mrp or 0
+                else:
+                    price = product.mrp or 0
+            else:
+                price = 0      
+
             
             ws.append([
                 new_file_record.external_no or "",           
@@ -502,7 +515,7 @@ def generate_customization_excel(user_id, user_role, ticket_id):
                 "",                                          
                 ts.qty or 0,                                 
                 "01",                                        
-                product.cogs if product else 0,              
+                price,              
                 "", "",                                      
                 "",               
                 "", "", "", "",                              
