@@ -77,24 +77,7 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
   /**
    * Standalone method to save remarks without changing status
    */
-  const handleSaveOnlyRemark = async () => {
-    if (!remark.trim()) return;
-    if (!task?.task_id) {
-      toast.error("System Error: Task ID missing.");
-      return;
-    }
 
-    try {
-      setIsSendingRemark(true);
-      await ProductionTaskServices.postWorkerRemark(task.task_id, remark);
-      setRemark(""); 
-      toast.success("Remark saved successfully");
-    } catch (err) {
-      toast.error("Failed to save remark.");
-    } finally {
-      setIsSendingRemark(false);
-    }
-  };
 
   // 🟢 NEW: Method to call the standalone Worker Remark API
  const handleSaveOnlyRemark = async () => {
