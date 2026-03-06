@@ -131,4 +131,23 @@ public static updateGateEntryExtra(id: number, body: any): CancelablePromise<any
     });
 }
 
+/**
+ * Updates only the remarks for a specific gate entry.
+ * @param id The ID of the gate entry
+ * @param remarks The new remarks string
+ * @returns CancelablePromise<any>
+ */
+public static updateGateEntryRemarks(id: number, remarks: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "PUT",
+        url: `/procurement/gate-entry/update-remarks/${id}`,
+        body: { remarks: remarks },
+        errors: {
+            400: "Remarks field is required",
+            404: "Gate entry not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }

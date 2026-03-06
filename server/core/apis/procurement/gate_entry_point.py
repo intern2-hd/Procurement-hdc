@@ -1108,3 +1108,44 @@ def get_all_gate_entries_report():
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
+
+
+
+@gate_entry_resource.route(
+    "/update-remarks/<int:id>", methods=["PUT"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def update_gate_entry_remarks(user_id, user_role, id):
+    try:
+        data = request.get_json() or {}
+        remarks = data.get("remarks")
+
+        # We allow empty string if they want to clear remarks, 
+        # but we check if the key exists to avoid accidental nulling
+        if "remarks" not in data:
+            return {"message": "remarks field is required"}, 400
+
+        entry = GateEntry.query.filter_by(id=id).first()
+        if not entry:
+            return {"message": "Gate entry not found"}, 404
+
+        # Update the field
+        entry.remarks = remarks
+        entry.updated_by = user_id
+
+        db.session.commit()
+
+        return {
+            "message": "Remarks updated successfully",
+            "entry": {
+                "id": entry.id,
+                "remarks": entry.remarks,
+                "updated_by": entry.updated_by,
+            },
+        }, 200
+
+    except Exception as e:
+        db.session.rollback()
+        print("Error updating remarks:", e)
+        return {"message": "Internal Server Error", "error": str(e)}, 500
