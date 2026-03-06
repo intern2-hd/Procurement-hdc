@@ -17,6 +17,10 @@ import {
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
+import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
+import { DialogFooter, DialogHeader } from "./ui/dialog";
+import { Textarea } from "./ui/textarea";
+import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
 type GateEntry = {
   id: number;
@@ -74,6 +78,41 @@ export default function GateEntryList({
 
   // 🔃 SORTING (asc / desc)
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+
+
+  // 2. Add New States for Remarks Modal
+  const [isRemarksModalOpen, setIsRemarksModalOpen] = useState(false);
+  const [selectedEntry, setSelectedEntry] = useState<GateEntry | null>(null);
+  const [tempRemarks, setTempRemarks] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+
+  // 3. Handler to open modal
+  const handleOpenRemarks = (e: React.MouseEvent, entry: GateEntry) => {
+    e.stopPropagation(); // Prevents triggering the row's router.push
+    setSelectedEntry(entry);
+    setTempRemarks(entry.remarks || entry.document_remarks || "");
+    setIsRemarksModalOpen(true);
+  };
+
+  // 4. Handler to save (You'll need to connect this to your API)
+ const handleSaveRemarks = async () => {
+  if (!selectedEntry) return;
+  setIsSaving(true);
+  
+  try {
+    // Calling the service method you just created
+    await GateEntryPointService.updateGateEntryRemarks(selectedEntry.id, tempRemarks);
+
+    // If successful:
+    setIsRemarksModalOpen(false);
+    reload(); // Refresh the list to show the new remarks
+  } catch (error: any) {
+    console.error("Failed to update remarks:", error);
+    // You could add a toast notification here
+  } finally {
+    setIsSaving(false);
+  }
+};
 
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
@@ -326,9 +365,12 @@ export default function GateEntryList({
                       </span>
                     </TableCell>
 
-                    <TableCell className="max-w-[240px] truncate">
-                      {e.remarks || e.document_remarks || "—"}
-                    </TableCell>
+                    <TableCell 
+        className="max-w-[240px] truncate text-blue-600 hover:underline cursor-pointer"
+        onClick={(event) => handleOpenRemarks(event, e)}
+      >
+        {e.remarks || e.document_remarks || "Add Remarks +"}
+      </TableCell>
                   </TableRow>
                 ))}
 
@@ -346,7 +388,36 @@ export default function GateEntryList({
             )}
           </TableBody>
         </Table>
+
+        <Dialog open={isRemarksModalOpen} onOpenChange={setIsRemarksModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Update Remarks</DialogTitle>
+            <p className="text-sm text-muted-foreground">
+              Entry: {selectedEntry?.gate_entry_no}
+            </p>
+          </DialogHeader>
+          <div className="py-4">
+            <Textarea
+              placeholder="Enter remarks here..."
+              value={tempRemarks}
+              onChange={(e) => setTempRemarks(e.target.value)}
+              className="min-h-[120px]"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsRemarksModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveRemarks} disabled={isSaving}>
+              {isSaving ? "Saving..." : "Save Changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       </div>
+
+
 
       {/* MOBILE CARD VIEW */}
       <div className="sm:hidden space-y-4">

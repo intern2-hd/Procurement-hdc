@@ -4,7 +4,7 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
-from flask import Blueprint, request, send_file
+from flask import Blueprint, jsonify, request, send_file
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -14,7 +14,7 @@ from core.libs import helpers
 from sqlalchemy.orm import joinedload
 from datetime import datetime
 from core.models.Worker.TaskSession import TaskSession
-from sqlalchemy import func
+from sqlalchemy import func,Date, cast
 from core.models.Worker.ProductionRemarks import ProductionRemark
 
 
@@ -30,6 +30,10 @@ def task_creation(user_id, user_role):
 
         worker_id = data.get("worker_id")
         tasks = data.get("tasks", [])
+
+        priority = data.get("priority", "medium")  # Defaults to medium if not sent
+        work_type = data.get("work_type", "production")
+
 
         if not worker_id:
             return APIResponse.respond({"error": "worker_id is required"}, 400)
@@ -48,6 +52,7 @@ def task_creation(user_id, user_role):
             ticket_id = item.get("ticket_id")  # optional
             sku_id = item.get("sku_id")
             qty = item.get("qty")
+
 
             if not sku_id or not qty:
                 return APIResponse.respond(
@@ -135,11 +140,8 @@ def task_creation(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
 def get_my_tasks(user_id, user_role):
-    """
-    Worker Dashboard Fetch:
-    Retrieves tasks for the worker and includes the current session start time for the UI timer.
-    """
     try:
+        now = datetime.now() 
         tasks = (
             db.session.query(ProductionTask)
             .options(joinedload(ProductionTask.sku)) 
@@ -154,12 +156,33 @@ def get_my_tasks(user_id, user_role):
 
         result = []
         for task in tasks:
-            # 🕵️ Find if there is an active session for this specific task
-            # This provides the 'current_session_start' needed for your Next.js timer
+            # 🕵️ Find active session for live time calculation
             active_session = db.session.query(TaskSession).filter_by(
                 task_id=task.id, 
                 worker_id=user_id, 
                 status='active'
+            ).first()
+
+            # 🕒 Calculate Effort
+            accumulated_seconds = db.session.query(
+                func.sum(TaskSession.total_seconds)
+            ).filter(TaskSession.task_id == task.id).scalar() or 0
+
+            live_effort_seconds = 0
+            if active_session:
+                live_diff = (now - active_session.start_time).total_seconds()
+                live_effort_seconds = int(live_diff)
+
+            total_seconds = int(accumulated_seconds + live_effort_seconds)
+
+            # 🟢 FETCH PRIORITY & WORK TYPE FROM ProductionRemark
+            # We match by sku_id and ticket_id as defined in your model indices
+            remark_data = db.session.query(
+                ProductionRemark.priority, 
+                ProductionRemark.work_type
+            ).filter(
+                ProductionRemark.sku_id == task.sku_id,
+                ProductionRemark.ticket_id == task.ticket_id
             ).first()
 
             result.append({
@@ -172,10 +195,14 @@ def get_my_tasks(user_id, user_role):
                 "assigned_qty": task.assigned_qty,
                 "completed_qty": task.completed_qty or 0,
                 "status": task.status,
+                # 🟢 Data from ProductionRemark with safe defaults
+                "priority": remark_data.priority if remark_data else "medium",
+                "work_type": remark_data.work_type if remark_data else "production",
                 "uom": task.sku.unit_of_measure if task.sku else "Nos",
                 "created_at": task.created_at.isoformat() if task.created_at else None,
-                # ✅ ADD THIS: Used by the frontend timer to calculate live elapsed time
                 "current_session_start": active_session.start_time.isoformat() if active_session else None,
+                "total_effort_seconds": total_seconds,
+                "total_effort_formatted": helpers.format_seconds_to_hms(total_seconds) 
             })
 
         return APIResponse.respond(result, 200)
@@ -451,3 +478,133 @@ def get_sku_allocation_details(user_id, user_role, sku_id):
         db.session.rollback()
         print(f"Worker Remark Error: {str(e)}")
         return HDCoError.server_error(rollback_db=True, error=e)      
+
+
+
+@Production_Task_Routes.route("/admin/karigar-productivity-report", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 7])
+def get_karigar_productivity_report(user_id, user_role):
+    try:
+        # Get optional filters from query params
+        target_worker = request.args.get("worker_id")
+        target_date = request.args.get("date") # Format: YYYY-MM-DD
+
+        # Core Query: Sum seconds and count tasks per worker per day
+        query = db.session.query(
+            User.name.label("karigar_name"),
+            cast(TaskSession.start_time, Date).label("work_date"),
+            func.sum(TaskSession.total_seconds).label("total_seconds"),
+            func.count(func.distinct(TaskSession.task_id)).label("tasks_started")
+        ).join(User, TaskSession.worker_id == User.id)
+
+        if target_worker:
+            query = query.filter(User.id == target_worker)
+        if target_date:
+            query = query.filter(cast(TaskSession.start_time, Date) == target_date)
+
+        # Group by Date and Worker
+        report_data = query.group_by("work_date", "karigar_name")\
+                           .order_by(db.desc("work_date")).all()
+
+        result = []
+        for r in report_data:
+            result.append({
+                "karigar": r.karigar_name,
+                "date": r.work_date.isoformat(),
+                "tasks_count": r.tasks_started,
+                "total_seconds": r.total_seconds or 0,
+                "formatted_hours": helpers.format_seconds_to_hms(r.total_seconds or 0)
+            })
+
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        
+        return HDCoError.server_error(error=e)
+
+
+
+from sqlalchemy import func
+
+@Production_Task_Routes.route("/tv-production-summary", methods=["GET"], strict_slashes=False)
+def get_tv_dashboard_data():
+    try:
+        now = datetime.now() 
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # 1. BATCH: ASSIGNED (Stays the same)
+        assigned_data = db.session.query(
+            ProductionTask.id, User.name, Product.sku, 
+            ProductionTask.assigned_qty, Product.image_url
+        ).join(User, ProductionTask.worker_id == User.id)\
+         .join(Product, ProductionTask.sku_id == Product.id)\
+         .filter(ProductionTask.status == 'assigned').all()
+
+        # 2. BATCH: IN PROGRESS (With Total Effort Calculation)
+        in_progress_query = db.session.query(
+            ProductionTask.id, 
+            User.name, 
+            Product.sku, 
+            TaskSession.start_time, 
+            Product.image_url
+        ).join(TaskSession, ProductionTask.id == TaskSession.task_id)\
+         .join(User, ProductionTask.worker_id == User.id)\
+         .join(Product, ProductionTask.sku_id == Product.id)\
+         .filter(TaskSession.status == 'active').all()
+
+        in_progress_results = []
+        for r in in_progress_query:
+            task_id = r[0]
+            
+            # Sum up all completed sessions for this task
+            accumulated_seconds = db.session.query(
+                func.sum(TaskSession.total_seconds)
+            ).filter(TaskSession.task_id == task_id).scalar() or 0
+
+            # Calculate live time for the current active session
+            start_time = r[3]
+            live_seconds = (now - start_time).total_seconds()
+            
+            total_seconds = int(accumulated_seconds + live_seconds)
+            
+            in_progress_results.append({
+                "id": r[0],
+                "worker": r[1],
+                "sku": r[2],
+                "started_at": r[3].strftime("%I:%M %p"),
+                "image": r[4],
+                "total_effort_seconds": total_seconds,
+                "total_effort_formatted": helpers.format_seconds_to_hms(total_seconds) # Assumes your helper exists
+            })
+
+        # 3. BATCH: COMPLETED (Filtered for Today)
+        # Using created_at since your model lacks updated_at
+        completed_data = db.session.query(
+            ProductionTask.id, User.name, Product.sku, Product.image_url
+        ).join(User, ProductionTask.worker_id == User.id)\
+         .join(Product, ProductionTask.sku_id == Product.id)\
+         .filter(ProductionTask.status == 'completed')\
+         .filter(ProductionTask.created_at >= today_start)\
+         .order_by(ProductionTask.created_at.desc()).limit(20).all()
+
+        return jsonify({
+            "status": "success",
+            "server_time": now.strftime("%I:%M %p"),
+            "data": {
+                "assigned": [
+                    {"id": r[0], "worker": r[1], "sku": r[2], "qty": r[3], "image": r[4]} 
+                    for r in assigned_data
+                ],
+                "in_progress": in_progress_results,
+                "completed": [
+                    {"id": r[0], "worker": r[1], "sku": r[2], "image": r[3]} 
+                    for r in completed_data
+                ]
+            }
+        }), 200
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+

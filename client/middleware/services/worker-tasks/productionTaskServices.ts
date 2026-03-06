@@ -125,5 +125,33 @@ public static getSkuAllocationDetails(skuId: number): CancelablePromise<any[]> {
         },
     });
 }
+public static getKarigarReport(workerId?: number, date?: string): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/productionTask/admin/karigar-productivity-report`,
+        query: {
+            worker_id: workerId,
+            date: date
+        },
+        errors: {
+            403: `Access Denied`,
+            500: `Internal Server Error`,
+        },
+    });
+}
+
+/**
+ * Fetches the 3-batch summary for the Big TV Dashboard
+ * @returns CancelablePromise<any>
+ */
+public static getTvProductionSummary(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/productionTask/tv-production-summary",
+        errors: {
+            500: `Internal Server Error`,
+        },
+    });
+}
 
 }

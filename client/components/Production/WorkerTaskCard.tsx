@@ -6,13 +6,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { 
   Play, CheckCircle, Info, Maximize2, 
-  Package, PauseCircle, Activity, CalendarDays, FastForward, Send 
+  Package, PauseCircle, Activity, CalendarDays, 
+  FastForward, Send, Timer, Zap 
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { ProductionTaskServices } from "@/middleware/services/worker-tasks/productionTaskServices";
 import { toast } from "sonner";
 
-
+/**
+ * Utility to format dates consistently across the app.
+ */
 export function formatDateGlobal(date: string | Date | null | undefined) {
   if (!date) return "N/A";
   const d = typeof date === "string" ? new Date(date) : date;
@@ -24,38 +27,57 @@ export function formatDateGlobal(date: string | Date | null | undefined) {
 }
 
 export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any) {
-  const [elapsedTime, setElapsedTime] = useState(0);
+  // 🟢 State for live ticking effort
+  const [totalElapsedTime, setTotalElapsedTime] = useState(task.total_effort_seconds || 0);
   const [remark, setRemark] = useState("");
   const [isSendingRemark, setIsSendingRemark] = useState(false);
   
   const isInProgress = task.status === "in_progress";
 
-  // ⏱️ STOPWATCH LOGIC
+  /**
+   * ⏱️ TOTAL EFFORT LIVE TIMER LOGIC
+   * Calculates historical effort (from API) + live session delta.
+   */
   useEffect(() => {
     let interval: NodeJS.Timeout;
-    if (isInProgress && task.current_session_start) {
-      const calculateTime = () => {
-        const startTime = new Date(task.current_session_start).getTime();
-        const now = new Date().getTime();
-        const diff = Math.floor((now - startTime) / 1000);
-        setElapsedTime(diff > 0 ? diff : 0);
-      };
-      calculateTime(); 
-      interval = setInterval(calculateTime, 1000);
-    } else {
-      setElapsedTime(0);
-    }
-    return () => clearInterval(interval);
-  }, [isInProgress, task.current_session_start]);
+    
+    // Reset state whenever task data refreshes from the API
+    setTotalElapsedTime(task.total_effort_seconds || 0);
 
-  const timeDisplay = useMemo(() => {
-    const hrs = Math.floor(elapsedTime / 3600);
-    const mins = Math.floor((elapsedTime % 3600) / 60);
-    const secs = elapsedTime % 60;
-    const parts = [mins.toString().padStart(2, '0'), secs.toString().padStart(2, '0')];
-    if (hrs > 0) parts.unshift(hrs.toString().padStart(2, '0'));
-    return parts.join(':');
-  }, [elapsedTime]);
+    if (isInProgress && task.current_session_start) {
+      const updateTimer = () => {
+        const sessionStartTime = new Date(task.current_session_start).getTime();
+        const now = new Date().getTime();
+        const sessionDiff = Math.floor((now - sessionStartTime) / 1000);
+        
+        // Total Time = Base effort (historical) + current session live duration
+        const historicalEffort = task.total_effort_seconds || 0;
+        setTotalElapsedTime(historicalEffort + (sessionDiff > 0 ? sessionDiff : 0));
+      };
+
+      updateTimer(); 
+      interval = setInterval(updateTimer, 1000);
+    }
+    
+    return () => clearInterval(interval);
+  }, [isInProgress, task.current_session_start, task.total_effort_seconds]);
+
+  /**
+   * Formats raw seconds into a readable HHh MMm SSs string.
+   */
+  const totalEffortDisplay = useMemo(() => {
+    const hrs = Math.floor(totalElapsedTime / 3600);
+    const mins = Math.floor((totalElapsedTime % 3600) / 60);
+    const secs = totalElapsedTime % 60;
+    
+    const hPart = hrs > 0 ? `${hrs.toString().padStart(2, '0')}h ` : "";
+    return `${hPart}${mins.toString().padStart(2, '0')}m ${secs.toString().padStart(2, '0')}s`;
+  }, [totalElapsedTime]);
+
+  /**
+   * Standalone method to save remarks without changing status
+   */
+
 
   // 🟢 NEW: Method to call the standalone Worker Remark API
  const handleSaveOnlyRemark = async () => {
@@ -112,12 +134,20 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
           </div>
         )}
 
-        <div className="absolute top-4 left-4 md:top-6 md:left-6 flex gap-2">
+        {/* STATUS & PRIORITY BADGES */}
+        <div className="absolute top-4 left-4 md:top-6 md:left-6 flex flex-col gap-2">
           <Badge className={`${isInProgress ? 'bg-blue-600 animate-pulse' : 'bg-slate-900'} text-white border-none px-3 md:px-5 py-1 md:py-1.5 rounded-full shadow-lg font-bold text-[8px] md:text-[10px] uppercase tracking-wider`}>
             {task.status?.replace('_', ' ')}
           </Badge>
+          {task.priority && (
+            <Badge className={`${task.priority === 'urgent' ? 'bg-red-600' : 'bg-amber-500'} text-white border-none px-2 py-0.5 rounded-md text-[8px] uppercase flex items-center gap-1 w-fit`}>
+              {task.priority === 'urgent' && <Zap size={10} />}
+              {task.priority}
+            </Badge>
+          )}
         </div>
         
+        {/* TARGET QUANTITY DISPLAY */}
         <div className="absolute bottom-4 right-4 md:bottom-6 md:right-6 bg-slate-900/90 backdrop-blur-xl px-4 md:px-6 py-2 md:py-3 rounded-[1.2rem] md:rounded-[1.5rem] shadow-2xl flex items-center gap-3 md:gap-4 border border-white/10 text-white">
           <div className="text-center">
             <p className="text-[7px] md:text-[8px] font-black text-blue-400 uppercase leading-none mb-1 tracking-widest">Target</p>
@@ -129,20 +159,26 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
       <div className="p-5 md:p-8 flex-grow flex flex-col space-y-4 md:space-y-6">
         <div className="flex justify-between items-start gap-3">
           <div className="space-y-1 overflow-hidden">
-            <h2 className="text-xl md:text-3xl font-black text-slate-900 tracking-tighter uppercase leading-none truncate">{task.sku_code}</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl md:text-2xl font-black text-slate-900 tracking-tighter uppercase leading-none ">{task.sku_code}</h2>
+              <Badge variant="outline" className="text-[8px] uppercase border-slate-200 text-slate-400">{task.work_type}</Badge>
+            </div>
             <p className="text-[10px] md:text-sm text-slate-500 font-bold uppercase truncate max-w-[150px] md:max-w-[220px]">{task.product_name}</p>
           </div>
           
-          {isInProgress && (
-            <div className="flex flex-col items-end shrink-0">
-              <div className="bg-slate-900 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-mono font-black text-lg md:text-2xl shadow-inner tabular-nums">
-                {timeDisplay}
-              </div>
+          {/* ⏱️ TOTAL EFFORT DISPLAY */}
+          <div className="flex flex-col items-end shrink-0">
+            <div className={`flex items-center gap-2 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-mono font-black text-sm md:text-lg shadow-inner tabular-nums ${
+              isInProgress ? 'bg-blue-600 text-white animate-pulse' : 'bg-slate-100 text-slate-600'
+            }`}>
+              <Timer size={16} />
+              {totalEffortDisplay}
             </div>
-          )}
+            <p className="text-[7px] md:text-[9px] font-black text-slate-400 uppercase mt-1 tracking-widest">Total Effort</p>
+          </div>
         </div>
 
-        {/* 📝 UPDATED REMARKS SECTION WITH SEND BUTTON */}
+        {/* 📝 REMARKS SECTION */}
         <div className="space-y-1.5">
           <label className="text-[9px] md:text-[10px] font-black uppercase text-slate-400 flex items-center gap-1.5 tracking-widest">
             <Info size={10} className="text-blue-500" /> Session Remarks
@@ -158,14 +194,23 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
               size="icon"
               disabled={!remark.trim() || isSendingRemark}
               onClick={handleSaveOnlyRemark}
-              className="h-11 w-11 md:h-14 md:w-14 bg-slate-900 hover:bg-slate-800 rounded-xl md:rounded-2xl shrink-0"
+              className="h-11 w-11 md:h-14 md:w-14 bg-slate-900 hover:bg-slate-800 rounded-xl md:rounded-2xl shrink-0 text-white"
             >
               <Send size={18} className={isSendingRemark ? "animate-pulse" : ""} />
             </Button>
           </div>
         </div>
 
-        {/* Action Buttons */}
+        {/* 📊 PROGRESS INFO */}
+        <div className="bg-slate-50 p-4 rounded-2xl flex items-center justify-between">
+            <div className="flex items-center gap-2">
+                <Activity size={16} className="text-blue-500" />
+                <span className="text-[10px] font-black text-slate-500 uppercase">Work Progress</span>
+            </div>
+            <span className="text-sm font-black text-slate-900">{task.completed_qty || 0} / {task.assigned_qty} {task.uom || 'Nos'}</span>
+        </div>
+
+        {/* 🕹️ ACTION BUTTONS */}
         <div className="pt-2">
           {!isInProgress ? (
             <Button 
@@ -178,7 +223,7 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
               {task.status === "paused" ? (
                 <><FastForward size={24} className="mr-2 fill-current" /> RESUME</>
               ) : (
-                <><Play size={24} className="mr-2 fill-current" /> START</>
+                <><Play size={24} className="mr-2 fill-current" /> START WORK</>
               )}
             </Button>
           ) : (
@@ -202,6 +247,7 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
           )}
         </div>
 
+        {/* 📅 FOOTER INFO */}
         <div className="flex flex-col md:flex-row items-center justify-between pt-4 border-t border-slate-50 text-[8px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest gap-2">
            <div className="flex items-center gap-1.5">
              <CalendarDays size={12} className="text-slate-300" />
