@@ -230,7 +230,7 @@ def update_task_status(user_id, user_role, task_id):
         
         # 🛠️ FIX: Ensure 'now' is a datetime object, not a string
         # If your helper returns a string, parse it or use datetime.now()
-        now = helpers.get_ist_now()
+        now = datetime.now()
 
         task = db.session.get(ProductionTask, task_id)
         if not task or task.worker_id != user_id:
