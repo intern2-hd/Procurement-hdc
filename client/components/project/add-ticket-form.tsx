@@ -696,102 +696,187 @@ export default function TicketForm({ allUsers }: TicketFormProps) {
 
                     {/* PMN Specific Fields */}
                     {["PMN", "PMN-Customer-Query"].includes(currentTicketType) && (
-                      <div className="col-span-4 grid grid-cols-1 md:grid-cols-4 gap-4 mt-4 p-4 bg-blue-50/50 dark:bg-blue-900/20 rounded-lg border border-blue-100 dark:border-blue-800">
-                        <h3 className="col-span-4 font-semibold text-blue-800 dark:text-blue-300">
-                          Customer Details (PMN)
-                        </h3>
+  <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6">
+    <div className="flex items-center gap-2 pb-2 border-b border-blue-100 dark:border-blue-800">
+      <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
+        <Info className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+      </div>
+      <h3 className="font-bold text-blue-900 dark:text-blue-100 uppercase tracking-tight">
+        Customer Details (PMN)
+      </h3>
+    </div>
 
-                        {/* Name */}
-                        <div>
-                          <label className="block text-sm font-medium dark:text-white">
-                            Customer Name
-                          </label>
-                          <input
-                            {...form.register(`tickets.${index}.customer_name`)}
-                            className="w-full border border-gray-300 rounded px-3 py-2 dark:bg-gray-800 dark:border-gray-700 dark:text-white"
-                            placeholder="Name"
-                          />
-                        </div>
+    {/* --- PART 1: CUSTOMER DETAILS --- */}
+    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div>
+        <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+          Customer Name
+        </label>
+        <input
+          {...form.register(`tickets.${index}.customer_name`)}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+          placeholder="Name"
+        />
+      </div>
 
-                        {/* Phone */}
-                        <div>
-                          <label className="block text-sm font-medium dark:text-white">
-                            Phone No
-                          </label>
-                          <input
-                            {...form.register(`tickets.${index}.customer_phone`)}
-                            className="w-full border border-gray-300 rounded px-3 py-2 dark:bg-gray-800 dark:border-gray-700 dark:text-white"
-                            placeholder="Phone"
-                          />
-                        </div>
+      <div>
+        <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+          Phone No
+        </label>
+        <input
+          {...form.register(`tickets.${index}.customer_phone`)}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+          placeholder="Phone"
+        />
+      </div>
 
-                        {/* Pincode */}
-                        <div>
-                          <label className="block text-sm font-medium dark:text-white">
-                            Pincode
-                          </label>
-                          <input
-                            {...form.register(`tickets.${index}.customer_pincode`)}
-                            className="w-full border border-gray-300 rounded px-3 py-2 dark:bg-gray-800 dark:border-gray-700 dark:text-white"
-                            placeholder="Pincode"
-                          />
-                        </div>
+      <div>
+        <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+          Pincode
+        </label>
+        <input
+          {...form.register(`tickets.${index}.customer_pincode`)}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+          placeholder="Pincode"
+        />
+      </div>
 
-                        {/* State & City (Reuse your existing state/city logic) */}
-                        <div>
-                          <label className="block text-sm font-medium dark:text-white">
-                            State
-                          </label>
-                          <Controller
-                            name={`tickets.${index}.shipped_to_state_id`}
-                            control={form.control}
-                            render={({ field }) => (
-                              <Combobox
-                                options={stateOptions}
-                                value={field.value || ""}
-                                onChange={(value) => {
-                                  field.onChange(value);
-                                  handleStateChange(value);
-                                }}
-                                placeholder="Select State"
-                                className="w-full"
-                              />
-                            )}
-                          />
-                        </div>
+      <div>
+        <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+          State
+        </label>
+        <Controller
+          name={`tickets.${index}.shipped_to_state_id`}
+          control={form.control}
+          render={({ field }) => (
+            <Combobox
+              options={stateOptions}
+              value={field.value || ""}
+              onChange={(value) => {
+                field.onChange(value);
+                handleStateChange(value);
+              }}
+              placeholder="Select State"
+              className="w-full"
+            />
+          )}
+        />
+      </div>
 
-                        <div className="col-span-1 md:col-span-2">
-                          <label className="block text-sm font-medium dark:text-white">
-                            Address
-                          </label>
-                          <textarea
-                            {...form.register(`tickets.${index}.customer_address`)}
-                            rows={2}
-                            className="w-full border border-gray-300 rounded px-3 py-2 dark:bg-gray-800 dark:border-gray-700 dark:text-white"
-                            placeholder="Full Address"
-                          />
-                        </div>
+      <div className="md:col-span-3">
+        <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+          Full Address
+        </label>
+        <textarea
+          {...form.register(`tickets.${index}.customer_address`)}
+          rows={2}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+          placeholder="Full Address"
+        />
+      </div>
 
-                        <div>
-                          <label className="block text-sm font-medium dark:text-white">
-                            City
-                          </label>
-                          <Controller
-                            name={`tickets.${index}.shipped_to_city`}
-                            control={form.control}
-                            render={({ field }) => (
-                              <Combobox
-                                options={cityOptions}
-                                value={field.value || ""}
-                                onChange={field.onChange}
-                                placeholder="Select City"
-                                className="w-full"
-                              />
-                            )}
-                          />
-                        </div>
-                      </div>
-                    )}
+      <div>
+        <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+          City
+        </label>
+        <Controller
+          name={`tickets.${index}.shipped_to_city`}
+          control={form.control}
+          render={({ field }) => (
+            <Combobox
+              options={cityOptions}
+              value={field.value || ""}
+              onChange={field.onChange}
+              placeholder="Select City"
+              className="w-full"
+            />
+          )}
+        />
+      </div>
+    </div>
+
+    {/* --- PART 2: MEDIA ATTACHMENTS (ADDED FOR PMN) --- */}
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-blue-100 dark:border-blue-800">
+      <div className="space-y-2">
+        <div className="flex justify-between items-center">
+          <label className="block text-sm font-bold text-gray-700 dark:text-gray-200">
+            Reference Images
+          </label>
+          <span className="text-[10px] bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full uppercase">
+            Optional
+          </span>
+        </div>
+        <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-blue-300 rounded-xl cursor-pointer bg-white dark:bg-gray-900 hover:bg-blue-50 transition-all group">
+          <Upload className="w-8 h-8 mb-2 text-blue-400 group-hover:scale-110 transition-transform" />
+          <p className="text-xs text-gray-500 font-medium text-center px-4">
+            Upload multiple reference photos
+          </p>
+          <input
+            type="file"
+            multiple
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => handleFileChange(index, "images", e.target.files)}
+          />
+        </label>
+
+        {ticketFiles[index]?.images && ticketFiles[index].images!.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {ticketFiles[index].images?.map((file, fIdx) => (
+              <div
+                key={fIdx}
+                className="group relative text-[10px] bg-blue-100 dark:bg-blue-900 px-2 py-1 rounded border border-blue-200 dark:border-blue-800 truncate max-w-[120px] text-blue-700 dark:text-blue-300"
+              >
+                {file.name}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex justify-between items-center">
+          <label className="block text-sm font-bold text-gray-700 dark:text-gray-200">
+            Voice Instructions
+          </label>
+          <span className="text-[10px] bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full uppercase">
+            Optional
+          </span>
+        </div>
+
+        <div className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-900 relative">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => startRecording(index)}
+              className="p-4 bg-red-50 text-red-600 rounded-full hover:bg-red-100 active:scale-90 transition-all shadow-sm"
+            >
+              <Mic className="w-6 h-6" />
+            </button>
+
+            <div className="text-[11px] leading-tight text-gray-500">
+              Record audio instructions <br />
+              <span className="text-gray-400">or</span>{" "}
+              <label
+                htmlFor={`voice-upload-pmn-${index}`}
+                className="text-blue-500 hover:underline cursor-pointer font-bold inline-block"
+              >
+                upload audio
+              </label>
+              <input
+                id={`voice-upload-pmn-${index}`}
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => handleFileChange(index, "voice", e.target.files)}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+)}
                     
                     {/* Customization Specific Fields: Optional Images & Voice */}
                     {["Customization", "Customization-Customer-Query"].includes(currentTicketType) && (

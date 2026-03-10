@@ -46,7 +46,10 @@ export default function ProductionDashboardPage() {
 
   if (isLoading) return <AdminSkeleton />;
 
-  const tasks = tasksRes?.data || tasksRes || [];
+console.log("RAW RESPONSE:", tasksRes);
+
+// If your APIResponse.respond adds a 'data' wrapper:
+const tasks = Array.isArray(tasksRes) ? tasksRes : tasksRes?.data || [];
 
   return (
     <div className="min-h-screen bg-slate-50/50 pb-20">

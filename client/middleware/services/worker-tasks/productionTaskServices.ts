@@ -144,14 +144,34 @@ public static getKarigarReport(workerId?: number, date?: string): CancelableProm
  * Fetches the 3-batch summary for the Big TV Dashboard
  * @returns CancelablePromise<any>
  */
-public static getTvProductionSummary(): CancelablePromise<any> {
-    return __request(OpenAPI, {
-        method: "GET",
-        url: "/worker/productionTask/tv-production-summary",
-        errors: {
-            500: `Internal Server Error`,
-        },
-    });
+/**
+   * Direct Excel Download (Bypasses JSON parsing to prevent corruption)
+   */
+  public static async downloadExcelReport(startDate: string, endDate: string): Promise<void> {
+    const url = `${OpenAPI.BASE}/worker/productionTask/admin/export-productivity-excel?start_date=${startDate}&end_date=${endDate}`;
+
+    // 1. Use standard fetch to get the raw blob
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      throw new Error("Failed to download the Excel report.");
+    }
+
+    // 2. Get the response as a Blob (Binary Large Object)
+    const blob = await response.blob();
+
+    // 3. Create a temporary download link in the browser
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = `Productivity_Report_${startDate}_to_${endDate}.xlsx`;
+    
+    // 4. Trigger the download and cleanup
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(downloadUrl);
+  }
+  
 }
 
-}

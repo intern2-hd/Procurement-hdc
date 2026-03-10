@@ -4,6 +4,7 @@ from core.models.user.user import User
 from core.models.product import Product 
 from core.models.Project.Ticket import Ticket
 from datetime import datetime
+from core.libs import helpers
 
 
 class TaskSession(db.Model):
@@ -11,7 +12,7 @@ class TaskSession(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     task_id = db.Column(db.Integer, db.ForeignKey('production_tasks.id'), nullable=False)
     worker_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
-    start_time = db.Column(db.DateTime, default=datetime.utcnow)
+    start_time = db.Column(db.DateTime, default=helpers.get_ist_now)
     end_time = db.Column(db.DateTime, nullable=True)
     worker_remarks = db.Column(db.Text, nullable=True)
     status = db.Column(db.String(20), default='active') # active, completed

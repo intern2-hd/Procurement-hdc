@@ -235,6 +235,7 @@ def ticket_creation(user_id, user_role):
                 "PMN",
                 "PMN-Customer-Query",
                 "Customization",
+                "Customization-Customer-Query",
             ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
 
             shipped_to_state_id = (
@@ -358,7 +359,7 @@ def ticket_creation(user_id, user_role):
                 requester_email,
                 "sabina.shaikh@hairdramacompany.com",
                 "kusum.chauhan@hairdramacompany.com",
-                "banshi.makadiya@hairdramacompany.com",
+                
                 "aarti@hairdramacompany.com",
                 "intern2@hairdramacompany.com",
                 "nagji@hairdramacompany.com",
@@ -366,7 +367,7 @@ def ticket_creation(user_id, user_role):
             ]
             # recipients = [recipient_email,requester_email,"intern1@hairdramacompany.com"]
             # --- BRANCH FOR CUSTOMIZATION TICKETS ---
-            if ticket.ticket_type == "Customization":
+            if ticket.ticket_type in ["Customization", "Customization-Customer-Query"]:
                 # Add specific department or requester email if different
                 # recipients.append("customization-team@company.com")
 
