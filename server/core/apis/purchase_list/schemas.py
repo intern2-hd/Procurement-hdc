@@ -56,6 +56,19 @@ class PurchaseListSummarySchema(ma.SQLAlchemyAutoSchema):
     created_by_name = fields.String(attribute="created_by.name", dump_only=True)
     approved_by_name = fields.String(attribute="approved_by.name", dump_only=True)
 
+    # NEW: Include vendor info from transactions
+    vendor_ids = fields.Method("get_vendor_ids")
+
+    def get_vendor_ids(self, obj):
+        # Get unique vendors from transactions
+        transactions = PurchaseListTransaction.query.filter_by(
+            purchase_list_id=obj.id
+        ).all()
+        return [
+            {"vendor_id": t.vendor_id, "is_professional": t.is_professional_vendor}
+            for t in transactions
+        ]
+
 
 class PurchaseListTransactionItemSchema(ma.SQLAlchemyAutoSchema):
     class Meta:

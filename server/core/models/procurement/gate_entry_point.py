@@ -41,6 +41,15 @@ class GateEntry(db.Model):
 
     purchase_booking_number = db.Column(db.String(200), nullable=True)
 
+    # 🆕 NEW: Integration with Professional Vendors & Purchase Lists
+    is_professional_vendor = db.Column(db.Boolean, default=False, nullable=True)
+    professional_vendor_id = db.Column(
+        db.Integer, nullable=True
+    )  # Links to professional_vendors.id
+    purchase_list_id = db.Column(
+        db.Integer, nullable=True
+    )  # Links to purchase_lists.id
+
     # Audit fields
     in_time = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
@@ -73,9 +82,9 @@ class GateEntry(db.Model):
 
     closed_at = db.Column(db.DateTime, nullable=True)
 
-    invoice_received = db.Column(db.Boolean, default=False,nullable=True)
+    invoice_received = db.Column(db.Boolean, default=False, nullable=True)
 
-    is_challan_flow = db.Column(db.Boolean, default=False,nullable=True)
+    is_challan_flow = db.Column(db.Boolean, default=False, nullable=True)
 
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])

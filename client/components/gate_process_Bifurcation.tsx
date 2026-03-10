@@ -16,6 +16,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { UsersService } from "@/middleware";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
+import { PurchaseListService } from "@/middleware/services/procurement/PurchaseListService";
 import { Loader2, Search, X, LockOpen, Check, Info, Badge } from "lucide-react"; // Import LockOpen for the change button
 import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
@@ -177,6 +178,101 @@ const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) =
   );
 };
 
+// 2b. Purchase List Selection Popover Component (NEW)
+const PurchaseListSelect = ({
+  purchaseLists,
+  selectedVendorId,
+  onSelect,
+  loading,
+  isLocked,
+}: any) => {
+  const [search, setSearch] = useState("");
+  const [isOpen, setIsOpen] = useState(false);
+
+  const filtered = useMemo(() => {
+    return purchaseLists.filter((p: any) => {
+      // 1. Filter by vendor if one is selected
+      if (selectedVendorId) {
+        const hasVendor = p.vendor_ids?.some(
+          (v: any) => v.vendor_id === selectedVendorId && v.is_professional,
+        );
+        if (!hasVendor) return false;
+      }
+
+      // 2. Filter by search string
+      const s = search.toLowerCase();
+      return (
+        p.id.toString().includes(s) ||
+        p.type_name?.toLowerCase().includes(s) ||
+        p.department_name?.toLowerCase().includes(s)
+      );
+    });
+  }, [purchaseLists, search, selectedVendorId]);
+
+  return (
+    <Popover open={isOpen} onOpenChange={setIsOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          disabled={isLocked || loading}
+          className="w-full justify-start dark:bg-gray-800 dark:border-gray-700"
+        >
+          {loading ? "Loading Lists..." : "Select Purchase List"}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        className="w-[calc(100vw-32px)] sm:w-[32rem] p-0"
+        align="start"
+      >
+        <Input
+          placeholder="Search List (ID, Type, Dept)..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="dark:bg-gray-800 dark:border-gray-700"
+        />
+        <ScrollArea className="h-60">
+          <div className="border-t dark:border-gray-700">
+            {loading ? (
+              <p className="p-3 text-sm text-center">Loading Lists...</p>
+            ) : filtered.length === 0 ? (
+              <p className="p-3 text-sm text-center">
+                No matching lists found {selectedVendorId ? "for this vendor" : ""}
+              </p>
+            ) : (
+              filtered.map((list: any) => (
+                <div
+                  key={list.id}
+                  className={`p-3 cursor-pointer text-sm transition-colors ${
+                    isLocked
+                      ? "opacity-50 cursor-not-allowed"
+                      : "hover:bg-gray-100 dark:hover:bg-gray-800"
+                  }`}
+                  onClick={() => {
+                    if (isLocked) return;
+                    onSelect(list.id);
+                    setSearch("");
+                    setIsOpen(false);
+                  }}
+                >
+                  <p className="font-semibold">List #{list.id}</p>
+                  <div className="flex gap-2 text-[10px] text-gray-500">
+                    <span className="bg-blue-100 text-blue-700 px-1 rounded">
+                      {list.type_name}
+                    </span>
+                    <span className="bg-gray-100 text-gray-700 px-1 rounded">
+                      {list.department_name}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
+  );
+};
+
 const InvoiceListSection = ({
   title,
   invoices,
@@ -242,15 +338,14 @@ const InvoiceListSection = ({
             {/* Purchase Booking Status Badge (NEW) */}
             {inv.purchase_booking_number && inv.purchase_booking_date && (
               <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/50 p-1 rounded-sm inline-block">
-                                    PB: {inv.purchase_booking_number}               
-                 {" "}
+                PB: {inv.purchase_booking_number}{" "}
               </div>
             )}
 
             {/* Add a pending status if GRN is missing but PB is not yet available (optional) */}
             {!inv.grn_number && !inv.purchase_booking_number && (
               <div className="text-xs font-medium text-yellow-700 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/50 p-1 rounded-sm inline-block">
-                                    Pending Processing                  {" "}
+                Pending Processing                  {" "}
               </div>
             )}
           </div>
@@ -397,20 +492,31 @@ export default function GateEntryBifurcation({ entry }) {
   const [processType, setProcessType] = useState(entry?.process_type || "");
 
   // Vendor states
-  const [vendors, setVendors] = useState([]);
+  const [vendors, setVendors] = useState<any[]>([]);
   const [selectedVendor, setSelectedVendor] = useState(entry?.vendor_name || "");
 
   // PO states
-  const [poList, setPoList] = useState([]);
+  const [poList, setPoList] = useState<any[]>([]);
   const [poLoading, setPoLoading] = useState(false);
 
   // Invoice states
-  const [invoiceData, setInvoiceData] = useState([]); // Holds ALL fetched invoices
+  const [invoiceData, setInvoiceData] = useState<any[]>([]); // Holds ALL fetched invoices
   const [deleteLoading, setDeleteLoading] = useState(null);
   const [isInvoiceDialogOpen, setIsInvoiceDialogOpen] = useState(false);
 
   // Free sample
   const [freeSampleRemarks, setFreeSampleRemarks] = useState(entry?.remarks || "");
+
+  // 🆕 Professional Vendor & Purchase List states
+  const [proVendors, setProVendors] = useState<any[]>([]);
+  const [purchaseLists, setPurchaseLists] = useState<any[]>([]);
+  const [proLoading, setProLoading] = useState(false);
+  const [selectedProVendorId, setSelectedProVendorId] = useState(
+    entry?.professional_vendor_id || null,
+  );
+  const [selectedPurchaseListId, setSelectedPurchaseListId] = useState(
+    entry?.purchase_list_id || null,
+  );
 
   // Submit loading
   const [submitLoading, setSubmitLoading] = useState(false);
@@ -446,6 +552,29 @@ export default function GateEntryBifurcation({ entry }) {
       setVendors(res || []);
     } catch (err) {
       console.error("Vendor fetch error:", err);
+    }
+  }, []);
+
+  // FETCH PROFESSIONAL VENDORS & LISTS (NEW)
+  const fetchProData = useCallback(async () => {
+    try {
+      setProLoading(true);
+      const [vRes, lRes] = await Promise.all([
+        PurchaseListService.getVendors(),
+        PurchaseListService.getAllLists(),
+      ]);
+      setProVendors(vRes.filter((v: any) => v.is_professional) || []);
+      // Handle potential case differences in status (Marshmallow might dump NAME instead of VALUE)
+      setPurchaseLists(
+        lRes.filter((l: any) => {
+          const s = l.status?.toString().toUpperCase();
+          return s === "APPROVED" || s === "SHOPPING";
+        }) || [],
+      );
+    } catch (err) {
+      console.error("Pro data fetch error:", err);
+    } finally {
+      setProLoading(false);
     }
   }, []);
 
@@ -521,19 +650,28 @@ export default function GateEntryBifurcation({ entry }) {
       entry?.process_type &&
       (entry?.process_type === "purchase_goods" ||
         entry?.process_type === "job_work" ||
-        entry?.process_type === "Service & Expense"
-      
-      )
+        entry?.process_type === "Service & Expense")
     ) {
       fetchPOs();
     }
   }, [entry, fetchVendors, fetchPOs]);
 
+  // LOAD PRO DATA ON TYPE CHANGE (NEW)
+  useEffect(() => {
+    if (processType === "cash_purchase_unregistered") {
+      fetchProData();
+    }
+  }, [processType, fetchProData]);
+
   // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
-    if (processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense") {
+    if (
+      processType === "purchase_goods" ||
+      processType === "job_work" ||
+      processType === "Service & Expense"
+    ) {
       fetchPOs();
-    } else {
+    } else if (processType !== "cash_purchase_unregistered") {
       setPoList([]);
       setSelectedVendor("");
       updateField("po_number", "");
@@ -615,9 +753,16 @@ export default function GateEntryBifurcation({ entry }) {
       is_grn_required: isGrnRequired,
 
       remarks:
-        processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense"
+        processType === "purchase_goods" ||
+        processType === "job_work" ||
+        processType === "Service & Expense" ||
+        processType === "cash_purchase_unregistered"
           ? form.remarks
           : form.document_remarks,
+
+      // 🆕 New fields for cash purchase
+      professional_vendor_id: selectedProVendorId,
+      purchase_list_id: selectedPurchaseListId,
     };
 
     // ❗ Only if user manually typed in GRN/PB fields (if you have them)
@@ -651,7 +796,9 @@ export default function GateEntryBifurcation({ entry }) {
 
   const handleVendorReset = () => {
     setSelectedVendor("");
+    setSelectedProVendorId(null);
     updateField("po_number", "");
+    setSelectedPurchaseListId(null);
     setInvoiceData([]);
   };
 
@@ -687,7 +834,9 @@ export default function GateEntryBifurcation({ entry }) {
 
   const { targetInvoiceForGrn, shouldShowGrnUpload } = useMemo(() => {
     const isInPoFlow =
-      processType === "purchase_goods" || processType === "job_work";
+      processType === "purchase_goods" ||
+      processType === "job_work" ||
+      processType === "cash_purchase_unregistered";
     const poSelected = Boolean(form.po_number);
 
     if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
@@ -731,7 +880,10 @@ export default function GateEntryBifurcation({ entry }) {
 
   const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
     const isInPoFlow =
-      processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense";
+      processType === "purchase_goods" ||
+      processType === "job_work" ||
+      processType === "Service & Expense" ||
+      processType === "cash_purchase_unregistered";
     const poSelected = Boolean(form.po_number);
 
     if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
@@ -834,7 +986,9 @@ export default function GateEntryBifurcation({ entry }) {
   const hasInvoices =
     (newlyUploaded?.length || 0) + (previouslyUploaded?.length || 0) > 0;
   const showPhysicalSection =
-    (processType === "purchase_goods" || processType === "job_work") &&
+    (processType === "purchase_goods" ||
+      processType === "job_work" ||
+      processType === "cash_purchase_unregistered") &&
     form.po_number &&
     (hasInvoices || isJobWorkOut);
 
@@ -886,6 +1040,9 @@ export default function GateEntryBifurcation({ entry }) {
             <SelectItem value="Service & Expense">Service & Expense</SelectItem>
             <SelectItem value="purchase_goods">Purchase Goods</SelectItem>
             <SelectItem value="job_work">Job Work</SelectItem>
+            <SelectItem value="cash_purchase_unregistered">
+              Cash Purchase (Unregistered)
+            </SelectItem>
           </SelectContent>
         </Select>
       </section>
@@ -920,7 +1077,9 @@ export default function GateEntryBifurcation({ entry }) {
       )}
 
       {/* PURCHASE GOODS / JOB WORK FLOW (Unchanged) */}
-      {(processType === "purchase_goods" || processType === "job_work" || processType === "Service & Expense") && (
+      {(processType === "purchase_goods" ||
+        processType === "job_work" ||
+        processType === "Service & Expense") && (
         <section className="space-y-4 border p-4 rounded-lg dark:border-gray-700">
           <h3 className="font-semibold text-base">Inward Details</h3>
 
@@ -1013,9 +1172,10 @@ export default function GateEntryBifurcation({ entry }) {
           </div>
 
           <div className="space-y-2 pt-2">
-                       {" "}
-            <Label htmlFor="inward-remarks">Inward Remarks (PO/Job Work)</Label>   
-                   {" "}
+            {" "}
+            <Label htmlFor="inward-remarks">
+              Inward Remarks (PO/Job Work)
+            </Label>{" "}
             <Input
               id="inward-remarks"
               value={form.remarks}
@@ -1023,8 +1183,95 @@ export default function GateEntryBifurcation({ entry }) {
               className="dark:bg-gray-800 dark:border-gray-700"
               placeholder="Add any specific remarks for this inward process..."
               disabled={isLocked}
+            />{" "}
+          </div>
+        </section>
+      )}
+
+      {/* CASH PURCHASE UNREGISTERED FLOW (NEW) */}
+      {processType === "cash_purchase_unregistered" && (
+        <section className="space-y-4 border p-4 rounded-lg dark:border-gray-700">
+          <h3 className="font-semibold text-base">Cash Purchase Details</h3>
+
+          {/* PROFESSIONAL VENDOR SELECTION */}
+          <div className="space-y-2">
+            <Label>Professional Vendor</Label>
+            {selectedVendor && selectedProVendorId ? (
+              <div className="flex items-center justify-between p-3 rounded-md bg-gray-100 dark:bg-gray-800 border dark:border-gray-700">
+                <p className="font-medium truncate">{selectedVendor}</p>
+                {!isLocked && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleVendorReset}
+                    className="text-red-500 hover:text-red-700"
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <VendorSelect
+                vendors={proVendors}
+                selectedVendor={selectedVendor}
+                setSelectedVendor={(name) => {
+                  const vendor = proVendors.find((v: any) => v.name === name);
+                  if (vendor) {
+                    setSelectedVendor(name);
+                    setSelectedProVendorId(vendor.id);
+                  }
+                }}
+                isLocked={isLocked}
+              />
+            )}
+          </div>
+
+          {/* PURCHASE LIST SELECTION */}
+          <div className="space-y-2">
+            <Label>Purchase List</Label>
+            {selectedPurchaseListId ? (
+              <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex justify-between items-center border border-green-200 dark:border-green-800">
+                <p className="font-semibold text-green-800 dark:text-green-300">
+                  List #{selectedPurchaseListId}
+                </p>
+                {!isLocked && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedPurchaseListId(null);
+                      updateField("po_number", "");
+                    }}
+                  >
+                    Change
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <PurchaseListSelect
+                purchaseLists={purchaseLists}
+                selectedVendorId={selectedProVendorId}
+                loading={proLoading}
+                isLocked={isLocked}
+                onSelect={(id: any) => {
+                  setSelectedPurchaseListId(id);
+                  // Store the ID in po_number for compatibility with existing Invoice upload & detail fetch
+                  updateField("po_number", id.toString());
+                }}
+              />
+            )}
+          </div>
+
+          <div className="space-y-2 pt-2">
+            <Label htmlFor="cash-remarks">Remarks</Label>
+            <Input
+              id="cash-remarks"
+              value={form.remarks}
+              onChange={(e) => updateField("remarks", e.target.value)}
+              className="dark:bg-gray-800 dark:border-gray-700"
+              placeholder="Add any specific remarks for this purchase..."
+              disabled={isLocked}
             />
-                     {" "}
           </div>
         </section>
       )}
