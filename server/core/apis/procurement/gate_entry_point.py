@@ -14,10 +14,132 @@ from datetime import date
 from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.mr import MR
 from core.libs.helpers import send_warehouse_email
+import core.libs.helpers as helpers
 
 from sqlalchemy.orm import joinedload
 
 gate_entry_resource = Blueprint("gate_entry_resource", __name__)
+
+
+def sync_gate_entry_status(entry, user_id):
+    """
+    Recalculates and updates the status of a Gate Entry based on its current fields.
+    Also handles EMAIL triggers for procurement flows.
+    """
+    from core.models.procurement.po_invoice import PoInvoice
+    from core.models.procurement.mr import MR
+    from core.models.user.user import User
+
+    has_challan = (
+        db.session.query(PoInvoice.id)
+        .filter_by(gate_entry_id=entry.id, is_challan=True)
+        .first()
+        is not None
+    )
+    has_invoice = (
+        db.session.query(PoInvoice.id)
+        .filter_by(gate_entry_id=entry.id, is_challan=False)
+        .first()
+        is not None
+    )
+
+    old_status = entry.status
+
+    if entry.process_type in ["document", "free_sample"]:
+        entry.status = "closed"
+
+    elif entry.process_type in [
+        "purchase_goods",
+        "job_work",
+        "Service & Expense",
+        "cash_purchase_unregistered",
+    ]:
+        if entry.process_type == "job_work" and entry.is_inward == False:
+            entry.status = "closed"
+            entry.is_physical_invoice_checked = True
+            if not entry.physical_invoice_checked_at:
+                entry.physical_invoice_checked_at = helpers.get_ist_now()
+                entry.physical_invoice_checked_by = user_id
+
+        # Check for Purchase Booking (Highest priority/Final step)
+        elif entry.purchase_booking_number and entry.purchase_booking_number.strip():
+            entry.status = "closed"
+
+        # Check for GRN (Middle step)
+        elif entry.grn_number and entry.grn_number.strip():
+            if entry.grn_number == "Not Required":
+                entry.status = "pending_pb"
+            elif has_challan and not has_invoice:
+                entry.status = "invoice_pending"
+            else:
+                entry.status = "grn_done"
+
+        # Check for Physical Verification (Initial step)
+        elif entry.is_physical_invoice_checked:
+            if has_challan and not has_invoice:
+                entry.status = "processed"
+            elif entry.is_grn_required:
+                entry.status = "pending_grn"
+            else:
+                entry.status = "pending_pb"
+
+        # Default fallback
+        else:
+            entry.status = "pending_verification"
+
+    # --- EMAIL TRIGGER LOGIC ---
+    if entry.status != old_status:
+        procurement_types = [
+            "purchase_goods",
+            "job_work",
+            "Service & Expense",
+            "cash_purchase_unregistered",
+        ]
+        if entry.process_type in procurement_types and entry.po_number:
+            linked_mr = MR.query.filter_by(po_number=entry.po_number).first()
+            owner_email = None
+            if linked_mr:
+                owner = User.get_by_id(linked_mr.owner)
+                owner_email = owner.email if owner else None
+
+            updater = User.get_by_id(user_id)
+            updater_email = updater.email if updater else None
+
+            accounts_team = [
+                "inder@hairdramacompany.com",
+                "abhishek.chavda@hairdramacompany.com",
+            ]
+            grn_team = [
+                "abhishek.chavda@hairdramacompany.com",
+                "warehouse.ahmd@hairdramacompany.com",
+            ]
+
+            recipients = []
+            mail_subject = f"Gate Entry Update: PO {entry.po_number} is {entry.status.replace('_', ' ').upper()}"
+
+            if entry.status == "closed":
+                if owner_email:
+                    recipients.append(owner_email)
+            elif entry.status in ["grn_done", "pending_pb"]:
+                if owner_email:
+                    recipients.append(owner_email)
+                recipients.extend(accounts_team)
+            elif entry.status == "processed" and entry.is_grn_required:
+                recipients.extend(grn_team)
+
+            if updater_email:
+                recipients.append(updater_email)
+
+            if recipients:
+                unique_recipients = list(set(recipients))
+                html_content = generate_gate_status_html(
+                    entry, updater.email if updater else "System"
+                )
+                send_warehouse_email(
+                    subject=mail_subject,
+                    recipients=unique_recipients,
+                    html=html_content,
+                )
 
 
 def serialize_gate_entry(g):
@@ -40,6 +162,9 @@ def serialize_gate_entry(g):
         "vendor_name": g.vendor_name,
         "grn_number": g.grn_number,
         "purchase_booking_number": g.purchase_booking_number,
+        "is_professional_vendor": g.is_professional_vendor,
+        "professional_vendor_id": g.professional_vendor_id,
+        "purchase_list_id": g.purchase_list_id,
     }
 
 
@@ -217,7 +342,6 @@ def list_po_uploaded_entries(user_id, user_role):
                 # This covers both Invoice + GRN_Req and Challan + GRN_Req
                 and_(
                     GateEntry.status == "pending_grn", GateEntry.is_grn_required == True
-                    
                 ),
                 # B: LEGACY FALLBACK
                 # Old data that was physically checked but has no status yet
@@ -281,10 +405,7 @@ def list_challan_entries(user_id, user_role):
         # --------------------------------------
         challan_ids_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(
-                PoInvoice.is_challan == True,
-                PoInvoice.gate_entry_id.isnot(None)
-            )
+            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
             .distinct()
             .subquery()
         )
@@ -294,10 +415,7 @@ def list_challan_entries(user_id, user_role):
         # --------------------------------------
         invoice_ids_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(
-                PoInvoice.is_challan == False,
-                PoInvoice.gate_entry_id.isnot(None)
-            )
+            .filter(PoInvoice.is_challan == False, PoInvoice.gate_entry_id.isnot(None))
             .distinct()
             .subquery()
         )
@@ -306,24 +424,19 @@ def list_challan_entries(user_id, user_role):
         # 🔹 MAIN FILTER LOGIC
         # --------------------------------------
         base_filter = and_(
-
             # 1️⃣ Must have challan
             GateEntry.id.in_(challan_ids_subquery),
-
             # 2️⃣ Must NOT be closed (Purchase Booking not done)
             or_(
                 GateEntry.purchase_booking_number.is_(None),
                 GateEntry.purchase_booking_number == "",
             ),
-
             # 3️⃣ FLOW LOGIC (NEW + OLD)
             or_(
-
                 # -------------------------
                 # 🆕 CASE 1: Challan uploaded, invoice NOT uploaded
                 # -------------------------
                 GateEntry.id.notin_(invoice_ids_subquery),
-
                 # -------------------------
                 # 🆕 CASE 2: GRN done on challan, invoice still pending
                 # -------------------------
@@ -332,7 +445,6 @@ def list_challan_entries(user_id, user_role):
                     GateEntry.grn_number != "",
                     GateEntry.id.notin_(invoice_ids_subquery),
                 ),
-
                 # -------------------------
                 # 🆕 CASE 3: GRN NOT REQUIRED
                 # -------------------------
@@ -340,35 +452,29 @@ def list_challan_entries(user_id, user_role):
                     GateEntry.is_grn_required == False,
                     GateEntry.is_physical_invoice_checked == True,
                 ),
-
                 # -------------------------
                 # 🆕 CASE 4: Explicit new statuses
                 # -------------------------
                 GateEntry.status.in_(["challan_uploaded", "invoice_pending"]),
-
                 # -------------------------
                 # 🧓 OLD FLOW (Backward compatibility)
                 # -------------------------
-
                 # GRN Required + GRN Done
                 and_(
                     GateEntry.is_grn_required == True,
                     GateEntry.grn_number.isnot(None),
                     GateEntry.grn_number != "",
                 ),
-
                 # GRN not required + verified
                 and_(
                     GateEntry.is_grn_required == False,
                     GateEntry.is_physical_invoice_checked == True,
                 ),
-
                 # Legacy NULL fallback
                 and_(
                     GateEntry.is_grn_required.is_(None),
                     GateEntry.is_physical_invoice_checked == True,
                 ),
-
                 # Old processed status
                 GateEntry.status == "processed",
             ),
@@ -378,9 +484,7 @@ def list_challan_entries(user_id, user_role):
         # 🔹 COUNT
         # --------------------------------------
         total_count = (
-            db.session.query(func.count(GateEntry.id))
-            .filter(base_filter)
-            .scalar()
+            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         )
 
         total_pages = max((total_count + limit - 1) // limit, 1)
@@ -454,6 +558,7 @@ def list_challan_entries(user_id, user_role):
         print("Challan List Error:", e)
         return APIResponse.respond({"error": str(e)}, 500)
 
+
 @gate_entry_resource.route("/list/pb-uploaded", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
@@ -466,25 +571,17 @@ def list_pb_uploaded_entries(user_id, user_role):
         # 🔹 Subquery: Gate entries having invoice
         invoice_exists_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(
-                PoInvoice.is_challan == False,
-                PoInvoice.gate_entry_id.isnot(None)
-            )
+            .filter(PoInvoice.is_challan == False, PoInvoice.gate_entry_id.isnot(None))
             .subquery()
         )
 
         # 🔹 Subquery: Only challan entries (NO invoice)
         only_challan_subquery = (
             db.session.query(PoInvoice.gate_entry_id)
-            .filter(
-                PoInvoice.is_challan == True,
-                PoInvoice.gate_entry_id.isnot(None)
-            )
+            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
             .except_(
-                db.session.query(PoInvoice.gate_entry_id)
-                .filter(
-                    PoInvoice.is_challan == False,
-                    PoInvoice.gate_entry_id.isnot(None)
+                db.session.query(PoInvoice.gate_entry_id).filter(
+                    PoInvoice.is_challan == False, PoInvoice.gate_entry_id.isnot(None)
                 )
             )
             .subquery()
@@ -499,10 +596,8 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.grn_number.isnot(None),
             GateEntry.grn_number != "",
             GateEntry.process_type.notin_(["document", "free_sample"]),
-            
             # ✅ allow entries with invoice OR without challan
             GateEntry.id.notin_(only_challan_subquery),
-
             or_(
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
@@ -515,10 +610,8 @@ def list_pb_uploaded_entries(user_id, user_role):
         skipped_grn_pb = and_(
             GateEntry.status == "pending_pb",
             GateEntry.is_grn_required == False,
-
             # ✅ same condition
             GateEntry.id.notin_(only_challan_subquery),
-
             or_(
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
@@ -530,9 +623,12 @@ def list_pb_uploaded_entries(user_id, user_role):
         # ---------------------------
         status_pb = and_(
             GateEntry.status == "grn_done",
-
             # ✅ same condition
             GateEntry.id.notin_(only_challan_subquery),
+            or_(
+                GateEntry.purchase_booking_number == None,
+                GateEntry.purchase_booking_number == "",
+            ),
         )
 
         # ---------------------------
@@ -544,9 +640,7 @@ def list_pb_uploaded_entries(user_id, user_role):
         # Pagination
         # ---------------------------
         total_count = (
-            db.session.query(func.count(GateEntry.id))
-            .filter(base_filter)
-            .scalar()
+            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         )
         total_pages = max((total_count + limit - 1) // limit, 1)
 
@@ -670,6 +764,10 @@ def gate_entry_detail(user_id, user_role, id):
                 if gate_entry.physical_invoice_checked_at
                 else None
             ),
+            "is_professional_vendor": gate_entry.is_professional_vendor,
+            "professional_vendor_id": gate_entry.professional_vendor_id,
+            "purchase_list_id": gate_entry.purchase_list_id,
+            "vendor_name": gate_entry.vendor_name,
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -704,7 +802,6 @@ def list_open_purchase_orders(user_id, user_role):
         return APIResponse.respond({"open_purchase_orders": data}, 200)
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
-
 
 
 def get_invoice_flags(gate_entry_id):
@@ -751,7 +848,6 @@ def generate_gate_status_html(entry, updated_by_name):
     </body>
     </html>
     """
-
 
 
 @gate_entry_resource.route(
@@ -802,12 +898,36 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.process_type = process_type
             entry.document_remarks = document_remarks
 
-        elif process_type in ["purchase_goods", "job_work", "Service & Expense"]:
-            if not po_number:
-                return {"message": "po_number is required"}, 400
+        elif process_type in [
+            "purchase_goods",
+            "job_work",
+            "Service & Expense",
+            "cash_purchase_unregistered",
+        ]:
+            if process_type == "cash_purchase_unregistered":
+                professional_vendor_id = gate_data.get("professional_vendor_id")
+                purchase_list_id = gate_data.get("purchase_list_id")
+
+                if not professional_vendor_id:
+                    return {"message": "professional_vendor_id is required"}, 400
+                if not purchase_list_id:
+                    return {"message": "purchase_list_id is required"}, 400
+
+                entry.professional_vendor_id = professional_vendor_id
+                entry.purchase_list_id = purchase_list_id
+                entry.is_professional_vendor = True
+
+                # We use the existing po_number column to store the Purchase List ID as well
+                # This ensures backward compatibility with GRN/Payment flows.
+                entry.po_number = str(purchase_list_id)
+            else:
+                if not po_number:
+                    return {"message": "po_number is required"}, 400
+
+                entry.po_number = po_number
+                entry.is_professional_vendor = False
 
             entry.process_type = process_type
-            entry.po_number = po_number
             entry.vendor_name = vendor_name or ""
             entry.grn_number = grn_number
             entry.purchase_booking_number = purchase_booking_number
@@ -845,117 +965,12 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.physical_invoice_checked_at = helpers.get_ist_now()
             entry.physical_invoice_checked_by = user_id
 
-        has_challan, has_invoice = get_invoice_flags(entry.id)    
+        has_challan, has_invoice = get_invoice_flags(entry.id)
 
-        # Update status only if both process is assigned AND physical check is done
-        if entry.process_type in ["document", "free_sample"]:
-            entry.status = "closed"
-
-        # 2. Handle Purchase / Job Work procurement flow
-        elif entry.process_type in ["purchase_goods", "job_work", "Service & Expense"]:
-
-            if entry.process_type == "job_work" and entry.is_inward == False:
-                entry.status = "closed"
-                entry.is_physical_invoice_checked = True
-                if not entry.physical_invoice_checked_at:
-                    entry.physical_invoice_checked_at = helpers.get_ist_now()
-                    entry.physical_invoice_checked_by = user_id
-
-            # Check for Purchase Booking (Highest priority/Final step)
-            elif (
-                entry.purchase_booking_number and entry.purchase_booking_number.strip()
-            ):
-                entry.status = "closed"
-
-            # Check for GRN (Middle step)
-            elif entry.grn_number and entry.grn_number.strip():
-                if entry.grn_number == "Not Required":
-
-                    entry.status = "pending_pb"
-
-                elif has_challan and not has_invoice:
-            # GRN done on challan but invoice missing
-                    entry.status = "invoice_pending"   
-                else:
-                    entry.status = "grn_done"     
-
-            # Check for Physical Verification (Initial step)
-            elif entry.is_physical_invoice_checked:
-                if has_challan and not has_invoice:
-                    entry.status = "challan_uploaded"  # Invoice pending after challan upload
-                    # Quadrant 1 & 2: Moves to "GRN Pending" Tab
-                    entry.status = "processed"
-
-                elif entry.is_grn_required:
-                    # Quadrant 1: GRN Required flow, moves to "GRN Pending" Tab
-                    entry.status = "pending_grn"    
-                else:
-                    # Quadrant 3 & 4: Skips GRN, moves to "Purchase Booking" Tab
-                    entry.status = "pending_pb"
-
-            # Default fallback
-            else:
-                entry.status = "pending_verification"
+        # Update status and handle email triggers
+        sync_gate_entry_status(entry, user_id)
 
         db.session.commit()
-        procurement_types = ["purchase_goods", "job_work", "Service & Expense"]
-
-        if entry.process_type in procurement_types and entry.po_number:
-            # 1. Get the PO Owner Email
-            linked_mr = MR.query.filter_by(po_number=entry.po_number).first()
-            owner_email = None
-            if linked_mr:
-                owner = User.get_by_id(linked_mr.owner)
-                owner_email = owner.email if owner else None
-
-            # 2. Get the Updated By Email (The person who just clicked save)
-            updater = User.get_by_id(user_id)
-            updater_email = updater.email if updater else None
-
-            # 3. Define the Accounts/GRN Team (Static list like your example)
-            accounts_team = [
-                "inder@hairdramacompany.com",
-                "abhishek.chavda@hairdramacompany.com",
-            ]  # Add relevant emails
-            grn_team = [
-                "abhishek.chavda@hairdramacompany.com",
-                "warehouse.ahmd@hairdramacompany.com",
-            ]
-
-            recipients = []
-            mail_subject = f"Gate Entry Update: PO {entry.po_number} is {entry.status.replace('_', ' ').upper()}"
-
-            # 4. Routing Logic based on your requirements
-            if entry.status == "closed":
-                if owner_email:
-                    recipients.append(owner_email)
-
-            elif entry.status in ["grn_done", "pending_pb"]:
-                if owner_email:
-                    recipients.append(owner_email)
-                recipients.extend(accounts_team)
-
-            elif entry.status == "processed" and entry.is_grn_required:
-                recipients.extend(grn_team)
-
-            # Add the person who updated it so they stay in the loop
-            if updater_email:
-                recipients.append(updater_email)
-
-            # 5. Send the mail if we have recipients
-            if recipients:
-                unique_recipients = list(set(recipients))  # Remove duplicates
-                html_content = generate_gate_status_html(
-                    entry, updater.email if updater else "System"
-                )
-
-                from core.libs.helpers import send_warehouse_email
-
-                send_warehouse_email(
-                    subject=mail_subject,
-                    recipients=unique_recipients,
-                    html=html_content,
-                )
         # --- EMAIL TRIGGER LOGIC END ---
 
         return {
@@ -1008,6 +1023,9 @@ def update_gate_entry_extra(user_id, user_role, id):
             entry.purchase_booking_number = purchase_booking_number
 
         entry.updated_by = user_id
+
+        # RECALCULATE STATUS
+        sync_gate_entry_status(entry, user_id)
 
         db.session.commit()
 
@@ -1110,7 +1128,6 @@ def get_all_gate_entries_report():
         return APIResponse.respond({"error": str(e)}, 500)
 
 
-
 @gate_entry_resource.route(
     "/update-remarks/<int:id>", methods=["PUT"], strict_slashes=False
 )
@@ -1121,7 +1138,7 @@ def update_gate_entry_remarks(user_id, user_role, id):
         data = request.get_json() or {}
         remarks = data.get("remarks")
 
-        # We allow empty string if they want to clear remarks, 
+        # We allow empty string if they want to clear remarks,
         # but we check if the key exists to avoid accidental nulling
         if "remarks" not in data:
             return {"message": "remarks field is required"}, 400
