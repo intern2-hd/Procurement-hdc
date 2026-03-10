@@ -14,7 +14,8 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter 
 } from "@/components/ui/dialog";
 import { 
-  ImageIcon, UserPlus, ClipboardList, MessageSquare, Maximize2, Search 
+  ImageIcon, UserPlus, ClipboardList, MessageSquare, Maximize2, Search, 
+  Download
 } from "lucide-react";
 
 import WorkerTaskDialog from "./worker-task-dialog";
@@ -30,6 +31,13 @@ import { Loader2, User, Calendar, CheckSquare } from "lucide-react";
 
 export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
   const router = useRouter();
+
+
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportDates, setExportDates] = useState({
+    start: new Date().toISOString().split('T')[0], // Default to today
+    end: new Date().toISOString().split('T')[0]
+  });
   
   // States
   const [activeImage, setActiveImage] = useState<string | null>(null);
@@ -167,13 +175,66 @@ const handleSaveRemark = async (remarkText: string) => {
   return !!remarks[ticketId];
 };
 
+// 🚀 New Excel Download Handler
+const handleDownloadExcel = async () => {
+    try {
+      setIsExporting(true);
+      // Use the new async method we just created
+      await ProductionTaskServices.downloadExcelReport(
+        exportDates.start, 
+        exportDates.end
+      );
+    } catch (err) {
+      console.error("Export failed:", err);
+      alert("Could not download the Excel file. Check your internet or server.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="container mx-auto py-8 px-4 bg-white rounded-lg shadow-sm border relative">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-        <div>
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-6 gap-6 border-b pb-6">
+        <div className="flex-shrink-0">
           <h1 className="text-2xl font-bold">Production Allocation Board</h1>
           <p className="text-sm text-muted-foreground tracking-tight">Assign multi-ticket SKUs to workers</p>
         </div>
+        
+        {/* RIGHT SIDE ACTIONS: Date Picker + Search */}
+        <div className="flex flex-wrap items-center gap-4 w-full xl:w-auto">
+          
+          {/* 📅 DATE SELECTOR: Clean IST-focused design */}
+          <div className="flex items-center gap-1 bg-slate-50 p-1.5 rounded-xl border border-slate-200 shadow-sm">
+            <div className="flex flex-col px-2">
+               <label className="text-[9px] font-black text-slate-400 uppercase leading-none mb-1">From</label>
+               <input 
+                type="date" 
+                value={exportDates.start}
+                onChange={(e) => setExportDates(prev => ({...prev, start: e.target.value}))}
+                className="bg-transparent text-xs font-bold outline-none cursor-pointer h-5"
+               />
+            </div>
+            <div className="h-8 w-px bg-slate-200 mx-1" />
+            <div className="flex flex-col px-2">
+               <label className="text-[9px] font-black text-slate-400 uppercase leading-none mb-1">To</label>
+               <input 
+                type="date" 
+                value={exportDates.end}
+                onChange={(e) => setExportDates(prev => ({...prev, end: e.target.value}))}
+                className="bg-transparent text-xs font-bold outline-none cursor-pointer h-5"
+               />
+            </div>
+            <Button 
+              size="sm" 
+              onClick={handleDownloadExcel}
+              disabled={isExporting}
+              className="bg-green-600 hover:bg-green-700 text-white rounded-lg h-9 px-3 ml-2 transition-all active:scale-95"
+            >
+              {isExporting ? <Loader2 className="animate-spin" size={16} /> : <><Download size={14} className="mr-1.5" /> Excel</>}
+            </Button>
+          </div>
+          </div>
+        
         
         <div className="flex items-center gap-4 w-full md:w-auto">
            {/* 🔍 SKU Search Input */}

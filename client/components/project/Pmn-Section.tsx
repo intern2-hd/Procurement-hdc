@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { 
     FileSpreadsheet, ExternalLink, Loader2, 
     CheckCircle2, FileDown, AlertCircle, 
-    X, Info, Hash, RefreshCcw
+    X, Info, Hash, RefreshCcw, Image as ImageIcon, Mic, Play, Download
 } from "lucide-react";
 import { PmnFileServices } from "@/middleware/services/project-house/PmnService";
 
@@ -23,6 +23,14 @@ const Toast = ({ message, type, onClose }: { message: string, type: 'success' | 
     </div>
 );
 
+interface Attachment {
+    id: number;
+    file_url: string;
+    file_name: string;
+    attachment_type: 'image' | 'voice_message';
+    uploaded_at?: string;
+}
+
 interface PmnSectionProps {
     ticketId: number;
     allSkus: any[];
@@ -32,6 +40,7 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
     const [generating, setGenerating] = useState(false);
     const [loading, setLoading] = useState(true);
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+    const [attachments, setAttachments] = useState<Attachment[]>([]);
     const [fileData, setFileData] = useState<{ 
         id?: number; 
         generatedUrl?: string; 
@@ -44,11 +53,20 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
         setTimeout(() => setToast(null), 5000);
     };
 
-    // Load existing data on mount
+    // Helper to convert storage links to direct preview links
+    const getDirectAttachmentUrl = (url: string) => {
+        if (!url) return "";
+        const separator = url.includes("?") ? "&" : "?";
+        // Append download=1 if not present to get the raw stream for <img> tags
+        return url.includes("download=1") ? url : `${url}${separator}download=1`;
+    };
+
     useEffect(() => {
         const fetchExistingFile = async () => {
             try {
+                // This API now returns both file_info AND attachments
                 const response = await PmnFileServices.getPmnFile(ticketId.toString());
+                
                 if (response?.file_info) {
                     setFileData({
                         id: response.file_info.id,
@@ -56,6 +74,10 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
                         external_no: response.file_info.external_no,
                         filename: response.file_info.generated_excel_filename
                     });
+                }
+
+                if (response?.attachments) {
+                    setAttachments(response.attachments);
                 }
             } catch (error) {
                 console.log("No existing PMN generation found.");
@@ -67,7 +89,6 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
     }, [ticketId]);
 
     const handleGenerateExcel = async () => {
-        // ✅ Check if SKUs exist before allowing generation
         if (!allSkus || allSkus.length === 0) {
             showToast("Cannot generate: No SKUs added to this ticket.", "error");
             return;
@@ -75,9 +96,7 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
 
         setGenerating(true);
         try {
-            // ✅ Calls the new backend route that generates on-the-fly
             const response = await PmnFileServices.generatePmnExcel(ticketId.toString());
-            
             showToast("PMN Excel generated successfully!", "success");
             
             setFileData({
@@ -87,7 +106,6 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
                 filename: response.filename
             });
 
-            // Auto-open the file
             window.open(response.excel_url, "_blank");
         } catch (error: any) {
             showToast(error.message || "Failed to generate Excel.", "error");
@@ -102,11 +120,15 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
         </div>
     );
 
+    const images = attachments.filter(a => a.attachment_type === 'image');
+    const voiceMessages = attachments.filter(a => a.attachment_type === 'voice_message');
+
     return (
         <div className="space-y-4 relative">
             {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
             <div className="p-6 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-sm transition-all">
+                {/* HEADER */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="flex items-start gap-3">
                         <div className="p-3 bg-green-100 dark:bg-green-900/30 rounded-xl">
@@ -134,8 +156,83 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
 
                 <hr className="my-6 border-zinc-100 dark:border-zinc-800" />
 
+                {/* REFERENCE MEDIA SECTION (Matching Customization Style) */}
+                {(images.length > 0 || voiceMessages.length > 0) && (
+                    <div className="mb-8 space-y-6">
+                        <div className="flex items-center gap-2">
+                            <Info className="w-4 h-4 text-blue-500" />
+                            <h4 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Reference Media</h4>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                            {/* Images Gallery */}
+                            <div className="space-y-3">
+                                <h4 className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-2">
+                                    <ImageIcon className="w-4 h-4" /> PHOTOS ({images.length})
+                                </h4>
+                                {images.length > 0 ? (
+                                    <div className="grid grid-cols-2 gap-3">
+                                        {images.map((img) => (
+                                            <a 
+                                                key={img.id} 
+                                                href={img.file_url} 
+                                                target="_blank" 
+                                                rel="noopener noreferrer"
+                                                className="group relative aspect-video rounded-xl overflow-hidden border bg-zinc-100 dark:bg-zinc-900"
+                                            >
+                                                <img 
+                                                    src={getDirectAttachmentUrl(img.file_url)} 
+                                                    alt={img.file_name} 
+                                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform" 
+                                                    onError={(e) => {
+                                                        e.currentTarget.style.display = 'none'; 
+                                                        const parent = e.currentTarget.parentElement;
+                                                        if (parent) {
+                                                            parent.innerHTML = '<div class="flex items-center justify-center h-full text-zinc-400 text-[10px] text-center p-2 italic">Preview Unavailable</div>';
+                                                        }
+                                                    }}
+                                                />
+                                                <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                                    <ExternalLink className="w-5 h-5 text-white" />
+                                                </div>
+                                            </a>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="p-4 border border-dashed rounded-xl text-center text-zinc-400 text-[10px]">No images</div>
+                                )}
+                            </div>
+
+                            {/* Voice Instructions */}
+                            <div className="space-y-3">
+                                <h4 className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-2">
+                                    <Mic className="w-4 h-4" /> VOICE INSTRUCTIONS ({voiceMessages.length})
+                                </h4>
+                                {voiceMessages.length > 0 ? (
+                                    <div className="space-y-2">
+                                        {voiceMessages.map((voice) => (
+                                            <div key={voice.id} className="flex flex-col gap-2 p-3 bg-zinc-50 dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-[10px] font-medium truncate max-w-[150px]">{voice.file_name}</span>
+                                                    <a href={getDirectAttachmentUrl(voice.file_url)} download className="p-1 hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded">
+                                                        <Download className="w-3 h-3 text-zinc-500" />
+                                                    </a>
+                                                </div>
+                                                <audio src={getDirectAttachmentUrl(voice.file_url)} controls className="h-8 w-full" />
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="p-4 border border-dashed rounded-xl text-center text-zinc-400 text-[10px]">No audio</div>
+                                )}
+                            </div>
+                        </div>
+                        <hr className="border-zinc-100 dark:border-zinc-800" />
+                    </div>
+                )}
+
+                {/* ACTION BUTTONS */}
                 <div className="flex flex-col sm:flex-row items-center gap-4">
-                    {/* PRIMARY ACTION: GENERATE */}
                     <button 
                         onClick={handleGenerateExcel} 
                         disabled={generating} 
@@ -155,7 +252,6 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
                         {generating ? "Processing..." : fileData?.generatedUrl ? "Regenerate Report" : "Generate Final Excel"}
                     </button>
 
-                    {/* SECONDARY ACTION: VIEW/DOWNLOAD */}
                     {fileData?.generatedUrl && (
                         <a 
                             href={fileData.generatedUrl} 
@@ -168,8 +264,6 @@ export default function PmnSection({ ticketId, allSkus = [] }: PmnSectionProps) 
                         </a>
                     )}
                 </div>
-
-                
             </div>
         </div>
     );

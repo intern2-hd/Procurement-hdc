@@ -14,8 +14,14 @@ from core.libs import helpers
 from sqlalchemy.orm import joinedload
 from datetime import datetime
 from core.models.Worker.TaskSession import TaskSession
-from sqlalchemy import func,Date, cast
+from sqlalchemy import func,Date, cast,case
 from core.models.Worker.ProductionRemarks import ProductionRemark
+
+import pandas as pd
+
+from io import BytesIO
+
+from flask import send_file, request
 
 
 Production_Task_Routes = Blueprint("ProductionTaskRoutes", __name__)
@@ -224,40 +230,48 @@ def update_task_status(user_id, user_role, task_id):
         
         # 🛠️ FIX: Ensure 'now' is a datetime object, not a string
         # If your helper returns a string, parse it or use datetime.now()
-        now = datetime.now() 
+        now = datetime.now()
 
         task = db.session.get(ProductionTask, task_id)
         if not task or task.worker_id != user_id:
             return APIResponse.respond({"error": "Unauthorized"}, 404)
 
         if new_status == "in_progress":
-            # Auto-pause other sessions
-            db.session.query(TaskSession).filter_by(worker_id=user_id, status='active').update({
-                "status": "paused", "end_time": now
-            })
+            # 🛠️ FIX: Instead of a bulk update, find the active session to calculate time
+            active_sessions = TaskSession.query.filter_by(worker_id=user_id, status='active').all()
+            for old_session in active_sessions:
+                old_session.status = "paused"
+                old_session.end_time = now
+                # Calculate duration before pausing
+                duration = now - old_session.start_time
+                old_session.total_seconds = int(duration.total_seconds())
+
             # Start new session
-            db.session.add(TaskSession(task_id=task_id, worker_id=user_id, start_time=now, status='active'))
+            db.session.add(TaskSession(
+                task_id=task_id, 
+                worker_id=user_id, 
+                start_time=now, 
+                status='active'
+            ))
             task.status = "in_progress"
 
         elif new_status in ["paused", "completed"]:
-            session = TaskSession.query.filter_by(task_id=task_id, worker_id=user_id, status='active').first()
+            session = TaskSession.query.filter_by(
+                task_id=task_id, 
+                worker_id=user_id, 
+                status='active'
+            ).first()
             
             if session:
                 session.end_time = now
                 session.status = new_status
                 session.worker_remarks = remarks
                 
-                # 🛠️ FIX: Ensure start_time is a datetime object for calculation
-                start_time = session.start_time
-                if isinstance(start_time, str):
-                    # Adjust format string to match your DB storage format
-                    start_time = datetime.fromisoformat(start_time.replace('Z', ''))
-
-                # Calculate duration safely
-                duration = now - start_time
+                # Calculate duration
+                duration = now - session.start_time
                 session.total_seconds = int(duration.total_seconds())
             
-            task.status = new_status if new_status == "completed" else "paused"
+            task.status = new_status
 
         db.session.commit()
         return APIResponse.respond({"message": "Success"}, 200)
@@ -606,5 +620,73 @@ def get_tv_dashboard_data():
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+
+
+@Production_Task_Routes.route("/admin/export-productivity-excel", methods=["GET"])
+def export_productivity_excel():
+    try:
+        start_date = request.args.get("start_date")
+        end_date = request.args.get("end_date")
+
+        # 1. Define the live seconds calculation (Handles 'active' tasks)
+        live_seconds = case(
+            (TaskSession.status == 'active', 
+             func.extract('epoch', func.now() - TaskSession.start_time)),
+            else_=func.coalesce(TaskSession.total_seconds, 0)
+        )
+
+        # 2. Query the data
+        query_results = db.session.query(
+            User.name.label("Worker Name"),
+            cast(TaskSession.start_time, Date).label("Work Date"),
+            func.count(func.distinct(TaskSession.task_id)).label("Tasks Count"),
+            func.sum(live_seconds).label("total_secs")
+        ).join(User, TaskSession.worker_id == User.id)\
+         .filter(cast(TaskSession.start_time, Date).between(start_date, end_date))\
+         .group_by("Work Date", "Worker Name")\
+         .order_by("Work Date")\
+         .all()
+
+        # 3. Process data into a List of Dicts for Pandas
+        data = []
+        for r in query_results:
+            # Calculate hours from the result object using dot notation
+            # Note: SQLAlchemy labels with spaces usually become underscores or stay as is 
+            # depending on the driver, but dot notation is the safest.
+            total_secs = r.total_secs or 0
+            hours = round(total_secs / 3600, 2)
+            
+            data.append({
+                "Worker Name": r[0],         # Access by index 0 (Worker Name)
+                "Date": r[1],                # Access by index 1 (Work Date)
+                "Tasks Completed": r[2],     # Access by index 2 (Tasks Count)
+                "Total Hours": hours,
+                "Status": "Shift Complete" if hours >= 8 else "Short Hours"
+            })
+
+        # 4. Create Excel file in memory
+        df = pd.DataFrame(data)
+        output = BytesIO()
+        with pd.ExcelWriter(output, engine='openpyxl') as writer:
+            df.to_excel(writer, index=False, sheet_name='Productivity_Report')
+        
+        output.seek(0)
+
+        # 5. Send file to browser
+        filename = f"Productivity_Report_{start_date}_to_{end_date}.xlsx"
+        return send_file(
+            output,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=filename
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+
 
 

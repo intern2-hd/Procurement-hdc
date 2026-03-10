@@ -227,24 +227,42 @@ def get_pmn_file_details(user_id, user_role, ticket_id):
         # 2. Fetch the most recent PMN generation record for this ticket
         pmn_file = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
 
-        # 3. Fetch the actual items linked to the Ticket via TicketSku
-        # We use the relationship to get product details
-        
+        # 3. Fetch all Attachments (Images & Voice) — New Addition
+        attachments = TicketAttachment.query.filter_by(ticket_id=ticket_id).all()
 
+        # 4. Prepare Response Data
         response_data = {
             "file_info": {
-                
                 "external_no": pmn_file.external_no if pmn_file else "Not Generated",
                 "generated_excel_url": pmn_file.generated_excel_url if pmn_file else None,
                 "generated_excel_filename": pmn_file.generated_excel_filename if pmn_file else None
             },
-            # Pulling items directly from the Ticket's SKU list
-            
+            # Map attachments for your frontend PMN section
+            "attachments": [
+                {
+                    "id": att.id,
+                    "file_url": att.file_url,
+                    "file_name": att.file_name,
+                    "attachment_type": att.file_type, # Expects 'image' or 'voice_message'
+                    "uploaded_at": att.uploaded_at.isoformat() if att.uploaded_at else None
+                } for att in attachments
+            ],
+            # Adding customer info since you added these fields to the PMN UI section
+            "customer_info": {
+                "name": ticket.customer_name,
+                "phone": ticket.customer_phone,
+                "pincode": ticket.customer_pincode,
+                "address": ticket.customer_address,
+                "city": ticket.shipped_to_city,
+                "state_id": ticket.shipped_to_state_id
+            }
         }
 
         return APIResponse.respond(response_data, 200)
 
     except Exception as e:
+        # Log the error for debugging
+        print(f"Error in get_pmn_file_details: {e}")
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
