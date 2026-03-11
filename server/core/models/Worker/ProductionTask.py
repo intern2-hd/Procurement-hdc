@@ -21,6 +21,12 @@ class ProductionTask(db.Model):
 
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
 
+    # 🟢 Priority: urgent, medium, low
+    priority = db.Column(db.String(20), default="medium", index=True,nullable=True) 
+    
+    # 🟢 Work Type: maintenance, customization, production, sampling
+    work_type = db.Column(db.String(50), default="production", index=True,nullable=True)
+
     sku = db.relationship("Product")
     worker = db.relationship("User")
     ticket = db.relationship("Ticket")
