@@ -123,7 +123,9 @@ def task_creation(user_id, user_role):
                 sku_id=sku_id,
                 worker_id=worker_id,
                 assigned_qty=qty,
-                status="assigned"
+                status="assigned",
+                priority = priority,
+                work_type = work_type
             )
 
             db.session.add(new_task)
@@ -539,15 +541,17 @@ def get_karigar_productivity_report(user_id, user_role):
 
 
 
-from sqlalchemy import func
 
 @Production_Task_Routes.route("/tv-production-summary", methods=["GET"], strict_slashes=False)
 def get_tv_dashboard_data():
     try:
-        now = datetime.now() 
+        # 1. Get Today's Boundary in IST
+        now = datetime.now()  # Assuming server is in IST or you can convert to IST if needed
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # 1. BATCH: ASSIGNED (Stays the same)
+        # ---------------------------------------------------------
+        # 1. BATCH: ASSIGNED (Waiting to start)
+        # ---------------------------------------------------------
         assigned_data = db.session.query(
             ProductionTask.id, User.name, Product.sku, 
             ProductionTask.assigned_qty, Product.image_url
@@ -555,13 +559,24 @@ def get_tv_dashboard_data():
          .join(Product, ProductionTask.sku_id == Product.id)\
          .filter(ProductionTask.status == 'assigned').all()
 
-        # 2. BATCH: IN PROGRESS (With Total Effort Calculation)
+        # ---------------------------------------------------------
+        # 2. BATCH: IN PROGRESS (Optimized Join)
+        # ---------------------------------------------------------
+        # We calculate everything in one query to keep the TV refresh fast
+        acc_subquery = (
+            db.session.query(func.sum(TaskSession.total_seconds))
+            .filter(TaskSession.task_id == ProductionTask.id)
+            .correlate(ProductionTask) # 👈 This tells SQLAlchemy to link to the outer table
+            .as_scalar()
+        )
+
         in_progress_query = db.session.query(
             ProductionTask.id, 
             User.name, 
             Product.sku, 
             TaskSession.start_time, 
-            Product.image_url
+            Product.image_url,
+            func.coalesce(acc_subquery, 0).label("accumulated_seconds")
         ).join(TaskSession, ProductionTask.id == TaskSession.task_id)\
          .join(User, ProductionTask.worker_id == User.id)\
          .join(Product, ProductionTask.sku_id == Product.id)\
@@ -569,38 +584,41 @@ def get_tv_dashboard_data():
 
         in_progress_results = []
         for r in in_progress_query:
-            task_id = r[0]
+            # Fix the string/datetime bug we found earlier
+            st = r[3]
+            if isinstance(st, str):
+                st = datetime.fromisoformat(st.replace('Z', ''))
             
-            # Sum up all completed sessions for this task
-            accumulated_seconds = db.session.query(
-                func.sum(TaskSession.total_seconds)
-            ).filter(TaskSession.task_id == task_id).scalar() or 0
-
-            # Calculate live time for the current active session
-            start_time = r[3]
-            live_seconds = (now - start_time).total_seconds()
-            
-            total_seconds = int(accumulated_seconds + live_seconds)
+            live_seconds = (now - st).total_seconds()
+            total_seconds = int(r.accumulated_seconds + live_seconds)
             
             in_progress_results.append({
-                "id": r[0],
-                "worker": r[1],
-                "sku": r[2],
-                "started_at": r[3].strftime("%I:%M %p"),
-                "image": r[4],
-                "total_effort_seconds": total_seconds,
-                "total_effort_formatted": helpers.format_seconds_to_hms(total_seconds) # Assumes your helper exists
+                "id": r.id,
+                "worker": r.name,
+                "sku": r.sku,
+                "started_at": st.strftime("%I:%M %p"),
+                "image": r.image_url,
+                "total_effort_formatted": helpers.format_seconds_to_hms(total_seconds)
             })
 
-        # 3. BATCH: COMPLETED (Filtered for Today)
-        # Using created_at since your model lacks updated_at
+        # ---------------------------------------------------------
+        # 3. BATCH: COMPLETED TODAY (Smart Filter)
+        # ---------------------------------------------------------
+        # We look for tasks where the status is 'completed' AND 
+        # the session actually ended today.
         completed_data = db.session.query(
-            ProductionTask.id, User.name, Product.sku, Product.image_url
+            ProductionTask.id, 
+            User.name, 
+            Product.sku, 
+            Product.image_url,
+            func.max(TaskSession.end_time).label("finished_at")
         ).join(User, ProductionTask.worker_id == User.id)\
          .join(Product, ProductionTask.sku_id == Product.id)\
+         .join(TaskSession, ProductionTask.id == TaskSession.task_id)\
          .filter(ProductionTask.status == 'completed')\
-         .filter(ProductionTask.created_at >= today_start)\
-         .order_by(ProductionTask.created_at.desc()).limit(20).all()
+         .group_by(ProductionTask.id, User.name, Product.sku, Product.image_url)\
+         .having(func.max(TaskSession.end_time) >= today_start)\
+         .order_by(func.max(TaskSession.end_time).desc()).all()
 
         return jsonify({
             "status": "success",
@@ -612,7 +630,13 @@ def get_tv_dashboard_data():
                 ],
                 "in_progress": in_progress_results,
                 "completed": [
-                    {"id": r[0], "worker": r[1], "sku": r[2], "image": r[3]} 
+                    {
+                        "id": r.id, 
+                        "worker": r.name, 
+                        "sku": r.sku, 
+                        "image": r.image_url,
+                        "finished_at": r.finished_at.strftime("%I:%M %p") if r.finished_at else "Today"
+                    } 
                     for r in completed_data
                 ]
             }
