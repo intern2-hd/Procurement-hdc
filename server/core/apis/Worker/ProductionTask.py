@@ -16,6 +16,7 @@ from datetime import datetime
 from core.models.Worker.TaskSession import TaskSession
 from sqlalchemy import func,Date, cast,case
 from core.models.Worker.ProductionRemarks import ProductionRemark
+from core.models.product.bombing import ProductBombing
 
 import pandas as pd
 
@@ -27,114 +28,108 @@ from flask import send_file, request
 Production_Task_Routes = Blueprint("ProductionTaskRoutes", __name__)
 
 
+from core.libs.helpers import send_rm_request_email
+
 @Production_Task_Routes.route("/task-created", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def task_creation(user_id, user_role):
     try:
         data = request.get_json()
-
         worker_id = data.get("worker_id")
-        tasks = data.get("tasks", [])
-
-        priority = data.get("priority", "medium")  # Defaults to medium if not sent
+        tasks_input = data.get("tasks", [])
+        priority = data.get("priority", "medium")
         work_type = data.get("work_type", "production")
 
+        if not worker_id or not tasks_input:
+            return APIResponse.respond({"error": "worker_id and tasks required"}, 400)
 
-        if not worker_id:
-            return APIResponse.respond({"error": "worker_id is required"}, 400)
-
-        if not tasks:
-            return APIResponse.respond({"error": "tasks required"}, 400)
-
-        # Validate worker
+        # 1. Validate Worker
         worker = db.session.get(User, worker_id)
         if not worker:
             return APIResponse.respond({"error": "Worker not found"}, 404)
 
         created_tasks = []
+        mail_payload = []
 
-        for item in tasks:
-            ticket_id = item.get("ticket_id")  # optional
+        for item in tasks_input:
             sku_id = item.get("sku_id")
             qty = item.get("qty")
-
+            ticket_id = item.get("ticket_id")
 
             if not sku_id or not qty:
-                return APIResponse.respond(
-                    {"error": "sku_id and qty required"},
-                    400
-                )
+                continue
 
-            # Validate SKU exists
+            # 2. Validate Product
             product = db.session.get(Product, sku_id)
             if not product:
-                return APIResponse.respond(
-                    {"error": f"SKU {sku_id} not found"},
-                    404
-                )
+                continue
 
-            # ----------------------------
-            # If ticket_id provided
-            # ----------------------------
+            # 3. Handle Ticket-Specific Logic
             if ticket_id:
-                ticket = db.session.get(Ticket, ticket_id)
-                if not ticket:
-                    return APIResponse.respond(
-                        {"error": f"Ticket {ticket_id} not found"},
-                        404
-                    )
-
                 ticket_sku = db.session.query(TicketSku).filter_by(
-                    ticket_id=ticket_id,
-                    sku_id=sku_id
+                    ticket_id=ticket_id, sku_id=sku_id
                 ).first()
-
+                
                 if not ticket_sku:
-                    return APIResponse.respond(
-                        {"error": f"SKU not in ticket"},
-                        400
-                    )
+                    return APIResponse.respond({"error": f"SKU {product.sku} not in ticket"}, 400)
 
-                # Prevent over allocation
+                # Over-allocation check
                 total_assigned = db.session.query(
                     db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
-                ).filter_by(
-                    ticket_id=ticket_id,
-                    sku_id=sku_id
-                ).scalar()
+                ).filter_by(ticket_id=ticket_id, sku_id=sku_id).scalar()
 
                 available_qty = ticket_sku.qty - total_assigned
-
                 if qty > available_qty:
-                    return APIResponse.respond(
-                        {
-                            "error": "Over allocation",
-                            "available_qty": available_qty
-                        },
-                        400
-                    )
+                    return APIResponse.respond({
+                        "error": f"Over allocation for {product.sku}",
+                        "available_qty": available_qty
+                    }, 400)
 
-            # ----------------------------
-            # Create Task (ticket optional)
-            # ----------------------------
+            # 4. GATHER DATA FROM PRODUCTBOMBING (The Recipe)
+            bombing_records = ProductBombing.get_by_product(sku_id)
+            task_bom_list = []
+            for bomb in bombing_records:
+                task_bom_list.append({
+                    "material_sku": bomb.sku,
+                    "total_required": round(bomb.quantity * qty, 4),
+                    "uom": bomb.unit_of_measure or "pcs",
+                    "material_image": bomb.image_url 
+                })
+
+            # 5. Create Database Entry
             new_task = ProductionTask(
-                ticket_id=ticket_id if ticket_id else None,
+                ticket_id=ticket_id,
                 sku_id=sku_id,
                 worker_id=worker_id,
                 assigned_qty=qty,
                 status="assigned",
-                priority = priority,
-                work_type = work_type
+                priority=priority,
+                work_type=work_type
             )
-
             db.session.add(new_task)
             created_tasks.append(new_task)
 
+            # 6. Add to Mail Payload
+            mail_payload.append({
+                "sku_code": product.sku,
+                "product_name": product.name,
+                "image_url": product.image_url,
+                "qty": qty,
+                "components": task_bom_list
+            })
+
         db.session.commit()
+        print(f"Created {len(created_tasks)} tasks for worker {worker.name}",mail_payload)
+        # 7. SEND THE EMAIL TO WAREHOUSE
+        if mail_payload:
+            # Change this to your actual RM Handler email address
+            print("Sending RM Request Email with payload:", mail_payload)
+            
+            send_rm_request_email(worker.name, mail_payload)
 
         return APIResponse.respond({
-            "message": "Tasks created",
+            "message": "Tasks created & RM handler notified",
             "count": len(created_tasks)
         }, 201)
 
@@ -185,13 +180,7 @@ def get_my_tasks(user_id, user_role):
 
             # 🟢 FETCH PRIORITY & WORK TYPE FROM ProductionRemark
             # We match by sku_id and ticket_id as defined in your model indices
-            remark_data = db.session.query(
-                ProductionRemark.priority, 
-                ProductionRemark.work_type
-            ).filter(
-                ProductionRemark.sku_id == task.sku_id,
-                ProductionRemark.ticket_id == task.ticket_id
-            ).first()
+           
 
             result.append({
                 "task_id": task.id,
@@ -204,8 +193,8 @@ def get_my_tasks(user_id, user_role):
                 "completed_qty": task.completed_qty or 0,
                 "status": task.status,
                 # 🟢 Data from ProductionRemark with safe defaults
-                "priority": remark_data.priority if remark_data else "medium",
-                "work_type": remark_data.work_type if remark_data else "production",
+                "priority": task.priority if task.priority else "medium",
+                "work_type": task.work_type if task.work_type else "production",
                 "uom": task.sku.unit_of_measure if task.sku else "Nos",
                 "created_at": task.created_at.isoformat() if task.created_at else None,
                 "current_session_start": active_session.start_time.isoformat() if active_session else None,
