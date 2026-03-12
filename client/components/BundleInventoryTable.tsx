@@ -1,6 +1,9 @@
 import React, { useEffect, useState, useMemo } from "react";
 import { DashboardService } from "../middleware"; // Corrected path to middleware
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
+import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -42,16 +45,24 @@ const BundleInventoryTable: React.FC = () => {
   const [bundleData, setBundleData] = useState<BundleProduct[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [expandedSkus, setExpandedSkus] = useState<string[]>([]);
+  const [lastStockSyncTime, setLastStockSyncTime] = useState<string | null>(null);
+  const [lastTallySyncTime, setLastTallySyncTime] = useState<string | null>(null);
   const searchTerm = useSearchStore((state) => state.searchTerm);
 
   useEffect(() => {
     const fetchBundleInventory = async () => {
       setIsLoading(true);
       try {
-        const result: BundleProduct[] = await DashboardService.getBundleInventory();
-        setBundleData(result);
+        const [bundleResult, stockSyncResult, tallySyncResult] = await Promise.all([
+          DashboardService.getBundleInventory(),
+          OrderSkuService.getLastStockUploadTime(),
+          InventoryService.getLastUploadTime(),
+        ]);
+        setBundleData(bundleResult);
+        setLastStockSyncTime(stockSyncResult.last_stock_upload_time);
+        setLastTallySyncTime(tallySyncResult.last_upload_time);
       } catch (error) {
-        console.error("Failed to fetch bundle inventory:", error);
+        console.error("Failed to fetch bundle inventory data:", error);
         setBundleData([]);
       } finally {
         setIsLoading(false);
@@ -98,10 +109,34 @@ const BundleInventoryTable: React.FC = () => {
 
   return (
     <div className="my-8 w-full">
-      <h2 className="text-xl font-semibold mb-4">Calculated Bundle Stock</h2>
-      <span className="text-xs text-muted-foreground">
-        Showing {filteredBundles.length} products
-      </span>
+      <div className="flex items-center justify-between flex-wrap gap-4 mb-4">
+        <h2 className="text-xl font-semibold">Calculated Bundle Stock</h2>
+        <div className="flex items-center gap-x-6 text-sm italic text-muted-foreground">
+          {lastTallySyncTime && (
+            <span>
+              Tally Updated:{" "}
+              {formatDistanceToNow(new Date(lastTallySyncTime), {
+                addSuffix: true,
+              })}
+            </span>
+          )}
+          {lastStockSyncTime && (
+            <span>
+              Vinculum Synced:{" "}
+              {formatDistanceToNow(new Date(lastStockSyncTime), {
+                addSuffix: true,
+              })}
+            </span>
+          )}
+          <span className="not-italic text-xs border-l pl-6">
+            Showing{" "}
+            <span className="font-bold text-foreground">
+              {filteredBundles.length}
+            </span>{" "}
+            products
+          </span>
+        </div>
+      </div>
       <Table className="rounded-md border relative max-h-[70vh] overflow-auto">
         <TableHeader>
           <TableRow>
@@ -127,14 +162,16 @@ const BundleInventoryTable: React.FC = () => {
             </TableRow>
           ) : (
             filteredBundles.map((bundle) => {
-              const isExpanded = expandedSkus.includes(bundle.sku);
+              const isExpanded = expandedSkus.includes(bundle.sku ?? "");
               const hasComponents = bundle.bom_components.length > 0;
 
               return (
-                <React.Fragment key={bundle.sku}>
+                <React.Fragment key={bundle.sku ?? ""}>
                   <TableRow
                     // Make the row clickable for expansion
-                    onClick={() => hasComponents && toggleExpansion(bundle.sku)}
+                    onClick={() =>
+                      hasComponents && toggleExpansion(bundle.sku ?? "")
+                    }
                     className={cn(
                       "bg-card/50 hover:bg-muted/50 transition-colors",
                       hasComponents ? "cursor-pointer" : "cursor-default",
@@ -150,7 +187,7 @@ const BundleInventoryTable: React.FC = () => {
                           className="h-6 w-6"
                           onClick={(e) => {
                             e.stopPropagation(); // Prevent row click event
-                            toggleExpansion(bundle.sku);
+                            toggleExpansion(bundle.sku ?? "");
                           }}
                         >
                           {isExpanded ? (
@@ -239,7 +276,7 @@ const BundleInventoryTable: React.FC = () => {
 
                                 return (
                                   <TableRow
-                                    key={comp.component_sku}
+                                    key={comp.component_sku ?? ""}
                                     className={cn(
                                       "bg-background/50",
                                       isLimiting && "bg-red-500/10",

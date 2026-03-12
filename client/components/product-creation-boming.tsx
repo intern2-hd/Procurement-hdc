@@ -62,8 +62,8 @@ export default function BOMForm({
       (bomingSkus ?? [])
         .filter((item) => {
           if (isBundle) {
-            // If it's a bundle, only allow Finished Goods components
-            return item.type === "finished_goods";
+            // If it's a bundle, allow both Finished Goods and Packaging components
+            return item.type === "finished_goods" || item.type === "packaging";
           }
           // Otherwise (if it's a regular BOM), allow all types (raw_material, etc.)
           return true;

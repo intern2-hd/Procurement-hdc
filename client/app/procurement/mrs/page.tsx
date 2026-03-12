@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { UploadFileDialog } from "@/components/ui/bulk-upload";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 import { toast } from "sonner";
+import { formatDistanceToNow } from "date-fns";
 import { User } from "@/middleware/models/User";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
@@ -41,6 +42,7 @@ function MRsPage() {
   const [allTypes, setAllTypes] = useState<Array<MRType>>([]);
   const [allOwners, setAllOwners] = useState<Array<any>>([]);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
   const { globalVendors, globalMRType, globalOwners, setDropdowns } =
     useProcurementDropdownStore();
@@ -118,8 +120,18 @@ function MRsPage() {
     }
   };
 
+  const fetchLastUploadTime = async () => {
+    try {
+      const res = await InventoryService.getLastUploadTime();
+      setLastUploadTime(res.last_upload_time);
+    } catch (error) {
+      console.error("Error fetching last upload time:", error);
+    }
+  };
+
   useEffect(() => {
     loadAllData();
+    fetchLastUploadTime();
   }, [showAll]);
 
   // Filter MRs based on search term
@@ -143,6 +155,7 @@ function MRsPage() {
     try {
       const res = await InventoryService.postBulkInventory(file);
       toast.success("File uploaded successfully!");
+      fetchLastUploadTime();
     } catch (err: any) {
       console.error("Inventory Uploading Error: ", err);
       if (err.status == 422) {
@@ -210,9 +223,19 @@ function MRsPage() {
           </div>
 
           <div className="flex items-center gap-4">
-            <Button onClick={() => setUploadDialogOpen(true)}>
-              Upload Inventory
-            </Button>
+            <div className="flex flex-col items-end gap-1">
+              <Button onClick={() => setUploadDialogOpen(true)}>
+                Upload Inventory
+              </Button>
+              {lastUploadTime && (
+                <span className="text-[10px] text-muted-foreground">
+                  Last Uploaded:{" "}
+                  {formatDistanceToNow(new Date(lastUploadTime), {
+                    addSuffix: true,
+                  })}
+                </span>
+              )}
+            </div>
             <UploadFileDialog
               onUpload={handleFileUpload}
               open={uploadDialogOpen}

@@ -52,11 +52,12 @@ def create(user_id, user_role):
                 400,
             )
 
-        # Check if the component's type is FINISHED_GOODS
-        if component_product.type.value != TypeEnum.finished_goods.value:
+        # Check if the component's type is FINISHED_GOODS or PACKAGING
+        allowed_types = [TypeEnum.finished_goods.value, TypeEnum.packaging.value]
+        if component_product.type.value not in allowed_types:
             return APIResponse.respond(
                 {
-                    "message": f"Bundle component SKU '{skus}' must be a Finished Goods product (is {component_product.type.value})."
+                    "message": f"Bundle component SKU '{skus}' must be a Finished Goods or Packaging product (is {component_product.type.value})."
                 },
                 400,
             )
@@ -144,11 +145,12 @@ def edit_bombing(user_id, user_role):
                     400,
                 )
 
-            # Check 2: Component type is Finished Goods
-            if component_type.value != TypeEnum.finished_goods.value:
+            # Check 2: Component type is Finished Goods or Packaging
+            allowed_types = [TypeEnum.finished_goods.value, TypeEnum.packaging.value]
+            if component_type.value not in allowed_types:
                 return APIResponse.respond(
                     {
-                        "message": f"Bundle component SKU '{sku}' must be a Finished Goods product (is {component_type.value})."
+                        "message": f"Bundle component SKU '{sku}' must be a Finished Goods or Packaging product (is {component_type.value})."
                     },
                     400,
                 )

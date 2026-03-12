@@ -52,7 +52,7 @@ export class ProductBomingService {
       url: "/product/bombing/create",
       body: body,
       errors: {
-        400: `Missing required fields, or component SKU is not Finished Goods.`,
+        400: `Missing required fields, or component SKU is not Finished Goods or Packaging.`,
         409: `Bombing already exists.`,
         500: `Internal server error.`,
       },
@@ -76,7 +76,7 @@ export class ProductBomingService {
       url: "/product/bombing/edit",
       body: body,
       errors: {
-        400: `Missing required fields, or a component SKU is not Finished Goods.`,
+        400: `Missing required fields, or a component SKU is not Finished Goods or Packaging.`,
         403: `No bombing found for this product.`,
         500: `Internal server error.`,
       },
