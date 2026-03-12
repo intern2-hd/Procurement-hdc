@@ -268,11 +268,15 @@ def sync_vinculum_stock(user_id, user_role):
     uploaded_skus_list = list(stock_map.keys())
     total_uploaded = len(uploaded_skus_list)
 
-    # Validate against DB and filter for existing SKUs (Read-only query)
+    # Validate against DB and filter for existing SKUs that are NOT RM or PKG
     existing_skus = set(
         r[0]
         for r in db.session.query(Product.sku)
-        .filter(Product.sku.in_(uploaded_skus_list))
+        .filter(
+            Product.sku.in_(uploaded_skus_list),
+            Product.type != TypeEnum.raw_material,
+            Product.type != TypeEnum.packaging,
+        )
         .all()
     )
 
@@ -303,13 +307,16 @@ def sync_vinculum_stock(user_id, user_role):
         WHERE p.sku = v.sku;
     """
 
-    non_rm_skus_query = (
+    # Filter for all SKUs that are neither Raw Material nor Packaging for reset-to-zero logic
+    target_skus_query = (
         db.session.query(Product.sku)
-        .filter(Product.type != TypeEnum.raw_material)
+        .filter(
+            Product.type != TypeEnum.raw_material, Product.type != TypeEnum.packaging
+        )
         .all()
     )
-    all_non_rm_skus = set(r[0] for r in non_rm_skus_query)
-    skus_to_reset = list(all_non_rm_skus - set(uploaded_skus_list))
+    all_target_skus = set(r[0] for r in target_skus_query)
+    skus_to_reset = list(all_target_skus - set(uploaded_skus_list))
     reset_count = len(skus_to_reset)
 
     # Use a single database connection and transaction block for atomicity
@@ -760,11 +767,15 @@ def upload_stock(user_id, user_role):
         uploaded_skus_list = grouped["sku"].tolist()
         total_uploaded = len(uploaded_skus_list)
 
-        # Validate against DB
+        # Validate against DB - Only update if NOT Raw Material and NOT Packaging
         existing_skus = set(
             r[0]
             for r in db.session.query(Product.sku)
-            .filter(Product.sku.in_(uploaded_skus_list))
+            .filter(
+                Product.sku.in_(uploaded_skus_list),
+                Product.type != TypeEnum.raw_material,
+                Product.type != TypeEnum.packaging,
+            )
             .all()
         )
 
@@ -795,16 +806,20 @@ def upload_stock(user_id, user_role):
                 cur = conn.connection.cursor()
                 execute_values(cur, update_sql, update_tuples, template="(%s, %s)")
 
-        non_rm_skus_query = (
+        # Reset to zero only for SKUs that are NOT Raw Material and NOT Packaging
+        target_skus_query = (
             db.session.query(Product.sku)
-            .filter(Product.type != TypeEnum.raw_material)
+            .filter(
+                Product.type != TypeEnum.raw_material,
+                Product.type != TypeEnum.packaging,
+            )
             .all()
         )
-        all_non_rm_skus = set(r[0] for r in non_rm_skus_query)
+        all_target_skus = set(r[0] for r in target_skus_query)
 
         uploaded_skus = set(uploaded_skus_list)
 
-        skus_to_reset = list(all_non_rm_skus - uploaded_skus)
+        skus_to_reset = list(all_target_skus - uploaded_skus)
         reset_count = len(skus_to_reset)
 
         if reset_count > 0:

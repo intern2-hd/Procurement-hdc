@@ -72,10 +72,27 @@ def get_by_sku(user_id, user_role):
             return APIResponse.respond({"message": "No SKUs provided"}, 400)
 
         inventory = Inventory.get_by_skus(skus)
-        print(inventory,"inventory data by skus")
+        print(inventory, "inventory data by skus")
         if not inventory:
             return APIResponse.respond({"message": "No Inventory in Database"}, 204)
         return APIResponse.respond(inventorys_schema.dump(inventory), 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@inventory_resources.route("/last_upload_time", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def get_last_upload_time(user_id, user_role):
+    """Retrieve the last Tally Inventory upload time."""
+    try:
+        from core.models.app_settings import AppSettings
+
+        ts_key = "last_tally_inventory_upload_time"
+        setting = AppSettings.query.filter_by(setting_key=ts_key).first()
+        return APIResponse.respond(
+            {"last_upload_time": setting.setting_value if setting else None}, 200
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -120,8 +137,74 @@ def bulk_upload(user_id, user_role):
         except Exception as e:
             return HDCoError.server_error(rollback_db=True, error=e)
 
+        # Prepare for stock synchronization
+        from core.models.product.product import Product, TypeEnum
+
+        target_products = Product.query.filter(
+            Product.type.in_([TypeEnum.raw_material, TypeEnum.packaging])
+        ).all()
+        target_skus = {p.sku.strip().lower() for p in target_products if p.sku}
+        stock_updates = {}  # To collect {sku: quantity}
+
         # Process file in streaming chunks
-        result = process_file_in_chunks(temp_file_path, filename)
+        result = process_file_in_chunks(
+            temp_file_path, filename, target_skus, stock_updates
+        )
+
+        # After successful inventory import, sync the stock in one shot
+        if stock_updates:
+            try:
+                # Re-fetch products fresh here to avoid DetachedInstanceError
+                sync_targets = Product.query.filter(
+                    Product.type.in_([TypeEnum.raw_material, TypeEnum.packaging])
+                ).all()
+
+                updated_count = 0
+                for product in sync_targets:
+                    # 1. Reset to 0 first (as requested)
+                    product.available_stock = 0
+
+                    # 2. Update if SKU in file and quantity is positive (handled in process_chunk)
+                    sku_key = product.sku.strip().lower()
+                    if sku_key in stock_updates:
+                        qty = stock_updates[sku_key]
+                        # Only update if quantity is positive (negatives were normalized to 0 in process_chunk)
+                        product.available_stock = int(qty or 0)
+                        from core.libs import helpers
+
+                        product.stock_updated_at = helpers.get_ist_now()
+                        updated_count += 1
+
+                db.session.commit()
+                print(
+                    f"Product stock synchronization completed. Updated {updated_count} items."
+                )
+
+                # 3. Save Tally Inventory upload time to AppSettings
+                try:
+                    from core.models.app_settings import AppSettings
+                    import pytz
+                    from datetime import datetime
+
+                    ts_key = "last_tally_inventory_upload_time"
+                    now_str = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+
+                    setting = AppSettings.query.filter_by(setting_key=ts_key).first()
+                    if setting:
+                        setting.setting_value = now_str
+                    else:
+                        db.session.add(
+                            AppSettings(setting_key=ts_key, setting_value=now_str)
+                        )
+                    db.session.commit()
+                    print(f"Saved Tally Inventory upload time: {now_str}")
+                except Exception as ts_err:
+                    print(f"Warning: Failed to save Tally upload timestamp: {ts_err}")
+
+            except Exception as e:
+                print(f"Warning: Product stock synchronization failed: {e}")
+                db.session.rollback()
+
         return result
 
     except Exception as e:
@@ -199,7 +282,7 @@ def validate_file_headers(file_path, filename):
         return APIResponse.respond({"message": f"Header validation failed: {e}"}, 400)
 
 
-def process_file_in_chunks(file_path, filename):
+def process_file_in_chunks(file_path, filename, target_skus, stock_updates):
     """Process file in small chunks to minimize memory usage"""
     CHUNK_SIZE = 100  # Reduced chunk size for memory efficiency
     BATCH_SIZE = 100  # Smaller batch size for database operations
@@ -209,7 +292,9 @@ def process_file_in_chunks(file_path, filename):
         # Use chunksize parameter to read file in chunks
         if filename.endswith(".xlsx"):
             # For Excel files, we need to read in chunks manually
-            return process_excel_in_chunks(file_path, CHUNK_SIZE, BATCH_SIZE)
+            return process_excel_in_chunks(
+                file_path, CHUNK_SIZE, BATCH_SIZE, target_skus, stock_updates
+            )
         elif filename.endswith(".csv"):
             # CSV files support native chunking
             chunk_iterator = pd.read_csv(
@@ -225,7 +310,9 @@ def process_file_in_chunks(file_path, filename):
                     continue
 
                 print(f"Processing chunk {chunk_num + 1}")
-                imported_count += process_chunk(chunk, BATCH_SIZE)
+                imported_count += process_chunk(
+                    chunk, BATCH_SIZE, target_skus, stock_updates
+                )
 
                 # Force garbage collection after each chunk
                 del chunk
@@ -247,7 +334,9 @@ def process_file_in_chunks(file_path, filename):
         )
 
 
-def process_excel_in_chunks(file_path, chunk_size, batch_size):
+def process_excel_in_chunks(
+    file_path, chunk_size, batch_size, target_skus, stock_updates
+):
     """Process Excel files in chunks (Excel doesn't support native chunking)"""
     imported_count = 0
 
@@ -272,7 +361,9 @@ def process_excel_in_chunks(file_path, chunk_size, batch_size):
                 print(
                     f"Processing Excel chunk {chunk_num + 1}, rows {start_row} to {start_row + len(chunk)}"
                 )
-                imported_count += process_chunk(chunk, batch_size)
+                imported_count += process_chunk(
+                    chunk, batch_size, target_skus, stock_updates
+                )
 
                 # Move to next chunk
                 start_row += chunk_size
@@ -303,7 +394,7 @@ def process_excel_in_chunks(file_path, chunk_size, batch_size):
         )
 
 
-def process_chunk(chunk, batch_size):
+def process_chunk(chunk, batch_size, target_skus, stock_updates):
     """Process a single chunk of data in smaller batches"""
     imported_count = 0
 
@@ -318,9 +409,30 @@ def process_chunk(chunk, batch_size):
                 if pd.isna(row[0]) or "Grand Total" in str(row[0]):
                     continue
 
+                # Clean SKU: handle numbers and strings correctly
+                raw_sku = row[0]
+                if pd.isna(raw_sku):
+                    continue
+
+                if isinstance(raw_sku, float) and raw_sku == int(raw_sku):
+                    sku = str(int(raw_sku))
+                else:
+                    sku = str(raw_sku).strip()
+
+                qty = format_quantity(row[2])
+
+                # Normalize negative quantities to 0 (ignore negatives)
+                if qty is not None and qty < 0:
+                    qty = 0
+
+                # Collect for stock synchronization if SKU matches target (case-insensitive)
+                sku_lower = sku.lower()
+                if sku_lower in target_skus:
+                    stock_updates[sku_lower] = qty
+
                 item = Inventory(
-                    sku=row[0],
-                    total_quantity=format_quantity(row[2]),
+                    sku=sku,
+                    total_quantity=qty,
                     quantity_30_days=format_quantity(row[3]),
                     value_30_days=format_value(row[4]),
                     quantity_30_60_days=format_quantity(row[5]),
