@@ -201,13 +201,15 @@ def edit(user_id, user_role):
             sku_types = Product.get_type_by_skus(component_skus)
 
             for sku, product_type in sku_types.items():
-                # Compare against the enum value, e.g., 'finished_goods'
-                # Note: TypeEnum.finished_goods.value might be needed if TypeEnum comparison fails
-                if product_type.value != TypeEnum.finished_goods.value:
+                allowed_types = [
+                    TypeEnum.finished_goods.value,
+                    TypeEnum.packaging.value,
+                ]
+                if product_type.value not in allowed_types:
                     db.session.rollback()  # Rollback the product update before error
                     return APIResponse.respond(
                         {
-                            "message": f"Component SKU '{sku}' is a '{product_type.value}' product. Bundles can only contain Finished Goods."
+                            "message": f"Component SKU '{sku}' is a '{product_type.value}' product. Bundles can only contain Finished Goods or Packaging."
                         },
                         400,
                     )

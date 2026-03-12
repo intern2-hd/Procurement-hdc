@@ -14,10 +14,10 @@ export class InventoryService {
         204: "No Inventory Data Found",
       },
     });
-  } 
+  }
   // List Inventory Data of only given SKUs
   public static getInventoryBySkus(
-    skus: string[]
+    skus: string[],
   ): CancelablePromise<Array<Inventory>> {
     const query = skus.length ? `?skus=${encodeURIComponent(skus.join(","))}` : "";
 
@@ -46,7 +46,15 @@ export class InventoryService {
       },
     });
   }
-  
+
+  // Get last inventory upload time
+  public static getLastUploadTime(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/inventory/last_upload_time",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
-
-
