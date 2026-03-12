@@ -28,6 +28,8 @@ from typing import Dict, List, Optional
 import pytesseract
 import PIL.Image
 import gc
+from flask import render_template_string
+from thefuzz import process, fuzz
 
 
 # def setup_mail(app): # Add app parameter
@@ -2362,52 +2364,82 @@ def extract_pincode_and_city(address: str):
     return pincode, city
 
 
+
+
+def extract_pincode_and_city(address: str):
+    pincode, city = None, None
+    if not address: return pincode, city
+    
+    # 1. Extract Pincode (5-6 digits)
+    pin_match = re.search(r"(?:\b)(\d{5,6})(?:\b)", str(address))
+    if pin_match:
+        pincode = pin_match.group(1)
+
+    # 🏙️ CITY FIX: Look for 'City:' or text after a comma
+    city_match = re.search(r"City:\s*([^,]+)", str(address), re.IGNORECASE)
+    if city_match:
+        city = city_match.group(1).strip()
+    else:
+        parts = address.split(",")
+        if len(parts) > 1:
+            city = parts[-1].split(":")[-1].strip()
+            # If city is just a number, it's a pincode, so clear it
+            if city.isdigit(): city = None 
+            
+    return pincode, city
+
 def extract_export_order_data(download_url: str):
     response = requests.get(download_url)
     response.raise_for_status()
     excel_file = BytesIO(response.content)
 
     # Read excel without headers to scan manually
-    df = pd.read_excel(excel_file, sheet_name=0, header=None)
-    df = df.fillna("")
-    text_matrix = df.astype(str)
+    df = pd.read_excel(excel_file, sheet_name=0, header=None).fillna("")
+    text_matrix = df.astype(str).values.tolist()
 
     header_data = {}
     items = []
 
+    # --- FUZZY COLUMN SYNONYMS ---
+    COLUMN_SYNONYMS = {
+        "style": ["STYLE NO", "SKU CODE", "ITEM CODE", "ARTICLE", "MODEL"],
+        "qty": ["QUANTITY", "QTY", "TOTAL PCS", "PCS", "PIECES"],
+        "rate": ["PRICE", "RATE", "UNIT PRICE", "EURO"],
+        "desc": ["DESCRIPTION", "PRODUCT CATEGORY", "ITEM NAME"],
+        "hsn": ["HSN", "HS CODE", "STATISTICAL CODE"]
+    }
+
     def get_value_after_keyword(row_list, keyword):
-        """Finds a keyword in a row and returns the first non-empty cell following it."""
         for idx, cell in enumerate(row_list):
             if keyword.upper() in str(cell).upper():
-                # Look at subsequent cells in the same row
                 for next_cell in row_list[idx + 1:]:
                     val = str(next_cell).strip()
-                    # Ignore other labels that might be in the same row
                     if val and val.upper() not in ["NAME", "DATE", "PI.NO", "PHONE", "EMAIL ADDRESS"]:
                         return val
         return ""
 
-    # 1. Generic Header Extraction
-    for i, row in text_matrix.iterrows():
-        row_list = row.tolist()
+    # 1. HEADER EXTRACTION
+    for i, row_list in enumerate(text_matrix):
         row_text = " ".join(row_list).upper()
-        print("Scanning Row for Header Data:", row_text)
 
-        # Metadata
         if "PI.NO" in row_text:
             header_data["invoice_no"] = get_value_after_keyword(row_list, "PI.NO")
         if "DATE" in row_text and "invoice_date" not in header_data:
             header_data["invoice_date"] = get_value_after_keyword(row_list, "DATE")
-
-        # Names & Addresses
         if "NAME" in row_text and i < 15:
-             # Check if it's the Buyer name or Consigner name based on context
-             val = get_value_after_keyword(row_list, "NAME")
-             if val: header_data["buyer_name"] = val
+            val = get_value_after_keyword(row_list, "NAME")
+            if val: header_data["buyer_name"] = val
 
-        if "CONSIGNEE / BUYER" in row_text:
-            header_data["ship_name"] = get_value_after_keyword(row_list, "BUYER")
+        # Country & State Logic (State defaults to Country)
+        if "COUNTRY" in row_text or "DESTINATION" in row_text:
+            country = get_value_after_keyword(row_list, "DESTINATION") or get_value_after_keyword(row_list, "COUNTRY")
+            if country:
+                header_data["ship_country"] = country
+                header_data["bill_country"] = country
+                header_data["ship_state"] = country
+                header_data["bill_state"] = country
 
+        # Address Extraction
         if "INVOICE ADDRESS" in row_text:
             header_data["bill_address"] = get_value_after_keyword(row_list, "INVOICE ADDRESS")
 
@@ -2417,51 +2449,58 @@ def extract_export_order_data(download_url: str):
             if ship_addr:
                 pin, city = extract_pincode_and_city(ship_addr)
                 header_data["ship_pincode"] = pin
-                header_data["ship_city"] = city
+                # Fallback city to country if city extraction fails
+                header_data["ship_city"] = city if city else header_data.get("ship_country")
 
-        # Contacts & Destination
-        if "COUNTRY OF FINAL DESTINATION" in row_text:
-            country = get_value_after_keyword(row_list, "DESTINATION")
-            header_data["ship_country"] = country
-            header_data["bill_country"] = country
-            header_data["ship_state"] = country
-            header_data["bill_state"] = country
+        # Contact Exclusions
+        if "PHONE" in row_text or "MOB" in row_text or "CONTACT" in row_text:
+            phone_val = get_value_after_keyword(row_list, "PHONE") or get_value_after_keyword(row_list, "MOB")
+            
+            if phone_val:
+                # 🚫 EMAIL FILTER: If it contains '@', it's not a phone number
+                if "@" in phone_val:
+                    header_data["bill_email"] = phone_val # Move it to email instead
+                else:
+                    # 📱 PHONE VALIDATOR: Remove everything except digits and '+'
+                    clean_phone = re.sub(r'[^\d+]', '', phone_val)
+                    
+                    # Exclude company internal numbers
+                    if not any(x in clean_phone for x in ["9873776819", "7229032443"]):
+                        # Only assign if it actually looks like a phone number (at least 7 digits)
+                        if len(re.sub(r'\D', '', clean_phone)) >= 7:
+                            header_data["ship_phone"] = phone_val
+                            header_data["bill_phone"] = phone_val
 
-        if "PHONE" in row_text:
-            phone = get_value_after_keyword(row_list, "PHONE")
-            # Filter out your company internal numbers if they are caught
-            if phone and not any(x in phone for x in ["9873776819", "7229032443"]):
-                header_data["ship_phone"] = phone
-                header_data["bill_phone"] = phone
+    # --- ADDRESS FALLBACKS ---
+    if not header_data.get("bill_address") and header_data.get("ship_address"):
+        header_data["bill_address"] = header_data.get("ship_address")
+    
+    header_data["bill_city"] = header_data.get("ship_city")
+    header_data["bill_pincode"] = header_data.get("ship_pincode")
 
-        if "EMAIL ADDRESS" in row_text:
-            email = get_value_after_keyword(row_list, "EMAIL ADDRESS")
-            if email and "HAIRDRAMACOMPANY" not in email.upper():
-                header_data["bill_email"] = email
-
-    # 2. Dynamic Item Column Mapping
+    # 2. DYNAMIC ITEM COLUMN MAPPING (FUZZY LOGIC)
     item_header_idx = None
     col_map = {}
 
-    for i, row in text_matrix.iterrows():
-        row_upper = [str(cell).upper() for cell in row.tolist()]
-        if "STYLE NO" in " ".join(row_upper):
+    for i, row in enumerate(text_matrix):
+        row_upper = [cell.upper().strip() for cell in row]
+        
+        # Check if row contains a keyword similar to "SKU CODE" or "STYLE NO"
+        style_match = process.extractOne("SKU CODE", row_upper, scorer=fuzz.token_set_ratio)
+        if style_match and style_match[1] > 80:
             item_header_idx = i
-            # Identify which column index holds which data
-            for idx, cell in enumerate(row_upper):
-                if "STYLE" in cell: col_map["style"] = idx
-                if "QTY" in cell: col_map["qty"] = idx
-                if "RATE" in cell: col_map["rate"] = idx
-                if "DESCRIPTION" in cell: col_map["desc"] = idx
-                if "HSN" in cell: col_map["hsn"] = idx
+            for target, synonyms in COLUMN_SYNONYMS.items():
+                for idx, cell in enumerate(row_upper):
+                    best_match = process.extractOne(cell, synonyms, scorer=fuzz.token_set_ratio)
+                    if best_match and best_match[1] > 85:
+                        col_map[target] = idx
+                        break
             break
 
-    # 3. Extraction using the Dynamic Map
+    # 3. EXTRACTION USING FUZZY MAP
     if item_header_idx is not None:
         for i in range(item_header_idx + 1, len(text_matrix)):
-            row_vals = text_matrix.iloc[i].tolist()
-            
-            # Use map with fallback to your original indices if map fails
+            row_vals = text_matrix[i]
             style_idx = col_map.get("style", 3)
             style_no = str(row_vals[style_idx]).strip()
 
@@ -2469,14 +2508,17 @@ def extract_export_order_data(download_url: str):
                 continue
 
             try:
-                qty = int(float(str(row_vals[col_map.get("qty", 6)]).strip()))
-                rate_raw = str(row_vals[col_map.get("rate", 7)]).replace("€", "").replace(",", "").strip()
-                rate = float(rate_raw)
+                # Use regex to extract numbers only (handles € symbols or commas)
+                qty_raw = str(row_vals[col_map.get("qty", 6)]).strip()
+                qty = int(float(re.sub(r'[^\d.]', '', qty_raw)))
+                
+                rate_raw = str(row_vals[col_map.get("rate", 5)]).strip()
+                rate = float(re.sub(r'[^\d.]', '', rate_raw.replace(",", "")))
 
                 items.append({
                     "style_no": style_no,
                     "description": str(row_vals[col_map.get("desc", 2)]).strip(),
-                    "hsn": str(row_vals[col_map.get("hsn", 5)]).strip(),
+                    "hsn": str(row_vals[col_map.get("hsn", 0)]).strip(),
                     "qty": qty,
                     "rate": rate,
                     "amount": qty * rate,
@@ -2503,6 +2545,87 @@ def format_seconds_to_hms(seconds):
     if hours > 0:
         return f"{hours:02d}h {minutes:02d}m {secs:02d}s"
     return f"{minutes:02d}m {secs:02d}s"
+
+
+
+
+def send_rm_request_email(worker_name, tasks_payload):
+    try:
+        # Assuming setup_mail() is your existing helper that configures Flask-Mail
+        mail = setup_mail() 
+
+        # 1. Define RM Handlers
+        recipients = ["inv.ahmd@hairdramacompany.com", "utsav@hairdramacompany.com"]
+        
+        subject = f"🚨 Raw Material Request - {worker_name}"
+
+        # 2. Build the HTML Content
+        task_sections = ""
+        for task in tasks_payload:
+            # Build Component Rows for this specific task
+            component_rows = ""
+            for comp in task['components']:
+                component_rows += f"""
+                <tr>
+                    <td style="padding:6px; border:1px solid #eee;">{comp['material_sku']}</td>
+                    <td style="padding:6px; border:1px solid #eee; text-align:right; font-weight:bold; color:#2563eb;">
+                        {comp['total_required']} {comp['uom']}
+                    </td>
+                </tr>
+                """
+
+            # Main Task Block
+            task_sections += f"""
+            <div style="margin-bottom: 25px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 15px; background-color: #ffffff;">
+                <table width="100%">
+                    <tr>
+                        <td width="70">
+                            <img src="{task['image_url']}" width="60" height="60" style="border-radius:6px; object-fit:cover;">
+                        </td>
+                        <td>
+                            <b style="font-size:14px; color:#1e293b;">{task['sku_code']}</b><br>
+                            <span style="font-size:12px; color:#64748b;">{task['product_name']}</span><br>
+                            <span style="font-size:12px; font-weight:bold;">Assign Qty: {task['qty']}</span>
+                        </td>
+                    </tr>
+                </table>
+                <h4 style="margin: 10px 0 5px 0; font-size:12px; color:#475569;">Required Raw Materials:</h4>
+                <table style="width:100%; border-collapse: collapse; font-size:11px;">
+                    <thead style="background-color: #f8fafc;">
+                        <tr>
+                            <th style="padding:6px; border:1px solid #eee; text-align:left;">Material SKU</th>
+                            <th style="padding:6px; border:1px solid #eee; text-align:right;">Pick Qty</th>
+                        </tr>
+                    </thead>
+                    <tbody>{component_rows}</tbody>
+                </table>
+            </div>
+            """
+
+        html_body = f"""
+        <div style="font-family: Arial, sans-serif; background-color: #f1f5f9; padding: 20px;">
+            <h2 style="color: #0f172a;">Material Picking List</h2>
+            <p>The following tasks have been assigned to <b>{worker_name}</b>. Please issue the materials listed below:</p>
+            {task_sections}
+            <p style="font-size:12px; color:#94a3b8;">Sent via Production Monitoring System</p>
+        </div>
+        """
+
+        msg = Message(
+        subject=subject,
+        recipients=recipients,
+        html=html_body,
+        sender=os.getenv("MAIL_DEFAULT_SENDER"),
+          )
+    # Send directly using the mail object
+        mail.send(msg) 
+        print("✅ Mail Sent Successfully")
+        return True
+    except Exception as e:
+        print(f"❌ RM Mail failed: {e}")
+        return False
+
+
 
 
 #     df.columns = [col.strip() for col in df.columns]
