@@ -125,6 +125,18 @@ public static getSkuAllocationDetails(skuId: number): CancelablePromise<any[]> {
         },
     });
 }
+
+public static getTvProductionSummary(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/productionTask/tv-production-summary`,
+        errors: {
+            403: `Forbidden`, 
+            500: `Internal Server Error`,
+        },
+    });
+}
+
 public static getKarigarReport(workerId?: number, date?: string): CancelablePromise<any[]> {
     return __request(OpenAPI, {
         method: "GET",

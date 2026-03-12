@@ -107,3 +107,6 @@ pdfplumber==0.11.4
 pytesseract==0.3.13
 pypdf==4.2.0
 lxml==5.2.1
+
+thefuzz==0.22.1
+python-Levenshtein==0.26.1
