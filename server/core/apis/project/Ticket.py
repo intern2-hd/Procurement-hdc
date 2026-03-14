@@ -3010,3 +3010,256 @@ def get_production_ticket_detail(user_id, user_role, ticket_id):
     except Exception as e:
         print(f"Error fetching ticket details: {str(e)}")
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@ticket_resources.route("/overview", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def ticket_overview(user_id, user_role):
+    """
+    Project-House Overview API.
+    Returns all open tickets (Raised / Accepted) — both main and sub —
+    with SLA metrics, owner-level summaries, and aggregate stats.
+    Supports query-string filters: ticket_type, owner_id, view (main|sub|all).
+    """
+    try:
+        from datetime import datetime as dt
+
+        ist_now = helpers.get_ist_now_datetime()
+        # Make ist_now naive (no timezone) for safe comparison with DB values
+        if ist_now.tzinfo is not None:
+            ist_now = ist_now.replace(tzinfo=None)
+
+        def to_dt(val):
+            """Safely convert a value to a naive datetime for math."""
+            if val is None:
+                return None
+            if isinstance(val, dt):
+                return val.replace(tzinfo=None) if val.tzinfo else val
+            if isinstance(val, str):
+                try:
+                    return dt.strptime(val, "%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    try:
+                        return dt.strptime(val, "%Y-%m-%d %H:%M:%S.%f")
+                    except ValueError:
+                        return None
+            return None
+
+        # ---------- query-string filters ----------
+        qs_ticket_type = request.args.get("ticket_type")  # e.g. "Bulk"
+        qs_owner_id = request.args.get("owner_id", type=int)  # e.g. 5
+        qs_view = request.args.get("view", "all")  # main | sub | all
+
+        open_statuses = ["Raised", "Accepted"]
+
+        # ---------- 1. Fetch ALL open tickets in one query ----------
+        base_q = (
+            db.session.query(Ticket)
+            .filter(Ticket.status.in_(open_statuses))
+            .order_by(Ticket.created_at.desc())
+        )
+
+        if qs_ticket_type:
+            base_q = base_q.filter(Ticket.ticket_type == qs_ticket_type)
+        if qs_owner_id:
+            base_q = base_q.filter(Ticket.owner_id == qs_owner_id)
+
+        all_open_tickets = base_q.all()
+
+        if not all_open_tickets:
+            return APIResponse.respond(
+                {
+                    "tickets": [],
+                    "owners": [],
+                    "summary": {
+                        "total_open_main": 0,
+                        "total_open_sub": 0,
+                        "total_overdue": 0,
+                        "by_type": {},
+                        "by_status": {},
+                    },
+                },
+                200,
+            )
+
+        # ---------- 2. Split into main vs sub ----------
+        main_tickets = [t for t in all_open_tickets if t.parent_id is None]
+        sub_tickets = [t for t in all_open_tickets if t.parent_id is not None]
+
+        # Build quick lookup   parent_id -> [sub_ticket, ...]
+        subs_by_parent = {}
+        for s in sub_tickets:
+            subs_by_parent.setdefault(s.parent_id, []).append(s)
+
+        # ---------- 3. Collect user IDs and fetch in bulk ----------
+        user_ids = set()
+        for t in all_open_tickets:
+            user_ids.add(t.owner_id)
+            user_ids.add(t.requester_id)
+
+        users = db.session.query(User).filter(User.id.in_(user_ids)).all()
+        user_map = {u.id: u for u in users}
+
+        def user_name(uid):
+            u = user_map.get(uid)
+            if not u:
+                return f"User#{uid}"
+            return u.name or (u.email.split("@")[0] if u.email else f"User#{uid}")
+
+        # ---------- 4. SLA helper ----------
+        def compute_sla(ticket):
+            effective_deadline = ticket.revised_deadline or ticket.deadline_date
+
+            created = to_dt(ticket.created_at)
+            started = to_dt(ticket.start_date)
+            completed = to_dt(ticket.completion_date)
+
+            age_hours = 0.0
+            if created:
+                age_hours = round((ist_now - created).total_seconds() / 3600, 1)
+
+            acceptance_hours = None
+            if started and created:
+                acceptance_hours = round((started - created).total_seconds() / 3600, 1)
+
+            resolution_hours = None
+            if completed and created:
+                resolution_hours = round(
+                    (completed - created).total_seconds() / 3600, 1
+                )
+
+            is_overdue = False
+            days_to_deadline = None
+            if effective_deadline:
+                today = ist_now.date()
+                if hasattr(effective_deadline, "date"):
+                    eff_date = effective_deadline.date()
+                elif isinstance(effective_deadline, str):
+                    try:
+                        from datetime import date as date_cls
+
+                        eff_date = dt.strptime(
+                            effective_deadline[:10], "%Y-%m-%d"
+                        ).date()
+                    except (ValueError, TypeError):
+                        eff_date = None
+                else:
+                    eff_date = effective_deadline
+                if eff_date:
+                    delta = (eff_date - today).days
+                    days_to_deadline = delta
+                    is_overdue = delta < 0 and ticket.status in open_statuses
+
+            return {
+                "age_hours": age_hours,
+                "acceptance_hours": acceptance_hours,
+                "resolution_hours": resolution_hours,
+                "is_overdue": is_overdue,
+                "days_to_deadline": days_to_deadline,
+                "effective_deadline": (
+                    str(effective_deadline) if effective_deadline else None
+                ),
+            }
+
+        # ---------- 5. Serialize ticket ----------
+        def serialize(t, include_subs=False):
+            sla = compute_sla(t)
+            data = {
+                "project_id": t.project_id,
+                "project_name": t.project_name,
+                "ticket_type": t.ticket_type,
+                "channel": t.channel,
+                "status": t.status,
+                "owner_id": t.owner_id,
+                "owner_name": user_name(t.owner_id),
+                "requester_id": t.requester_id,
+                "requester_name": user_name(t.requester_id),
+                "assigned_department": t.assigned_department,
+                "parent_id": t.parent_id,
+                "created_at": t.created_at,
+                "start_date": t.start_date,
+                "completion_date": t.completion_date,
+                "deadline_date": t.deadline_date,
+                "revised_deadline": t.revised_deadline,
+                "sla": sla,
+            }
+            if include_subs:
+                children = subs_by_parent.get(t.project_id, [])
+                data["sub_ticket_count"] = len(children)
+                data["sub_tickets"] = [serialize(c) for c in children]
+            return data
+
+        # ---------- 6. Build ticket list based on view ----------
+        if qs_view == "main":
+            ticket_list = [serialize(t, include_subs=True) for t in main_tickets]
+        elif qs_view == "sub":
+            ticket_list = [serialize(t) for t in sub_tickets]
+        else:
+            ticket_list = [serialize(t, include_subs=True) for t in main_tickets]
+            # Also include orphan subs whose parent is not in the open list
+            main_ids = {t.project_id for t in main_tickets}
+            for s in sub_tickets:
+                if s.parent_id not in main_ids:
+                    ticket_list.append(serialize(s))
+
+        # ---------- 7. Owner summary ----------
+        owner_stats = {}
+        for t in all_open_tickets:
+            oid = t.owner_id
+            if oid not in owner_stats:
+                owner_stats[oid] = {
+                    "user_id": oid,
+                    "user_name": user_name(oid),
+                    "total_open": 0,
+                    "total_overdue": 0,
+                    "acceptance_hours_list": [],
+                    "resolution_hours_list": [],
+                }
+            s = owner_stats[oid]
+            s["total_open"] += 1
+            sla = compute_sla(t)
+            if sla["is_overdue"]:
+                s["total_overdue"] += 1
+            if sla["acceptance_hours"] is not None:
+                s["acceptance_hours_list"].append(sla["acceptance_hours"])
+            if sla["resolution_hours"] is not None:
+                s["resolution_hours_list"].append(sla["resolution_hours"])
+
+        owners_list = []
+        for s in owner_stats.values():
+            acc = s.pop("acceptance_hours_list")
+            res = s.pop("resolution_hours_list")
+            s["avg_acceptance_hours"] = round(sum(acc) / len(acc), 1) if acc else None
+            s["avg_resolution_hours"] = round(sum(res) / len(res), 1) if res else None
+            owners_list.append(s)
+
+        owners_list.sort(key=lambda x: x["total_overdue"], reverse=True)
+
+        # ---------- 8. Aggregate summary ----------
+        total_overdue = sum(1 for t in all_open_tickets if compute_sla(t)["is_overdue"])
+        by_type = {}
+        by_status = {}
+        for t in all_open_tickets:
+            by_type[t.ticket_type] = by_type.get(t.ticket_type, 0) + 1
+            by_status[t.status] = by_status.get(t.status, 0) + 1
+
+        summary = {
+            "total_open_main": len(main_tickets),
+            "total_open_sub": len(sub_tickets),
+            "total_overdue": total_overdue,
+            "by_type": by_type,
+            "by_status": by_status,
+        }
+
+        return APIResponse.respond(
+            {
+                "tickets": ticket_list,
+                "owners": owners_list,
+                "summary": summary,
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
