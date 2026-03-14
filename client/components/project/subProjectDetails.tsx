@@ -12,7 +12,11 @@ import {
   List,
   Pencil,
   Icon,
+  History,
+  Calendar,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { formatDistanceToNow } from "date-fns";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -24,13 +28,20 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import SkuQtyEditor from "./SkuQtyEditor";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import { toast } from "sonner";
 
-import {SkuAllocationModal} from "@/components/project/skuAllocationModel"
+import { SkuAllocationModal } from "@/components/project/skuAllocationModel";
 
 import dynamic from "next/dynamic";
 
@@ -39,53 +50,42 @@ const BlinkitSection = dynamic(
   {
     loading: () => <p className="text-gray-400">Loading Blinkit module...</p>,
     ssr: false,
-  }
+  },
 );
 
 const AmazonFBASection = dynamic(
-  ()=> import("@/components/project/AmazonFbaFileSection"),
+  () => import("@/components/project/AmazonFbaFileSection"),
   {
-    loading: ()=><p className="text-gray-400">Loading Amazon FBA module...</p>,
+    loading: () => <p className="text-gray-400">Loading Amazon FBA module...</p>,
     ssr: false,
-  }
-)
+  },
+);
 
-const PmnSection = dynamic(
-  ()=> import("@/components/project/Pmn-Section"),
-  {
-    loading: ()=><p className="text-gray-400">Loading PMN section</p>,
-    ssr:false
-
-  }
-)
+const PmnSection = dynamic(() => import("@/components/project/Pmn-Section"), {
+  loading: () => <p className="text-gray-400">Loading PMN section</p>,
+  ssr: false,
+});
 
 const CustomizationSection = dynamic(
-  ()=> import("@/components/project/CustomizationSection"),
+  () => import("@/components/project/CustomizationSection"),
   {
-    loading: ()=><p className="text-gray-400">Loading Customization section</p>,
-    ssr:false
-
-  }
-)
+    loading: () => <p className="text-gray-400">Loading Customization section</p>,
+    ssr: false,
+  },
+);
 
 const HamleysSection = dynamic(
-  ()=> import ("@/components/project/HamleysFileSection"),
+  () => import("@/components/project/HamleysFileSection"),
   {
-    loading: ()=><p className="text-gray-400">Loading PMN section</p>,
-    ssr:false
+    loading: () => <p className="text-gray-400">Loading PMN section</p>,
+    ssr: false,
+  },
+);
 
-  }
-)
-
-
-const ExportsSection = dynamic(
-  ()=> import ("@/components/project/ExportsOrders"),
-  {
-    loading: ()=><p className="text-gray-400">Loading Exports-Order section</p>,
-    ssr:false
-  }
-)
-
+const ExportsSection = dynamic(() => import("@/components/project/ExportsOrders"), {
+  loading: () => <p className="text-gray-400">Loading Exports-Order section</p>,
+  ssr: false,
+});
 
 // --- Interfaces ---
 interface TicketAndSubTickets {
@@ -95,18 +95,25 @@ interface TicketAndSubTickets {
   requester_id: number;
   parent_id: number | null;
   status: string;
-  channel:string;
+  channel: string;
   deadline_date: string;
   remarks: string;
   ticket_type: string;
   created_at: string;
   completion_date: string;
   start_date: string;
+  activity_log?: string | null;
+  revised_deadline?: string | null;
+  status_remarks?: string | null;
+  is_locked?: boolean | number;
+  assigned_department?: string | null;
+  tally_voucher_no?: string | null;
   skus: {
     sku_id: number;
     sku_name: string;
     qty: number;
     completion_qty: number;
+    image_url?: string;
   }[];
   sub_tickets: TicketAndSubTickets[];
 }
@@ -124,22 +131,24 @@ interface SkuQty {
 }
 
 interface UniqueSku {
-  name: string;
-  imageUrl: string | null;
+  name: string;
+  imageUrl: string | null;
 }
 
 interface AllocationSku {
-    sku_id: number;
-    sku_name: string;
-    parent_qty: number;
-    inventory: number;
-    // Map to store current allocated quantity for each sub-ticket
-    sub_ticket_allocations: Map<number, number>; 
+  sku_id: number;
+  sku_name: string;
+  parent_qty: number;
+  inventory: number;
+  // Map to store current allocated quantity for each sub-ticket
+  sub_ticket_allocations: Map<number, number>;
 }
 
 // --- Helpers ---
-const getStatusVariant = (status: string) => {
-  if (status === "Completed") return "success";
+const getStatusVariant = (
+  status: string,
+): "default" | "secondary" | "destructive" | "outline" => {
+  if (status === "Completed") return "default"; // Use default for success if no success variant
   if (status === "In-Progress") return "default";
   if (status === "New" || status === "raised") return "secondary";
   if (status === "Cancelled") return "destructive";
@@ -162,8 +171,32 @@ const getSkuName = (skuId: number, allSkus: Product[], fallbackName?: string) =>
   return `SKU#${skuId}`;
 };
 
+const isOverdue = (
+  deadlineDateString: string | null | undefined,
+  status: string | null | undefined,
+): boolean => {
+  if (!deadlineDateString) return false;
 
+  const deadline = new Date(deadlineDateString);
+  const today = new Date();
 
+  // Set the time of both dates to midnight for a fair day-to-day comparison
+  deadline.setHours(0, 0, 0, 0);
+  today.setHours(0, 0, 0, 0);
+
+  // Check if the ticket is open (not completed or cancelled)
+  const isOpen = !["Completed", "Cancelled"].includes(status || "");
+
+  // Deadline passed AND the ticket is still open
+  return isOpen && deadline.getTime() < today.getTime();
+};
+
+const toISODate = (dateString: string | null | undefined): string => {
+  if (!dateString) return "";
+  const d = new Date(dateString);
+  if (isNaN(d.getTime())) return "";
+  return d.toISOString().split("T")[0];
+};
 
 const formatDate = (dateString: string) => {
   if (!dateString) return "—";
@@ -222,12 +255,11 @@ const QtyMatrixCell: React.FC<{
       </div>
 
       <div className="text-[10px] sm:text-xs font-semibold mt-1 text-gray-700 dark:text-gray-200">
-       Inventory Stock: {inventoryQty}
+        Inventory Stock: {inventoryQty}
       </div>
     </div>
   );
 };
-
 
 /**
  * 💎 Refined SKU Matrix Component
@@ -236,10 +268,8 @@ const ProjectSkuMatrix: React.FC<{
   mainTicket: TicketAndSubTickets;
   allUsers: User[];
   skuLookup: (skuId: number) => string;
-  inventoryData?: {inventoryData: Map<string, number>}
- // allow undefined
-}> = ({ mainTicket, allUsers, skuLookup, inventoryData = new Map() }) => { // default map so always safe
-
+  inventoryData?: Map<number, number>;
+}> = ({ mainTicket, allUsers, skuLookup, inventoryData = new Map() }) => {
   const columns = useMemo(() => {
     const mainCol = {
       id: mainTicket.project_id,
@@ -262,9 +292,14 @@ const ProjectSkuMatrix: React.FC<{
     return [mainCol, ...subCols];
   }, [mainTicket, allUsers]);
 
-
   const cellData = useMemo(() => {
-    const dataMap: Record<string, Record<number, { qty: number; completion_qty: number; deadline: string; sku_id: number }>> = {};
+    const dataMap: Record<
+      string,
+      Record<
+        number,
+        { qty: number; completion_qty: number; deadline: string; sku_id: number }
+      >
+    > = {};
     const allSkusMap = new Map<string, { imageUrl: string | null; id: number }>();
 
     const processSkus = (ticket: TicketAndSubTickets) => {
@@ -304,76 +339,83 @@ const ProjectSkuMatrix: React.FC<{
   const { dataMap, uniqueSkus } = cellData;
   if (uniqueSkus.length === 0) return null;
 
-
- return (
-  <div className="mt-10">
-    <div className="relative overflow-auto max-h-[600px] rounded-2xl border border-gray-300 dark:border-gray-700 shadow-md bg-white dark:bg-gray-900">
-      {/* 1. Use 'border-separate' instead of 'border-collapse'.
-          2. Use 'border-spacing-0' to keep borders aligned. 
+  return (
+    <div className="mt-10">
+      <div className="relative overflow-auto max-h-[600px] rounded-2xl border border-gray-300 dark:border-gray-700 shadow-md bg-white dark:bg-gray-900">
+        {/* 1. Use 'border-separate' instead of 'border-collapse'.
+          2. Use 'border-spacing-0' to keep borders aligned.
       */}
-      <table className="w-full min-w-[800px] text-sm border-separate border-spacing-0">
-        <thead>
-          <tr>
-            {/* 2. Corner Cell: Highest z-index (50) and sticky in both directions */}
-            <th className="sticky left-0 top-0 z-50 bg-gray-200 dark:bg-gray-800 p-3 border-r border-b font-bold text-left text-zinc-900 dark:text-zinc-100">
-              SKU Name
-            </th>
-
-            {/* 3. Top Headers: Sticky top only */}
-            {columns.map((col) => (
-              <th 
-                key={col.id} 
-                className="sticky top-0 z-30 p-2 bg-gray-100 dark:bg-gray-800 text-center border-r border-b whitespace-nowrap"
-              >
-                <div className="flex flex-col text-center space-y-0.5">
-                  <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">{col.name}</span>
-                  <span className="text-[10px] text-gray-500 font-medium leading-none">Owner: {col.ownerName}</span>
-                  <span className="text-[10px] text-gray-500 leading-none">Req: {col.requesterName}</span>
-                  <span className="text-[11px] font-bold text-red-600 bg-red-50 dark:bg-red-900/20 rounded mt-1">
-                    {formatDate(col.deadline)}
-                  </span>
-                </div>
+        <table className="w-full min-w-[800px] text-sm border-separate border-spacing-0">
+          <thead>
+            <tr>
+              {/* 2. Corner Cell: Highest z-index (50) and sticky in both directions */}
+              <th className="sticky left-0 top-0 z-50 bg-gray-200 dark:bg-gray-800 p-3 border-r border-b font-bold text-left text-zinc-900 dark:text-zinc-100">
+                SKU Name
               </th>
-            ))}
-          </tr>
-        </thead>
 
-        <tbody>
-          {uniqueSkus.map((sku) => (
-            <tr key={sku.name}>
-              {/* 4. Left Column: Sticky left only with z-index 20 */}
-              <td className="sticky left-0 z-20 bg-gray-50 dark:bg-zinc-900 p-3 font-semibold border-r border-b text-zinc-800 dark:text-zinc-200 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
-                {sku.name}
-              </td>
-
-              {columns.map((col) => {
-                const data = dataMap[sku.name]?.[col.id];
-                const inventoryQty = inventoryData.get(sku.id) ?? 0;
-
-                return (
-                  <td key={col.id} className="border-r border-b text-center align-middle p-2 bg-white dark:bg-gray-900">
-                    {data ? (
-                      <QtyMatrixCell
-                        qty={data.qty}
-                        completion_qty={data.completion_qty}
-                        deadline={data.deadline}
-                        inventoryQty={inventoryQty}
-                      />
-                    ) : (
-                      <span className="text-gray-400 text-xs">—</span>
-                    )}
-                  </td>
-                );
-              })}
+              {/* 3. Top Headers: Sticky top only */}
+              {columns.map((col) => (
+                <th
+                  key={col.id}
+                  className="sticky top-0 z-30 p-2 bg-gray-100 dark:bg-gray-800 text-center border-r border-b whitespace-nowrap"
+                >
+                  <div className="flex flex-col text-center space-y-0.5">
+                    <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
+                      {col.name}
+                    </span>
+                    <span className="text-[10px] text-gray-500 font-medium leading-none">
+                      Owner: {col.ownerName}
+                    </span>
+                    <span className="text-[10px] text-gray-500 leading-none">
+                      Req: {col.requesterName}
+                    </span>
+                    <span className="text-[11px] font-bold text-red-600 bg-red-50 dark:bg-red-900/20 rounded mt-1">
+                      {formatDate(col.deadline)}
+                    </span>
+                  </div>
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  </div>
-);
-};
+          </thead>
 
+          <tbody>
+            {uniqueSkus.map((sku) => (
+              <tr key={sku.name}>
+                {/* 4. Left Column: Sticky left only with z-index 20 */}
+                <td className="sticky left-0 z-20 bg-gray-50 dark:bg-zinc-900 p-3 font-semibold border-r border-b text-zinc-800 dark:text-zinc-200 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                  {sku.name}
+                </td>
+
+                {columns.map((col) => {
+                  const data = dataMap[sku.name]?.[col.id];
+                  const inventoryQty = inventoryData.get(sku.id) ?? 0;
+
+                  return (
+                    <td
+                      key={col.id}
+                      className="border-r border-b text-center align-middle p-2 bg-white dark:bg-gray-900"
+                    >
+                      {data ? (
+                        <QtyMatrixCell
+                          qty={data.qty}
+                          completion_qty={data.completion_qty}
+                          deadline={data.deadline}
+                          inventoryQty={inventoryQty}
+                        />
+                      ) : (
+                        <span className="text-gray-400 text-xs">—</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
 
 // --- END: SKU MATRIX COMPONENTS (NEW BLOCK) ---
 
@@ -397,43 +439,46 @@ export default function SubProjectDetails({
   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
-  const [inventoryData, setInventoryData] = useState<Map<number, number>>(new Map());
+  const [inventoryData, setInventoryData] = useState<Map<number, number>>(
+    new Map(),
+  );
 
-  const [skuAllocationDialogOpen,setSkuAllocationDialogOpen] = useState(false);
+  const [skuAllocationDialogOpen, setSkuAllocationDialogOpen] = useState(false);
   const [skuAllocationData, setSkuAllocationData] = useState<AllocationSku[]>([]);
 
-const hasBlinkit =
-  mainTicket.channel?.toLowerCase() === "blinkit" ||
-  children.some(t => t.channel?.toLowerCase() === "blinkit");
+  // Activity History State
+  const [logDialogOpen, setLogDialogOpen] = useState(false);
+  const [selectedLogs, setSelectedLogs] = useState<string | null>(null);
+  const [logTicketId, setLogTicketId] = useState<number | null>(null);
+  const [deadlineUpdating, setDeadlineUpdating] = useState<number | null>(null);
+  const [pendingDeadlines, setPendingDeadlines] = useState<Record<number, string>>(
+    {},
+  );
 
-const hasAmazonFBA =
-  mainTicket.channel?.toLowerCase() === "amazon-fba" ||
-  children.some(t => t.channel?.toLowerCase() === "amazon-fba");
+  const hasBlinkit =
+    mainTicket.channel?.toLowerCase() === "blinkit" ||
+    children.some((t) => t.channel?.toLowerCase() === "blinkit");
 
+  const hasAmazonFBA =
+    mainTicket.channel?.toLowerCase() === "amazon-fba" ||
+    children.some((t) => t.channel?.toLowerCase() === "amazon-fba");
 
-const hasPmn = 
-  mainTicket.ticket_type?.toLowerCase() === "pmn" ||
-  mainTicket.ticket_type === "PMN-Customer-Query"
+  const hasPmn =
+    mainTicket.ticket_type?.toLowerCase() === "pmn" ||
+    mainTicket.ticket_type === "PMN-Customer-Query";
 
-  
-const hasHamleys = 
- mainTicket.channel?.toLowerCase() === "hamleys-stores" ||
- children.some(t => t.channel?.toLowerCase()==="hamleys-stores")
+  const hasHamleys =
+    mainTicket.channel?.toLowerCase() === "hamleys-stores" ||
+    children.some((t) => t.channel?.toLowerCase() === "hamleys-stores");
 
- 
-const hasCustomization = 
-  mainTicket.ticket_type?.toLowerCase() === "customization" ||
-  children.some(t => t.ticket_type?.toLowerCase() === "customization")
-  ||
-  mainTicket.ticket_type?.toLowerCase() === "customization-customer-query" ;
+  const hasCustomization =
+    mainTicket.ticket_type?.toLowerCase() === "customization" ||
+    children.some((t) => t.ticket_type?.toLowerCase() === "customization") ||
+    mainTicket.ticket_type?.toLowerCase() === "customization-customer-query";
 
-
-const hasExportsOrder = 
+  const hasExportsOrder =
     mainTicket.channel?.toLowerCase() === "export-orders" || // Changed to lowercase 'e'
-    children.some(t => t.channel?.toLowerCase() === "export-orders");
-
-
-
+    children.some((t) => t.channel?.toLowerCase() === "export-orders");
 
   // helper method to give data
 
@@ -444,47 +489,45 @@ const hasExportsOrder =
     const allSkusMap = new Map<number, AllocationSku>();
 
     // 1. Process Parent SKUs (Base Data)
-    parentSkus.forEach(s => {
-        const skuId = s.sku_id;
-        const skuName = skuLookup(skuId, s.sku_name);
-        const inventory = inventoryData.get(skuId) ?? 0;
-        
-        allSkusMap.set(skuId, {
-            sku_id: skuId,
-            sku_name: skuName,
-            parent_qty: s.qty,
-            inventory: inventory,
-            sub_ticket_allocations: new Map(), // Initialize map for sub-ticket allocation
-        });
+    parentSkus.forEach((s) => {
+      const skuId = s.sku_id;
+      const skuName = skuLookup(skuId);
+      const inventory = inventoryData.get(skuId) ?? 0;
+
+      allSkusMap.set(skuId, {
+        sku_id: skuId,
+        sku_name: skuName,
+        parent_qty: s.qty,
+        inventory: inventory,
+        sub_ticket_allocations: new Map(), // Initialize map for sub-ticket allocation
+      });
     });
 
-    subTickets.forEach(subT => {
-        const subTId = subT.project_id;
-        (subT.skus || []).forEach(subTSku => {
-            const skuId = subTSku.sku_id;
-            const allocation = subTSku.qty; // Sub-ticket's current requested quantity
+    subTickets.forEach((subT) => {
+      const subTId = subT.project_id;
+      (subT.skus || []).forEach((subTSku) => {
+        const skuId = subTSku.sku_id;
+        const allocation = subTSku.qty; // Sub-ticket's current requested quantity
 
-            if (allSkusMap.has(skuId)) {
-                allSkusMap.get(skuId)?.sub_ticket_allocations.set(subTId, allocation);
-            }
-            // Note: SKUs requested in sub-tickets but not parent are ignored here
-            // as per the requirement to manage parent SKUs.
-        });
+        if (allSkusMap.has(skuId)) {
+          allSkusMap.get(skuId)?.sub_ticket_allocations.set(subTId, allocation);
+        }
+        // Note: SKUs requested in sub-tickets but not parent are ignored here
+        // as per the requirement to manage parent SKUs.
+      });
     });
 
     setSkuAllocationData(Array.from(allSkusMap.values()));
-};
+  };
 
   const formatDate = (dateString: string | null | undefined): string => {
-  if (!dateString) return "N/A";
-  try {
-    return new Date(dateString).toLocaleDateString("en-GB");
-  } catch {
-    return dateString;
-  }
-};
-
-
+    if (!dateString) return "N/A";
+    try {
+      return new Date(dateString).toLocaleDateString("en-GB");
+    } catch {
+      return dateString;
+    }
+  };
 
   const skuLookup = (skuId: number) => {
     const product = allSkus.find((p) => p.id === skuId);
@@ -499,26 +542,23 @@ const hasExportsOrder =
   };
 
   const calculateSkuMetrics = (skus: SkuQty[]) => {
-  if (!Array.isArray(skus) || skus.length === 0) {
+    if (!Array.isArray(skus) || skus.length === 0) {
+      return {
+        skuCount: 0,
+        totalQty: 0,
+      };
+    }
+
+    const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
+    const skuCount = skus.length; // Since 'skus' is an array of unique sku_id/qty pairs
+
     return {
-      skuCount: 0,
-      totalQty: 0,
+      skuCount,
+      totalQty,
     };
-  }
-  
-  const totalQty = skus.reduce((sum, s) => sum + (s.qty || 0), 0);
-  const skuCount = skus.length; // Since 'skus' is an array of unique sku_id/qty pairs
-
-  return {
-    skuCount,
-    totalQty,
   };
-};
 
-
-
-
-  const handleEditSkus = (ticket: TicketBifurcation) => {
+  const handleEditSkus = (ticket: any) => {
     setSelectedTicketId(ticket.project_id);
     const skusArray = Array.isArray(ticket.skus)
       ? ticket.skus
@@ -542,27 +582,67 @@ const hasExportsOrder =
     }
   };
 
+  const handleUpdateRevisedDeadline = async (ticketId: number) => {
+    const newDate = pendingDeadlines[ticketId];
+    if (!newDate) return;
+
+    // Parent Deadline Guard (for subtickets)
+    if (ticketId !== subTickets.project_id) {
+      const parentDeadline = toISODate(
+        subTickets.revised_deadline || subTickets.deadline_date,
+      );
+      if (newDate > parentDeadline) {
+        toast.error(
+          `Sub-ticket deadline (${newDate}) cannot be later than parent's deadline (${parentDeadline})`,
+        );
+        return;
+      }
+    }
+
+    try {
+      setDeadlineUpdating(ticketId);
+      await TicketServices.updateRevisedDeadline(ticketId, {
+        revised_deadline: newDate,
+      });
+      setPendingDeadlines((prev) => {
+        const next = { ...prev };
+        delete next[ticketId];
+        return next;
+      });
+      toast.success("Deadline updated");
+      if (onRefresh) await onRefresh();
+    } catch (error: any) {
+      console.error("Failed to update deadline", error);
+      const errorMsg =
+        error.body?.data?.message ||
+        error.body?.message ||
+        error.message ||
+        "Update failed";
+      toast.error(errorMsg);
+    } finally {
+      setDeadlineUpdating(null);
+    }
+  };
+
   useEffect(() => {
-  if (!allSkus?.length) return;
+    if (!allSkus?.length) return;
 
-  const map = new Map<string, number>();
+    const map = new Map<number, number>();
 
-  allSkus.forEach(p => {
-    // p.sku is SAME STRING as backend
-    // p.available_stock you just exposed from flask
-    map.set(p.id, p.available_stock ?? 0);
-  });
+    allSkus.forEach((p) => {
+      // p.sku is SAME STRING as backend
+      // p.available_stock you just exposed from flask
+      if (p.id) map.set(p.id, p.available_stock ?? 0);
+    });
 
-  setInventoryData(map);
-  console.log("Inventory Data:", inventoryData);
+    setInventoryData(map);
+    console.log("Inventory Data:", map);
+  }, [allSkus]);
 
-}, [allSkus]);
-
-
-// helper
-const getInventoryQty = (skuName: string): number => {
-  return inventoryData.get(skuName) ?? 0;
-};
+  // helper
+  const getInventoryQty = (skuId: number): number => {
+    return inventoryData.get(skuId) ?? 0;
+  };
 
   return (
     <div className="p-6 space-y-8 bg-gray-50 dark:bg-gray-900 min-h-screen transition-colors duration-300">
@@ -656,30 +736,27 @@ const getInventoryQty = (skuName: string): number => {
         mainTicket={mainTicket}
         allUsers={allUsers}
         skuLookup={skuLookup}
-        inventoryData = {inventoryData}
+        inventoryData={inventoryData}
       />
 
       {/* Subtickets Table */}
       <div className="mt-8">
         <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
           Sub-Tickets ({children.length})
-
         </h2>
         {children.length > 0 && (
-      <Button
-        variant="default"
-        className="bg-purple-600 hover:bg-purple-700 text-white"
-        onClick={() => {
-          // Assuming prepareAllocationData() and setSkuAllocationDialogOpen() are defined in the component
-          prepareAllocationData();
-          setSkuAllocationDialogOpen(true);
-        }}
-      >
-        <ArrowLeftRight className="h-4 w-4 mr-1" /> Manage SKU Allocation
-      </Button>
-    )}
-
-        
+          <Button
+            variant="default"
+            className="bg-purple-600 hover:bg-purple-700 text-white"
+            onClick={() => {
+              // Assuming prepareAllocationData() and setSkuAllocationDialogOpen() are defined in the component
+              prepareAllocationData();
+              setSkuAllocationDialogOpen(true);
+            }}
+          >
+            <ArrowLeftRight className="h-4 w-4 mr-1" /> Manage SKU Allocation
+          </Button>
+        )}
 
         {children.length === 0 ? (
           <div className="text-center py-10 border-dashed border-2 rounded-2xl dark:border-gray-700 dark:text-gray-400 bg-gray-100/40 dark:bg-gray-800/40 mt-4">
@@ -758,6 +835,24 @@ const getInventoryQty = (skuName: string): number => {
                               <PlusCircle className="h-4 w-4" />
                             </Button>
                           </Link>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className={cn(
+                              "transition-colors",
+                              ticket.activity_log
+                                ? "text-blue-500 hover:text-blue-400 font-bold"
+                                : "text-gray-500 hover:text-blue-400",
+                            )}
+                            title="View Activity History"
+                            onClick={() => {
+                              setSelectedLogs(ticket.activity_log || "");
+                              setLogTicketId(ticket.project_id);
+                              setLogDialogOpen(true);
+                            }}
+                          >
+                            <History size={18} />
+                          </Button>
                         </div>
                       </TableCell>
 
@@ -781,33 +876,103 @@ const getInventoryQty = (skuName: string): number => {
                           {ticket.status}
                         </Badge>
                       </TableCell>
-                      <TableCell>
-                        {formatDate(ticket.deadline_date)}
+                      <TableCell className="min-w-[150px]">
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-1 opacity-50">
+                            <Clock size={10} className="text-gray-400" />
+                            <span className="text-[9px] font-bold uppercase text-gray-400">
+                              Orig:
+                            </span>
+                            <span className="text-[11px] font-mono">
+                              {formatDate(ticket.deadline_date)}
+                            </span>
+                          </div>
+
+                          <div className="relative group flex flex-col">
+                            <div className="flex items-center gap-1">
+                              <Calendar size={11} className="text-blue-400" />
+                              <span className="text-[9px] font-black uppercase text-blue-400/80">
+                                Rev:
+                              </span>
+                            </div>
+                            <div className="flex flex-col gap-2">
+                              <input
+                                type="date"
+                                value={
+                                  pendingDeadlines[ticket.project_id] ||
+                                  toISODate(ticket.revised_deadline)
+                                }
+                                disabled={deadlineUpdating === ticket.project_id}
+                                className={cn(
+                                  "bg-transparent border-b border-dashed border-gray-600 focus:border-blue-500 outline-none text-xs font-bold transition-all w-full py-0.5",
+                                  isOverdue(
+                                    pendingDeadlines[ticket.project_id] ||
+                                      ticket.revised_deadline,
+                                    ticket.status,
+                                  )
+                                    ? "text-red-500"
+                                    : ticket.revised_deadline
+                                      ? "text-blue-400"
+                                      : "text-gray-300",
+                                )}
+                                onChange={(e) =>
+                                  setPendingDeadlines((prev) => ({
+                                    ...prev,
+                                    [ticket.project_id]: e.target.value,
+                                  }))
+                                }
+                              />
+
+                              {pendingDeadlines[ticket.project_id] &&
+                                pendingDeadlines[ticket.project_id] !==
+                                  toISODate(ticket.revised_deadline) && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 px-2 text-[10px] font-bold uppercase tracking-tight text-white bg-green-600 hover:bg-green-700 hover:text-white border-none shadow-sm transition-all"
+                                    onClick={() =>
+                                      handleUpdateRevisedDeadline(ticket.project_id)
+                                    }
+                                    disabled={
+                                      deadlineUpdating === ticket.project_id
+                                    }
+                                  >
+                                    {deadlineUpdating === ticket.project_id
+                                      ? "Saving..."
+                                      : "Save Deadline"}
+                                  </Button>
+                                )}
+                            </div>
+                          </div>
+                        </div>
                       </TableCell>
                       <TableCell>
-
                         {(() => {
-    const metrics = calculateSkuMetrics(ticket.skus);
-    return (
-      <div className="flex flex-col space-y-2">
-        {/* SKU Count */}
-        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
-          <span className="text-gray-600 dark:text-gray-400">SKU Count:</span>
-          <span className="text-gray-900 dark:text-gray-100 font-semibold">
-            {metrics.skuCount}
-          </span>
-        </div>
+                          const metrics = calculateSkuMetrics(ticket.skus);
+                          return (
+                            <div className="flex flex-col space-y-2">
+                              {/* SKU Count */}
+                              <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+                                <span className="text-gray-600 dark:text-gray-400">
+                                  SKU Count:
+                                </span>
+                                <span className="text-gray-900 dark:text-gray-100 font-semibold">
+                                  {metrics.skuCount}
+                                </span>
+                              </div>
 
-        {/* Total Qty */}
-        <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
-          <span className="text-gray-600 dark:text-gray-400">Total Qty:</span>
-          <span className="text-gray-900 dark:text-gray-100 font-semibold">
-            {metrics.totalQty}
-          </span>
-        </div>
-      </div>
-    );
-  })()}
+                              {/* Total Qty */}
+                              <div className="flex justify-between items-center text-xs font-medium bg-gray-50 dark:bg-gray-900 rounded-md px-2 py-1">
+                                <span className="text-gray-600 dark:text-gray-400">
+                                  Total Qty:
+                                </span>
+                                <span className="text-gray-900 dark:text-gray-100 font-semibold">
+                                  {metrics.totalQty}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </TableCell>
 
                       {/* SKU / Qty */}
@@ -874,23 +1039,12 @@ const getInventoryQty = (skuName: string): number => {
                       <TableCell className="text-gray-500 dark:text-gray-300 italic">
                         {ticket.remarks || "—"}
                       </TableCell>
-                      <TableCell>
-                        {formatDate(ticket.start_date)}
-                      </TableCell>
-                      <TableCell>
-                        {formatDate(ticket.completion_date)}
-                      </TableCell>
+                      <TableCell>{formatDate(ticket.start_date)}</TableCell>
+                      <TableCell>{formatDate(ticket.completion_date)}</TableCell>
                     </TableRow>
-
-                    
-                    
-                    
                   );
-                  
                 })}
               </TableBody>
-
-              
             </Table>
           </div>
         )}
@@ -898,65 +1052,80 @@ const getInventoryQty = (skuName: string): number => {
 
       {/* ✳️ View All SKUs Modal (Total Qty) */}
       <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-                <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-                  <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
-                    All SKUs for Ticket #{viewTicketId}
-                    <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-                      (Total: {viewSkus.length})
+        <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+          <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
+            All SKUs for Ticket #{viewTicketId}
+            <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
+              (Total: {viewSkus.length})
+            </span>
+          </DialogTitle>
+
+          <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
+            {viewSkus.map((s, i) => {
+              // 💡 1. Find the full product object to get the image URL
+              // This assumes 'allskus' is an array of product objects available in scope
+              const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+              const imageUrl = productDetails?.image_url;
+              const hasImage = !!imageUrl;
+
+              return (
+                <div
+                  key={i}
+                  className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+                >
+                  <div className="flex items-center gap-3">
+                    {hasImage ? (
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)} // Use SKU Name as alt text
+                        className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0"
+                      />
+                    ) : (
+                      // Placeholder when no image is available (optional)
+                      <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
+                        {/* Assuming you have a basic icon component like Folder or Package */}
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="lucide lucide-package"
+                        >
+                          <path d="m7.5 4.27 9 5.15" />
+                          <path d="m21 16-9 5.14L3 16" />
+                          <path d="m3 7.73 9 5.15 9-5.15" />
+                          <path d="M12 22V13.33" />
+                        </svg>
+                      </div>
+                    )}
+                    <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                      {skuLookup(s.sku_id)}
                     </span>
-                  </DialogTitle>
-      
-                  <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-                    {viewSkus.map((s, i) => {
-          // 💡 1. Find the full product object to get the image URL
-          // This assumes 'allskus' is an array of product objects available in scope
-          const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-          const imageUrl = productDetails?.image_url;
-          const hasImage = !!imageUrl;
-      
-          return (
-            <div
-              key={i}
-              className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+                  </div>
+                  <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
+                    Qty: {s.qty}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <DialogFooter className="pt-4">
+            <Button
+              variant="secondary"
+              onClick={() => setSkuViewDialogOpen(false)}
+              className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
             >
-              <div className="flex items-center gap-3">
-                {hasImage ? (
-                  <img
-                    src={imageUrl}
-                    alt={skuLookup(s.sku_id)} // Use SKU Name as alt text
-                    className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0"
-                  />
-                ) : (
-                  // Placeholder when no image is available (optional)
-                  <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
-                    {/* Assuming you have a basic icon component like Folder or Package */}
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-package"><path d="m7.5 4.27 9 5.15"/><path d="m21 16-9 5.14L3 16"/><path d="m3 7.73 9 5.15 9-5.15"/><path d="M12 22V13.33"/></svg>
-                  </div>
-                )}
-                <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-                  {skuLookup(s.sku_id)}
-                </span>
-              </div>
-              <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
-                Qty: {s.qty}
-              </span>
-            </div>
-          );
-        })}
-                  </div>
-      
-                  <DialogFooter className="pt-4">
-                    <Button
-                      variant="secondary"
-                      onClick={() => setSkuViewDialogOpen(false)}
-                      className="w-full bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-                    >
-                      Close
-                    </Button>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
-      
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ✳️ View All SKUs Modal (Completion Qty) */}
       <Dialog
@@ -998,94 +1167,181 @@ const getInventoryQty = (skuName: string): number => {
       />
 
       <SkuAllocationModal
-            open={skuAllocationDialogOpen}
-            onClose={() => setSkuAllocationDialogOpen(false)}
-            data={skuAllocationData}
-            mainTicket={mainTicket}
-            subTickets={children}
+        open={skuAllocationDialogOpen}
+        onClose={() => setSkuAllocationDialogOpen(false)}
+        data={skuAllocationData}
+        mainTicket={mainTicket}
+        subTickets={children}
+        allSkus={allSkus}
+        onRefresh={onRefresh}
+        skuLookup={skuLookup}
+        allUsers={allUsers}
+      />
+      {hasBlinkit && (
+        <div className="mt-10">
+          <BlinkitSection
+            ticketId={mainTicket.project_id}
             allSkus={allSkus}
-            onRefresh={onRefresh}
-            skuLookup={skuLookup}
-            allUsers={allUsers}
-        />
-        {hasBlinkit && (
-  <div className="mt-10">
-    <BlinkitSection
-      ticketId={mainTicket.project_id}
-      allSkus={allSkus}
-      ticketDeadline = {mainTicket.deadline_date}
-    />
-  </div>
-)}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+        </div>
+      )}
 
-{hasAmazonFBA && (
-  <div className="mt-10">
-    <AmazonFBASection
-      ticketId={mainTicket.project_id}
-      allSkus={allSkus}
-    />
-  </div>
-)}
+      {hasAmazonFBA && (
+        <div className="mt-10">
+          <AmazonFBASection ticketId={mainTicket.project_id} allSkus={allSkus} />
+        </div>
+      )}
 
+      {hasPmn && (
+        <div className="mt-10">
+          <PmnSection ticketId={mainTicket.project_id} allSkus={allSkus} />
+        </div>
+      )}
 
-{hasPmn &&(
-  <div className="mt-10">
-    <PmnSection
-    ticketId={mainTicket.project_id}
-    allSkus={allSkus}
-    
-    />
+      {hasHamleys && (
+        <div className="mt-10">
+          <HamleysSection
+            ticketId={mainTicket.project_id}
+            allSkus={allSkus}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+        </div>
+      )}
 
+      {hasCustomization && (
+        <div className="mt-10">
+          <CustomizationSection
+            ticketId={mainTicket.project_id}
+            allSkus={allSkus}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+        </div>
+      )}
+
+      {hasExportsOrder && (
+        <div className="mt-10">
+          <ExportsSection
+            ticketId={mainTicket.project_id}
+            allSkus={allSkus}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+        </div>
+      )}
+
+      {/* Activity Log Dialog */}
+      <Dialog open={logDialogOpen} onOpenChange={setLogDialogOpen}>
+        <DialogContent className="max-w-lg bg-white dark:bg-gray-900 rounded-xl overflow-hidden p-0 border-none shadow-2xl">
+          <div className="bg-gradient-to-r from-blue-700 to-blue-600 px-6 py-5 flex items-center gap-4">
+            <div className="p-2.5 bg-white/10 rounded-xl backdrop-blur-sm border border-white/10">
+              <History className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <DialogTitle className="text-white font-black text-xl tracking-tight uppercase">
+                Ticket History
+              </DialogTitle>
+              <DialogDescription className="text-blue-100/70 text-[10px] font-bold uppercase tracking-widest">
+                Activity Audit Log • #{logTicketId}
+              </DialogDescription>
+            </div>
+          </div>
+
+          <div className="max-h-[60vh] overflow-y-auto mt-2 p-6 custom-scrollbar">
+            {selectedLogs ? (
+              <div className="space-y-0 relative">
+                {/* Visual Timeline Line */}
+                <div className="absolute left-[11px] top-2 bottom-2 w-0.5 bg-gradient-to-b from-blue-500/30 via-gray-200 dark:via-gray-800 to-transparent" />
+
+                {selectedLogs
+                  .split("\n")
+                  .filter(Boolean)
+                  .reverse() // Latest first
+                  .map((log: string, idx: number) => {
+                    const match = log.match(/^\[(.*?)\]\s*(.*)$/);
+                    const timestamp = match ? match[1] : "N/A";
+                    const contentRaw = match ? match[2] : log;
+
+                    // Separate content and "by user"
+                    const contentMatch = contentRaw.match(/^(.*)\((by .*?)\)$/);
+                    const content = contentMatch ? contentMatch[1] : contentRaw;
+                    const byUser = contentMatch ? contentMatch[2] : "";
+
+                    return (
+                      <div
+                        key={idx}
+                        className="relative pl-10 pb-8 group last:pb-2"
+                      >
+                        {/* Timeline Dot */}
+                        <div className="absolute left-0 top-1 w-6 h-6 rounded-lg bg-white dark:bg-gray-900 border-2 border-blue-500 shadow-sm flex items-center justify-center z-10 group-hover:scale-110 transition-transform duration-200">
+                          <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                        </div>
+
+                        <div className="flex flex-col gap-1 bg-gray-50/50 dark:bg-gray-800/30 p-3 rounded-xl border border-transparent hover:border-blue-100 dark:hover:border-blue-900/30 hover:bg-blue-50/20 dark:hover:bg-blue-500/5 transition-all duration-200">
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="text-[10px] font-black text-blue-600/60 dark:text-blue-400/50 uppercase tracking-tighter font-mono">
+                              {(() => {
+                                if (!timestamp || timestamp === "N/A") return "N/A";
+                                try {
+                                  const dateObj = new Date(timestamp);
+                                  if (isNaN(dateObj.getTime())) return timestamp;
+                                  return formatDistanceToNow(dateObj, {
+                                    addSuffix: true,
+                                  });
+                                } catch {
+                                  return timestamp;
+                                }
+                              })()}
+                            </span>
+                            {byUser && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 rounded uppercase tracking-widest leading-none">
+                                {byUser.replace("by ", "")}
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-sm font-bold text-gray-800 dark:text-gray-200 leading-tight">
+                            {content.trim()}
+                          </p>
+
+                          <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <Clock size={10} className="text-gray-400" />
+                            <span className="text-[9px] text-gray-400 font-medium italic">
+                              {timestamp}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            ) : (
+              <div className="py-20 flex flex-col items-center justify-center text-gray-400 gap-4 opacity-40">
+                <div className="p-5 bg-gray-100 dark:bg-gray-800 rounded-3xl border-2 border-dashed border-gray-200 dark:border-gray-700">
+                  <History className="w-12 h-12" />
+                </div>
+                <div className="text-center">
+                  <p className="text-sm font-black uppercase tracking-widest italic">
+                    No events recorded
+                  </p>
+                  <p className="text-xs">
+                    Activity log for this ticket is currently empty.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="p-4 bg-gray-50 dark:bg-gray-800/50 border-t border-gray-100 dark:border-gray-800 flex justify-end">
+            <Button
+              variant="ghost"
+              className="font-black uppercase text-[10px] tracking-widest text-gray-500 hover:text-gray-900"
+              onClick={() => setLogDialogOpen(false)}
+            >
+              Close History
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
-)}
-
-{hasHamleys &&(
-  
-<div className="mt-10">
-    <HamleysSection
-    ticketId={mainTicket.project_id}
-    allSkus={allSkus}
-    ticketDeadline={mainTicket.deadline_date}
-    
-    />
-
-    </div>
-
-  )}
-
-  {hasCustomization &&(
-  
-<div className="mt-10">
-    <CustomizationSection
-    ticketId={mainTicket.project_id}
-    allSkus={allSkus}
-    ticketDeadline={mainTicket.deadline_date}
-    
-    />
-
-    </div>
-
-     )}
-
-
-     {hasExportsOrder &&(
-  
-<div className="mt-10">
-    <ExportsSection
-    ticketId={mainTicket.project_id}
-    allSkus={allSkus}
-    ticketDeadline={mainTicket.deadline_date}
-    
-    />
-
-    </div>
-
-     )}
-
-
-
-
-    </div>
-    
   );
 }

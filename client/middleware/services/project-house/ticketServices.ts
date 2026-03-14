@@ -32,6 +32,11 @@ export type SkuLineItem = {
   qty: number;
 };
 
+export type SkuQty = {
+  sku_id: number;
+  qty: number;
+};
+
 export type AtomicTicketPayload = {
   ticketHeader: {
     owner_id: number;
@@ -285,12 +290,11 @@ export class TicketServices {
     });
   }
 
-
   public static ProductionTicket(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/ticket/production-tickets`,
-      
+
       errors: {
         403: `Forbidden: Token missing or invalid.`,
         404: `Ticket not found.`,
@@ -299,11 +303,11 @@ export class TicketServices {
     });
   }
 
-  public static ProductionTicketDetails(ticket_id:number): CancelablePromise<any> {
+  public static ProductionTicketDetails(ticket_id: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/ticket/production-ticket-detail/${ticket_id}`,
-      
+
       errors: {
         403: `Forbidden: Token missing or invalid.`,
         404: `Ticket not found.`,
@@ -311,5 +315,19 @@ export class TicketServices {
       },
     });
   }
-  
+  public static updateRevisedDeadline(
+    ticketId: number,
+    body: { revised_deadline: string },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/revised-deadline/${ticketId}`,
+      body,
+      errors: {
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
+      },
+    });
+  }
 }

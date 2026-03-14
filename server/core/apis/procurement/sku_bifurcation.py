@@ -31,13 +31,21 @@ def list_by_mrid(user_id, user_role, mrid):
                         sb.qty,
                         sb.tax,
                         sb.comparative_statement,
-                        spb.prid,
-                        spb.rfqid
+                        MAX(spb.prid) as prid,
+                        MAX(spb.rfqid) as rfqid
                     FROM sku_bifurcation sb
                     LEFT JOIN sku_pr_bifurcation spb
                         ON sb.skuid = spb.skuid
                         AND sb.mrid = spb.mrid
                     WHERE sb.mrid = :mrid
+                    GROUP BY
+                        sb.id,
+                        sb.mrid,
+                        sb.skuid,
+                        sb.rate,
+                        sb.qty,
+                        sb.tax,
+                        sb.comparative_statement
                     """
                 ),
                 {"mrid": mrid},

@@ -26,6 +26,7 @@ export type SubTicketFormProps = {
 // --- Static Options ---
 const TICKET_TYPES = [
   { label: "Bulk", value: "Bulk" },
+  { label: "Bulk-packing", value: "Bulk-packing" },
   { label: "Inventory", value: "Inventory" },
   { label: "Pendency", value: "Pendency" },
   { label: "Packaging", value: "Packaging" },
