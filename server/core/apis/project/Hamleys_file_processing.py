@@ -18,10 +18,10 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
-from flask import Blueprint, current_app, request,jsonify
+from flask import Blueprint, current_app, request, jsonify
 from werkzeug.utils import secure_filename
 
-from core.models.Project.Hamleys_file import HamleysFile,HamleysFileItem
+from core.models.Project.Hamleys_file import HamleysFile, HamleysFileItem
 
 
 from datetime import datetime, timedelta, timezone
@@ -37,20 +37,37 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now,send_ewaybill_dispatch_approval_mail,send_approval_mail_async,extract_hamleys_po_data,send_Vinculum_dispatch_approval_mail
-from core.models.Project.States     import State
-from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
-from core.models.Project.Eway_bill import EWayBill,EWayBillData
+from core.libs.helpers import (
+    extract_blinkit_rows,
+    extract_blinkit_pdf_fields,
+    extract_vinculum_invoice_fields,
+    extract_eway_bill_fields,
+    safe_filename,
+    get_ist_now,
+    send_ewaybill_dispatch_approval_mail,
+    send_approval_mail_async,
+    extract_hamleys_po_data,
+    send_Vinculum_dispatch_approval_mail,
+)
+from core.models.Project.States import State
+from core.models.Project.Blinkit_Vinculum import VinculumInvoice, VinculumInvoiceData
+from core.models.Project.Eway_bill import EWayBill, EWayBillData
 from core.models.Project.Ticket import Ticket
-from core.models.Project.Hamleys_Vinculam import HamleysVinculumInvoice,HamleysVinculumInvoiceData
-from core.models.Project.Hamleys_eway_bill import HamleysEWayBill,HamleysEWayBillData
+from core.models.Project.Hamleys_Vinculam import (
+    HamleysVinculumInvoice,
+    HamleysVinculumInvoiceData,
+)
+from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 
 from difflib import SequenceMatcher
 
 
-Hamleys_file_processing_resources = Blueprint("Hamleys_file_processing_resources",__name__)
+Hamleys_file_processing_resources = Blueprint(
+    "Hamleys_file_processing_resources", __name__
+)
 
 USER_ID = os.getenv("ONEDRIVE_USER_ID")
+
 
 def allowed_file(filename):
     """Check whether the uploaded file has an allowed extension."""
@@ -60,26 +77,25 @@ def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed
 
 
-@Hamleys_file_processing_resources.route("/upload-hamleys/<int:ticket_id>",methods=["POST"],strict_slashes=False)
+@Hamleys_file_processing_resources.route(
+    "/upload-hamleys/<int:ticket_id>", methods=["POST"], strict_slashes=False
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
-def upload_hamleys_file(user_id,user_role,ticket_id):
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def upload_hamleys_file(user_id, user_role, ticket_id):
     file = request.files.get("file")
     if not file:
-        return APIResponse.respond({"message":"file not found"},400)
-    
+        return APIResponse.respond({"message": "file not found"}, 400)
+
     if not allowed_file(file.filename):
         return APIResponse.respond({"message": "Invalid file format"}, 400)
-    
 
     try:
         token = get_token()
 
         # OneDrive folder
         folder_id = ensure_nested_folder(
-            token,
-            "Hamleys_file_upload",
-            f"ticket_{ticket_id}"
+            token, "Hamleys_file_upload", f"ticket_{ticket_id}"
         )
 
         # Save temporarily
@@ -100,7 +116,6 @@ def upload_hamleys_file(user_id,user_role,ticket_id):
             os.remove(temp_path)
             temp_path = pdf_path
             unique_name = pdf_name
-
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -123,35 +138,37 @@ def upload_hamleys_file(user_id,user_role,ticket_id):
         )
 
         db.session.add(file_record)
-        db.session.flush()   
-
+        db.session.flush()
 
         ticket = Ticket.query.get(ticket_id)
 
-        ticket_state_name = ticket.shipped_to_state.state_name if ticket.shipped_to_state else None
+        ticket_state_name = (
+            ticket.shipped_to_state.state_name if ticket.shipped_to_state else None
+        )
         ticket_city_name = ticket.shipped_to_city
-        ticket_store_code = ticket.hamleys_store.store_code if ticket.hamleys_store else None
+        ticket_store_code = (
+            ticket.hamleys_store.store_code if ticket.hamleys_store else None
+        )
 
         extracted_data = extract_hamleys_po_data(download_url)
 
         header_info = extracted_data.get("header", {})
         item_rows = extracted_data.get("items", [])
 
-        print("api rows extracted data",extracted_data )
-
+        print("api rows extracted data", extracted_data)
 
         for row in item_rows:
             # 1. Helper to safely convert extracted strings to numbers
             def safe_float(value):
                 try:
-                    return float(str(value).replace(',', '').strip()) if value else 0.0
+                    return float(str(value).replace(",", "").strip()) if value else 0.0
                 except ValueError:
                     return 0.0
 
             # 2. Convert raw data to floats for calculation
             base_cost = safe_float(row.get("base_cost"))
             # Default to 5 if igst_percent is missing or invalid
-            tax_rate = safe_float(("5")) 
+            tax_rate = safe_float(("5"))
 
             # 3. Apply Maths:
             # Calculate the tax value (e.g., 5% of 100 = 5)
@@ -171,38 +188,40 @@ def upload_hamleys_file(user_id,user_role,ticket_id):
                 sku_id=product.id if product else None,
                 qty=row.get("qty"),
                 mrp=row.get("mrp"),
-                unit_rate=base_cost,           # This is your original base cost
-                igst_rate=tax_rate,           # The percentage (e.g., 5.0)
-                
+                unit_rate=base_cost,  # This is your original base cost
+                igst_rate=tax_rate,  # The percentage (e.g., 5.0)
                 # ADDED CALCULATION HERE
-                final_unit_price=round(final_unit_price, 2), 
-                
+                final_unit_price=round(final_unit_price, 2),
                 # Header data
                 external_order_number=header_info.get("external_no"),
                 store_name=header_info.get("store_name"),
-                store_code = ticket_store_code,
+                store_code=ticket_store_code,
                 ship_address=header_info.get("ship_address"),
                 ship_pincode=header_info.get("pincode") or row.get("ship_pincode"),
                 gst_no=header_info.get("gst_no"),
                 net_amount=header_info.get("net_amount"),
-
                 # Fallback logic
                 ship_city=ticket_city_name,
-                ship_state=ticket_state_name
+                ship_state=ticket_state_name,
             )
             db.session.add(item)
 
         db.session.commit()
-        return APIResponse.respond({"message": "Hamleys file processed successfully", "file_id": file_record.id}, 200)
+        return APIResponse.respond(
+            {
+                "message": "Hamleys file processed successfully",
+                "file_id": file_record.id,
+            },
+            200,
+        )
 
-
-        
     except Exception as e:
-        return HDCoError.server_error(rollback_db=True,error=e)     
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-@Hamleys_file_processing_resources.route("/get-hamleys-data/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@Hamleys_file_processing_resources.route(
+    "/get-hamleys-data/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_hamleys_data(user_id, user_role, ticket_id):
@@ -212,7 +231,7 @@ def get_hamleys_data(user_id, user_role, ticket_id):
     try:
         # 1. Query all files associated with the ticket
         files = HamleysFile.query.filter_by(ticket_id=ticket_id).all()
-        
+
         if not files:
             return APIResponse.respond([], 200)
 
@@ -220,59 +239,69 @@ def get_hamleys_data(user_id, user_role, ticket_id):
         for file_record in files:
             # 2. Query items for each file
             items = HamleysFileItem.query.filter_by(file_id=file_record.id).all()
-            
+
             item_list = []
             for item in items:
-                item_list.append({
-                    "id": item.id,
-                    "ean_code": item.ean_code,
-                    "article_no": item.article_no,
-                    "sku_id": item.sku_id,
-                    "qty": item.qty,
-                    "mrp": item.mrp,
-                    "unit_rate": item.unit_rate,
-                    "igst_rate": item.igst_rate,
-                    "final_unit_price": item.final_unit_price,
-                    "external_order_number": item.external_order_number,
-                    "store_name": item.store_name,
-                    "store_code": item.store_code,
-                    "ship_address": item.ship_address,
-                    "ship_pincode": item.ship_pincode,
-                    "ship_city": item.ship_city,
-                    "ship_state": item.ship_state,
-                    "gst_no": item.gst_no
-                })
+                item_list.append(
+                    {
+                        "id": item.id,
+                        "ean_code": item.ean_code,
+                        "article_no": item.article_no,
+                        "sku_id": item.sku_id,
+                        "qty": item.qty,
+                        "mrp": item.mrp,
+                        "unit_rate": item.unit_rate,
+                        "igst_rate": item.igst_rate,
+                        "final_unit_price": item.final_unit_price,
+                        "external_order_number": item.external_order_number,
+                        "store_name": item.store_name,
+                        "store_code": item.store_code,
+                        "ship_address": item.ship_address,
+                        "ship_pincode": item.ship_pincode,
+                        "ship_city": item.ship_city,
+                        "ship_state": item.ship_state,
+                        "gst_no": item.gst_no,
+                    }
+                )
 
-            result.append({
-                "file_id": file_record.id,
-                "original_filename": file_record.original_filename,
-                "file_path": file_record.file_path,
-                "uploaded_at": file_record.uploaded_at.isoformat() if file_record.uploaded_at else None,
-                "uploaded_by": file_record.uploaded_by,
-                "generated_excel_url":file_record.generated_excel_url,
-                "generated_excel_filename":file_record.generated_excel_filename,
-                "is_dispatched_approved":file_record.is_dispatched_approved,
-                "approval_remarks":file_record.approval_remarks,
-                "approval_at":file_record.dispatched_approved_at.isoformat() if file_record.dispatched_approved_at else None,
-                
-                "items_count": len(item_list),
-                "items": item_list
-            })
+            result.append(
+                {
+                    "file_id": file_record.id,
+                    "original_filename": file_record.original_filename,
+                    "file_path": file_record.file_path,
+                    "uploaded_at": (
+                        file_record.uploaded_at.isoformat()
+                        if file_record.uploaded_at
+                        else None
+                    ),
+                    "uploaded_by": file_record.uploaded_by,
+                    "generated_excel_url": file_record.generated_excel_url,
+                    "generated_excel_filename": file_record.generated_excel_filename,
+                    "is_dispatched_approved": file_record.is_dispatched_approved,
+                    "approval_remarks": file_record.approval_remarks,
+                    "approval_at": (
+                        file_record.dispatched_approved_at.isoformat()
+                        if file_record.dispatched_approved_at
+                        else None
+                    ),
+                    "items_count": len(item_list),
+                    "items": item_list,
+                }
+            )
 
         return APIResponse.respond(result, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-    
 
 
 def clean_hamleys_address(address_raw):
     if not address_raw:
         return ""
-    
+
     # 1. Convert to uppercase for consistent comparison
     cleaned = address_raw.upper()
-    
+
     # 2. List of prefixes and noise to remove
     # Added "RELIANCE BRANDS LIMITED" without requiring numbers after it
     patterns_to_remove = [
@@ -282,25 +311,26 @@ def clean_hamleys_address(address_raw):
         r"RELIANCE BRANDS LIMITED",
         r"RLHL HAMLEYS",
         r"RBL HAMLEYS",
-        r"DELIVERY ADDRESS\s*:"
+        r"DELIVERY ADDRESS\s*:",
     ]
-    
+
     for pattern in patterns_to_remove:
         cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
-    
+
     # 3. Standardize formatting
     # Replace newlines with spaces, remove specific punctuation, strip whitespace
-    cleaned = cleaned.replace('\n', ' ')
-    cleaned = re.sub(r'[,"\'\.]', '', cleaned) # Remove commas, quotes, dots
-    
+    cleaned = cleaned.replace("\n", " ")
+    cleaned = re.sub(r'[,"\'\.]', "", cleaned)  # Remove commas, quotes, dots
+
     # 4. Collapse multiple spaces into one single space
     cleaned = " ".join(cleaned.split())
-    
+
     return cleaned.strip()
-    
 
 
-@Hamleys_file_processing_resources.route("/generate-hamleys-excel/<int:file_id>", methods=["POST"])
+@Hamleys_file_processing_resources.route(
+    "/generate-hamleys-excel/<int:file_id>", methods=["POST"]
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def generate_hamleys_excel(user_id, user_role, file_id):
@@ -324,22 +354,60 @@ def generate_hamleys_excel(user_id, user_role, file_id):
 
         # Define columns based on your ERP/Vinculum requirements
         columns = [
-            "External Order Number", "Order Type", "Order Owner", "Order Currency",
-            "Customer Code", "Site Location", "Customer_TinNo", "Discount Code",
-            "Discount Amt", "Address Type", "Ship To Name", "Ship Address 1",
-            "Ship Address 2", "Ship Phone1", "Ship Email1",
-            "Ship Country", "Ship State", "Ship City", "Ship Pincode",
-            "Bill Address Same as Ship Address Flag", "Bill To Name",
-            "Bill To Address 1", "Bill To Address 2", "Bill To Phone1",
-            "Bill To Email1", "Bill To Country", "Bill To State",
-            "Bill To City", "Bill To Pincode", "Disc Credit Coupan",
-            "Shipping Charges", "Other Charge1", "Other Charge2",
-            "Email Notification Flag", "Source Wh Location", "Is Hold",
-            "Payment Fees", "Commissions", "Shipping Fees", "Status",
-            "Order Date", "SKU", "Alternate SKU Code", "Order Qty", "UOM",
-            "Unit Cost", "Tax Percent", "Discount Amount", "MRP",
-            "MFG Date", "lineLevelUdf3", "lineLevelUdf4", "lineLevelUdf5",
-            "Priority"
+            "External Order Number",
+            "Order Type",
+            "Order Owner",
+            "Order Currency",
+            "Customer Code",
+            "Site Location",
+            "Customer_TinNo",
+            "Discount Code",
+            "Discount Amt",
+            "Address Type",
+            "Ship To Name",
+            "Ship Address 1",
+            "Ship Address 2",
+            "Ship Phone1",
+            "Ship Email1",
+            "Ship Country",
+            "Ship State",
+            "Ship City",
+            "Ship Pincode",
+            "Bill Address Same as Ship Address Flag",
+            "Bill To Name",
+            "Bill To Address 1",
+            "Bill To Address 2",
+            "Bill To Phone1",
+            "Bill To Email1",
+            "Bill To Country",
+            "Bill To State",
+            "Bill To City",
+            "Bill To Pincode",
+            "Disc Credit Coupan",
+            "Shipping Charges",
+            "Other Charge1",
+            "Other Charge2",
+            "Email Notification Flag",
+            "Source Wh Location",
+            "Is Hold",
+            "Payment Fees",
+            "Commissions",
+            "Shipping Fees",
+            "Status",
+            "Order Date",
+            "SKU",
+            "Alternate SKU Code",
+            "Order Qty",
+            "UOM",
+            "Unit Cost",
+            "Tax Percent",
+            "Discount Amount",
+            "MRP",
+            "MFG Date",
+            "lineLevelUdf3",
+            "lineLevelUdf4",
+            "lineLevelUdf5",
+            "Priority",
         ]
 
         ws.append([])
@@ -356,43 +424,64 @@ def generate_hamleys_excel(user_id, user_role, file_id):
             raw_address = item.ship_address or ""
             final_address = clean_hamleys_address(raw_address)
 
-            ws.append([
-                item.external_order_number or "",      # External Order Number (PO No)
-                "Prepaid",                             # Order Type
-                "HAIR",                                # Order Owner
-                "INR",                                 # Order Currency
-                item.store_code or "",                 # Customer Code (Hamleys Store ID)
-                "Hamleys (Reliance Brands Limited)",                      # Site Location
-                "",                     # Customer_TinNo (GST)
-                "", "",                                # Discount Code, Discount Amt
-                "",                            # Address Type
-                "Reliance Brands Limited",                 # Ship To Name
-                final_address or "",               # Ship Address 1
-                "",                                    # Ship Address 2
-                "9289090710",                                    # Ship Phone1 (Hamleys POs often lack phone)
-                "Abhishek@hairdramacompany.com",       # Ship Email1
-                "India",                               # Ship Country
-                item.ship_state or "",                 # Ship State
-                item.ship_city or "",                  # Ship City
-                item.ship_pincode or "",               # Ship Pincode
-                "YES",                                 # Bill Address Same as Ship Address
-                "", "", "", "", "", "", "", "", "",    # Billing fields (Same as Ship)
-                "", "", "", "", "", "Gujarat-Bulk",                # Charges/Fees
-                "", "", "","",                           # Wh Location, Hold, status
-                "Confirmed",                           # Status
-                order_date,                            # Order Date
-                sku_code,                              # SKU
-                 "",                 # Alternate SKU Code (Hamleys Article No)
-                item.qty or 0,                         # Order Qty
-                "01",                                  # UOM
-                item.final_unit_price or 0,                   # Unit Cost (Base Rate)
-                "",                   # Tax Percent
-                "",                                     # Discount Amount
-                "",                         # MRP
-                "",                                    # MFG Date
-                "", "", "",                            # UDF fields
-                "Normal"                               # Priority
-            ])
+            ws.append(
+                [
+                    item.external_order_number or "",  # External Order Number (PO No)
+                    "Prepaid",  # Order Type
+                    "HAIR",  # Order Owner
+                    "INR",  # Order Currency
+                    item.store_code or "",  # Customer Code (Hamleys Store ID)
+                    "Hamleys (Reliance Brands Limited)",  # Site Location
+                    "",  # Customer_TinNo (GST)
+                    "",
+                    "",  # Discount Code, Discount Amt
+                    "",  # Address Type
+                    "Reliance Brands Limited",  # Ship To Name
+                    final_address or "",  # Ship Address 1
+                    "",  # Ship Address 2
+                    "9289090710",  # Ship Phone1 (Hamleys POs often lack phone)
+                    "Abhishek@hairdramacompany.com",  # Ship Email1
+                    "India",  # Ship Country
+                    item.ship_state or "",  # Ship State
+                    item.ship_city or "",  # Ship City
+                    item.ship_pincode or "",  # Ship Pincode
+                    "YES",  # Bill Address Same as Ship Address
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",  # Billing fields (Same as Ship)
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Gujarat-Bulk",  # Charges/Fees
+                    "",
+                    "",
+                    "",
+                    "",  # Wh Location, Hold, status
+                    "Confirmed",  # Status
+                    order_date,  # Order Date
+                    sku_code,  # SKU
+                    "",  # Alternate SKU Code (Hamleys Article No)
+                    item.qty or 0,  # Order Qty
+                    "01",  # UOM
+                    item.final_unit_price or 0,  # Unit Cost (Base Rate)
+                    "",  # Tax Percent
+                    "",  # Discount Amount
+                    "",  # MRP
+                    "",  # MFG Date
+                    "",
+                    "",
+                    "",  # UDF fields
+                    "Normal",  # Priority
+                ]
+            )
 
         # 5. Save locally and upload to OneDrive
         temp_dir = os.path.join(os.getcwd(), "upload")
@@ -402,7 +491,9 @@ def generate_hamleys_excel(user_id, user_role, file_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(token, "Hamleys_Excel_Generations", f"ticket_{ticket_id}")
+        folder_id = ensure_nested_folder(
+            token, "Hamleys_Excel_Generations", f"ticket_{ticket_id}"
+        )
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -417,29 +508,30 @@ def generate_hamleys_excel(user_id, user_role, file_id):
         # 6. Update HamleysFile record with Excel info
         file_record.generated_excel_url = excel_url
         # Note: Ensure these columns exist in your HamleysFile model
-        # file_record.generated_excel_file_id = item_id 
+        # file_record.generated_excel_file_id = item_id
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": "Hamleys Excel generated & uploaded successfully",
-            "excel_url": excel_url
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": "Hamleys Excel generated & uploaded successfully",
+                "excel_url": excel_url,
+            },
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 @Hamleys_file_processing_resources.route(
-    "/vinculum/process/<int:hamleys_file_id>", 
-    methods=["POST"]
+    "/vinculum/process/<int:hamleys_file_id>", methods=["POST"]
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
     """
-    Handles Hamleys Vinculum PDF upload, OCR extraction, 
+    Handles Hamleys Vinculum PDF upload, OCR extraction,
     and comparison with PO items.
     """
     try:
@@ -461,27 +553,29 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
         ticket = h_file.ticket
 
         # Using your OCR helper for Hamleys Invoices
-        extracted = extract_vinculum_invoice_fields(temp_path) 
-        print("Extracted_vinculum",extracted)
-        
+        extracted = extract_vinculum_invoice_fields(temp_path)
+        print("Extracted_vinculum", extracted)
+
         # ---------------- 2. UPLOAD TO ONEDRIVE ----------------
         token = get_token()
         folder_id = ensure_multi_folder(
             token,
             "Hamleys_file_upload",
             f"ticket_{h_file.ticket_id}",
-            "vinculum_invoices"
+            "vinculum_invoices",
         )
         onedrive_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
             file_path=temp_path,
-            file_name=pdf_file.filename
+            file_name=pdf_file.filename,
         )
         view_url = get_public_link(token, onedrive_id)["link"]["webUrl"].split("?")[0]
 
-        try: os.remove(temp_path)
-        except: pass
+        try:
+            os.remove(temp_path)
+        except:
+            pass
 
         # ---------------- 3. SAVE TO DATABASE ----------------
         invoice = HamleysVinculumInvoice(
@@ -489,7 +583,7 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
             invoice_filename=pdf_file.filename,
             invoice_url=view_url,
             invoice_onedrive_id=onedrive_id,
-            uploaded_by=user_id
+            uploaded_by=user_id,
         )
         db.session.add(invoice)
         db.session.flush()
@@ -500,7 +594,7 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
             gst_no=extracted.get("gst_no"),
             ship_address=extracted.get("ship_address"),
             total_net_amount=extracted.get("net_amount"),
-            raw_extracted=extracted
+            raw_extracted=extracted,
         )
         db.session.add(invoice_data)
         db.session.flush()
@@ -512,46 +606,49 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
         clean_po_addr = clean_hamleys_address(po_item.ship_address)
         clean_vinc_addr = clean_hamleys_address(invoice_data.ship_address)
 
-# Calculate match
-# Option A: Strict (Now more likely to pass because punctuation/company name is gone)
+        # Calculate match
+        # Option A: Strict (Now more likely to pass because punctuation/company name is gone)
         is_match = clean_po_addr == clean_vinc_addr
 
-# Option B: Partial (Better for OCR) 
-# Checks if the main parts of the address exist in both
-        is_match = (clean_po_addr in clean_vinc_addr) or (clean_vinc_addr in clean_po_addr)
+        # Option B: Partial (Better for OCR)
+        # Checks if the main parts of the address exist in both
+        is_match = (clean_po_addr in clean_vinc_addr) or (
+            clean_vinc_addr in clean_po_addr
+        )
 
-        
         comparison = None
         if po_item:
             comparison = {
                 "ro_number": {
                     "po": po_item.external_order_number,
                     "invoice": invoice_data.ro_number,
-                    "match": str(po_item.external_order_number).strip() == str(invoice_data.ro_number).strip()
+                    "match": str(po_item.external_order_number).strip()
+                    == str(invoice_data.ro_number).strip(),
                 },
                 "gst_no": {
                     "po": po_item.gst_no,
                     "invoice": invoice_data.gst_no,
-                    "match": po_item.gst_no == invoice_data.gst_no
+                    "match": po_item.gst_no == invoice_data.gst_no,
                 },
                 "net_amount": {
                     "po": po_item.net_amount,
                     "invoice": invoice_data.total_net_amount,
-                    "match": abs((po_item.net_amount or 0) - (invoice_data.total_net_amount or 0)) < 1.0
+                    "match": abs(
+                        (po_item.net_amount or 0) - (invoice_data.total_net_amount or 0)
+                    )
+                    < 1.0,
                 },
-                "ship_address":{
+                "ship_address": {
                     "po": clean_po_addr,
                     "invoice": clean_vinc_addr,
-                    "match": is_match
+                    "match": is_match,
                 },
-
             }
             invoice_data.comparison_result = comparison
 
-
         net_amt = float(extracted.get("net_amount") or 0)
         recipient_email = ticket.requester.email if ticket.requester else None
-        
+
         if net_amt <= 49999 and recipient_email:
             email_subject = f"🚚 Action Required: Hamleys Vinculam File Bill Approval | Ticket #{ticket.project_id}"
             email_html = send_Vinculum_dispatch_approval_mail(
@@ -560,22 +657,29 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
                 project_name=ticket.project_name,
                 eway_bill_no=extracted.get("ro_number"),
                 view_url=view_url,
-                deadline_date=ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else "N/A"
+                deadline_date=(
+                    ticket.deadline_date.strftime("%Y-%m-%d")
+                    if ticket.deadline_date
+                    else "N/A"
+                ),
             )
             send_approval_mail_async(
                 subject=email_subject,
                 recipients=[recipient_email],
-                html_body=email_html
-            )    
+                html_body=email_html,
+            )
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": "Hamleys Vinculum invoice processed successfully",
-            "invoice_id": invoice.id,
-            "comparison": comparison,
-            "pdf": {"view_url": view_url}
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": "Hamleys Vinculum invoice processed successfully",
+                "invoice_id": invoice.id,
+                "comparison": comparison,
+                "pdf": {"view_url": view_url},
+            },
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()
@@ -583,15 +687,18 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
 
 
 @Hamleys_file_processing_resources.route(
-    "/vinculum/compare/<int:hamleys_file_id>",
-    methods=["GET"]
+    "/vinculum/compare/<int:hamleys_file_id>", methods=["GET"]
 )
 @check_jwt
 def get_hamleys_vinculum_comparison(user_id, user_role, hamleys_file_id):
     try:
         record = (
             db.session.query(HamleysVinculumInvoiceData, HamleysVinculumInvoice)
-            .join(HamleysVinculumInvoice, HamleysVinculumInvoice.id == HamleysVinculumInvoiceData.vinculum_invoice_id)
+            .join(
+                HamleysVinculumInvoice,
+                HamleysVinculumInvoice.id
+                == HamleysVinculumInvoiceData.vinculum_invoice_id,
+            )
             .filter(HamleysVinculumInvoice.hamleys_file_id == hamleys_file_id)
             .order_by(HamleysVinculumInvoice.uploaded_at.desc())
             .first()
@@ -602,25 +709,30 @@ def get_hamleys_vinculum_comparison(user_id, user_role, hamleys_file_id):
 
         invoice_data, invoice = record
 
-        return APIResponse.respond({
-            "hamleys_file_id": hamleys_file_id,
-            "comparison": invoice_data.comparison_result,
-            "uploaded_at": invoice.uploaded_at,
-            "pdf": {
-                "view_url": invoice.invoice_url,
-                "filename": invoice.invoice_filename
-            }
-        }, 200)
+        return APIResponse.respond(
+            {
+                "hamleys_file_id": hamleys_file_id,
+                "comparison": invoice_data.comparison_result,
+                "uploaded_at": invoice.uploaded_at,
+                "pdf": {
+                    "view_url": invoice.invoice_url,
+                    "filename": invoice.invoice_filename,
+                },
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-    
+
+
 ADDRESS_PREFIXES = [
     r"\bdelivered\s*to\b",
     r"\bdeliver\s*to\b",
     r"\bship\s*to\b",
     r"\bbill\s*to\b",
-]    
+]
+
 
 def normalize_address(address: str) -> str:
     if not address:
@@ -641,6 +753,7 @@ def normalize_address(address: str) -> str:
 
     return addr.strip()
 
+
 def address_match(blinkit_addr: str, vinculum_addr: str) -> bool:
     b = normalize_address(blinkit_addr)
     v = normalize_address(vinculum_addr)
@@ -650,7 +763,8 @@ def address_match(blinkit_addr: str, vinculum_addr: str) -> bool:
 
     # Core logic: containment match
     return v in b or b in v
-    
+
+
 def normalize_gstin(gstin: str | None) -> str | None:
     if not gstin:
         return None
@@ -661,6 +775,7 @@ def normalize_gstin(gstin: str | None) -> str | None:
         gstin = gstin.replace(char, replacement)
     return gstin
 
+
 def compare_eway_with_hamleys(hamleys_invoice, eway_data):
     """
     Compares Hamleys Invoice Data against E-Way Bill Data.
@@ -669,45 +784,59 @@ def compare_eway_with_hamleys(hamleys_invoice, eway_data):
     # Note: Using your model field names like gstin_recipient
     inv_recipient_gstin = normalize_gstin(hamleys_invoice.gst_no)
     eway_recipient_gstin = normalize_gstin(eway_data.gstin_of_recipient)
-    
+
     # We assume supplier GST might be coming from a config or a specific field
-     # if added to model
+    # if added to model
     eway_supplier_gstin = normalize_gstin(eway_data.gstin_of_supplier)
 
     return {
         "gstin_of_supplier": {
             "hamleys": "24AAGCH4798B1ZK",
             "eway": eway_supplier_gstin,
-            "match": bool("24AAGCH4798B1ZK" and eway_supplier_gstin and "24AAGCH4798B1ZK" == eway_supplier_gstin)
+            "match": bool(
+                "24AAGCH4798B1ZK"
+                and eway_supplier_gstin
+                and "24AAGCH4798B1ZK" == eway_supplier_gstin
+            ),
         },
         "gstin_of_recipient": {
             "hamleys": inv_recipient_gstin,
             "eway": eway_recipient_gstin,
-            "match": bool(inv_recipient_gstin and eway_recipient_gstin and inv_recipient_gstin == eway_recipient_gstin)
+            "match": bool(
+                inv_recipient_gstin
+                and eway_recipient_gstin
+                and inv_recipient_gstin == eway_recipient_gstin
+            ),
         },
         "net_amount": {
             "hamleys": hamleys_invoice.net_amount,
             "eway": eway_data.net_amount,
-            "match": abs((hamleys_invoice.net_amount or 0) - (eway_data.net_amount or 0)) < 1.0
+            "match": abs(
+                (hamleys_invoice.net_amount or 0) - (eway_data.net_amount or 0)
+            )
+            < 1.0,
         },
         "pincode_of_delivery": {
             "hamleys": hamleys_invoice.ship_pincode,
             "eway": eway_data.pincode_of_delivery,
-            "match": str(hamleys_invoice.ship_pincode) == str(eway_data.pincode_of_delivery)
+            "match": str(hamleys_invoice.ship_pincode)
+            == str(eway_data.pincode_of_delivery),
         },
         "place_of_delivery": {
-            "hamleys": hamleys_invoice.ship_address, # or ship_address if available
+            "hamleys": hamleys_invoice.ship_address,  # or ship_address if available
             "eway": eway_data.place_of_delivery,
-            "match": address_match(hamleys_invoice.ship_address, eway_data.place_of_delivery)
-        }
+            "match": address_match(
+                hamleys_invoice.ship_address, eway_data.place_of_delivery
+            ),
+        },
     }
 
-    
 
-
-@Hamleys_file_processing_resources.route("/upload-ewaybill/<int:file_id>", methods=["POST"])
+@Hamleys_file_processing_resources.route(
+    "/upload-ewaybill/<int:file_id>", methods=["POST"]
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
     try:
         uploaded_file = request.files.get("file")
@@ -718,8 +847,8 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
         if not hamleys_file:
             return APIResponse.respond({"message": "Invalid hamleys_file_id"}, 404)
 
-        ticket = hamleys_file.ticket 
-        
+        ticket = hamleys_file.ticket
+
         # 1. OCR Extraction
         temp_path = os.path.join(os.getcwd(), "upload", f"{uuid4().hex}.pdf")
         uploaded_file.save(temp_path)
@@ -727,9 +856,15 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
 
         # 2. Storage (OneDrive)
         token = get_token()
-        folder_id = ensure_multi_folder(token, "hamleys_files", f"ticket_{ticket.project_id}", "eway_bills")
-        uploaded_item_id = upload_file_by_id(token, folder_id, temp_path, uploaded_file.filename)
-        view_url = get_public_link(token, uploaded_item_id)["link"]["webUrl"].split("?")[0]
+        folder_id = ensure_multi_folder(
+            token, "hamleys_files", f"ticket_{ticket.project_id}", "eway_bills"
+        )
+        uploaded_item_id = upload_file_by_id(
+            token, folder_id, temp_path, uploaded_file.filename
+        )
+        view_url = get_public_link(token, uploaded_item_id)["link"]["webUrl"].split(
+            "?"
+        )[0]
         os.remove(temp_path)
 
         # 3. Database Entry
@@ -739,7 +874,7 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
             bill_filename=uploaded_file.filename,
             bill_url=view_url,
             bill_onedrive_id=uploaded_item_id,
-            uploaded_by=user_id
+            uploaded_by=user_id,
         )
         db.session.add(eway_bill)
         db.session.flush()
@@ -751,7 +886,7 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
             gstin_of_supplier=extracted.get("gstin_of_suppliar"),
             gstin_of_recipient=extracted.get("gstin_of_recipient"),
             net_amount=extracted.get("net_amount"),
-            raw_extracted=extracted
+            raw_extracted=extracted,
         )
         db.session.add(eway_data)
 
@@ -766,7 +901,7 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
         # Condition: only send if net_amount > 49,999
         net_amt = float(extracted.get("net_amount") or 0)
         recipient_email = ticket.requester.email if ticket.requester else None
-        
+
         if net_amt > 49999 and recipient_email:
             email_subject = f"🚚 Action Required: Hamleys E-Way Bill Approval | Ticket #{ticket.project_id}"
             email_html = send_ewaybill_dispatch_approval_mail(
@@ -775,33 +910,37 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
                 project_name=ticket.project_name,
                 eway_bill_no=extracted.get("eway_bill_no"),
                 view_url=view_url,
-                deadline_date=ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else "N/A"
+                deadline_date=(
+                    ticket.deadline_date.strftime("%Y-%m-%d")
+                    if ticket.deadline_date
+                    else "N/A"
+                ),
             )
             send_approval_mail_async(
                 subject=email_subject,
                 recipients=[recipient_email],
-                html_body=email_html
+                html_body=email_html,
             )
 
         db.session.commit()
-        return APIResponse.respond({
-            "message": "Hamleys E-Way Bill processed successfully",
-            "eway_bill_id": eway_bill.id,
-            "comparison": comparison
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": "Hamleys E-Way Bill processed successfully",
+                "eway_bill_id": eway_bill.id,
+                "comparison": comparison,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-    
-
 
 
 @Hamleys_file_processing_resources.route(
-    "/ewaybill/compare/<int:file_id>",
-    methods=["GET"]
+    "/ewaybill/compare/<int:file_id>", methods=["GET"]
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_hamleys_ewaybill_comparison(user_id, user_role, file_id):
     """
     Retrieves the comparison result between Hamleys Invoice and E-Way Bill.
@@ -810,7 +949,9 @@ def get_hamleys_ewaybill_comparison(user_id, user_role, file_id):
         # Join HamleysEWayBillData with HamleysEWayBill to filter by hamleys_file_id
         record = (
             db.session.query(HamleysEWayBillData, HamleysEWayBill)
-            .join(HamleysEWayBill, HamleysEWayBill.id == HamleysEWayBillData.eway_bill_id)
+            .join(
+                HamleysEWayBill, HamleysEWayBill.id == HamleysEWayBillData.eway_bill_id
+            )
             .filter(HamleysEWayBill.hamleys_file_id == file_id)
             .order_by(HamleysEWayBill.uploaded_at.desc())
             .first()
@@ -829,23 +970,24 @@ def get_hamleys_ewaybill_comparison(user_id, user_role, file_id):
                 {"message": "Comparison result not yet generated"}, 404
             )
 
-        return APIResponse.respond({
-            "file_id": file_id,
-            "eway_bill_no": eway_bill.eway_bill_no,
-            "comparison": eway_data.comparison_result,
-            "uploaded_at": eway_bill.uploaded_at,
-            "file": {
-                "view_url": eway_bill.bill_url,
-                "filename": eway_bill.bill_filename
+        return APIResponse.respond(
+            {
+                "file_id": file_id,
+                "eway_bill_no": eway_bill.eway_bill_no,
+                "comparison": eway_data.comparison_result,
+                "uploaded_at": eway_bill.uploaded_at,
+                "file": {
+                    "view_url": eway_bill.bill_url,
+                    "filename": eway_bill.bill_filename,
+                },
+                "raw_extracted": eway_data.raw_extracted,
             },
-            "raw_extracted": eway_data.raw_extracted
-        }, 200)
+            200,
+        )
 
     except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )    
+        return HDCoError.server_error(rollback_db=True, error=e)
+
 
 def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
     """
@@ -854,18 +996,21 @@ def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
     """
     if not str1 or not str2:
         return False
-    
+
     # Normalize strings: lowercase and strip extra whitespace
     s1 = str(str1).lower().strip()
     s2 = str(str2).lower().strip()
-    
+
     # Calculate similarity ratio
     ratio = SequenceMatcher(None, s1, s2).ratio()
     return ratio >= threshold
 
-@Hamleys_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])
+
+@Hamleys_file_processing_resources.route(
+    "/approve-dispatch/<int:file_id>", methods=["POST"]
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def approve_hamleys_dispatch(user_id, user_role, file_id):
     try:
         data = request.get_json()
@@ -876,14 +1021,14 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
         # 1. FETCH RECORDS
         hamleys_file = HamleysFile.query.get_or_404(file_id)
         ticket = Ticket.query.get(hamleys_file.ticket_id)
-        
+
         errors = []
         warnings = []
         full_now = get_ist_now()
-        
+
         # Date conversion for deadline check
         if isinstance(full_now, str):
-            current_date = datetime.strptime(full_now.split(' ')[0], "%Y-%m-%d").date()
+            current_date = datetime.strptime(full_now.split(" ")[0], "%Y-%m-%d").date()
         else:
             current_date = full_now.date()
 
@@ -892,17 +1037,23 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
         if ticket.deadline_date and current_date > ticket.deadline_date:
             is_delayed = True
             if not delay_remark and not force_approve:
-                errors.append(f"Ticket is delayed. Deadline was {ticket.deadline_date}. Please provide a delay remark.")
+                errors.append(
+                    f"Ticket is delayed. Deadline was {ticket.deadline_date}. Please provide a delay remark."
+                )
 
         # 3. DATA COMPARISON (Hamleys Vinculum & E-Way)
         # Fetching Hamleys specific Vinculum and E-Way data
-        vinc_data = HamleysVinculumInvoiceData.query.join(HamleysVinculumInvoice).filter(
-            HamleysVinculumInvoice.hamleys_file_id == file_id
-        ).first()
-        
-        eway_data = HamleysEWayBillData.query.join(HamleysEWayBill).filter(
-            HamleysEWayBill.hamleys_file_id == file_id
-        ).first()
+        vinc_data = (
+            HamleysVinculumInvoiceData.query.join(HamleysVinculumInvoice)
+            .filter(HamleysVinculumInvoice.hamleys_file_id == file_id)
+            .first()
+        )
+
+        eway_data = (
+            HamleysEWayBillData.query.join(HamleysEWayBill)
+            .filter(HamleysEWayBill.hamleys_file_id == file_id)
+            .first()
+        )
 
         # Validate Vinculum Extraction Match
         if vinc_data and vinc_data.comparison_result:
@@ -911,16 +1062,24 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
                 errors.append("Vinculum Amount Mismatch with PO")
             if v_comp.get("ro_number", {}).get("match") is False:
                 errors.append("RO Number Mismatch")
-            
+
             # Address Check
             if v_comp.get("ship_address", {}).get("match") is False:
                 # Assuming is_similar helper exists to ignore minor formatting diffs
-                if not is_similar(v_comp['ship_address']['po'], v_comp['ship_address']['invoice']):
-                    warnings.append("Shipping Address formatting differs significantly.")
+                if not is_similar(
+                    v_comp["ship_address"]["po"], v_comp["ship_address"]["invoice"]
+                ):
+                    warnings.append(
+                        "Shipping Address formatting differs significantly."
+                    )
 
         # Validate E-Way Bill (Mandatory for high value)
-        invoice_amount = float(vinc_data.comparison_result.get("net_amount", {}).get("invoice", 0)) if vinc_data else 0
-        
+        invoice_amount = (
+            float(vinc_data.comparison_result.get("net_amount", {}).get("invoice", 0))
+            if vinc_data
+            else 0
+        )
+
         if invoice_amount > 49999 and not eway_data:
             errors.append("E-Way Bill is mandatory for invoices above ₹49,999.")
 
@@ -933,12 +1092,15 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
 
         # 4. LOGIC DECISION
         if errors and not force_approve:
-            return APIResponse.respond({
-                "status": "error",
-                "message": "Validation Failed",
-                "details": errors,
-                "is_delayed": is_delayed
-            }, 400)
+            return APIResponse.respond(
+                {
+                    "status": "error",
+                    "message": "Validation Failed",
+                    "details": errors,
+                    "is_delayed": is_delayed,
+                },
+                400,
+            )
 
         # 5. EXECUTE APPROVAL & STATUS UPDATE
         hamleys_file.is_dispatched_approved = True
@@ -947,23 +1109,37 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
         hamleys_file.approval_remarks = user_remarks
 
         # Update Ticket to Completed
+        previous_status = ticket.status
         ticket.status = "Completed"
         ticket.state = "completed"
         ticket.completion_date = full_now
-        
+
         # Build combined remark
         final_status_remark = f"Hamleys Dispatch Approved. {user_remarks}"
         if delay_remark:
             final_status_remark += f" | Delay Reason: {delay_remark}"
-        
+
         ticket.status_remarks = final_status_remark
 
+        # Activity Log
+        from core.models.user.user import User
+
+        updater = User.query.get(user_id)
+        updater_email = updater.email if updater else f"User {user_id}"
+        ticket.add_log(
+            f"Status changed: {previous_status} → Completed (Hamleys Dispatch Approved)",
+            updater_email,
+        )
+
         db.session.commit()
-        return APIResponse.respond({
-            "status": "success",
-            "message": "Hamleys Dispatch Approved & Ticket Completed",
-            "warnings": warnings
-        }, 200)
+        return APIResponse.respond(
+            {
+                "status": "success",
+                "message": "Hamleys Dispatch Approved & Ticket Completed",
+                "warnings": warnings,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

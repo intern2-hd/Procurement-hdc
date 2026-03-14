@@ -31,12 +31,20 @@ def list_by_rfqid(user_id, user_role, rfqid):
                     srb.qty_suggested,
                     srb.delivery_date_suggested,
                     srb.payment_terms_suggested,
-                    spb.prid
+                    MAX(spb.prid) as prid
                 FROM sku_rfq_bifurcation srb
                 LEFT JOIN sku_pr_bifurcation spb
                     ON srb.rfqid = spb.rfqid
                     AND srb.skuid = spb.skuid
                 WHERE srb.rfqid = :rfqid
+                GROUP BY
+                    srb.id,
+                    srb.rfqid,
+                    srb.skuid,
+                    srb.rate_suggested,
+                    srb.qty_suggested,
+                    srb.delivery_date_suggested,
+                    srb.payment_terms_suggested
             """
                 ),
                 {"rfqid": rfqid},

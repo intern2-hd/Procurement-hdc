@@ -25,11 +25,23 @@ export type TicketBifurcation = {
   created_at: string; // ISO date string
   updated_by: number; // User ID
   updated_at: string;
-  skus: string[];
+  skus: {
+    sku_id: number;
+    qty: number;
+    assigned_qty?: number;
+    uom?: string;
+    sent_qty?: number;
+    completion_qty?: number;
+    bin?: string | null;
+  }[];
   start_date: string;
   completion_date?: string;
-  status_remarks?: string; // ISO date string
+  status_remarks?: string;
   assigned_department?: string;
   sub_ticket_count: number;
   tally_voucher_no?: string | null;
+  revised_deadline?: string | null;
+  activity_log?: string | null;
+  follow_on_remarks?: string | null;
+  is_locked?: boolean;
 };

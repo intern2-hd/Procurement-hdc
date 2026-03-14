@@ -2,15 +2,27 @@
 
 import React, { useEffect, useState } from "react";
 import useSearchStore from "@/stores/searchStore";
+import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { User } from "@/middleware/models/User";
-import { Pencil, Eye, MessageSquare } from "lucide-react";
+import {
+  Pencil,
+  Eye,
+  MessageSquare,
+  History,
+  Clock,
+  Calendar,
+  PlusCircle,
+} from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
 import {
   Dialog,
   DialogContent,
+  DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
@@ -74,6 +86,13 @@ const isOverdue = (
 
   // Deadline passed AND the ticket is still open
   return isOpen && deadline.getTime() < today.getTime();
+};
+
+const toISODate = (dateString: string | null | undefined): string => {
+  if (!dateString) return "";
+  const d = new Date(dateString);
+  if (isNaN(d.getTime())) return "";
+  return d.toISOString().split("T")[0];
 };
 
 const formatDate = (dateString: string | null | undefined): string => {
@@ -166,6 +185,15 @@ export default function TicketPreview({
   const [voucherDrafts, setVoucherDrafts] = useState<Record<number, string>>({});
   const showPackagingVoucherColumn = activeFilter === "packaging";
 
+  const [logDialogOpen, setLogDialogOpen] = useState(false);
+  const [selectedLogs, setSelectedLogs] = useState<string | null>(null);
+  const [logTicketId, setLogTicketId] = useState<number | null>(null);
+
+  const [deadlineUpdating, setDeadlineUpdating] = useState<number | null>(null);
+  const [pendingDeadlines, setPendingDeadlines] = useState<Record<number, string>>(
+    {},
+  );
+
   const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
   const printableTypes = [
     "Inventory",
@@ -233,6 +261,35 @@ export default function TicketPreview({
           : t,
       ),
     );
+  };
+
+  const handleUpdateRevisedDeadline = async (ticketId: number) => {
+    const newDate = pendingDeadlines[ticketId];
+    if (!newDate) return;
+
+    try {
+      setDeadlineUpdating(ticketId);
+      await TicketServices.updateRevisedDeadline(ticketId, {
+        revised_deadline: newDate,
+      });
+
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === ticketId ? { ...t, revised_deadline: newDate } : t,
+        ),
+      );
+      setPendingDeadlines((prev) => {
+        const next = { ...prev };
+        delete next[ticketId];
+        return next;
+      });
+      toast.success("Deadline updated");
+    } catch (error) {
+      console.error("Failed to update deadline", error);
+      toast.error("Update failed");
+    } finally {
+      setDeadlineUpdating(null);
+    }
   };
 
   const skuLookup = (id: number) => {
@@ -552,7 +609,8 @@ export default function TicketPreview({
     if (activeFilter === "bulk") {
       workingTickets = workingTickets.filter(
         (ticket) =>
-          openStatuses.includes(getStatus(ticket)) && ticket.ticket_type === "Bulk",
+          openStatuses.includes(getStatus(ticket)) &&
+          (ticket.ticket_type === "Bulk" || ticket.ticket_type === "Bulk-packing"),
       );
     }
 
@@ -1013,6 +1071,25 @@ export default function TicketPreview({
                           className="text-gray-400 hover:text-green-500 transition-colors"
                         />
                       </button>
+
+                      <button
+                        onClick={() => {
+                          setSelectedLogs(ticket.activity_log || "");
+                          setLogTicketId(ticket.project_id);
+                          setLogDialogOpen(true);
+                        }}
+                        title="View Activity History"
+                      >
+                        <History
+                          size={18}
+                          className={cn(
+                            "transition-colors",
+                            ticket.activity_log
+                              ? "text-blue-500 hover:text-blue-600 font-bold"
+                              : "text-gray-400 hover:text-blue-400",
+                          )}
+                        />
+                      </button>
                     </td>
                     <td
                       className="sticky left-[80px]
@@ -1076,14 +1153,74 @@ export default function TicketPreview({
                       </div>
                     </td>
 
-                    <td
-                      className={`px-4 py-4 ${
-                        isOverdue(ticket.deadline_date, ticket.status)
-                          ? "text-red-600 dark:text-red-400 font-bold" // Applied overdue styling
-                          : ""
-                      }`}
-                    >
-                      {formatDateGlobal(ticket.deadline_date)}
+                    <td className="px-4 py-4 min-w-[200px]">
+                      <div className="flex flex-col gap-1.5">
+                        {/* Original Deadline */}
+                        <div className="flex items-center gap-1.5 opacity-60">
+                          <Clock size={12} className="text-gray-500" />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                            Original:
+                          </span>
+                          <span className="text-xs font-mono">
+                            {formatDateGlobal(ticket.deadline_date)}
+                          </span>
+                        </div>
+
+                        {/* Revised Deadline (Editable) */}
+                        <div className="relative group">
+                          <div className="flex items-center gap-1.5">
+                            <Calendar size={13} className="text-blue-500" />
+                            <span className="text-[10px] font-black uppercase tracking-widest text-blue-600/70">
+                              Revised:
+                            </span>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                            <input
+                              type="date"
+                              value={
+                                pendingDeadlines[ticket.project_id] ||
+                                toISODate(ticket.revised_deadline)
+                              }
+                              disabled={deadlineUpdating === ticket.project_id}
+                              className={cn(
+                                "mt-1 flex-1 bg-transparent border-b border-dashed border-gray-300 dark:border-gray-700 text-sm font-bold focus:border-blue-500 focus:ring-0 px-0 pb-0.5 outline-none transition-all",
+                                isOverdue(
+                                  pendingDeadlines[ticket.project_id] ||
+                                    ticket.revised_deadline,
+                                  ticket.status,
+                                )
+                                  ? "text-red-600 dark:text-red-400"
+                                  : "text-gray-900 dark:text-gray-100",
+                              )}
+                              onChange={(e) =>
+                                setPendingDeadlines((prev) => ({
+                                  ...prev,
+                                  [ticket.project_id]: e.target.value,
+                                }))
+                              }
+                            />
+
+                            {pendingDeadlines[ticket.project_id] &&
+                              pendingDeadlines[ticket.project_id] !==
+                                toISODate(ticket.revised_deadline) && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 px-2 text-[10px] font-bold uppercase tracking-tight text-white bg-green-600 hover:bg-green-700 hover:text-white border-none shadow-sm transition-all"
+                                  onClick={() =>
+                                    handleUpdateRevisedDeadline(ticket.project_id)
+                                  }
+                                  disabled={deadlineUpdating === ticket.project_id}
+                                >
+                                  {deadlineUpdating === ticket.project_id
+                                    ? "Saving..."
+                                    : "Save Deadline"}
+                                </Button>
+                              )}
+                          </div>
+                        </div>
+                      </div>
                     </td>
 
                     <td className="px-6 py-4 text-sm font-semibold min-w-[160px] align-top">
@@ -1715,6 +1852,121 @@ export default function TicketPreview({
           status_remarks={activeTicket?.status_remarks}
           onSave={statusSave}
         />
+
+        {/* Activity Log Dialog */}
+        <Dialog open={logDialogOpen} onOpenChange={setLogDialogOpen}>
+          <DialogContent className="max-w-lg bg-white dark:bg-gray-900 rounded-xl overflow-hidden p-0 border-none shadow-2xl">
+            <div className="bg-gradient-to-r from-blue-700 to-blue-600 px-6 py-5 flex items-center gap-4">
+              <div className="p-2.5 bg-white/10 rounded-xl backdrop-blur-sm border border-white/10">
+                <History className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <DialogTitle className="text-white font-black text-xl tracking-tight uppercase">
+                  Ticket History
+                </DialogTitle>
+                <DialogDescription className="text-blue-100/70 text-[10px] font-bold uppercase tracking-widest">
+                  Activity Audit Log • #{logTicketId}
+                </DialogDescription>
+              </div>
+            </div>
+
+            <div className="max-h-[60vh] overflow-y-auto mt-2 p-6 custom-scrollbar">
+              {selectedLogs ? (
+                <div className="space-y-0 relative">
+                  {/* Visual Timeline Line */}
+                  <div className="absolute left-[11px] top-2 bottom-2 w-0.5 bg-gradient-to-b from-blue-500/30 via-gray-200 dark:via-gray-800 to-transparent" />
+
+                  {selectedLogs
+                    .split("\n")
+                    .filter(Boolean)
+                    .reverse() // Latest first
+                    .map((log: string, idx: number) => {
+                      const match = log.match(/^\[(.*?)\]\s*(.*)$/);
+                      const timestamp = match ? match[1] : "N/A";
+                      const contentRaw = match ? match[2] : log;
+
+                      // Separate content and "by user"
+                      const contentMatch = contentRaw.match(/^(.*)\((by .*?)\)$/);
+                      const content = contentMatch ? contentMatch[1] : contentRaw;
+                      const byUser = contentMatch ? contentMatch[2] : "";
+
+                      return (
+                        <div
+                          key={idx}
+                          className="relative pl-10 pb-8 group last:pb-2"
+                        >
+                          {/* Timeline Dot */}
+                          <div className="absolute left-0 top-1 w-6 h-6 rounded-lg bg-white dark:bg-gray-900 border-2 border-blue-500 shadow-sm flex items-center justify-center z-10 group-hover:scale-110 transition-transform duration-200">
+                            <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                          </div>
+
+                          <div className="flex flex-col gap-1 bg-gray-50/50 dark:bg-gray-800/30 p-3 rounded-xl border border-transparent hover:border-blue-100 dark:hover:border-blue-900/30 hover:bg-blue-50/20 dark:hover:bg-blue-500/5 transition-all duration-200">
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="text-[10px] font-black text-blue-600/60 dark:text-blue-400/50 uppercase tracking-tighter font-mono">
+                                {(() => {
+                                  if (!timestamp || timestamp === "N/A")
+                                    return "N/A";
+                                  try {
+                                    const dateObj = new Date(timestamp);
+                                    if (isNaN(dateObj.getTime())) return timestamp;
+                                    return formatDistanceToNow(dateObj, {
+                                      addSuffix: true,
+                                    });
+                                  } catch {
+                                    return timestamp;
+                                  }
+                                })()}
+                              </span>
+                              {byUser && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 rounded uppercase tracking-widest leading-none">
+                                  {byUser.replace("by ", "")}
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-sm font-bold text-gray-800 dark:text-gray-200 leading-tight">
+                              {content.trim()}
+                            </p>
+
+                            <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <Clock size={10} className="text-gray-400" />
+                              <span className="text-[9px] text-gray-400 font-medium italic">
+                                {timestamp}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              ) : (
+                <div className="py-20 flex flex-col items-center justify-center text-gray-400 gap-4 opacity-40">
+                  <div className="p-5 bg-gray-100 dark:bg-gray-800 rounded-3xl border-2 border-dashed border-gray-200 dark:border-gray-700">
+                    <History className="w-12 h-12" />
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm font-black uppercase tracking-widest italic">
+                      No events recorded
+                    </p>
+                    <p className="text-xs">
+                      Activity log for this ticket is currently empty.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 bg-gray-50 dark:bg-gray-800/50 border-t border-gray-100 dark:border-gray-800 flex justify-end">
+              <Button
+                variant="ghost"
+                className="font-black uppercase text-[10px] tracking-widest text-gray-500 hover:text-gray-900"
+                onClick={() => setLogDialogOpen(false)}
+              >
+                Close History
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
   );

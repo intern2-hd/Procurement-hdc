@@ -107,10 +107,17 @@ class Ticket(db.Model):
     customer_address = db.Column(db.String(1000), nullable=True)
     customer_pincode = db.Column(db.String(20), nullable=True)
     customer_phone = db.Column(db.String(20), nullable=True)
-     
+
     # ✅ Add Currency field for Export Orders
     # Default is set to None or 'INR' depending on your preference
     currency = db.Column(db.String(50), nullable=True)
+
+    # ✅ Revised Deadline (original deadline_date stays as-is, set once)
+    revised_deadline = db.Column(db.Date(), nullable=True)
+
+    # ✅ Activity Log — append-only text log of all ticket changes
+    # Format: [timestamp] message (by user_email)
+    activity_log = db.Column(db.Text, nullable=True)
 
     # Relationships (Existing fields)
     sku = db.relationship("Product")
@@ -150,6 +157,17 @@ class Ticket(db.Model):
             self.follow_on_remarks = f"{self.follow_on_remarks}\n{new_entry}"
         else:
             self.follow_on_remarks = new_entry
+
+    def add_log(self, message, user_email=None):
+        """Append a timestamped entry to the activity_log."""
+        timestamp = helpers.get_ist_now()
+        by_part = f" (by {user_email})" if user_email else ""
+        new_entry = f"[{timestamp}] {message}{by_part}"
+
+        if self.activity_log:
+            self.activity_log = f"{self.activity_log}\n{new_entry}"
+        else:
+            self.activity_log = new_entry
 
 
 class TicketAttachment(db.Model):
