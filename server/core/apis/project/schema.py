@@ -31,6 +31,8 @@ class TicketSchema(ma.SQLAlchemyAutoSchema):
     updated_at = ma.auto_field()
     is_locked = ma.auto_field(dump_only=True)
     is_final = ma.auto_field(dump_only=True)
+    revised_deadline = ma.auto_field()
+    activity_log = ma.auto_field()
 
 
 ticket_schema = TicketSchema()

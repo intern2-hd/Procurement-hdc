@@ -18,10 +18,10 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
-from flask import Blueprint, current_app, request,jsonify
+from flask import Blueprint, current_app, request, jsonify
 from werkzeug.utils import secure_filename
 
-from core.models.Project.Blinkit_file import BlinkitFile,BlinkitFileItem
+from core.models.Project.Blinkit_file import BlinkitFile, BlinkitFileItem
 
 
 from datetime import datetime, timedelta, timezone
@@ -37,20 +37,32 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
-from core.libs.helpers import extract_blinkit_rows,extract_blinkit_pdf_fields,extract_vinculum_invoice_fields,extract_eway_bill_fields,safe_filename,get_ist_now,send_ewaybill_dispatch_approval_mail,send_approval_mail_async,send_Vinculum_dispatch_approval_mail,normalize_gstin
-from core.models.Project.States     import State
-from core.models.Project.Blinkit_Vinculum import VinculumInvoice,VinculumInvoiceData
-from core.models.Project.Eway_bill import EWayBill,EWayBillData
+from core.libs.helpers import (
+    extract_blinkit_rows,
+    extract_blinkit_pdf_fields,
+    extract_vinculum_invoice_fields,
+    extract_eway_bill_fields,
+    safe_filename,
+    get_ist_now,
+    send_ewaybill_dispatch_approval_mail,
+    send_approval_mail_async,
+    send_Vinculum_dispatch_approval_mail,
+    normalize_gstin,
+)
+from core.models.Project.States import State
+from core.models.Project.Blinkit_Vinculum import VinculumInvoice, VinculumInvoiceData
+from core.models.Project.Eway_bill import EWayBill, EWayBillData
 from core.models.Project.Ticket import Ticket
 
 from difflib import SequenceMatcher
 
 
-
-
-Blinkit_file_processing_resources = Blueprint("Blinkit_file_processing_resources",__name__)
+Blinkit_file_processing_resources = Blueprint(
+    "Blinkit_file_processing_resources", __name__
+)
 
 USER_ID = os.getenv("ONEDRIVE_USER_ID")
+
 
 def allowed_file(filename):
     """Check whether the uploaded file has an allowed extension."""
@@ -60,9 +72,11 @@ def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed
 
 
-@Blinkit_file_processing_resources.route("/upload/<int:ticket_id>", methods=["POST"], strict_slashes=False)
+@Blinkit_file_processing_resources.route(
+    "/upload/<int:ticket_id>", methods=["POST"], strict_slashes=False
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def upload_blinkit_file(user_id, user_role, ticket_id):
 
     file = request.files.get("file")
@@ -77,20 +91,21 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
 
         # OneDrive folder
         folder_id = ensure_nested_folder(
-            token,
-            "demo_blinkit_file",
-            f"ticket_{ticket_id}"
+            token, "demo_blinkit_file", f"ticket_{ticket_id}"
         )
 
         # Save temporarily
         original_filename = file.filename
 
-        ext = original_filename.rsplit(".", 1)[1].lower() if "." in original_filename else ""
+        ext = (
+            original_filename.rsplit(".", 1)[1].lower()
+            if "." in original_filename
+            else ""
+        )
 
         clean_base_name = original_filename.rsplit(".", 1)[0].replace(" ", "_")
 
         unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
-
 
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
@@ -136,9 +151,9 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
 
         # Save rows into BlinkitFileItem
         for row in rows:
-            product = Product.query.filter_by(blinkit_item_code=row["item_code"]).first()
-
-            
+            product = Product.query.filter_by(
+                blinkit_item_code=row["item_code"]
+            ).first()
 
             item = BlinkitFileItem(
                 file_id=file_record.id,
@@ -168,10 +183,9 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 @Blinkit_file_processing_resources.route("get/<int:ticket_id>", methods=["GET"])
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_blinkit_file(user_id, user_role, ticket_id):
     """
     Fetch the uploaded Blinkit file and its extracted items.
@@ -196,8 +210,7 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
             "uploaded_pdf_onedrive_id": file_record.uploaded_pdf_onedrive_id,
             "is_dispatched_approved": file_record.is_dispatched_approved,
-            "dispatched_approved_at":file_record.dispatched_approved_at,
-            
+            "dispatched_approved_at": file_record.dispatched_approved_at,
             "items": [
                 {
                     "id": i.id,
@@ -211,30 +224,26 @@ def get_blinkit_file(user_id, user_role, ticket_id):
                     "product_description": i.product_description,
                 }
                 for i in items
-            ]
+            ],
         }
 
         return APIResponse.respond(response_data, 200)
 
     except Exception as e:
         return HDCoError.server_error(
-            rollback_db=False,
-            error=e,
-            message="Unable to fetch Blinkit file details"
+            rollback_db=False, error=e, message="Unable to fetch Blinkit file details"
         )
-    
 
-    
+
 @Blinkit_file_processing_resources.route("/upload-pdf/<int:file_id>", methods=["POST"])
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def upload_blinkit_pdf(user_id, user_role, file_id):
     try:
         pdf_file = request.files.get("file")
         original_file = pdf_file.filename if pdf_file else "no file"
 
         safe_filename = original_file.replace(" ", "_")
-
 
         if not pdf_file:
             return APIResponse.respond({"message": "PDF file not provided"}, 400)
@@ -274,18 +283,14 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         token = get_token()
 
         pdf_folder_id = ensure_multi_folder(
-            token,
-    "demo_blinkit_file",
-    f"ticket_{ticket_id}",
-    "pdf_uploads"
-            
+            token, "demo_blinkit_file", f"ticket_{ticket_id}", "pdf_uploads"
         )
 
         uploaded_item_id = upload_file_by_id(
             access_token=token,
             folder_id=pdf_folder_id,
             file_path=temp_path,
-            file_name=safe_filename
+            file_name=safe_filename,
         )
 
         public_link = get_public_link(token, uploaded_item_id)
@@ -322,7 +327,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         file_record.blinkit_customer_code = state_code
 
         file_record.gst_no = extracted.get("gst_number")
-        
+
         file_record.net_amount = extracted.get("net_amount")
 
         # New PDF Upload Info
@@ -343,7 +348,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
             item.ship_phone = extracted.get("phone")
             item.ship_state = ship_state_name
             item.blinkit_customer_code = state_code
-            
+
             item.gst_no = extracted.get("gst_number")
             item.delivered_to_gst_no = extracted.get("delivered_to_gst_no")
             item.net_amount = extracted.get("net_amount")
@@ -359,23 +364,21 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
                     "view_url": view_url,
                     "download_url": download_url,
                     "filename": safe_filename,
-                    "onedrive_id": uploaded_item_id
-                }
+                    "onedrive_id": uploaded_item_id,
+                },
             },
-            200
+            200,
         )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-
-
-
-@Blinkit_file_processing_resources.route("/generate-excel/<int:file_id>", methods=["POST"])
+@Blinkit_file_processing_resources.route(
+    "/generate-excel/<int:file_id>", methods=["POST"]
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def generate_blinkit_excel(user_id, user_role, file_id):
     try:
         # 1. Fetch file
@@ -398,7 +401,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
             "pincode": first_item.ship_pincode,
             "phone": first_item.ship_phone,
             "state": first_item.ship_state,
-            "customer_code": first_item.blinkit_customer_code
+            "customer_code": first_item.blinkit_customer_code,
         }
 
         # 3. Fetch all items
@@ -410,22 +413,60 @@ def generate_blinkit_excel(user_id, user_role, file_id):
         ws.title = "Order Data"
 
         columns = [
-            "External Order Number", "Order Type", "Order Owner", "Order Currency",
-            "Customer Code", "Site Location", "Customer_TinNo", "Discount Code",
-            "Discount Amt", "Address Type", "Ship To Name", "Ship Address 1",
-            "Ship Address 2", "Ship Phone1", "Ship Email1",
-            "Ship Country", "Ship State", "Ship City", "Ship Pincode",
-            "Bill Address Same as Ship Address Flag", "Bill To Name",
-            "Bill To Address 1", "Bill To Address 2", "Bill To Phone1",
-            "Bill To Email1", "Bill To Country", "Bill To State",
-            "Bill To City", "Bill To Pincode", "Disc Credit Coupan",
-            "Shipping Charges", "Other Charge1", "Other Charge2",
-            "Email Notification Flag", "Source Wh Location", "Is Hold",
-            "Payment Fees", "Commissions", "Shipping Fees", "Status",
-            "Order Date", "SKU", "Alternate SKU Code", "Order Qty", "UOM",
-            "Unit Cost", "Tax Percent", "Discount Amount", "MRP",
-            "MFG Date", "lineLevelUdf3", "lineLevelUdf4", "lineLevelUdf5",
-            "Priority"
+            "External Order Number",
+            "Order Type",
+            "Order Owner",
+            "Order Currency",
+            "Customer Code",
+            "Site Location",
+            "Customer_TinNo",
+            "Discount Code",
+            "Discount Amt",
+            "Address Type",
+            "Ship To Name",
+            "Ship Address 1",
+            "Ship Address 2",
+            "Ship Phone1",
+            "Ship Email1",
+            "Ship Country",
+            "Ship State",
+            "Ship City",
+            "Ship Pincode",
+            "Bill Address Same as Ship Address Flag",
+            "Bill To Name",
+            "Bill To Address 1",
+            "Bill To Address 2",
+            "Bill To Phone1",
+            "Bill To Email1",
+            "Bill To Country",
+            "Bill To State",
+            "Bill To City",
+            "Bill To Pincode",
+            "Disc Credit Coupan",
+            "Shipping Charges",
+            "Other Charge1",
+            "Other Charge2",
+            "Email Notification Flag",
+            "Source Wh Location",
+            "Is Hold",
+            "Payment Fees",
+            "Commissions",
+            "Shipping Fees",
+            "Status",
+            "Order Date",
+            "SKU",
+            "Alternate SKU Code",
+            "Order Qty",
+            "UOM",
+            "Unit Cost",
+            "Tax Percent",
+            "Discount Amount",
+            "MRP",
+            "MFG Date",
+            "lineLevelUdf3",
+            "lineLevelUdf4",
+            "lineLevelUdf5",
+            "Priority",
         ]
         ws.append([])
         ws.append(columns)
@@ -482,7 +523,13 @@ def generate_blinkit_excel(user_id, user_role, file_id):
                 ship_address_1 = "\n".join(addr_lines[:-1])
                 ship_address_2 = addr_lines[-1]
 
-            return (ship_to_name, ship_address_1, ship_address_2, ship_city, ship_pincode)
+            return (
+                ship_to_name,
+                ship_address_1,
+                ship_address_2,
+                ship_city,
+                ship_pincode,
+            )
 
         # 5. Write item rows
         for item in items:
@@ -490,9 +537,13 @@ def generate_blinkit_excel(user_id, user_role, file_id):
             sku = product.sku if product else ""
 
             # parse address
-            ship_to_name, ship_addr1, ship_addr2, ship_city_from_addr, ship_pincode_from_addr = parse_address_block(
-                pdf_data.get("address_raw")
-            )
+            (
+                ship_to_name,
+                ship_addr1,
+                ship_addr2,
+                ship_city_from_addr,
+                ship_pincode_from_addr,
+            ) = parse_address_block(pdf_data.get("address_raw"))
 
             # prefer pincode/city from parsed address if present else fallback to pdf_data fields
             ship_city = ship_city_from_addr or pdf_data.get("city") or ""
@@ -504,39 +555,65 @@ def generate_blinkit_excel(user_id, user_role, file_id):
             # customer code (from item/pdf)
             customer_code = pdf_data.get("customer_code") or ""
 
-            ws.append([
-                pdf_data.get("ro_number") or "",           # External Order Number
-                "Prepaid",                                 # Order Type
-                "HAIR",                                    # Order Owner
-                "INR",                                     # Order Currency
-                customer_code,                             # Customer Code
-                "Offline Orders",                          # Site Location
-                "", "", "",                                # Customer_TinNo, Discount Code, Discount Amt
-                "",                                        # Address Type
-                ship_to_name,                              # Ship To Name
-                ship_addr1,                                # Ship Address 1
-                ship_addr2,                                # Ship Address 2
-                ship_phone,                                # Ship Phone1
-                "Abhishek@hairdramacompany.com",                                        # Ship Email1
-                "India",                                   # Ship Country
-                pdf_data.get("state") or "",               # Ship State (prefer state extracted/stored)
-                ship_city,                                 # Ship City
-                ship_pincode,                              # Ship Pincode
-                "YES", "", "", "", "",                      # Bill related and empty fields
-                "", "", "", "", "", "", "", "", "", "", "Gujarat-Bulk",
-                "","","","",""
-                "Confirmed",                               # Status
-                order_date,                                # Order Date
-                sku,                                       # SKU
-                "",                                        # Alternate SKU Code
-                item.qty or 0,                             # Order Qty
-                "01",                                      # UOM (hardcoded)
-                item.unit_cost or "",                      # Unit Cost
-                "", "",                                    # Tax Percent, Discount Amount
-                 "",                            # MRP
-                "", "", "", "",                            # MFG Date, lineLevelUdf3..5
-                "Normal"                                   # Priority
-            ])
+            ws.append(
+                [
+                    pdf_data.get("ro_number") or "",  # External Order Number
+                    "Prepaid",  # Order Type
+                    "HAIR",  # Order Owner
+                    "INR",  # Order Currency
+                    customer_code,  # Customer Code
+                    "Offline Orders",  # Site Location
+                    "",
+                    "",
+                    "",  # Customer_TinNo, Discount Code, Discount Amt
+                    "",  # Address Type
+                    ship_to_name,  # Ship To Name
+                    ship_addr1,  # Ship Address 1
+                    ship_addr2,  # Ship Address 2
+                    ship_phone,  # Ship Phone1
+                    "Abhishek@hairdramacompany.com",  # Ship Email1
+                    "India",  # Ship Country
+                    pdf_data.get("state")
+                    or "",  # Ship State (prefer state extracted/stored)
+                    ship_city,  # Ship City
+                    ship_pincode,  # Ship Pincode
+                    "YES",
+                    "",
+                    "",
+                    "",
+                    "",  # Bill related and empty fields
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Gujarat-Bulk",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "" "Confirmed",  # Status
+                    order_date,  # Order Date
+                    sku,  # SKU
+                    "",  # Alternate SKU Code
+                    item.qty or 0,  # Order Qty
+                    "01",  # UOM (hardcoded)
+                    item.unit_cost or "",  # Unit Cost
+                    "",
+                    "",  # Tax Percent, Discount Amount
+                    "",  # MRP
+                    "",
+                    "",
+                    "",
+                    "",  # MFG Date, lineLevelUdf3..5
+                    "Normal",  # Priority
+                ]
+            )
 
         # 6. Save local file
         temp_dir = os.path.join(os.getcwd(), "upload")
@@ -548,7 +625,9 @@ def generate_blinkit_excel(user_id, user_role, file_id):
 
         # 7. Upload to OneDrive
         token = get_token()
-        folder_id = ensure_nested_folder(token, "demo_blinkit_file", f"ticket_{ticket_id}")
+        folder_id = ensure_nested_folder(
+            token, "demo_blinkit_file", f"ticket_{ticket_id}"
+        )
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -567,19 +646,23 @@ def generate_blinkit_excel(user_id, user_role, file_id):
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": "Excel generated & uploaded successfully",
-            "excel_url": excel_url
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": "Excel generated & uploaded successfully",
+                "excel_url": excel_url,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-    
 
 
-@Blinkit_file_processing_resources.route("/generated-excel/<int:file_id>", methods=["GET"])
+@Blinkit_file_processing_resources.route(
+    "/generated-excel/<int:file_id>", methods=["GET"]
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_generated_excel(user_id, user_role, file_id):
     try:
         file = BlinkitFile.query.get(file_id)
@@ -589,8 +672,7 @@ def get_generated_excel(user_id, user_role, file_id):
         # Check if Excel is generated
         if not file.generated_excel_url:
             return APIResponse.respond(
-                {"message": "Excel not generated for this file"},
-                400
+                {"message": "Excel not generated for this file"}, 400
             )
 
         return APIResponse.respond(
@@ -604,7 +686,7 @@ def get_generated_excel(user_id, user_role, file_id):
                 "uploaded_pdf_filename": file.uploaded_pdf_filename,
                 "uploaded_pdf_onedrive_id": file.uploaded_pdf_onedrive_id,
             },
-            200
+            200,
         )
 
     except Exception as e:
@@ -617,6 +699,7 @@ ADDRESS_PREFIXES = [
     r"\bship\s*to\b",
     r"\bbill\s*to\b",
 ]
+
 
 def normalize_address(address: str) -> str:
     if not address:
@@ -650,11 +733,10 @@ def address_match(blinkit_addr: str, vinculum_addr: str) -> bool:
 
 
 @Blinkit_file_processing_resources.route(
-    "/vinculum/process/<int:file_id>",  # NEW ROUTE
-    methods=["POST"]
+    "/vinculum/process/<int:file_id>", methods=["POST"]  # NEW ROUTE
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def process_vinculum_invoice(user_id, user_role, file_id):
     """
     Handles PDF upload, invoice extraction, DB saving, and comparison
@@ -683,7 +765,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
         pdf_file.save(temp_path)
 
         extracted = extract_vinculum_invoice_fields(temp_path)
-        
+
         # ---------------- 2. UPLOAD TO DRIVE ----------------
         # (Same logic as original upload_vinculum_invoice)
         token = get_token()
@@ -691,13 +773,13 @@ def process_vinculum_invoice(user_id, user_role, file_id):
             token,
             "demo_blinkit_file",
             f"ticket_{blinkit_file.ticket_id}",
-            "vinculum_invoices"
+            "vinculum_invoices",
         )
         onedrive_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
             file_path=temp_path,
-            file_name=safe_filename
+            file_name=safe_filename,
         )
         public_link = get_public_link(token, onedrive_id)
         view_url = public_link["link"]["webUrl"].split("?")[0]
@@ -714,7 +796,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
             invoice_filename=safe_filename,
             invoice_url=view_url,
             invoice_onedrive_id=onedrive_id,
-            uploaded_by=user_id
+            uploaded_by=user_id,
         )
         db.session.add(invoice)
         db.session.flush()
@@ -725,25 +807,28 @@ def process_vinculum_invoice(user_id, user_role, file_id):
             ship_address=extracted.get("ship_address"),
             net_amount=extracted.get("net_amount"),
             gst_no=extracted.get("gst_no"),
-            raw_extracted=extracted
+            raw_extracted=extracted,
         )
         db.session.add(invoice_data)
-        db.session.flush() # Ensure invoice_data is available for comparison save
+        db.session.flush()  # Ensure invoice_data is available for comparison save
 
         # ---------------- 4. PERFORM COMPARISON (New Merged Logic) ----------------
-        
+
         # Fetch Blinkit data (Only need to query once now)
         blinkit_item = BlinkitFileItem.query.filter_by(file_id=file_id).first()
         if not blinkit_item:
             # We uploaded the file, but can't compare. Still save DB and return.
             db.session.commit()
-            return APIResponse.respond({
-                "message": "Upload successful, but Blinkit items not found for comparison.",
-                "invoice_id": invoice.id,
-                "extracted": invoice_data.raw_extracted,
-                "comparison": None,
-                "pdf": {"view_url": view_url, "filename": pdf_file.filename}
-            }, 200)
+            return APIResponse.respond(
+                {
+                    "message": "Upload successful, but Blinkit items not found for comparison.",
+                    "invoice_id": invoice.id,
+                    "extracted": invoice_data.raw_extracted,
+                    "comparison": None,
+                    "pdf": {"view_url": view_url, "filename": pdf_file.filename},
+                },
+                200,
+            )
 
         # The new invoice_data is already available, no need for VinculumInvoiceData.query
 
@@ -751,24 +836,30 @@ def process_vinculum_invoice(user_id, user_role, file_id):
             "ro_number": {
                 "blinkit": blinkit_item.ro_number,
                 "vinculum": invoice_data.ro_number,
-                "match": blinkit_item.ro_number == invoice_data.ro_number
+                "match": blinkit_item.ro_number == invoice_data.ro_number,
             },
-           "gst_no": {
-    "blinkit": blinkit_item.delivered_to_gst_no,
-    "vinculum": invoice_data.gst_no,
-    # Normalize both sides before comparing
-    "match": normalize_gstin(blinkit_item.delivered_to_gst_no) == normalize_gstin(invoice_data.gst_no)
-},
+            "gst_no": {
+                "blinkit": blinkit_item.delivered_to_gst_no,
+                "vinculum": invoice_data.gst_no,
+                # Normalize both sides before comparing
+                "match": normalize_gstin(blinkit_item.delivered_to_gst_no)
+                == normalize_gstin(invoice_data.gst_no),
+            },
             "net_amount": {
                 "blinkit": blinkit_item.net_amount,
                 "vinculum": invoice_data.net_amount,
-                "match": abs((blinkit_item.net_amount or 0) - (invoice_data.net_amount or 0)) < 0.01
+                "match": abs(
+                    (blinkit_item.net_amount or 0) - (invoice_data.net_amount or 0)
+                )
+                < 0.01,
             },
             "ship_address": {
                 "blinkit": blinkit_item.ship_address,
                 "vinculum": invoice_data.ship_address,
-                "match": address_match(blinkit_item.ship_address, invoice_data.ship_address)
-            }
+                "match": address_match(
+                    blinkit_item.ship_address, invoice_data.ship_address
+                ),
+            },
         }
 
         # Save comparison result
@@ -777,119 +868,109 @@ def process_vinculum_invoice(user_id, user_role, file_id):
 
         raw_net_amt = extracted.get("net_amount", 0)
         try:
-            net_amount_val = float(str(raw_net_amt).replace(',', ''))
+            net_amount_val = float(str(raw_net_amt).replace(",", ""))
         except:
             net_amount_val = 0
 
-
         if net_amount_val <= 49999:
             ticket = blinkit_file.ticket  # Assuming relationship exists
-            recipient_email = ticket.requester.email if ticket and ticket.requester else None
-            
+            recipient_email = (
+                ticket.requester.email if ticket and ticket.requester else None
+            )
+
             if recipient_email:
                 t_id = blinkit_file.ticket_id
                 t_name = ticket.project_name if ticket else "Project"
-                deadline_str = ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else \
-                       (datetime.utcnow() + timedelta(hours=48)).strftime('%Y-%m-%d')
+                deadline_str = (
+                    ticket.deadline_date.strftime("%Y-%m-%d")
+                    if ticket.deadline_date
+                    else (datetime.utcnow() + timedelta(hours=48)).strftime("%Y-%m-%d")
+                )
 
                 email_subject = f"🚚 Action Required: Invoice Approval (E-Way Not Required) | Ticket #{t_id}"
-                
+
                 # Reusing the existing mail template helper
                 email_html = send_Vinculum_dispatch_approval_mail(
                     user_name=recipient_email,
                     ticket_id=t_id,
                     project_name=t_name,
-                    eway_bill_no="N/A (Below Threshold)", # Informing user E-Way is skipped
+                    eway_bill_no="N/A (Below Threshold)",  # Informing user E-Way is skipped
                     view_url=view_url,
-                    deadline_date=deadline_str
+                    deadline_date=deadline_str,
                 )
 
                 send_approval_mail_async(
                     subject=email_subject,
                     recipients=[recipient_email],
-                    html_body=email_html
-                )    
+                    html_body=email_html,
+                )
 
         # ---------------- 5. FINAL RESPONSE ----------------
-        return APIResponse.respond({
-            "message": "Vinculum invoice processed, uploaded & compared successfully",
-            "invoice_id": invoice.id,
-            "extracted": invoice_data.raw_extracted,
-            "comparison": comparison, # Return comparison data directly
-            "pdf": {
-                "view_url": view_url,
-                "filename": pdf_file.filename
-            }
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": "Vinculum invoice processed, uploaded & compared successfully",
+                "invoice_id": invoice.id,
+                "extracted": invoice_data.raw_extracted,
+                "comparison": comparison,  # Return comparison data directly
+                "pdf": {"view_url": view_url, "filename": pdf_file.filename},
+            },
+            200,
+        )
 
     except Exception as e:
         # Rollback in case of any error during the long process
         return HDCoError.server_error(rollback_db=True, error=e)
 
-        
+
 @Blinkit_file_processing_resources.route(
-    "/vinculum/compare/<int:file_id>",
-    methods=["GET"]
+    "/vinculum/compare/<int:file_id>", methods=["GET"]
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_vinculum_comparison(user_id, user_role, file_id):
     try:
         record = (
             db.session.query(VinculumInvoiceData, VinculumInvoice)
-            .join(VinculumInvoice, VinculumInvoice.id == VinculumInvoiceData.vinculum_invoice_id)
+            .join(
+                VinculumInvoice,
+                VinculumInvoice.id == VinculumInvoiceData.vinculum_invoice_id,
+            )
             .filter(VinculumInvoice.blinkit_file_id == file_id)
             .order_by(VinculumInvoice.uploaded_at.desc())
             .first()
         )
 
         if not record:
-            return APIResponse.respond(
-                {"message": "No Vinculum invoice found"}, 404
-            )
+            return APIResponse.respond({"message": "No Vinculum invoice found"}, 404)
 
         invoice_data, invoice = record
 
         if not invoice_data.comparison_result:
-            return APIResponse.respond(
-                {"message": "Comparison not available"}, 404
-            )
+            return APIResponse.respond({"message": "Comparison not available"}, 404)
 
-        return APIResponse.respond({
-            "file_id": file_id,
-            "comparison": invoice_data.comparison_result,
-            "uploaded_at": invoice.uploaded_at,
-            "pdf": {
-                "view_url": invoice.invoice_url,
-                "filename": invoice.invoice_filename
-            }
-        }, 200)
+        return APIResponse.respond(
+            {
+                "file_id": file_id,
+                "comparison": invoice_data.comparison_result,
+                "uploaded_at": invoice.uploaded_at,
+                "pdf": {
+                    "view_url": invoice.invoice_url,
+                    "filename": invoice.invoice_filename,
+                },
+            },
+            200,
+        )
 
     except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
-    
-
-
-
-
-
-
-
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 def compare_eway_with_blinkit(blinkit_item, eway_data):
     blinkit_supplier_gstin = normalize_gstin(blinkit_item.gst_no)
     eway_supplier_gstin = normalize_gstin(eway_data.gstin_of_suppliar)
 
-    blinkit_recipient_gstin = normalize_gstin(
-        blinkit_item.delivered_to_gst_no
-    )
-    eway_recipient_gstin = normalize_gstin(
-        eway_data.gstin_of_recipient
-    )
+    blinkit_recipient_gstin = normalize_gstin(blinkit_item.delivered_to_gst_no)
+    eway_recipient_gstin = normalize_gstin(eway_data.gstin_of_recipient)
     return {
         "gstin_of_suppliar": {
             "blinkit": blinkit_supplier_gstin,
@@ -898,9 +979,8 @@ def compare_eway_with_blinkit(blinkit_item, eway_data):
                 blinkit_supplier_gstin
                 and eway_supplier_gstin
                 and blinkit_supplier_gstin == eway_supplier_gstin
-            )
+            ),
         },
-
         "gstin_of_recipient": {
             "blinkit": blinkit_recipient_gstin,
             "eway": eway_recipient_gstin,
@@ -908,18 +988,14 @@ def compare_eway_with_blinkit(blinkit_item, eway_data):
                 blinkit_recipient_gstin
                 and eway_recipient_gstin
                 and blinkit_recipient_gstin == eway_recipient_gstin
-            )
+            ),
         },
-
         "net_amount": {
             "blinkit": blinkit_item.net_amount,
             "eway": eway_data.net_amount,
-            "match": abs(
-                (blinkit_item.net_amount or 0) -
-                (eway_data.net_amount or 0)
-            ) < 1
+            "match": abs((blinkit_item.net_amount or 0) - (eway_data.net_amount or 0))
+            < 1,
         },
-
         "pincode_of_delivery": {
             "blinkit": blinkit_item.ship_pincode,
             "eway": eway_data.pincode_of_delivery,
@@ -927,24 +1003,23 @@ def compare_eway_with_blinkit(blinkit_item, eway_data):
                 blinkit_item.ship_pincode
                 and eway_data.pincode_of_delivery
                 and blinkit_item.ship_pincode == eway_data.pincode_of_delivery
-            )
+            ),
         },
-
         "place_of_delivery": {
             "blinkit": blinkit_item.ship_address,
             "eway": eway_data.place_of_delivery,
             "match": address_match(
-                blinkit_item.ship_address,
-                eway_data.place_of_delivery
-            )
-        }
+                blinkit_item.ship_address, eway_data.place_of_delivery
+            ),
+        },
     }
 
 
-
-@Blinkit_file_processing_resources.route("/upload-ewaybill/<int:file_id>", methods=["POST"])
+@Blinkit_file_processing_resources.route(
+    "/upload-ewaybill/<int:file_id>", methods=["POST"]
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def upload_ewaybill_pdf(user_id, user_role, file_id):
     try:
         uploaded_file = request.files.get("file")
@@ -958,10 +1033,6 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             return APIResponse.respond(
                 {"message": "Only PDF or Image files are allowed"}, 400
             )
-        
-       
-
-        
 
         # ------------------------------
         # Validate Blinkit File
@@ -972,11 +1043,11 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
 
         ticket_id = blinkit_file.ticket.project_id
 
-
-
         ticket = blinkit_file.ticket
         if not ticket:
-            return APIResponse.respond({"message": "No ticket associated with this file"}, 404)
+            return APIResponse.respond(
+                {"message": "No ticket associated with this file"}, 404
+            )
 
         # Recipient = The Requester (Requester_id -> User)
         recipient_user = ticket.requester  # Access via relationship owner
@@ -986,10 +1057,13 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
         # Project Info
         t_id = ticket.project_id
         t_name = ticket.project_name or "Dispatch Project"
-        
+
         # Deadline calculation (from Ticket table or default 48h)
-        deadline_str = ticket.deadline_date.strftime('%Y-%m-%d') if ticket.deadline_date else \
-                       (datetime.utcnow() + timedelta(hours=48)).strftime('%Y-%m-%d')
+        deadline_str = (
+            ticket.deadline_date.strftime("%Y-%m-%d")
+            if ticket.deadline_date
+            else (datetime.utcnow() + timedelta(hours=48)).strftime("%Y-%m-%d")
+        )
 
         # ------------------------------
         # TEMP SAVE FILE LOCALLY
@@ -1006,7 +1080,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
         # AUTO OCR / PDF EXTRACTION
         # ------------------------------
         extracted = extract_eway_bill_fields(temp_path)
-        print("extrcated words",extracted)
+        print("extrcated words", extracted)
 
         # ------------------------------
         # Upload file to OneDrive
@@ -1014,17 +1088,14 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
         token = get_token()
 
         pdf_folder_id = ensure_multi_folder(
-            token,
-            "demo_blinkit_file",
-            f"ticket_{ticket_id}",
-            "eway_bills"
+            token, "demo_blinkit_file", f"ticket_{ticket_id}", "eway_bills"
         )
 
         uploaded_item_id = upload_file_by_id(
             access_token=token,
             folder_id=pdf_folder_id,
             file_path=temp_path,
-            file_name=filename
+            file_name=filename,
         )
 
         public_link = get_public_link(token, uploaded_item_id)
@@ -1045,7 +1116,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             bill_filename=uploaded_file.filename,
             bill_url=view_url,
             bill_onedrive_id=uploaded_item_id,
-            uploaded_by=user_id
+            uploaded_by=user_id,
         )
 
         db.session.add(eway_bill)
@@ -1061,7 +1132,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             gstin_of_suppliar=extracted.get("gstin_of_suppliar"),
             gstin_of_recipient=extracted.get("gstin_of_recipient"),
             net_amount=extracted.get("net_amount"),
-            raw_extracted=extracted
+            raw_extracted=extracted,
         )
 
         db.session.add(eway_data)
@@ -1073,16 +1144,17 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             comparison = compare_eway_with_blinkit(blinkit_item, eway_data)
             eway_data.comparison_result = comparison
 
+        email_subject = (
+            f"🚚 Action Required: E-Way Bill Approval | Ticket #{t_id} - {t_name}"
+        )
 
-        email_subject = f"🚚 Action Required: E-Way Bill Approval | Ticket #{t_id} - {t_name}"
-        
         email_html = send_ewaybill_dispatch_approval_mail(
             user_name=recipient_email,
             ticket_id=t_id,
             project_name=t_name,
             eway_bill_no=extracted.get("eway_bill_no"),
             view_url=view_url,
-            deadline_date=deadline_str
+            deadline_date=deadline_str,
         )
 
         # ------------------------------
@@ -1092,10 +1164,10 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             send_approval_mail_async(
                 subject=email_subject,
                 recipients=[recipient_email],
-                html_body=email_html
+                html_body=email_html,
             )
         else:
-            print(f"⚠️ Skipping email: No requester email found for Ticket #{t_id}")    
+            print(f"⚠️ Skipping email: No requester email found for Ticket #{t_id}")
 
         db.session.commit()
 
@@ -1108,23 +1180,21 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
                 "file": {
                     "view_url": view_url,
                     "filename": uploaded_file.filename,
-                    "onedrive_id": uploaded_item_id
-                }
+                    "onedrive_id": uploaded_item_id,
+                },
             },
-            200
+            200,
         )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 @Blinkit_file_processing_resources.route(
-    "/ewaybill/compare/<int:file_id>",
-    methods=["GET"]
+    "/ewaybill/compare/<int:file_id>", methods=["GET"]
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_ewaybill_comparison(user_id, user_role, file_id):
     try:
         record = (
@@ -1136,33 +1206,30 @@ def get_ewaybill_comparison(user_id, user_role, file_id):
         )
 
         if not record:
-            return APIResponse.respond(
-                {"message": "No E-Way Bill found"}, 404
-            )
+            return APIResponse.respond({"message": "No E-Way Bill found"}, 404)
 
         eway_data, eway_bill = record
 
         if not eway_data.comparison_result:
-            return APIResponse.respond(
-                {"message": "Comparison not available"}, 404
-            )
+            return APIResponse.respond({"message": "Comparison not available"}, 404)
 
-        return APIResponse.respond({
-            "file_id": file_id,
-            "eway_bill_no": eway_bill.eway_bill_no,
-            "comparison": eway_data.comparison_result,
-            "uploaded_at": eway_bill.uploaded_at,
-            "file": {
-                "view_url": eway_bill.bill_url,
-                "filename": eway_bill.bill_filename
-            }
-        }, 200)
+        return APIResponse.respond(
+            {
+                "file_id": file_id,
+                "eway_bill_no": eway_bill.eway_bill_no,
+                "comparison": eway_data.comparison_result,
+                "uploaded_at": eway_bill.uploaded_at,
+                "file": {
+                    "view_url": eway_bill.bill_url,
+                    "filename": eway_bill.bill_filename,
+                },
+            },
+            200,
+        )
 
     except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
+        return HDCoError.server_error(rollback_db=True, error=e)
+
 
 def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
     """
@@ -1171,30 +1238,31 @@ def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
     """
     if not str1 or not str2:
         return False
-    
+
     # Normalize strings: lowercase and strip extra whitespace
     s1 = str(str1).lower().strip()
     s2 = str(str2).lower().strip()
-    
+
     # Calculate similarity ratio
     ratio = SequenceMatcher(None, s1, s2).ratio()
     return ratio >= threshold
 
 
-@Blinkit_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])
+@Blinkit_file_processing_resources.route(
+    "/approve-dispatch/<int:file_id>", methods=["POST"]
+)
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
-def approve_blinkit_dispatch(user_id, user_role,file_id):
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def approve_blinkit_dispatch(user_id, user_role, file_id):
     try:
         data = request.get_json()
         force_approve = data.get("force_approve", False)
         user_remarks = data.get("remarks", "")
-        delay_remark = data.get("delay_remark", "") # Get delay remark from body
+        delay_remark = data.get("delay_remark", "")  # Get delay remark from body
 
         blinkit_file = BlinkitFile.query.get_or_404(file_id)
         ticket = Ticket.query.get(blinkit_file.ticket_id)
-        
-        
+
         errors = []
         warnings = []
 
@@ -1202,7 +1270,7 @@ def approve_blinkit_dispatch(user_id, user_role,file_id):
         # If full_now is a string, convert to object, then to date
         if isinstance(full_now, str):
             # Assumes format "YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DD"
-            current_date = datetime.strptime(full_now.split(' ')[0], "%Y-%m-%d").date()
+            current_date = datetime.strptime(full_now.split(" ")[0], "%Y-%m-%d").date()
         else:
             current_date = full_now.date()
 
@@ -1214,20 +1282,34 @@ def approve_blinkit_dispatch(user_id, user_role,file_id):
         if ticket.deadline_date and current_date > ticket.deadline_date:
             is_delayed = True
             if not delay_remark and not force_approve:
-                errors.append(f"Ticket is delayed. Deadline was {ticket.deadline_date}. Please provide a delay remark.")
-
+                errors.append(
+                    f"Ticket is delayed. Deadline was {ticket.deadline_date}. Please provide a delay remark."
+                )
 
         # --- 2. DATA COMPARISON (Vinculum & E-Way) ---
-        vinc_data = VinculumInvoiceData.query.join(VinculumInvoice).filter(VinculumInvoice.blinkit_file_id == file_id).first()
-        eway_data = EWayBillData.query.join(EWayBill).filter(EWayBill.blinkit_file_id == file_id).first()
+        vinc_data = (
+            VinculumInvoiceData.query.join(VinculumInvoice)
+            .filter(VinculumInvoice.blinkit_file_id == file_id)
+            .first()
+        )
+        eway_data = (
+            EWayBillData.query.join(EWayBill)
+            .filter(EWayBill.blinkit_file_id == file_id)
+            .first()
+        )
 
         if vinc_data and vinc_data.comparison_result:
             v_comp = vinc_data.comparison_result
             if v_comp.get("net_amount", {}).get("match") is False:
                 errors.append(f"Vinculum Amount Mismatch")
             if v_comp.get("ship_address", {}).get("match") is False:
-                if not is_similar(v_comp['ship_address']['blinkit'], v_comp['ship_address']['vinculum']):
-                    warnings.append("Shipping Address formatting differs significantly.")
+                if not is_similar(
+                    v_comp["ship_address"]["blinkit"],
+                    v_comp["ship_address"]["vinculum"],
+                ):
+                    warnings.append(
+                        "Shipping Address formatting differs significantly."
+                    )
 
         if eway_data and eway_data.comparison_result:
             e_comp = eway_data.comparison_result
@@ -1236,12 +1318,15 @@ def approve_blinkit_dispatch(user_id, user_role,file_id):
 
         # --- 3. LOGIC DECISION ---
         if errors and not force_approve:
-            return APIResponse.respond({
-                "status": "error",
-                "message": "Validation Failed",
-                "details": errors,
-                "is_delayed": is_delayed # Frontend can use this to show Delay Input
-            }, 400)
+            return APIResponse.respond(
+                {
+                    "status": "error",
+                    "message": "Validation Failed",
+                    "details": errors,
+                    "is_delayed": is_delayed,  # Frontend can use this to show Delay Input
+                },
+                400,
+            )
 
         # --- 4. EXECUTE APPROVAL & STATUS UPDATE ---
         blinkit_file.is_dispatched_approved = True
@@ -1250,25 +1335,32 @@ def approve_blinkit_dispatch(user_id, user_role,file_id):
         blinkit_file.approval_remarks = user_remarks
 
         # Update Ticket Fields
+        previous_status = ticket.status
         ticket.status = "Completed"
         ticket.state = "completed"
         ticket.completion_date = full_now
-        
+
         # Combine remarks: User approval remarks + Delay remarks
         final_status_remark = f"Approved by {user_id}. {user_remarks}"
         if delay_remark:
             final_status_remark += f" | Delay Reason: {delay_remark}"
-        
+
         ticket.status_remarks = final_status_remark
 
-        db.session.commit()
-        return APIResponse.respond({"message": "Successfully Approved & Ticket Completed"}, 200)
+        # Activity Log
+        from core.models.user.user import User
 
-    except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
+        updater = User.query.get(user_id)
+        updater_email = updater.email if updater else f"User {user_id}"
+        ticket.add_log(
+            f"Status changed: {previous_status} → Completed (Blinkit Dispatch Approved)",
+            updater_email,
         )
 
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": "Successfully Approved & Ticket Completed"}, 200
+        )
 
-    
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)

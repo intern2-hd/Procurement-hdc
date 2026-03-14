@@ -225,7 +225,11 @@ def ticket_creation(user_id, user_role):
             ticket_type = data.get("ticket_type")
             remarks = data.get("remarks")
             assigned_department = data.get("Assigned_department")
-            channel = data.get("channel") if ticket_type == "Bulk" or ticket_type == "Customization" else None
+            channel = (
+                data.get("channel")
+                if ticket_type == "Bulk" or ticket_type == "Customization"
+                else None
+            )
 
             currency = data.get("currency") if channel == "Export-orders" else None
 
@@ -325,8 +329,9 @@ def ticket_creation(user_id, user_role):
             created_tickets.append(ticket)
 
         # ---------------------------------
-        # 2️⃣ SAVE NOTIFICATIONS
+        # 2️⃣ SAVE NOTIFICATIONS + ACTIVITY LOG
         # ---------------------------------
+        creator_email = get_user_email_by_id(user_id)
         for ticket in created_tickets:
             notification = TicketNotification(
                 ticket_id=ticket.project_id,
@@ -337,6 +342,10 @@ def ticket_creation(user_id, user_role):
                 message=f"Ticket #{ticket.project_id} ({ticket.ticket_type}) requires your attention.",
             )
             db.session.add(notification)
+            ticket.add_log(
+                f"Ticket created — Type: {ticket.ticket_type}, Dept: {ticket.assigned_department or 'N/A'}",
+                creator_email,
+            )
 
         db.session.commit()
 
@@ -359,7 +368,6 @@ def ticket_creation(user_id, user_role):
                 requester_email,
                 "sabina.shaikh@hairdramacompany.com",
                 "kusum.chauhan@hairdramacompany.com",
-                
                 "aarti@hairdramacompany.com",
                 "intern2@hairdramacompany.com",
                 "nagji@hairdramacompany.com",
@@ -429,6 +437,7 @@ def list_all(user_id, user_role):
                 "owner_id": t.owner_id,
                 "requester_id": t.requester_id,
                 "deadline_date": t.deadline_date,
+                "revised_deadline": t.revised_deadline,
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
@@ -445,6 +454,7 @@ def list_all(user_id, user_role):
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
                 "tally_voucher_no": t.tally_voucher_number,
+                "activity_log": t.activity_log,
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,
@@ -612,6 +622,13 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         ticket.updated_by = user_id
         ticket.updated_at = helpers.get_ist_now()
 
+        # Activity Log
+        updater_email = get_user_email_by_id(user_id)
+        ticket.add_log(
+            f"SKUs updated — {len(updated_skus_list)} SKU(s) in final list",
+            updater_email,
+        )
+
         db.session.commit()
 
         return APIResponse.respond(
@@ -731,6 +748,13 @@ def create_pendency_ticket_batch(user_id, user_role):
         )
         db.session.add(notification)
 
+        # Activity Log
+        creator_email = get_user_email_by_id(user_id)
+        ticket.add_log(
+            f"Pendency ticket created with {len(skus_to_insert)} SKU(s) — Type: {ticket.ticket_type}, Dept: {ticket.assigned_department or 'N/A'}",
+            creator_email,
+        )
+
         # 5. COMMIT EVERYTHING TOGETHER (atomic)
         db.session.commit()
 
@@ -836,6 +860,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "requester_name": requester.email if requester else None,
             "owner_name": owner.email if owner else None,
             "deadline_date": ticket.deadline_date,
+            "revised_deadline": ticket.revised_deadline,
             "remarks": ticket.remarks,
             "ticket_type": ticket.ticket_type,
             "state": ticket.state,
@@ -849,6 +874,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "tally_voucher_no": ticket.tally_voucher_number,
             "start_date": ticket.start_date,
             "completion_date": ticket.completion_date,
+            "activity_log": ticket.activity_log,
             "skus": skus_list,
             "completion_skus": completion_list,
         }
@@ -890,6 +916,7 @@ def get_all_sub_tickets(user_id, user_role):
                 "requester_id": t.requester_id,
                 "owner_id": t.owner_id,
                 "deadline_date": t.deadline_date,
+                "revised_deadline": t.revised_deadline,
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
@@ -905,6 +932,7 @@ def get_all_sub_tickets(user_id, user_role):
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
                 "tally_voucher_no": t.tally_voucher_number,
+                "activity_log": t.activity_log,
                 "skus": [
                     {
                         "id": s.id,
@@ -984,6 +1012,13 @@ def update_ticket_status(user_id, user_role, ticket_id):
         previous_status = ticket.status
         ticket.status = new_status
         ticket.updated_by = user_id
+
+        # Activity Log for status change
+        updater_email = get_user_email_by_id(user_id)
+        ticket.add_log(
+            f"Status changed: {previous_status} → {new_status}", updater_email
+        )
+
         if new_status == "Completed" and ticket.ticket_type == "Packaging":
             if not ticket.tally_voucher_number:
                 return APIResponse.respond(
@@ -1018,12 +1053,17 @@ def update_ticket_status(user_id, user_role, ticket_id):
             for sub in sub_tickets:
                 # Only update sub-tickets that aren't already closed
                 if sub.status not in ["Completed", "Cancelled"]:
+                    old_sub_status = sub.status
                     sub.status = new_status
                     sub.updated_by = user_id
                     sub.completion_date = ist_now
                     sub.is_locked = True
                     sub.status_remarks = (
                         f"Automatically {new_status} due to Parent Ticket closure."
+                    )
+                    sub.add_log(
+                        f"Status changed: {old_sub_status} → {new_status} (auto-closed with parent #{ticket.project_id})",
+                        updater_email,
                     )
 
         # 5. Commit the changes to the database
@@ -1505,6 +1545,10 @@ def direct_update_status():
                 db.session.query(TicketSku).filter(
                     TicketSku.ticket_id == ticket_id
                 ).update({TicketSku.sent_qty: 0}, synchronize_session=False)
+                ticket.add_log(
+                    f"Ticket unlocked via email action {'(Forced)' if is_force else ''}",
+                    user.email,
+                )
             elif action == "complete":
                 ticket.status = "Completed"
                 ticket.is_locked = True
@@ -1514,6 +1558,10 @@ def direct_update_status():
                 )
                 if not ticket.completion_date:
                     ticket.completion_date = helpers.get_ist_now()
+                ticket.add_log(
+                    f"Status changed: {previous_status} → Completed via email action {'(Forced)' if is_force else ''}",
+                    user.email,
+                )
 
             db.session.commit()
 
@@ -1720,6 +1768,13 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             ticket.is_locked = True
             db.session.add(ticket)
 
+        # Activity Log for completion qty update
+        updater_email = get_user_email_by_id(user_id)
+        log_msg = "Completion quantities updated"
+        if should_lock_ticket:
+            log_msg += " — ticket locked"
+        ticket.add_log(log_msg, updater_email)
+
         db.session.commit()
         should_send_mail = (
             ticket.assigned_department == "Production"
@@ -1870,6 +1925,13 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         ticket.is_final = is_final
         ticket.updated_by = user_id
 
+        # Activity Log
+        updater_email = get_user_email_by_id(user_id)
+        log_msg = f"Sent quantities updated — {updated_count} SKU(s)"
+        if is_final:
+            log_msg += " (marked as final)"
+        ticket.add_log(log_msg, updater_email)
+
         db.session.add(ticket)
         db.session.commit()
         # ---- Build email SKU list ----
@@ -1970,6 +2032,10 @@ def unlock_ticket(user_id, user_role, ticket_id):
             )
         )
 
+        # Activity Log
+        updater_email = get_user_email_by_id(user_id)
+        ticket.add_log("Ticket unlocked — sent quantities reset to 0", updater_email)
+
         db.session.add(ticket)
         db.session.commit()
 
@@ -2018,6 +2084,10 @@ def update_tally_voucher(user_id, user_role, ticket_id):
 
         ticket.tally_voucher_number = voucher_no.strip()
         ticket.updated_by = user_id
+
+        # Activity Log
+        updater_email = get_user_email_by_id(user_id)
+        ticket.add_log(f"Tally voucher updated to: {voucher_no.strip()}", updater_email)
 
         db.session.commit()
 
@@ -2079,9 +2149,13 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 "requester_id": t.requester_id,
                 "owner_id": t.owner_id,
                 "deadline_date": str(t.deadline_date) if t.deadline_date else None,
+                "revised_deadline": (
+                    str(t.revised_deadline) if t.revised_deadline else None
+                ),
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
+                "activity_log": t.activity_log,
                 "state": t.state,
                 "status": t.status,
                 "status_remarks": t.status_remarks,
@@ -2192,9 +2266,11 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "requester_id": root.requester_id,
                 "owner_id": root.owner_id,
                 "deadline_date": root.deadline_date,
+                "revised_deadline": root.revised_deadline,
                 "remarks": root.remarks,
                 "ticket_type": root.ticket_type,
                 "channel": root.channel,
+                "activity_log": root.activity_log,
                 "shipped_to_state_id": root.shipped_to_state_id,
                 "state": root.state,
                 "status": root.status,
@@ -2223,8 +2299,10 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "requester_id": sub.requester_id,
                     "owner_id": sub.owner_id,
                     "deadline_date": sub.deadline_date,
+                    "revised_deadline": sub.revised_deadline,
                     "remarks": sub.remarks,
                     "ticket_type": sub.ticket_type,
+                    "activity_log": sub.activity_log,
                     "state": sub.state,
                     "status": sub.status,
                     "is_locked": sub.is_locked,
@@ -2342,6 +2420,65 @@ def send_owner_reminders():
 
 
 @ticket_resources.route(
+    "/revised-deadline/<int:ticket_id>", methods=["PUT"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def update_revised_deadline(user_id, user_role, ticket_id):
+    """
+    Updates the revised deadline for a ticket and logs the change.
+    """
+    try:
+        data = request.get_json()
+        new_deadline_str = data.get("revised_deadline")
+
+        if not new_deadline_str:
+            return HDCoError.bad_request("Missing 'revised_deadline' field")
+
+        ticket = db.session.get(Ticket, ticket_id)
+        if not ticket:
+            return HDCoError.not_found("Ticket not found")
+
+        try:
+            new_date = datetime.strptime(new_deadline_str, "%Y-%m-%d").date()
+        except ValueError:
+            return HDCoError.bad_request("Invalid date format. Use YYYY-MM-DD")
+
+        # Parent Deadline Validation
+        if ticket.parent_id:
+            parent = db.session.get(Ticket, ticket.parent_id)
+            if parent:
+                parent_deadline = parent.revised_deadline or parent.deadline_date
+                if parent_deadline and new_date > parent_deadline:
+                    return HDCoError.bad_request(
+                        f"Sub-ticket deadline ({new_date}) cannot be later than parent's deadline ({parent_deadline})"
+                    )
+
+        old_deadline = ticket.revised_deadline or ticket.deadline_date
+        ticket.revised_deadline = new_date
+        ticket.updated_by = user_id
+        ticket.updated_at = helpers.get_ist_now_datetime()
+
+        # Log the change
+        user_email = get_user_email_by_id(user_id)
+        ticket.add_log(f"Deadline revised: {old_deadline} → {new_date}", user_email)
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Revised deadline updated successfully",
+                "ticket_id": ticket_id,
+                "revised_deadline": new_deadline_str,
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@ticket_resources.route(
     "/start-date/<int:ticket_id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
@@ -2362,6 +2499,10 @@ def set_start_date(user_id, user_role, ticket_id):
         ticket.start_date = datetime.strptime(new_start_date, "%Y-%m-%d").date()
         ticket.updated_by = user_id
         ticket.updated_at = helpers.get_ist_now_datetime()
+
+        # Activity Log
+        updater_email = get_user_email_by_id(user_id)
+        ticket.add_log(f"Start date set to: {new_start_date}", updater_email)
 
         db.session.commit()
 
@@ -2708,7 +2849,14 @@ def ticket_review(user_id, user_role, ticket_id):
 
         # 2. Update status if provided
         if new_status:
+            old_status = ticket.status
             ticket.status = new_status
+            ticket.add_log(
+                f"Status changed: {old_status} → {new_status} (via review)", user.email
+            )
+
+        # Activity Log for remark
+        ticket.add_log(f"Follow-on remark added: {remark_text[:100]}", user.email)
 
         ticket.updated_by = user_id
         db.session.commit()
@@ -2718,7 +2866,6 @@ def ticket_review(user_id, user_role, ticket_id):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=False, error=e)
-
 
 
 @ticket_resources.route("/production-tickets", methods=["GET"], strict_slashes=False)
@@ -2736,16 +2883,16 @@ def get_production_tickets(user_id, user_role):
             .options(
                 # Load specific Ticket columns
                 load_only(
-                    Ticket.project_id, 
-                    Ticket.project_name, 
-                    Ticket.deadline_date, 
-                    Ticket.status, 
-                    Ticket.state, 
+                    Ticket.project_id,
+                    Ticket.project_name,
+                    Ticket.deadline_date,
+                    Ticket.status,
+                    Ticket.state,
                     Ticket.created_at,
-                    Ticket.remarks
+                    Ticket.remarks,
                 ),
                 # Deep eager-load: Ticket -> TicketSku -> Product (Product Master)
-                selectinload(Ticket.skus).selectinload(TicketSku.sku) 
+                selectinload(Ticket.skus).selectinload(TicketSku.sku),
             )
             .filter(Ticket.assigned_department.ilike("production"))
             .filter(Ticket.status != "Completed")
@@ -2760,30 +2907,36 @@ def get_production_tickets(user_id, user_role):
         # 2️⃣ Comprehensive Serialization
         result = []
         for t in tickets:
-            result.append({
-                "ticket_id": t.project_id,
-                "project_name": t.project_name,
-                "deadline_date": str(t.deadline_date) if t.deadline_date else None,
-                "status": t.status,
-                "state": t.state,
-                "created_at": t.created_at.isoformat() if t.created_at else None,
-                "remarks": t.remarks,
-                "sku_count": len(t.skus),
-                "skus": [
-                    {
-                        "id": ts.id,
-                        "sku_id": ts.sku_id,
-                        "sku_code": ts.sku.sku if ts.sku else "N/A",
-                        "product_name": ts.sku.name if ts.sku else "Unknown",
-                        "image_url": ts.sku.image_url if ts.sku else None,
-                        "uom": ts.uom or (ts.sku.unit_of_measure if ts.sku else "Nos"),
-                        "qty": ts.qty,
-                        "completion_qty": ts.completion_qty or 0,
-                        "available_stock": ts.sku.available_stock if ts.sku else 0
-                    }
-                    for ts in t.skus
-                ]
-            })
+            result.append(
+                {
+                    "ticket_id": t.project_id,
+                    "project_name": t.project_name,
+                    "deadline_date": str(t.deadline_date) if t.deadline_date else None,
+                    "revised_deadline": (
+                        str(t.revised_deadline) if t.revised_deadline else None
+                    ),
+                    "status": t.status,
+                    "state": t.state,
+                    "created_at": t.created_at.isoformat() if t.created_at else None,
+                    "remarks": t.remarks,
+                    "sku_count": len(t.skus),
+                    "skus": [
+                        {
+                            "id": ts.id,
+                            "sku_id": ts.sku_id,
+                            "sku_code": ts.sku.sku if ts.sku else "N/A",
+                            "product_name": ts.sku.name if ts.sku else "Unknown",
+                            "image_url": ts.sku.image_url if ts.sku else None,
+                            "uom": ts.uom
+                            or (ts.sku.unit_of_measure if ts.sku else "Nos"),
+                            "qty": ts.qty,
+                            "completion_qty": ts.completion_qty or 0,
+                            "available_stock": ts.sku.available_stock if ts.sku else 0,
+                        }
+                        for ts in t.skus
+                    ],
+                }
+            )
 
         return APIResponse.respond(result, 200)
 
@@ -2792,7 +2945,9 @@ def get_production_tickets(user_id, user_role):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@ticket_resources.route("/production-ticket-detail/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@ticket_resources.route(
+    "/production-ticket-detail/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_production_ticket_detail(user_id, user_role, ticket_id):
@@ -2806,8 +2961,9 @@ def get_production_ticket_detail(user_id, user_role, ticket_id):
         stmt = (
             db.select(Ticket)
             .options(
-                selectinload(Ticket.skus)
-                .selectinload(TicketSku.sku) # This links to the Product model
+                selectinload(Ticket.skus).selectinload(
+                    TicketSku.sku
+                )  # This links to the Product model
             )
             .filter(Ticket.project_id == ticket_id)
         )
@@ -2822,7 +2978,12 @@ def get_production_ticket_detail(user_id, user_role, ticket_id):
         result = {
             "ticket_id": ticket.project_id,
             "project_name": ticket.project_name,
-            "deadline_date": str(ticket.deadline_date) if ticket.deadline_date else None,
+            "deadline_date": (
+                str(ticket.deadline_date) if ticket.deadline_date else None
+            ),
+            "revised_deadline": (
+                str(ticket.revised_deadline) if ticket.revised_deadline else None
+            ),
             "status": ticket.status,
             "state": ticket.state,
             "created_at": ticket.created_at.isoformat() if ticket.created_at else None,
@@ -2838,10 +2999,10 @@ def get_production_ticket_detail(user_id, user_role, ticket_id):
                     "uom": ts.uom or (ts.sku.unit_of_measure if ts.sku else "Nos"),
                     "qty": ts.qty,
                     "completion_qty": ts.completion_qty or 0,
-                    "available_stock": ts.sku.available_stock if ts.sku else 0
+                    "available_stock": ts.sku.available_stock if ts.sku else 0,
                 }
                 for ts in ticket.skus
-            ]
+            ],
         }
 
         return APIResponse.respond(result, 200)
@@ -2849,5 +3010,3 @@ def get_production_ticket_detail(user_id, user_role, ticket_id):
     except Exception as e:
         print(f"Error fetching ticket details: {str(e)}")
         return HDCoError.server_error(rollback_db=False, error=e)
-
-
