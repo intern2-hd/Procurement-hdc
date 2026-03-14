@@ -330,4 +330,26 @@ export class TicketServices {
       },
     });
   }
+
+  public static getTicketOverview(params?: {
+    ticket_type?: string;
+    owner_id?: number;
+    view?: "main" | "sub" | "all";
+  }): CancelablePromise<any> {
+    const query: Record<string, string> = {};
+    if (params?.ticket_type) query.ticket_type = params.ticket_type;
+    if (params?.owner_id) query.owner_id = String(params.owner_id);
+    if (params?.view) query.view = params.view;
+
+    const qs = new URLSearchParams(query).toString();
+
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/overview${qs ? `?${qs}` : ""}`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 }

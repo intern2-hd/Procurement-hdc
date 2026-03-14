@@ -861,28 +861,21 @@ export default function PreviewSubTicket({
           <table className="min-w-full text-sm">
             <thead className="bg-gradient-to-r from-gray-800 to-gray-700 text-gray-200 uppercase tracking-wide text-xs">
               <tr>
-                <th className="px-6 py-3 text-left font-semibold">Action</th>
+                <th className="sticky left-0 z-20 bg-gray-800 px-6 py-3 text-left font-semibold shadow-[2px_0_5px_-2px_rgba(0,0,0,0.3)]">
+                  Action
+                </th>
 
                 {/* ✅ SORTABLE ID HEADER */}
                 <th
                   onClick={() => handleSort("project_id")}
-                  className="px-6 py-3 text-left font-semibold cursor-pointer hover:text-white"
+                  className="sticky left-[80px] z-20 bg-gray-700 px-6 py-3 text-left font-semibold cursor-pointer hover:text-white shadow-[2px_0_5px_-2px_rgba(0,0,0,0.3)]"
                 >
                   ID{" "}
                   {sortConfig.field === "project_id" &&
                     (sortConfig.order === "asc" ? "↑" : "↓")}
                 </th>
 
-                <th className="px-6 py-3 text-left font-semibold">Parent ID</th>
-                <th className="px-6 py-3 text-left font-semibold">Ticket Type</th>
-                <th className="px-6 py-3 text-left font-semibold">Department</th>
                 <th className="px-6 py-3 text-left font-semibold">Project Name</th>
-                <th className="px-6 py-3 text-left font-semibold">Requester</th>
-                <th className="px-6 py-3 text-left font-semibold">Owner</th>
-                <th className="px-6 py-3 text-left font-semibold">Raised On</th>
-                <th className="px-6 py-3 text-left font-semibold">Status</th>
-
-                {/* ✅ SORTABLE DEADLINE HEADER */}
                 <th
                   onClick={() => handleSort("deadline_date")}
                   className="px-6 py-3 text-left font-semibold cursor-pointer hover:text-white"
@@ -891,12 +884,19 @@ export default function PreviewSubTicket({
                   {sortConfig.field === "deadline_date" &&
                     (sortConfig.order === "asc" ? "↑" : "↓")}
                 </th>
-
+                <th className="px-6 py-3 text-left font-semibold">Owner</th>
                 <th className="px-6 py-3 text-left font-semibold">SKU Metrics</th>
                 <th className="px-6 py-3 text-left font-semibold">SKU / Qty</th>
                 <th className="px-6 py-3 text-left font-semibold">
                   Completion Qty
                 </th>
+                <th className="px-6 py-3 text-left font-semibold">Parent ID</th>
+                <th className="px-6 py-3 text-left font-semibold">Ticket Type</th>
+                <th className="px-6 py-3 text-left font-semibold">Department</th>
+                <th className="px-6 py-3 text-left font-semibold">Status</th>
+                <th className="px-6 py-3 text-left font-semibold">Requester</th>
+                <th className="px-6 py-3 text-left font-semibold">Raised On</th>
+
                 {activeFilter === "packaging" && (
                   <th className="px-6 py-3 text-left font-semibold">
                     Tally Voucher No
@@ -918,7 +918,7 @@ export default function PreviewSubTicket({
                     key={ticket.project_id}
                     className="hover:bg-gray-800/60 transition-all duration-150"
                   >
-                    <td className="px-4 py-4">
+                    <td className="sticky left-0 z-10 bg-gray-900 px-4 py-4 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.3)]">
                       <div className="flex items-center gap-2">
                         <Link
                           href={`/project-house/sub_project/${ticket.project_id}`}
@@ -946,133 +946,134 @@ export default function PreviewSubTicket({
                       </div>
                     </td>
 
-                    <td className="px-4 py-4 font-semibold text-blue-400">
+                    <td className="sticky left-[80px] z-10 bg-gray-900 px-4 py-4 font-semibold text-blue-400 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.3)]">
                       #{ticket.project_id}
-                    </td>
-
-                    <td className="px-4 py-4">
-                      {ticket.parent_id ? (
-                        <Link
-                          href={`/project-house/sub-tickets/${ticket.parent_id}`}
-                          className="text-gray-300 hover:underline"
-                        >
-                          #{ticket.parent_id}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-
-                    <td className="px-4 py-4 text-gray-300">
-                      {ticket.ticket_type || "N/A"}
-                    </td>
-
-                    <td className="px-4 py-4 text-gray-300">
-                      {ticket.assigned_department || "N/A"}
                     </td>
 
                     <td className="px-4 py-4 font-medium text-purple-400">
                       {ticket.project_name || "N/A"}
                     </td>
 
-                    <td className="px-4 py-4">
-                      {ownerLookup(ticket.requester_id, allUsers)}
-                    </td>
-                    <td className="px-4 py-4">
-                      {ownerLookup(ticket.owner_id, allUsers)}
-                    </td>
-
-                    <td className="px-4 py-4">{formatDate(ticket.created_at)}</td>
-
-                    <td className="px-4 py-4 text-center">
-                      <div
-                        className={`
-                          inline-flex items-center justify-center w-[150px] text-xs font-semibold rounded-full px-3 py-1.5 cursor-pointer border shadow-sm
-                          ${
-                            ticket.status === "Completed"
-                              ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
-                              : ticket.status === "Accepted"
-                                ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
-                                : ticket.status === "Cancelled"
-                                  ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
-                                  : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
-                          }
-                        `}
-                        onClick={() => openStatusDialogForTicket(ticket)}
-                      >
-                        {ticket.status}
-                      </div>
-                    </td>
-
-                    <td className="px-4 py-4 min-w-[180px]">
-                      <div className="flex flex-col gap-1">
+                    <td className="px-4 py-4 min-w-[200px]">
+                      <div className="flex flex-col gap-1.5">
                         {/* Original Deadline */}
-                        <div className="flex items-center gap-1 opacity-50">
-                          <Clock size={10} className="text-gray-400" />
-                          <span className="text-[9px] font-bold uppercase text-gray-400">
-                            Orig:
-                          </span>
-                          <span className="text-[11px] font-mono">
+                        <div
+                          className={cn(
+                            "flex items-center gap-1.5 text-sm",
+                            isOverdue(ticket.deadline_date, ticket.status) &&
+                              !ticket.revised_deadline
+                              ? "text-red-600 dark:text-red-400 font-bold"
+                              : "text-gray-500 dark:text-gray-400",
+                          )}
+                        >
+                          <span className="font-medium">
                             {formatDate(ticket.deadline_date)}
                           </span>
                         </div>
 
-                        {/* Revised Deadline (Editable) */}
-                        <div className="relative group flex flex-col">
-                          <div className="flex items-center gap-1">
-                            <Calendar size={11} className="text-blue-400" />
-                            <span className="text-[9px] font-black uppercase text-blue-400/80">
-                              Rev:
-                            </span>
-                          </div>
-                          <div className="flex flex-col gap-2">
-                            <input
-                              type="date"
-                              value={
-                                pendingDeadlines[ticket.project_id] ||
-                                toISODate(ticket.revised_deadline)
-                              }
-                              disabled={deadlineUpdating === ticket.project_id}
-                              className={cn(
-                                "bg-transparent border-b border-dashed border-gray-600 focus:border-blue-500 outline-none text-xs font-bold transition-all w-full py-0.5",
-                                isOverdue(
-                                  pendingDeadlines[ticket.project_id] ||
-                                    ticket.revised_deadline,
-                                  ticket.status,
-                                )
-                                  ? "text-red-500"
-                                  : ticket.revised_deadline
-                                    ? "text-blue-400"
-                                    : "text-gray-300",
+                        {/* Revised Deadline */}
+                        <div className="relative group flex items-center min-h-[28px]">
+                          {ticket.revised_deadline ||
+                          pendingDeadlines[ticket.project_id] ? (
+                            <div className="flex flex-col w-full">
+                              {pendingDeadlines[ticket.project_id] ? (
+                                <div className="flex flex-col gap-1.5">
+                                  <input
+                                    type="date"
+                                    value={pendingDeadlines[ticket.project_id]}
+                                    disabled={
+                                      deadlineUpdating === ticket.project_id
+                                    }
+                                    className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-blue-500"
+                                    onChange={(e) =>
+                                      setPendingDeadlines((prev) => ({
+                                        ...prev,
+                                        [ticket.project_id]: e.target.value,
+                                      }))
+                                    }
+                                    autoFocus
+                                  />
+                                  <div className="flex gap-2">
+                                    <button
+                                      className="text-[10px] font-bold text-green-600 hover:text-green-700 uppercase"
+                                      onClick={() =>
+                                        handleUpdateRevisedDeadline(
+                                          ticket.project_id,
+                                        )
+                                      }
+                                      disabled={
+                                        deadlineUpdating === ticket.project_id
+                                      }
+                                    >
+                                      {deadlineUpdating === ticket.project_id
+                                        ? "..."
+                                        : "Save"}
+                                    </button>
+                                    <button
+                                      className="text-[10px] font-bold text-gray-500 hover:text-gray-600 uppercase"
+                                      onClick={() => {
+                                        setPendingDeadlines((prev) => {
+                                          const next = { ...prev };
+                                          delete next[ticket.project_id];
+                                          return next;
+                                        });
+                                      }}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div
+                                  className={cn(
+                                    "flex items-center gap-1.5 text-sm cursor-pointer group/item",
+                                    isOverdue(
+                                      ticket.revised_deadline,
+                                      ticket.status,
+                                    )
+                                      ? "text-red-600 dark:text-red-400 font-bold"
+                                      : "text-blue-600 dark:text-blue-400 font-medium",
+                                  )}
+                                  onClick={() =>
+                                    setPendingDeadlines((prev) => ({
+                                      ...prev,
+                                      [ticket.project_id]: toISODate(
+                                        ticket.revised_deadline,
+                                      ),
+                                    }))
+                                  }
+                                >
+                                  <Calendar size={14} className="flex-shrink-0" />
+                                  <span>{formatDate(ticket.revised_deadline)}</span>
+                                  <Pencil
+                                    size={12}
+                                    className="opacity-0 group-hover:opacity-100 transition-opacity ml-auto text-gray-400"
+                                  />
+                                </div>
                               )}
-                              onChange={(e) =>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() =>
                                 setPendingDeadlines((prev) => ({
                                   ...prev,
-                                  [ticket.project_id]: e.target.value,
+                                  [ticket.project_id]: toISODate(
+                                    ticket.deadline_date,
+                                  ),
                                 }))
                               }
-                            />
-
-                            {pendingDeadlines[ticket.project_id] &&
-                              pendingDeadlines[ticket.project_id] !==
-                                toISODate(ticket.revised_deadline) && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 px-2 text-[10px] font-bold uppercase tracking-tight text-white bg-green-600 hover:bg-green-700 hover:text-white border-none shadow-sm transition-all"
-                                  onClick={() =>
-                                    handleUpdateRevisedDeadline(ticket.project_id)
-                                  }
-                                  disabled={deadlineUpdating === ticket.project_id}
-                                >
-                                  {deadlineUpdating === ticket.project_id
-                                    ? "Saving..."
-                                    : "Save Deadline"}
-                                </Button>
-                              )}
-                          </div>
+                              className="flex items-center gap-1.5 text-[10px] font-bold text-gray-400 hover:text-blue-500 uppercase tracking-wider transition-all opacity-0 group-hover:opacity-100"
+                            >
+                              <PlusCircle size={14} />
+                              Add Revised
+                            </button>
+                          )}
                         </div>
                       </div>
+                    </td>
+
+                    <td className="px-4 py-4">
+                      {ownerLookup(ticket.owner_id, allUsers)}
                     </td>
 
                     {/* SKU Metrics */}
@@ -1115,7 +1116,7 @@ export default function PreviewSubTicket({
                               setViewTicketId(ticket.project_id);
                               setSkuViewDialogOpen(true);
                             }}
-                            className="text-blue-400 hover:text-blue-300 text-xs"
+                            className="text-blue-400 hover:text-blue-300 text-xs h-7 px-2"
                           >
                             +{ticket.skus.length - 1} more
                           </Button>
@@ -1163,7 +1164,7 @@ export default function PreviewSubTicket({
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                className="text-purple-500 hover:text-purple-400 transition-all duration-150 text-xs self-start"
+                                className="text-purple-500 hover:text-purple-400 transition-all duration-150 text-xs h-7 px-2 self-start"
                                 onClick={() => {
                                   // Map all completed SKUs for the view modal
                                   const completed = completedSkus.map((s) => ({
@@ -1193,6 +1194,54 @@ export default function PreviewSubTicket({
                         </button>
                       </div>
                     </td>
+
+                    <td className="px-4 py-4">
+                      {ticket.parent_id ? (
+                        <Link
+                          href={`/project-house/sub-tickets/${ticket.parent_id}`}
+                          className="text-gray-300 hover:underline"
+                        >
+                          #{ticket.parent_id}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+
+                    <td className="px-4 py-4 text-gray-300">
+                      {ticket.ticket_type || "N/A"}
+                    </td>
+
+                    <td className="px-4 py-4 text-gray-300">
+                      {ticket.assigned_department || "N/A"}
+                    </td>
+
+                    <td className="px-4 py-4 text-center">
+                      <div
+                        className={`
+                          inline-flex items-center justify-center w-[150px] text-xs font-semibold rounded-full px-3 py-1.5 cursor-pointer border shadow-sm
+                          ${
+                            ticket.status === "Completed"
+                              ? "bg-green-500/10 text-green-500 border border-green-400 hover:bg-green-500/20"
+                              : ticket.status === "Accepted"
+                                ? "bg-blue-500/10 text-blue-400 border border-blue-400 hover:bg-blue-500/20"
+                                : ticket.status === "Cancelled"
+                                  ? "bg-red-500/10 text-red-400 border border-red-400 hover:bg-red-500/20"
+                                  : "bg-yellow-500/10 text-yellow-400 border border-yellow-400 hover:bg-yellow-500/20"
+                          }
+                        `}
+                        onClick={() => openStatusDialogForTicket(ticket)}
+                      >
+                        {ticket.status}
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-4">
+                      {ownerLookup(ticket.requester_id, allUsers)}
+                    </td>
+
+                    <td className="px-4 py-4">{formatDate(ticket.created_at)}</td>
+
                     {activeFilter === "packaging" && (
                       <td className="px-4 py-4 min-w-[180px]">
                         {ticket.tally_voucher_no ? (
