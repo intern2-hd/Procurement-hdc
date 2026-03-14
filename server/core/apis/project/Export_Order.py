@@ -313,7 +313,7 @@ def generate_export_excel(user_id, user_role, file_id):
         for item in items:
             product = Product.query.get(item.sku_id) if item.sku_id else None
             numeric_rate = item.rate or 0
-            formatted_rate = f"{symbol} {numeric_rate}"
+            formatted_rate = f"{numeric_rate}"
 
             ws.append([
                 file_record.external_order_number,
