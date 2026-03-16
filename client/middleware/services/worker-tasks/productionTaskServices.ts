@@ -231,6 +231,31 @@ public static getAllSkuAnalaytics(): CancelablePromise<any[]> {
         }
       })
     };
+
+    /**
+ * Admin: Update task details (Quantity or Status)
+ */
+public static adminUpdateTask(taskId: number, data: { 
+    status?: string; 
+    assigned_qty?: number; 
+    completed_qty?: number 
+}): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "PATCH",
+        url: `/worker/productionTask/admin/manage-task/${taskId}`,
+        body: data,
+    });
+}
+
+/**
+ * Admin: Completely remove a task and its session history
+ */
+public static adminDeleteTask(taskId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "DELETE",
+        url: `/worker/productionTask/admin/manage-task/${taskId}`,
+    });
+}
   
 }
 
