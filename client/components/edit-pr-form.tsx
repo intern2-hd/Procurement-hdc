@@ -3,7 +3,6 @@ import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { PR } from "@/middleware/models/procurement/PR";
 import { SkuPRBifurcation } from "@/middleware/models/procurement/SkuPRBifurcation";
 import { Product } from "@/middleware/models/product-master/Product";
-import { User } from "@/middleware/models/User";
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -15,7 +14,7 @@ import { z } from "zod";
 import Link from "next/link";
 import { OptimizedCombobox } from "./ui/optimized-combobox";
 import { DatePicker } from "./ui/date-picker";
-import { Check, Eye, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Eye, Minus, Pencil, Plus, Trash2, User, X } from "lucide-react";
 import {
   Form,
   FormControl,
@@ -64,6 +63,9 @@ import { DialogHeader } from "./ui/dialog";
 import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
 import { formatDistanceToNow } from "date-fns";
 import { is } from "date-fns/locale";
+import { User } from "@/middleware/models/User";
+import useStore from "@/stores/authStore";
+
 
 const OtherJobWorkSchema = z.object({
   vendor_code: z.number().optional(),
@@ -215,6 +217,15 @@ export default function EditPRForm({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
+  const { user } = useStore();
+  // const isNotApproved = !prData?.pr_approved_date;
+  const isDevRole = user?.id === 7;
+
+
+  const canDelete = isDevRole;
+
+
+
   const [updateSkuBifurcation, setUpdatedSkuBifurcation] =
     useState<Array<SkuPRBifurcation>>(skuBifurcation);
 
@@ -231,6 +242,10 @@ export default function EditPRForm({
   useEffect(() => {
     console.log("PR Data in Edit Form:", prddd);
   });
+
+
+
+ 
 
   const getStockStatus = (product: any) => {
     const { available_stock, drr, max_stock, lead_time } = product;

@@ -184,6 +184,53 @@ public static getKarigarReport(workerId?: number, date?: string): CancelableProm
     document.body.removeChild(link);
     window.URL.revokeObjectURL(downloadUrl);
   }
+
+  /**
+ * Compares worker efficiency for a specific SKU and quantity.
+ * Helps in deciding which worker is best suited for a task based on historical performance.
+ */
+/**
+ * Fetches the efficiency benchmark (per 1 unit) for all workers for a specific SKU.
+ */
+public static getSkuEfficiencyBenchmark(skuId: number): CancelablePromise<{
+    status: string;
+    sku_id: number;
+    benchmark_qty: number;
+    best_option: {
+        worker: string;
+        seconds_per_unit: number;
+        formatted_time_per_unit: string;
+        units_per_hour: number;
+    } | null;
+    rankings: Array<{
+        worker: string;
+        seconds_per_unit: number;
+        formatted_time_per_unit: string;
+        units_per_hour: number;
+    }>;
+}> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/productionTask/sku-efficiency-benchmark/${skuId}`,
+        errors: {
+            403: `Forbidden`,
+            404: `SKU not found`,
+            500: `Internal Server Error`,
+        },
+    });
+}
+
+public static getAllSkuAnalaytics(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/productionTask/sku-completion-analysis`,
+        errors: { 
+              403: `Forbidden`,
+              500: `Internal Server Error`,
+              
+        }
+      })
+    };
   
 }
 

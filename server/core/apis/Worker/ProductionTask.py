@@ -700,6 +700,96 @@ def export_productivity_excel():
         return HDCoError.server_error(rollback_db=True, error=e)
     
 
+@Production_Task_Routes.route("/sku-efficiency-benchmark/<int:sku_id>", methods=["GET"], strict_slashes=False)
+def get_sku_efficiency_benchmark(sku_id):
+    try:
+        # We calculate the average time it takes for 1 unit (1 / units_per_second)
+        # Using the data from ProductionTask and TaskSession
+        efficiency_data = db.session.query(
+            User.name.label("worker_name"),
+            # Average of (total_seconds / completed_qty) gives us "Seconds per Unit"
+            func.avg(TaskSession.total_seconds / ProductionTask.completed_qty).label("seconds_per_unit")
+        ).join(ProductionTask, ProductionTask.id == TaskSession.task_id)\
+         .join(User, ProductionTask.worker_id == User.id)\
+         .filter(
+             ProductionTask.sku_id == sku_id,
+             ProductionTask.status == 'completed',
+             ProductionTask.completed_qty > 0,
+             TaskSession.total_seconds > 0
+         )\
+         .group_by(User.id, User.name)\
+         .order_by(func.avg(TaskSession.total_seconds / ProductionTask.completed_qty).asc())\
+         .all()
+
+        rankings = []
+        for row in efficiency_data:
+            sec_per_unit = float(row.seconds_per_unit)
+            
+            rankings.append({
+                "worker": row.worker_name,
+                "seconds_per_unit": round(sec_per_unit, 2),
+                "formatted_time_per_unit": helpers.format_seconds_to_hms(int(sec_per_unit)),
+                "units_per_hour": round(3600 / sec_per_unit, 2)
+            })
+
+        return jsonify({
+            "status": "success",
+            "sku_id": sku_id,
+            "benchmark_qty": 1,
+            "best_option": rankings[0] if rankings else None,
+            "rankings": rankings
+        }), 200
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+    
 
 
+@Production_Task_Routes.route("/sku-completion-analysis", methods=["GET"])
+def get_sku_completion_analysis():
+    try:
+        # We want to see all COMPLETED tasks grouped by SKU
+        # Joining Tasks -> Sessions -> Users (to get department)
+        query = db.session.query(
+            Product.sku.label("sku_code"),
+            User.name.label("worker_name"),
+            User.department.label("department"),
+            TaskSession.total_seconds,
+            ProductionTask.completed_qty
+        ).join(TaskSession, ProductionTask.id == TaskSession.task_id)\
+         .join(User, ProductionTask.worker_id == User.id)\
+         .join(Product, ProductionTask.sku_id == Product.id)\
+         .filter(ProductionTask.status == 'completed')\
+         .all()
+
+        # Grouping in Python for the UI
+        analysis = {}
+        for r in query:
+            if r.sku_code not in analysis:
+                analysis[r.sku_code] = {
+                    "sku": r.sku_code,
+                    "departments": {
+                        "Embroidery": [],
+                        "Stitching": [],
+                        "Handladies": []
+                    },
+                    "total_time": 0
+                }
+            
+            entry = {
+                "worker": r.worker_name,
+                "time": helpers.format_seconds_to_hms(r.total_seconds),
+                "seconds": r.total_seconds,
+                "qty": r.completed_qty
+            }
+            
+            if r.department in analysis[r.sku_code]["departments"]:
+                analysis[r.sku_code]["departments"][r.department].append(entry)
+                analysis[r.sku_code]["total_time"] += r.total_seconds
+
+        return jsonify({"status": "success", "data": list(analysis.values())}), 200
+    
+    except Exception as e:
+        
+        return HDCoError.server_error(rollback_db=True, error=e)
 
