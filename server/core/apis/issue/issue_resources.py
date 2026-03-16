@@ -248,7 +248,7 @@ def send_issues_digest_api():
 
 @issue_resources.route("/", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def get_issues(user_id, user_role):
     try:
         status = request.args.get("status")
@@ -292,7 +292,7 @@ def get_issues(user_id, user_role):
 
 @issue_resources.route("/stats", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def get_issue_stats(user_id, user_role):
     try:
         # 1. Basic Status Counts
@@ -366,7 +366,7 @@ def get_issue_stats(user_id, user_role):
 
 @issue_resources.route("/", methods=["POST"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def create_issue(user_id, user_role):
     data = request.get_json()
     issue_type = data.get("issue_type")
@@ -419,7 +419,7 @@ def create_issue(user_id, user_role):
 
 @issue_resources.route("/batch-update", methods=["POST"])
 @check_jwt
-@role_required([1, 2, 7, 10])  # Admin and Managers
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])  # Admin and Managers
 def batch_update_issues(user_id, user_role):
     data = request.get_json()
     issue_ids = data.get("issue_ids", [])
@@ -469,6 +469,16 @@ def batch_update_issues(user_id, user_role):
                 ) + f"\n[{now}] {msg} (by {updater_email})"
 
         db.session.commit()
+
+        # --- Email Notification ---
+        if new_owner_id:
+            try:
+                target_user = User.query.get(new_owner_id)
+                if target_user:
+                    send_assignment_email(issues, updater, target_user, remarks)
+            except Exception as mail_err:
+                print(f"Warning: Failed to send assignment email: {mail_err}")
+
         return APIResponse.respond({"message": f"Updated {len(issues)} issues"}, 200)
     except Exception as e:
         return HDCoError.server_error(True, e)
@@ -581,7 +591,7 @@ def _execute_sync():
 
 @issue_resources.route("/skus", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def get_sku_list(u_id, u_role):
     """Minimal SKU list for dropdowns."""
     try:
@@ -625,7 +635,91 @@ def get_sku_list(u_id, u_role):
 #     def wrapped_sync(user_id, user_role, *args, **kwargs):
 #         return _execute_sync()
 
+
 #     # We must invoke the wrapped function which now has JWT/Role protection
 #     # Since check_jwt and role_required obtain data from 'request',
 #     # calling it with empty args works as the decorators will inject them.
 #     return wrapped_sync()
+def send_assignment_email(issues, updater, new_owner, remarks=None):
+    """Sends email notification when issues are assigned to a user."""
+    from core.models.user.user import User
+    from flask_mail import Message
+
+    if not issues or not new_owner:
+        return
+
+    recipients = set()
+    if new_owner.email:
+        recipients.add(new_owner.email)
+    if updater and updater.email:
+        recipients.add(updater.email)
+
+    # Collect reporters
+    reporter_emails = []
+    for issue in issues:
+        if issue.reporter_id and str(issue.reporter_id).isdigit():
+            reporter = User.query.get(int(issue.reporter_id))
+            if reporter and reporter.email:
+                recipients.add(reporter.email)
+                reporter_emails.append(reporter.email)
+
+    if not recipients:
+        return
+
+    cc_list = ["vivek.pawar@hairdramacompany.com"]
+
+    subject = f"🔔 Issue Assignment: {len(issues)} Ticket(s) Assigned to {new_owner.name or new_owner.email.split('@')[0]}"
+
+    issue_rows = ""
+    for issue in issues:
+        issue_rows += f"""
+        <tr>
+            <td style="padding: 10px; border: 1px solid #ddd;">#{issue.id}</td>
+            <td style="padding: 10px; border: 1px solid #ddd;">{issue.issue_type}</td>
+            <td style="padding: 10px; border: 1px solid #ddd; font-family: monospace;">{issue.reference_id}</td>
+            <td style="padding: 10px; border: 1px solid #ddd;">{issue.description or '-'}</td>
+            <td style="padding: 10px; border: 1px solid #ddd;">{issue.priority.value.upper()}</td>
+        </tr>
+        """
+
+    html_body = f"""
+    <html>
+    <body style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
+        <div style="max-width: 800px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px; background-color: #fcfcfc;">
+            <h2 style="color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px;">Issue Assignment Notification</h2>
+
+            <div style="background-color: #fff; padding: 15px; border-radius: 8px; border: 1px solid #e0e0e0; margin-bottom: 20px;">
+                <p><strong>Assigned To:</strong> {new_owner.name or new_owner.email}</p>
+                <p><strong>Assigned By:</strong> {updater.name or updater.email if updater else 'System'}</p>
+                {f'<p><strong>Remarks:</strong> {remarks}</p>' if remarks else ''}
+            </div>
+
+            <h3 style="color: #2c3e50;">Assigned Issues List:</h3>
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                <thead>
+                    <tr style="background-color: #34495e; color: #fff; text-align: left;">
+                        <th style="padding: 10px; border: 1px solid #ddd;">ID</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Type</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">SKU / Ref</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Description</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Priority</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {issue_rows}
+                </tbody>
+            </table>
+
+            <p style="margin-top: 30px; font-size: 12px; color: #7f8c8d; text-align: center;">
+                Please visit the dashboard to review and update these issues.
+            </p>
+        </div>
+    </body>
+    </html>
+    """
+
+    mail = setup_mail()
+    msg = Message(
+        subject=subject, recipients=list(recipients), cc=cc_list, html=html_body
+    )
+    mail.send(msg)
