@@ -193,11 +193,12 @@ export const productionNavLinks: NavLink[] = [
     name: "Daily Display Board",
     url: "/worker-task-master/production-tv-view",
     roles: [1, 2, 3, 4, 5, 7, 10],
-  },{
+  },
+  {
     name: "SKU Summary",
     url: "/worker-task-master/production-sku-summary",
     roles: [1, 2, 3, 4, 5, 7, 10],
-  }
+  },
 ];
 
 export const warehouseNavLinks: NavLink[] = [
@@ -214,6 +215,19 @@ export const warehouseNavLinks: NavLink[] = [
   {
     name: "Enquiry",
     url: "/warehouse/enquiry",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+];
+
+export const issueNavLinks: NavLink[] = [
+  {
+    name: "Issues List",
+    url: "/issues/list",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    name: "Overview",
+    url: "/issues/overview",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
 ];

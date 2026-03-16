@@ -27,6 +27,7 @@ import {
   procurementNavLinks,
   productionNavLinks,
   warehouseNavLinks,
+  issueNavLinks,
 } from "@/config/permissions";
 // import { io } from "socket.io-client"; // SocketIO logic should move to NotificationDialog
 
@@ -109,10 +110,7 @@ export function Navigation() {
   } else if (pathname.startsWith("/warehouse")) {
     contextualNavLinks = warehouseNavLinks;
   } else if (pathname.startsWith("/issues")) {
-    contextualNavLinks = [
-      { name: "Overview", url: "/issues/overview", roles: [1, 2, 7, 10] },
-      { name: "Issues List", url: "/issues/list", roles: [1, 2, 7, 10] },
-    ];
+    contextualNavLinks = issueNavLinks;
   }
 
   const renderNavbar = (links: NavLink[], isMobile: boolean = false) => {
