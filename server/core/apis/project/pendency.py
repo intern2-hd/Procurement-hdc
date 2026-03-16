@@ -268,7 +268,7 @@ def sync_vinculum_stock(user_id, user_role):
     uploaded_skus_list = list(stock_map.keys())
     total_uploaded = len(uploaded_skus_list)
 
-    # Validate against DB and filter for existing SKUs that are NOT RM or PKG
+    # Validate against DB and filter for existing SKUs that are NOT RM, PKG, or SF
     existing_skus = set(
         r[0]
         for r in db.session.query(Product.sku)
@@ -276,6 +276,7 @@ def sync_vinculum_stock(user_id, user_role):
             Product.sku.in_(uploaded_skus_list),
             Product.type != TypeEnum.raw_material,
             Product.type != TypeEnum.packaging,
+            Product.type != TypeEnum.semi_finished,
         )
         .all()
     )
@@ -307,11 +308,13 @@ def sync_vinculum_stock(user_id, user_role):
         WHERE p.sku = v.sku;
     """
 
-    # Filter for all SKUs that are neither Raw Material nor Packaging for reset-to-zero logic
+    # Filter for all SKUs that are neither Raw Material, Packaging, nor Semi Finished for reset-to-zero logic
     target_skus_query = (
         db.session.query(Product.sku)
         .filter(
-            Product.type != TypeEnum.raw_material, Product.type != TypeEnum.packaging
+            Product.type != TypeEnum.raw_material,
+            Product.type != TypeEnum.packaging,
+            Product.type != TypeEnum.semi_finished,
         )
         .all()
     )
@@ -767,7 +770,7 @@ def upload_stock(user_id, user_role):
         uploaded_skus_list = grouped["sku"].tolist()
         total_uploaded = len(uploaded_skus_list)
 
-        # Validate against DB - Only update if NOT Raw Material and NOT Packaging
+        # Validate against DB - Only update if NOT Raw Material, Packaging, or Semi Finished
         existing_skus = set(
             r[0]
             for r in db.session.query(Product.sku)
@@ -775,6 +778,7 @@ def upload_stock(user_id, user_role):
                 Product.sku.in_(uploaded_skus_list),
                 Product.type != TypeEnum.raw_material,
                 Product.type != TypeEnum.packaging,
+                Product.type != TypeEnum.semi_finished,
             )
             .all()
         )
@@ -806,12 +810,13 @@ def upload_stock(user_id, user_role):
                 cur = conn.connection.cursor()
                 execute_values(cur, update_sql, update_tuples, template="(%s, %s)")
 
-        # Reset to zero only for SKUs that are NOT Raw Material and NOT Packaging
+        # Reset to zero only for SKUs that are NOT Raw Material, Packaging, or Semi Finished
         target_skus_query = (
             db.session.query(Product.sku)
             .filter(
                 Product.type != TypeEnum.raw_material,
                 Product.type != TypeEnum.packaging,
+                Product.type != TypeEnum.semi_finished,
             )
             .all()
         )

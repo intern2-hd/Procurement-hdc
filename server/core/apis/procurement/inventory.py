@@ -141,7 +141,13 @@ def bulk_upload(user_id, user_role):
         from core.models.product.product import Product, TypeEnum
 
         target_products = Product.query.filter(
-            Product.type.in_([TypeEnum.raw_material, TypeEnum.packaging])
+            Product.type.in_(
+                [
+                    TypeEnum.raw_material,
+                    TypeEnum.packaging,
+                    TypeEnum.semi_finished,
+                ]
+            )
         ).all()
         target_skus = {p.sku.strip().lower() for p in target_products if p.sku}
         stock_updates = {}  # To collect {sku: quantity}
@@ -156,7 +162,13 @@ def bulk_upload(user_id, user_role):
             try:
                 # Re-fetch products fresh here to avoid DetachedInstanceError
                 sync_targets = Product.query.filter(
-                    Product.type.in_([TypeEnum.raw_material, TypeEnum.packaging])
+                    Product.type.in_(
+                        [
+                            TypeEnum.raw_material,
+                            TypeEnum.packaging,
+                            TypeEnum.semi_finished,
+                        ]
+                    )
                 ).all()
 
                 updated_count = 0

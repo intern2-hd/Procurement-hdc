@@ -91,7 +91,7 @@ export const mainNavLinks: NavLink[] = [
   {
     name: "Issues",
     url: "/issues/list",
-    roles: [1, 2, 7, 10],
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
 ];
 
@@ -275,7 +275,7 @@ export const mainActionCards: ActionCard[] = [
     description: "System bugs, product issues, and SLA tracking",
     url: "/issues/list",
     icon: AlertCircle,
-    roles: [1, 2, 7, 10],
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
 ];
 
