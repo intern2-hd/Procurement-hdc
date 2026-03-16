@@ -136,11 +136,16 @@ const handleSaveRemark = async (remarkText: string) => {
   }
 };
   // 🧠 Extract unique SKUs and filter by search query
+  // 🧠 Filter SKUs by SKU Code, Product Name, OR Ticket ID
   const filteredSkus = useMemo(() => {
+    // 1. Get the list of all unique SKUs across all tickets
     const allUniqueSkus = Array.from(
       tickets.reduce((map: Map<string, any>, ticket: any) => {
         ticket.skus?.forEach((s: any) => {
-          if (!map.has(s.sku_code)) map.set(s.sku_code, s);
+          if (!map.has(s.sku_code)) {
+            // We store the list of ticket IDs this SKU belongs to for searching
+            map.set(s.sku_code, { ...s });
+          }
         });
         return map;
       }, new Map()).values()
@@ -148,10 +153,27 @@ const handleSaveRemark = async (remarkText: string) => {
 
     if (!searchQuery) return allUniqueSkus;
 
-    return allUniqueSkus.filter((sku: any) => 
-      sku.sku_code.toLowerCase().includes(searchQuery.toLowerCase()) || 
-      sku.product_name?.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    const lowerQuery = searchQuery.toLowerCase();
+
+    return allUniqueSkus.filter((sku: any) => {
+      // Check 1: Match by SKU Code
+      const matchesSkuCode = sku.sku_code.toLowerCase().includes(lowerQuery);
+      
+      // Check 2: Match by Product Name
+      const matchesProductName = sku.product_name?.toLowerCase().includes(lowerQuery);
+      
+      // Check 3: Match by Ticket ID
+      // We look through all tickets to see if this SKU exists in a ticket matching the ID
+      const matchesTicketId = tickets.some((ticket: any) => {
+        const isTargetTicket = ticket.ticket_id.toString().includes(lowerQuery);
+        if (!isTargetTicket) return false;
+        
+        // If the ticket matches the ID, check if this specific SKU is inside it
+        return ticket.skus?.some((s: any) => s.sku_code === sku.sku_code);
+      });
+
+      return matchesSkuCode || matchesProductName || matchesTicketId;
+    });
   }, [tickets, searchQuery]);
 
   
@@ -241,11 +263,11 @@ const handleDownloadExcel = async () => {
            <div className="relative w-full md:w-72">
              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
              <Input 
-                placeholder="Search SKU or Product..." 
-                className="pl-10 h-10 rounded-xl bg-slate-50 border-slate-200 focus:ring-blue-500"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-             />
+  placeholder="Search SKU, Product, or Ticket ID..." 
+  className="pl-10 h-10 rounded-xl bg-slate-50 border-slate-200 focus:ring-blue-500"
+  value={searchQuery}
+  onChange={(e) => setSearchQuery(e.target.value)}
+/>
            </div>
            <Badge variant="secondary" className="bg-blue-50 text-blue-700 h-10 px-4 rounded-xl shrink-0">
              {tickets.length} Active Tickets
