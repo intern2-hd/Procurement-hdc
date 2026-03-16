@@ -28,7 +28,7 @@ def mm_to_points(mm_value):
 #         # 1. TOP ROW - Keep high to save space
 #         top_y = height - y_offset - 7 
 #         c.setFont("Helvetica-Bold", 10)
-#         c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}")
+#         c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}/-")
         
 #         c.setFont("Helvetica", 7)
 #         c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
@@ -56,7 +56,7 @@ def mm_to_points(mm_value):
         
 #         y_line -= 6 
 #         c.setFont("Helvetica-Bold", 6.5)
-#         c.drawString(x_offset, y_line, "Mfd. & Mktd. By: HAIRDRAMA CO INDIA PVT. LTD.")
+#         c.drawString(x_offset, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
         
 #         c.setFont("Helvetica", 5.5) # Dropped font size slightly for address
 #         y_line -= 5.5
