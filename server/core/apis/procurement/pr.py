@@ -8,7 +8,12 @@ from core.models.procurement.pr import PR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
 from core.models.user.user import User
-from core.libs.helpers import get_today_date
+from core.libs.helpers import (
+    get_today_date,
+    get_ist_now_datetime,
+    get_view_timestamp,
+    get_view_date,
+)
 from sqlalchemy import update
 from core.models.product.product import Product
 from core.models.procurement.rfq import RFQ
@@ -52,16 +57,24 @@ def list_all(user_id, user_role):
             status_map = PR.get_rfqs_status_for_prs(pr_ids)
             mr_status_map = PR.get_mr_status_for_prs(pr_ids)
             release_status_map = PR.get_po_release_status_for_prs(pr_ids)
+            ts_map = PR.get_lifecycle_timestamps(pr_ids)
         else:
             status_map = {}
             mr_status_map = {}
             release_status_map = {}
+            ts_map = {}
 
         # Inject into each PR row
         for row in data:
             row["rfq_raised"] = status_map.get(row["id"], False)
             row["mr_raised"] = mr_status_map.get(row["id"], False)
             row["po_released"] = release_status_map.get(row["id"], False)
+
+            # Timestamps
+            pr_ts = ts_map.get(row["id"], {})
+            row["rfq_date"] = pr_ts.get("rfq_date")
+            row["mr_date"] = pr_ts.get("mr_date")
+            row["po_released_date"] = pr_ts.get("po_released_date")
 
         total_pages = (total + limit - 1) // limit
 
@@ -114,14 +127,22 @@ def list_new(user_id, user_role):
         if pr_ids:
             status_map = PR.get_rfqs_status_for_prs(pr_ids)
             mr_status_map = PR.get_mr_status_for_prs(pr_ids)
+            ts_map = PR.get_lifecycle_timestamps(pr_ids)
         else:
             status_map = {}
             mr_status_map = {}
+            ts_map = {}
 
         for row in data:
             row["rfq_raised"] = status_map.get(row["id"], False)
             row["mr_raised"] = mr_status_map.get(row["id"], False)
             row["has_jobwork_bom_issue"] = bom_issue_map.get(row["id"], False)
+
+            # Timestamps
+            pr_ts = ts_map.get(row["id"], {})
+            row["rfq_date"] = pr_ts.get("rfq_date")
+            row["mr_date"] = pr_ts.get("mr_date")
+            row["po_released_date"] = pr_ts.get("po_released_date")
 
         total_pages = (total + limit - 1) // limit
 
@@ -421,7 +442,7 @@ def review(user_id, user_role, prid):
             .where(PR.id == prid)
             .values(
                 {
-                    "pr_reviewed_date": get_today_date(),
+                    "pr_reviewed_date": get_ist_now_datetime(),
                     "pr_reviewed_by": user_id,
                     "updated_by": user_id,
                 }
@@ -448,7 +469,7 @@ It is now awaiting final approval.
 
 PR Owner: {owner_name}
 Reviewed By: {reviewer_name}
-Date Reviewed: {get_today_date()}
+Date Reviewed: {get_view_timestamp(get_ist_now_datetime())}
 
 Please ensure the next step (Approval) is taken.
 
@@ -489,7 +510,7 @@ def approve(user_id, user_role, prid):
             .where(PR.id == prid)
             .values(
                 {
-                    "pr_approved_date": get_today_date(),
+                    "pr_approved_date": get_ist_now_datetime(),
                     "pr_approved_by": user_id,
                     "remarks": remarks,
                     "updated_by": user_id,
@@ -514,7 +535,7 @@ Purchase Request (PR) with ID {prid} has been approved by {approver_name}.
 
 PR Owner: {owner_user.email.split("@")[0].split(".")[0]}
 Approved By: {approver_name}
-Date Approved: {get_today_date()}
+Date Approved: {get_view_timestamp(get_ist_now_datetime())}
 
 Please proceed with the next steps.
 
@@ -800,10 +821,10 @@ def trace_pr_lifecycle(user_id, user_role, prid):
                     {
                         "ge_no": ge.gate_entry_no,
                         "ge_id": ge.id,
-                        "ge_date": ge.in_time.strftime("%d-%b-%Y"),
+                        "ge_date": get_view_timestamp(ge.in_time),
                         "grn": matched_inv.grn_number if matched_inv else None,
                         "grn_date": (
-                            matched_inv.grn_date.strftime("%d-%b-%Y")
+                            get_view_timestamp(matched_inv.grn_date)
                             if (matched_inv and matched_inv.grn_date)
                             else None
                         ),
@@ -811,7 +832,7 @@ def trace_pr_lifecycle(user_id, user_role, prid):
                             matched_inv.purchase_booking_number if matched_inv else None
                         ),
                         "pb_date": (
-                            matched_inv.purchase_booking_date.strftime("%d-%b-%Y")
+                            get_view_timestamp(matched_inv.purchase_booking_date)
                             if (matched_inv and matched_inv.purchase_booking_date)
                             else None
                         ),
@@ -828,13 +849,11 @@ def trace_pr_lifecycle(user_id, user_role, prid):
                     "qty": line.SkuPRBifurcation.qty,
                     "rfq_id": line.SkuPRBifurcation.rfqid,
                     "rfq_date": (
-                        line.rfq_date.strftime("%d-%b-%Y") if line.rfq_date else None
+                        get_view_timestamp(line.rfq_date) if line.rfq_date else None
                     ),
                     "mr": {
                         "id": line.mrid,
-                        "date": (
-                            line.mr_date.strftime("%d-%b-%Y") if line.mr_date else None
-                        ),
+                        "date": (get_view_date(line.mr_date) if line.mr_date else None),
                         "po_number": line.po_number,
                         "po_date": (
                             line.po_created_date.strftime("%d-%b-%Y")
@@ -844,7 +863,7 @@ def trace_pr_lifecycle(user_id, user_role, prid):
                         "is_released": bool(line.po_drive_id),
                         "is_open": po_status_map.get(line.po_number, True),
                         "advance_status": adv.status if adv else None,
-                        "advance_date": adv.date.strftime("%d-%b-%Y") if adv else None,
+                        "advance_date": get_view_timestamp(adv.date) if adv else None,
                     },
                     "branches": sku_branches,
                 }

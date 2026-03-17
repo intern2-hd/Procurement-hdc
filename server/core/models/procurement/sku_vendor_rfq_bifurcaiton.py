@@ -16,7 +16,7 @@ class SkuVendorRFQBifurcation(db.Model):
     )
 
     rate = db.Column(db.Float, nullable=True)
-    qty = db.Column(db.Integer, nullable=True)
+    qty = db.Column(db.Float, nullable=True)
     delivery_date = db.Column(db.Date(), nullable=True)
     payment_terms = db.Column(db.String(200), nullable=True)
 

@@ -884,6 +884,7 @@ export default function PreviewSubTicket({
                   {sortConfig.field === "deadline_date" &&
                     (sortConfig.order === "asc" ? "↑" : "↓")}
                 </th>
+                <th className="px-6 py-3 text-left font-semibold">Requester</th>
                 <th className="px-6 py-3 text-left font-semibold">Owner</th>
                 <th className="px-6 py-3 text-left font-semibold">SKU Metrics</th>
                 <th className="px-6 py-3 text-left font-semibold">SKU / Qty</th>
@@ -894,7 +895,6 @@ export default function PreviewSubTicket({
                 <th className="px-6 py-3 text-left font-semibold">Ticket Type</th>
                 <th className="px-6 py-3 text-left font-semibold">Department</th>
                 <th className="px-6 py-3 text-left font-semibold">Status</th>
-                <th className="px-6 py-3 text-left font-semibold">Requester</th>
                 <th className="px-6 py-3 text-left font-semibold">Raised On</th>
 
                 {activeFilter === "packaging" && (
@@ -1073,11 +1073,15 @@ export default function PreviewSubTicket({
                     </td>
 
                     <td className="px-4 py-4">
+                      {ownerLookup(ticket.requester_id, allUsers)}
+                    </td>
+
+                    <td className="px-4 py-4">
                       {ownerLookup(ticket.owner_id, allUsers)}
                     </td>
 
-                    {/* SKU Metrics */}
                     <td className="px-4 py-4">
+                      {/* SKU Metrics */}
                       <div className="space-y-1">
                         <div className="flex justify-between text-xs">
                           <span>SKU Count:</span>
@@ -1234,10 +1238,6 @@ export default function PreviewSubTicket({
                       >
                         {ticket.status}
                       </div>
-                    </td>
-
-                    <td className="px-4 py-4">
-                      {ownerLookup(ticket.requester_id, allUsers)}
                     </td>
 
                     <td className="px-4 py-4">{formatDate(ticket.created_at)}</td>

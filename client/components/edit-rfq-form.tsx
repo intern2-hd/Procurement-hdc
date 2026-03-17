@@ -59,7 +59,7 @@ const rfqFormSchema = z.object({
           .min(0.01, "Rate is required and must be positive"),
         qty_suggested: z.coerce
           .number()
-          .min(1, "Quantity is required and must be positive"),
+          .min(0.01, "Quantity is required and must be positive"),
         delivery_date_suggested: z
           .date({
             required_error: "Delivery Date is required",
@@ -664,6 +664,7 @@ export default function EditRFQForm({
                           <Input
                             placeholder="Enter Rate"
                             type="number"
+                            step="any"
                             {...field}
                             onChange={(e) => {
                               field.onChange(e);
@@ -691,6 +692,7 @@ export default function EditRFQForm({
                           <Input
                             placeholder="Enter Qty"
                             type="number"
+                            step="any"
                             {...field}
                             onChange={(e) => {
                               field.onChange(e);
@@ -890,6 +892,7 @@ export default function EditRFQForm({
                               <Input
                                 placeholder="Enter Rate"
                                 type="number"
+                                step="any"
                                 {...field}
                                 onChange={(e) => {
                                   field.onChange(e);
@@ -917,6 +920,7 @@ export default function EditRFQForm({
                               <Input
                                 placeholder="Enter Qty"
                                 type="number"
+                                step="any"
                                 {...field}
                                 onChange={(e) => {
                                   field.onChange(e);

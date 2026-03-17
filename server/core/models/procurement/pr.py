@@ -16,9 +16,9 @@ class PR(db.Model):
     date = db.Column(db.Date(), default=helpers.get_today_date, nullable=False)
     is_new = db.Column(db.Boolean, nullable=False, default=False, index=True)
     remarks = db.Column(db.String(200), nullable=True)
-    pr_reviewed_date = db.Column(db.Date(), nullable=True)
+    pr_reviewed_date = db.Column(db.DateTime(), nullable=True)
     pr_reviewed_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
-    pr_approved_date = db.Column(db.Date(), nullable=True)
+    pr_approved_date = db.Column(db.DateTime(), nullable=True)
     pr_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     is_priority = db.Column(db.Boolean, nullable=False, default=False, index=True)
     location = db.Column(db.String(100), server_default="Ahmedabad", nullable=False)
@@ -203,6 +203,42 @@ class PR(db.Model):
         )
 
         return {row["prid"]: row["po_released"] for row in results}
+
+    @classmethod
+    def get_lifecycle_timestamps(cls, pr_ids):
+        """
+        Returns: {prid: {rfq_date, mr_date, po_released_date}}
+        """
+        results = (
+            db.session.execute(
+                text(
+                    """
+                    SELECT
+                        spb.prid,
+                        MAX(r.created_at) AS rfq_date,
+                        MAX(m.created_at) AS mr_date,
+                        MAX(m.po_released_date) AS po_released_date
+                    FROM sku_pr_bifurcation spb
+                    LEFT JOIN rfq r ON spb.rfqid = r.id
+                    LEFT JOIN mr m ON spb.mrid = m.id
+                    WHERE spb.prid = ANY(:prids)
+                    GROUP BY spb.prid
+                    """
+                ),
+                {"prids": pr_ids},
+            )
+            .mappings()
+            .all()
+        )
+
+        return {
+            row["prid"]: {
+                "rfq_date": row["rfq_date"],
+                "mr_date": row["mr_date"],
+                "po_released_date": row["po_released_date"],
+            }
+            for row in results
+        }
 
     @classmethod
     def get_jobwork_bom_issue_for_prs(cls, pr_ids, job_work_type_id):

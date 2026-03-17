@@ -59,7 +59,9 @@ const rfqFormSchema = z.object({
         pr_line_item_id: z.coerce.number().optional(),
         uom: z.string().min(1, "UOM is required"),
         rate: z.coerce.number().min(0.01, "Rate is required and must be positive"),
-        qty: z.coerce.number().min(1, "Quantity is required and must be positive"),
+        qty: z.coerce
+          .number()
+          .min(0.01, "Quantity is required and must be positive"),
         delivery_date: z
           .date({
             required_error: "Delivery Date is required",

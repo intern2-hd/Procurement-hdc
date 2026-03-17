@@ -221,13 +221,13 @@ export const warehouseNavLinks: NavLink[] = [
 
 export const issueNavLinks: NavLink[] = [
   {
-    name: "Issues List",
-    url: "/issues/list",
+    name: "Overview",
+    url: "/issues/overview",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
   {
-    name: "Overview",
-    url: "/issues/overview",
+    name: "Issues List",
+    url: "/issues/list",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
 ];

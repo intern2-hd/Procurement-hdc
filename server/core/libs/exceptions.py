@@ -24,7 +24,8 @@ class HDCoError(Exception):
     def not_found(message):
         return APIResponse.respond({"message": message}, 404)
 
-    def server_error(rollback_db, error):
+    @staticmethod
+    def server_error(rollback_db=False, error=None):
         """Returns an internal server error and rolls back the db it arg:rollback_db is true."""
         if rollback_db:
             db.session.rollback()

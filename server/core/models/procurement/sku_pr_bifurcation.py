@@ -13,7 +13,7 @@ class SkuPRBifurcation(db.Model):
     skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False, index=True)
     rfqid = db.Column(db.Integer, db.ForeignKey(RFQ.id), nullable=True, index=True)
 
-    qty = db.Column(db.Integer, nullable=False)
+    qty = db.Column(db.Float, nullable=False)
     delivery_date = db.Column(db.Date(), nullable=False)
     remarks = db.Column(db.String(00), nullable=True)
 

@@ -10,7 +10,7 @@ class SkuRFQBifurcation(db.Model):
     rfqid = db.Column(db.Integer, db.ForeignKey(RFQ.id), nullable=False, index=True)
     skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False, index=True)
     rate_suggested = db.Column(db.Float, nullable=False)
-    qty_suggested = db.Column(db.Integer, nullable=False)
+    qty_suggested = db.Column(db.Float, nullable=False)
     delivery_date_suggested = db.Column(db.Date(), nullable=False)
     payment_terms_suggested = db.Column(db.String(200), nullable=False)
 
