@@ -8,7 +8,7 @@ import { Button } from "./ui/button";
 import { PR } from "@/middleware/models/procurement/PR";
 import { PRLifecycleDialog } from "./PRLifecycleDialog";
 import { useState, useMemo } from "react";
-import { cn } from "@/lib/utils";
+import { cn, getSLA } from "@/lib/utils";
 
 // Keep helper functions outside
 const sortHeader =
@@ -28,13 +28,39 @@ const sortHeader =
     );
   };
 
-function dateToTick(date: string) {
+function StatusCell({
+  done,
+  date,
+  prevDate,
+  show,
+}: {
+  done: boolean;
+  date?: string | null;
+  prevDate?: string | null;
+  show: boolean;
+}) {
+  if (!show) return <div className="flex items-center justify-center">—</div>;
+
+  const sla = getSLA(prevDate, date);
+
   return (
-    <div className="flex items-center justify-center gap-1">
-      {date ? (
-        <span className="text-green-600">✅</span>
-      ) : (
-        <span className="text-red-600">❌</span>
+    <div className="flex flex-col items-center justify-center gap-0.5">
+      <div className="flex items-center gap-1">
+        {done ? (
+          <span className="text-green-600 text-sm">✅</span>
+        ) : (
+          <span className="text-red-600 text-sm">❌</span>
+        )}
+      </div>
+      {prevDate && (
+        <span
+          className={cn(
+            "text-[9px] font-medium whitespace-nowrap",
+            done ? "text-gray-500" : "text-blue-600 font-bold",
+          )}
+        >
+          {done ? sla : `pending ${sla}`}
+        </span>
       )}
     </div>
   );
@@ -148,51 +174,77 @@ export function PRTable({ data }: PRTableProps) {
       {
         accessorKey: "pr_reviewed_date",
         header: "PR Reviewed",
-        cell: ({ row }) => dateToTick(row.original.pr_reviewed_date),
+        cell: ({ row }) => {
+          const pr = row.original;
+          return (
+            <StatusCell
+              done={!!pr.pr_reviewed_date}
+              date={pr.pr_reviewed_date}
+              prevDate={pr.date}
+              show={true}
+            />
+          );
+        },
       },
       {
         accessorKey: "pr_approved_date",
         header: "PR Approved",
-        cell: ({ row }) => dateToTick(row.original.pr_approved_date),
+        cell: ({ row }) => {
+          const pr = row.original;
+          return (
+            <StatusCell
+              done={!!pr.pr_approved_date}
+              date={pr.pr_approved_date}
+              prevDate={pr.pr_reviewed_date}
+              show={!!pr.pr_reviewed_date}
+            />
+          );
+        },
       },
       {
         accessorKey: "rfq_raised",
         header: "RFQ Raised",
-        cell: ({ row }) => (
-          <div className="flex items-center justify-center">
-            {row.original.rfq_raised ? (
-              <span className="text-green-600">✅</span>
-            ) : (
-              <span className="text-red-600">❌</span>
-            )}
-          </div>
-        ),
+        cell: ({ row }) => {
+          const pr = row.original;
+          return (
+            <StatusCell
+              done={pr.rfq_raised}
+              date={pr.rfq_date}
+              prevDate={pr.pr_approved_date}
+              show={!!pr.pr_approved_date}
+            />
+          );
+        },
       },
       {
         accessorKey: "mr_raised",
         header: "PO Raised",
-        cell: ({ row }) => (
-          <div className="flex items-center justify-center">
-            {row.original.mr_raised ? (
-              <span className="text-green-600">✅</span>
-            ) : (
-              <span className="text-red-600">❌</span>
-            )}
-          </div>
-        ),
+        cell: ({ row }) => {
+          const pr = row.original;
+          return (
+            <StatusCell
+              done={pr.mr_raised}
+              date={pr.mr_date}
+              prevDate={pr.rfq_date}
+              show={pr.rfq_raised}
+            />
+          );
+        },
       },
       {
         accessorKey: "po_released",
         header: "PO Released",
-        cell: ({ row }) => (
-          <div className="flex items-center justify-center">
-            {row.original.po_released ? (
-              <span className="text-green-600">✅</span>
-            ) : (
-              <span className="text-red-600">❌</span>
-            )}
-          </div>
-        ),
+        cell: ({ row }) => {
+          const pr = row.original;
+          return (
+            <StatusCell
+              done={pr.po_released}
+              date={pr.po_released_date}
+              prevDate={pr.mr_date}
+              show={pr.mr_raised}
+            />
+          );
+        },
       },
     ],
     [router],

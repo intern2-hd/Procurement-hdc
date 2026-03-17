@@ -261,6 +261,7 @@ const SkuBifurcationRowComponent = ({
                 <Input
                   placeholder="Enter Rate"
                   type="number"
+                  step="any"
                   {...field}
                   onChange={(e) => field.onChange(e.target.value)}
                 />
@@ -283,6 +284,7 @@ const SkuBifurcationRowComponent = ({
                 <Input
                   placeholder="Enter Qty"
                   type="number"
+                  step="any"
                   {...field}
                   onChange={(e) => field.onChange(e.target.value)}
                 />

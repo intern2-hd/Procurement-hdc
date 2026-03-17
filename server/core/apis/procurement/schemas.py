@@ -22,6 +22,7 @@ from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from core.models.procurement.pr import PR
 from marshmallow import Schema, fields, validate
+from core.libs.helpers import get_view_timestamp
 from core.models.procurement.payment import POAdvance, Payment
 
 from core.models.procurement.sku_pr_bifurcation import (
@@ -62,19 +63,35 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     jobwork_out_order_no = ma.auto_field()
     material_out_challan_no = ma.auto_field()
     material_out_challan_drive_id = ma.auto_field()
-    po_created_date = ma.auto_field()
-    po_created_by = ma.auto_field()
+    vendor_informed_date = ma.auto_field()
+    po_released_date = ma.auto_field()
 
-    po_review_date = ma.auto_field()
-    po_review_by = ma.auto_field()
+    # Formatted fields for frontend
+    po_created_date_formatted = fields.Method("get_po_created_date_formatted")
+    po_review_date_formatted = fields.Method("get_po_review_date_formatted")
+    po_approved_date_formatted = fields.Method("get_po_approved_date_formatted")
+    mr_review_date_formatted = fields.Method("get_mr_review_date_formatted")
+    po_released_date_formatted = fields.Method("get_po_released_date_formatted")
+    vendor_informed_date_formatted = fields.Method("get_vendor_informed_date_formatted")
 
-    po_approved_date = ma.auto_field()
-    po_approved_by = ma.auto_field()
-    remarks = ma.auto_field()
+    def get_po_created_date_formatted(self, obj):
+        return get_view_timestamp(obj.po_created_date)
 
-    purchase_booking_ref_number = ma.auto_field()
-    purchase_booking_ref_date = ma.auto_field()
-    snooze_date = ma.auto_field()
+    def get_po_review_date_formatted(self, obj):
+        return get_view_timestamp(obj.po_review_date)
+
+    def get_po_approved_date_formatted(self, obj):
+        return get_view_timestamp(obj.po_approved_date)
+
+    def get_mr_review_date_formatted(self, obj):
+        return get_view_timestamp(obj.mr_review_date)
+
+    def get_po_released_date_formatted(self, obj):
+        return get_view_timestamp(obj.po_released_date)
+
+    def get_vendor_informed_date_formatted(self, obj):
+        return get_view_timestamp(obj.vendor_informed_date)
+
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
 
@@ -116,6 +133,30 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     date = ma.auto_field()
     created_at = ma.auto_field()
     updated_at = ma.auto_field()
+    vendor_informed_date = ma.auto_field()
+    po_released_date = ma.auto_field()
+
+    # Formatted fields for frontend
+    po_created_date_formatted = fields.Method("get_po_created_date_formatted")
+    mr_review_date_formatted = fields.Method("get_mr_review_date_formatted")
+    po_approved_date_formatted = fields.Method("get_po_approved_date_formatted")
+    po_released_date_formatted = fields.Method("get_po_released_date_formatted")
+    vendor_informed_date_formatted = fields.Method("get_vendor_informed_date_formatted")
+
+    def get_po_created_date_formatted(self, obj):
+        return get_view_timestamp(obj.po_created_date)
+
+    def get_mr_review_date_formatted(self, obj):
+        return get_view_timestamp(obj.mr_review_date)
+
+    def get_po_approved_date_formatted(self, obj):
+        return get_view_timestamp(obj.po_approved_date)
+
+    def get_po_released_date_formatted(self, obj):
+        return get_view_timestamp(obj.po_released_date)
+
+    def get_vendor_informed_date_formatted(self, obj):
+        return get_view_timestamp(obj.vendor_informed_date)
 
 
 mr_light_schema = MRLightSchema(many=True)
@@ -491,6 +532,22 @@ class PRSchema(ma.SQLAlchemyAutoSchema):
     remarks = ma.auto_field()
     pr_reviewed_date = ma.auto_field()
     pr_reviewed_by = ma.auto_field()
+    pr_approved_date = ma.auto_field()
+    pr_approved_by = ma.auto_field()
+
+    # Formatted fields
+    pr_raised_date_formatted = fields.Method("get_pr_raised_date_formatted")
+    pr_reviewed_date_formatted = fields.Method("get_pr_reviewed_date_formatted")
+    pr_approved_date_formatted = fields.Method("get_pr_approved_date_formatted")
+
+    def get_pr_raised_date_formatted(self, obj):
+        return get_view_timestamp(obj.created_at)
+
+    def get_pr_reviewed_date_formatted(self, obj):
+        return get_view_timestamp(obj.pr_reviewed_date)
+
+    def get_pr_approved_date_formatted(self, obj):
+        return get_view_timestamp(obj.pr_approved_date)
 
     # 👇 this must be inside the class
     extra_charges = ma.Nested("ExtraPrChargesBifurcationSchema", many=True)

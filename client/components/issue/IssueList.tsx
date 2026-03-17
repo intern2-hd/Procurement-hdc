@@ -82,6 +82,22 @@ const IssueRow = memo(
   }: any) => {
     const displayName = issue.owner_name !== "Unassigned" ? issue.owner_name : "";
 
+    const reporter = useMemo(() => {
+      if (!issue.reporter_id) return "System";
+      const isNumeric = /^\d+$/.test(issue.reporter_id);
+      if (isNumeric) {
+        const user = users.find(
+          (u: any) => u.id.toString() === issue.reporter_id.toString(),
+        );
+        if (user) {
+          return (
+            user.name || user.email?.split("@")[0] || `User ${issue.reporter_id}`
+          );
+        }
+      }
+      return issue.reporter_id.replace("SYSTEM_", "").replace("_", " ");
+    }, [issue.reporter_id, users]);
+
     return (
       <TableRow
         className={cn(
@@ -133,6 +149,16 @@ const IssueRow = memo(
               </div>
             </DialogContent>
           </Dialog>
+        </TableCell>
+        <TableCell>
+          <div className="flex items-center gap-2">
+            <div className="w-5 h-5 rounded-full bg-primary/10 text-primary text-[9px] flex items-center justify-center font-bold uppercase transition-all ring-1 ring-primary/20">
+              {reporter ? reporter[0] : "S"}
+            </div>
+            <span className="text-[11px] font-bold tracking-tight text-foreground/80">
+              {reporter}
+            </span>
+          </div>
         </TableCell>
         <TableCell>
           <div className="flex items-center gap-2">
@@ -741,8 +767,8 @@ export default function IssueList() {
         </div>
       )}
 
-      <div className="bg-card rounded-xl border shadow-sm overflow-hidden">
-        <Table>
+      <div className="bg-card rounded-xl border shadow-sm overflow-x-auto">
+        <Table className="min-w-[1400px]">
           <TableHeader className="bg-muted/50">
             <TableRow>
               <TableHead className="w-12 text-center">
@@ -757,6 +783,7 @@ export default function IssueList() {
               <TableHead className="w-16">ID</TableHead>
               <TableHead className="w-40">Type / ID</TableHead>
               <TableHead>Description</TableHead>
+              <TableHead className="w-32">Reported By</TableHead>
               <TableHead className="w-32">Assigned To</TableHead>
               <TableHead className="w-16 text-center">Reps</TableHead>
               <TableHead className="w-28">Status</TableHead>

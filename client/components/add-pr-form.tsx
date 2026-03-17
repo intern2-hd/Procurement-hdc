@@ -62,7 +62,7 @@ const OtherJobWorkSchema = z.object({
   vendor_code: z.number().optional(),
   skuid: z.string().optional(),
   process_type: z.string().optional(),
-  qty: z.number().optional(),
+  qty: z.number().min(0.01, "Quantity is required and must be positive").optional(),
   cop_in_house: z.number().optional(),
   cop_in_job: z.number().optional(),
   vendor_rate: z.number().optional(),
@@ -72,7 +72,10 @@ const OtherJobWorkSchema = z.object({
       z.object({
         SelectedSkus: z.array(z.string()).optional(),
         unit_of_measure: z.string().optional(),
-        quantity: z.number().optional(),
+        quantity: z
+          .number()
+          .min(0.01, "Quantity is required and must be positive")
+          .optional(),
         image_url: z.string().optional(),
         remarks: z.string().optional(),
       }),
@@ -91,7 +94,9 @@ const prFormSchema = z.object({
       z.object({
         sku: z.string().min(1, "SKU is required"),
         uom: z.string().min(1, "UOM is required"),
-        qty: z.coerce.number().min(1, "Quantity is required and must be positive"),
+        qty: z.coerce
+          .number()
+          .min(0.01, "Quantity is required and must be positive"),
         is_hdc: z.boolean().optional(),
 
         delivery_date: z.date({
@@ -962,6 +967,7 @@ export default function AddPRForm({
                         <Input
                           placeholder="Enter Qty"
                           type="number"
+                          step="any"
                           {...field}
                           // Calculate Amount Before Tax
                           onChange={(e) => {
@@ -1404,6 +1410,7 @@ export default function AddPRForm({
                                 <Input
                                   placeholder="Enter Extra Charges"
                                   type="number"
+                                  step="any"
                                   {...field}
                                   onChange={(e) => {
                                     field.onChange(e);
@@ -1462,6 +1469,7 @@ export default function AddPRForm({
                                 <Input
                                   placeholder="Extra Charges Amount"
                                   type="number"
+                                  step="any"
                                   readOnly
                                   // disabled={!isEditable}
                                   {...field}
@@ -1594,6 +1602,7 @@ export default function AddPRForm({
                                 <Input
                                   placeholder="Enter Qty"
                                   type="number"
+                                  step="any"
                                   {...field}
                                   value={field.value ?? ""}
                                   onChange={(e) => {
@@ -1623,6 +1632,7 @@ export default function AddPRForm({
                                 <Input
                                   placeholder="Enter Cost of Production In House"
                                   type="number"
+                                  step="any"
                                   {...field}
                                   // Calculate Amount Before Tax
                                   onChange={(e) => {
@@ -1646,6 +1656,7 @@ export default function AddPRForm({
                                 <Input
                                   placeholder="Enter Cost of Production In Job"
                                   type="number"
+                                  step="any"
                                   {...field}
                                   // Calculate Amount Before Tax
                                   onChange={(e) => {
@@ -1669,6 +1680,7 @@ export default function AddPRForm({
                                 <Input
                                   placeholder="Enter Cost of Vendor Rate"
                                   type="number"
+                                  step="any"
                                   {...field}
                                   // Calculate Amount Before Tax
                                   onChange={(e) => {

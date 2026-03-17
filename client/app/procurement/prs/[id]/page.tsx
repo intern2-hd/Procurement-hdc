@@ -117,8 +117,13 @@ function PRViewPage() {
         ...prRes,
         owner: ownerMap[prRes.owner] || "",
         owner_id: prRes.owner,
-        date: convertDateFormat(prRes.date),
-        pr_approved_date: convertDateFormat(prRes.pr_approved_date),
+        date: prRes.pr_raised_date_formatted || convertDateFormat(prRes.date),
+        pr_reviewed_date:
+          prRes.pr_reviewed_date_formatted ||
+          convertDateFormat(prRes.pr_reviewed_date),
+        pr_approved_date:
+          prRes.pr_approved_date_formatted ||
+          convertDateFormat(prRes.pr_approved_date),
       };
 
       // Update SKU Bifurcation

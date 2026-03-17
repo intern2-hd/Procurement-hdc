@@ -347,12 +347,17 @@ function OpenPurchaseOrderPage() {
         break;
     }
 
+    // Helper to get unique PO count
+    const getUniquePOCount = (data: GroupedOpr[]) => {
+      return new Set(data.map((po) => po.order_number)).size;
+    };
+
     return {
       filteredPOs: finalData,
       counts: {
-        new: filteredNew.length,
-        overdue: filteredOverdue.length,
-        closed: filteredClosed.length,
+        new: getUniquePOCount(filteredNew),
+        overdue: getUniquePOCount(filteredOverdue),
+        closed: getUniquePOCount(filteredClosed),
       },
     };
   }, [allPos, activeTab, searchTerm, statusFilter]);

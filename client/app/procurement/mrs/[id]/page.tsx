@@ -159,10 +159,16 @@ function MRViewPage() {
         reason: reasonMap[mrRes.reason] || "",
         location: locationMap[mrRes.location] || "",
         date: convertDateFormat(mrRes.date),
-        mr_review_date: convertDateFormat(mrRes.mr_review_date),
-        po_created_date: convertDateFormat(mrRes.po_created_date),
-        po_review_date: convertDateFormat(mrRes.po_review_date),
-        po_approved_date: convertDateFormat(mrRes.po_approved_date),
+        mr_review_date:
+          mrRes.mr_review_date_formatted || convertDateFormat(mrRes.mr_review_date),
+        po_created_date:
+          mrRes.po_created_date_formatted ||
+          convertDateFormat(mrRes.po_created_date),
+        po_review_date:
+          mrRes.po_review_date_formatted || convertDateFormat(mrRes.po_review_date),
+        po_approved_date:
+          mrRes.po_approved_date_formatted ||
+          convertDateFormat(mrRes.po_approved_date),
         snooze_date: convertDateFormat(mrRes.snooze_date),
       };
 

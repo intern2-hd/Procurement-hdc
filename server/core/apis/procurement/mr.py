@@ -17,7 +17,13 @@ from core.libs.exceptions import HDCoError
 from core.models.procurement.pr import PR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from core.libs.google_drive import get_drive_service
-from core.libs.helpers import format_number, get_today_date, get_view_date
+from core.libs.helpers import (
+    format_number,
+    get_today_date,
+    get_view_date,
+    get_ist_now_datetime,
+    get_view_timestamp,
+)
 from core.libs.jwt import check_jwt
 from core.libs.mr_email import mrsendMail, po_approval_mail, po_release_mail
 from core.libs.one_drive import (
@@ -744,7 +750,7 @@ def mr_review(user_id, user_role, mrid):
             .values(
                 {
                     "mr_review_by": user_id,
-                    "mr_review_date": get_today_date(),
+                    "mr_review_date": get_ist_now_datetime(),
                     "updated_by": user_id,
                 }
             )
@@ -788,7 +794,7 @@ def po_create(user_id, user_role, mrid):
             "po_number": po_number,
             "jobwork_out_order_no": jobwork_out_order_no,
             "material_out_challan_no": material_out_challan_no,
-            "po_created_date": get_today_date(),
+            "po_created_date": get_ist_now_datetime(),
             "po_created_by": user_id,
             "updated_by": user_id,
         }
@@ -828,7 +834,7 @@ def po_review(user_id, user_role, mrid):
             .where(MR.id == mrid)
             .values(
                 {
-                    "po_review_date": get_today_date(),
+                    "po_review_date": get_ist_now_datetime(),
                     "po_review_by": user_id,
                     "updated_by": user_id,
                 }
@@ -871,7 +877,7 @@ def po_approve(user_id, user_role, mrid):
             .where(MR.id == mrid)
             .values(
                 {
-                    "po_approved_date": get_today_date(),
+                    "po_approved_date": get_ist_now_datetime(),
                     "po_approved_by": user_id,
                     "remarks": remarks,
                     "updated_by": user_id,
@@ -1165,7 +1171,11 @@ def po_upload(user_id, user_role, mrid):
             ]
             challan_drive_id = challan_public_url.split("/")[-1].split("?")[0]
 
-        update_data = {"po_drive_id": po_drive_id, "updated_by": user_id}
+        update_data = {
+            "po_drive_id": po_drive_id,
+            "updated_by": user_id,
+            "po_released_date": get_ist_now_datetime(),
+        }
         if challan_drive_id:
             update_data["material_out_challan_drive_id"] = challan_drive_id
 
@@ -1333,6 +1343,7 @@ def update_vendor_informed(user_id, user_role, mrid):
             .where(MR.id == mrid)
             .values(
                 vendor_informed=True,
+                vendor_informed_date=get_ist_now_datetime(),
                 updated_by=user_id,
             )
         )
@@ -1491,7 +1502,7 @@ def update_vendor_informed(user_id, user_role, mrid):
                             {
                                 "step": "PR Raised",
                                 "who": get_audit_info(pr.owner),
-                                "date": pr.date,
+                                "date": get_view_date(pr.date),
                                 "gap": "-",
                             },
                             {
@@ -1503,55 +1514,55 @@ def update_vendor_informed(user_id, user_role, mrid):
                             {
                                 "step": "PR Reviewed",
                                 "who": get_audit_info(pr.pr_reviewed_by),
-                                "date": pr.pr_reviewed_date,
+                                "date": get_view_timestamp(pr.pr_reviewed_date),
                                 "gap": f"+{gap_review}d",
                             },
                             {
                                 "step": "PR Approved",
                                 "who": get_audit_info(pr.pr_approved_by),
-                                "date": pr.pr_approved_date,
+                                "date": get_view_timestamp(pr.pr_approved_date),
                                 "gap": f"+{gap_approve}d",
                             },
                             {
                                 "step": "RFQ Raised",
                                 "who": get_audit_info(RFQ.created_by),
-                                "date": rfq_date,
+                                "date": get_view_date(rfq_date),
                                 "gap": f"+{gap_rfq}d",
                             },
                             {
                                 "step": "MR Raised",
                                 "who": get_audit_info(mr.created_by),
-                                "date": mr.date,
+                                "date": get_view_date(mr.date),
                                 "gap": f"+{gap_mr_raise}d",
                             },
                             {
                                 "step": "MR Reviewed",
                                 "who": get_audit_info(mr.mr_review_by),
-                                "date": mr.mr_review_date,
+                                "date": get_view_timestamp(mr.mr_review_date),
                                 "gap": f"+{gap_mr_review}d",
                             },
                             {
                                 "step": "PO Created",
                                 "who": get_audit_info(mr.po_created_by),
-                                "date": mr.po_created_date,
+                                "date": get_view_timestamp(mr.po_created_date),
                                 "gap": f"+{gap_po_create}d",
                             },
                             {
                                 "step": "PO Reviewed",
                                 "who": get_audit_info(mr.po_review_by),
-                                "date": mr.po_review_date,
+                                "date": get_view_timestamp(mr.po_review_date),
                                 "gap": f"+{gap_po_review}d",
                             },
                             {
                                 "step": "PO Approved",
                                 "who": get_audit_info(mr.po_approved_by),
-                                "date": mr.po_approved_date,
+                                "date": get_view_timestamp(mr.po_approved_date),
                                 "gap": f"+{gap_po_approve}d",
                             },
                             {
                                 "step": "Vendor Released",
                                 "who": get_audit_info(user_id),
-                                "date": get_today_date(),
+                                "date": get_view_timestamp(get_ist_now_datetime()),
                                 "gap": f"+{gap_release}d",
                             },
                         ],

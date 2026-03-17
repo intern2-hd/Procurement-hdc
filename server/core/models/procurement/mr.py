@@ -45,29 +45,31 @@ class MR(db.Model):
 
     payment_terms = db.Column(db.String(200), nullable=False)
 
-    mr_review_date = db.Column(db.Date(), nullable=True)
+    mr_review_date = db.Column(db.DateTime(), nullable=True)
     mr_review_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
 
     po_number = db.Column(db.String(50), nullable=True, index=True)
-    po_created_date = db.Column(db.Date(), nullable=True, index=True)
+    po_created_date = db.Column(db.DateTime(), nullable=True, index=True)
     po_created_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
 
-    po_review_date = db.Column(db.Date(), nullable=True, index=True)
+    po_review_date = db.Column(db.DateTime(), nullable=True, index=True)
     po_review_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
 
-    po_approved_date = db.Column(db.Date(), nullable=True, index=True)
+    po_approved_date = db.Column(db.DateTime(), nullable=True, index=True)
     po_approved_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
     remarks = db.Column(db.String(500), nullable=True)
     vendor_informed = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    vendor_informed_date = db.Column(db.DateTime(), nullable=True, index=True)
 
+    po_released_date = db.Column(db.DateTime(), nullable=True, index=True)
     po_drive_id = db.Column(db.String(100), nullable=True)
     jobwork_out_order_no = db.Column(db.String(100), nullable=True)
     material_out_challan_no = db.Column(db.String(100), nullable=True)

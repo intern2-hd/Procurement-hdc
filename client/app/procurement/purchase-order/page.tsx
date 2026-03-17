@@ -135,7 +135,7 @@ function PurchaseOrdersPage() {
                   {row.po_number || "-"}
                 </TableCell>
                 <TableCell className="text-center">
-                  {row.po_created_date || "-"}
+                  {row.po_created_date_formatted || row.po_created_date || "-"}
                 </TableCell>
                 <TableCell className="text-center space-x-2">
                   <Button
@@ -207,7 +207,7 @@ function PurchaseOrdersPage() {
                       {row.po_number || "-"}
                     </TableCell>
                     <TableCell className="text-center">
-                      {row.po_created_date || "-"}
+                      {row.po_created_date_formatted || row.po_created_date || "-"}
                     </TableCell>
                     <TableCell className="text-center space-x-2">
                       <Button

@@ -68,7 +68,7 @@ const mrFormSchema = z
             .min(0.01, "Rate is required and must be positive"),
           qty: z.coerce
             .number()
-            .min(1, "Quantity is required and must be positive"),
+            .min(0.01, "Quantity is required and must be positive"),
           amount_before_tax: z.coerce
             .number()
             .min(0.01, "Amount Before Tax should be positive"),
@@ -1008,6 +1008,7 @@ export default function EditMRForm({
                         <Input
                           placeholder="Enter Rate"
                           type="number"
+                          step="any"
                           {...field}
                           disabled={!isEditable}
                           // Calculate Amount Before Tax
@@ -1035,6 +1036,7 @@ export default function EditMRForm({
                         <Input
                           placeholder="Enter Qty"
                           type="number"
+                          step="any"
                           {...field}
                           disabled={!isEditable}
                           // Calculate Amount Before Tax
@@ -1062,6 +1064,7 @@ export default function EditMRForm({
                         <Input
                           placeholder="Amoount Before Tax"
                           type="number"
+                          step="any"
                           readOnly
                           disabled={!isEditable}
                           {...field}
@@ -1117,6 +1120,7 @@ export default function EditMRForm({
                         <Input
                           placeholder="Amoount After Tax"
                           type="number"
+                          step="any"
                           readOnly
                           disabled={!isEditable}
                           {...field}
@@ -1312,6 +1316,7 @@ export default function EditMRForm({
                         <Input
                           placeholder="Enter Extra Charges"
                           type="number"
+                          step="any"
                           {...field}
                           disabled={!isEditable}
                           // Calculate Extra Charges Amount
@@ -1392,6 +1397,7 @@ export default function EditMRForm({
                         <Input
                           placeholder="Extra Charges Amount"
                           type="number"
+                          step="any"
                           readOnly
                           disabled={!isEditable}
                           {...field}
@@ -1691,7 +1697,7 @@ export default function EditMRForm({
           {/* MR is Reviewed */}
           {/* MR Review Date */}
           {mrData.mr_review_date && (
-            <div className="w-full">PO Review Date: {mrData.mr_review_date}</div>
+            <div className="w-full">PO Review: {mrData.mr_review_date}</div>
           )}
 
           {/* PO Number */}
@@ -1763,7 +1769,7 @@ export default function EditMRForm({
 
           {/* PO Created Date */}
           {mrData.po_created_date && (
-            <div className="w-full">PO Created Date: {mrData.po_created_date}</div>
+            <div className="w-full">PO Created: {mrData.po_created_date}</div>
           )}
 
           {mrData.jobwork_out_order_no && (
@@ -1780,7 +1786,7 @@ export default function EditMRForm({
           {/* PO is Reviewed */}
           {/* PO Review Date */}
           {mrData.po_review_date && (
-            <div className="w-full">PO Review Date: {mrData.po_review_date}</div>
+            <div className="w-full">PO Review: {mrData.po_review_date}</div>
           )}
 
           {/* PO is Approved */}
@@ -1805,9 +1811,7 @@ export default function EditMRForm({
 
           {/* PO Approve Date */}
           {mrData.po_approved_date && (
-            <div className="w-full">
-              PO Approved Date: {mrData.po_approved_date}
-            </div>
+            <div className="w-full">PO Approved: {mrData.po_approved_date}</div>
           )}
 
           {/* Remarks */}
