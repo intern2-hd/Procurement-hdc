@@ -381,6 +381,7 @@ const MrSkuBifurcationRowComponent = ({
                 <Input
                   placeholder="Enter Rate"
                   type="number"
+                  step="any"
                   {...field}
                   onChange={(e) => {
                     field.onChange(e);
@@ -406,6 +407,7 @@ const MrSkuBifurcationRowComponent = ({
                 <Input
                   placeholder="Enter Qty"
                   type="number"
+                  step="any"
                   {...field}
                   onChange={(e) => {
                     field.onChange(e);
@@ -431,6 +433,7 @@ const MrSkuBifurcationRowComponent = ({
                 <Input
                   placeholder="Amount Before Tax"
                   type="number"
+                  step="any"
                   readOnly
                   {...field}
                 />
@@ -492,6 +495,7 @@ const MrSkuBifurcationRowComponent = ({
                 <Input
                   placeholder="Amount After Tax"
                   type="number"
+                  step="any"
                   readOnly
                   {...field}
                 />

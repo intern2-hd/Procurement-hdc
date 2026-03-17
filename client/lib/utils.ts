@@ -16,3 +16,31 @@ export function formatCustomDate(dateString: string | Date) {
     return "Invalid Date";
   }
 }
+
+export function getSLA(
+  startDate?: string | Date | null,
+  endDate?: string | Date | null,
+) {
+  if (!startDate) return "";
+  const start = new Date(startDate);
+  if (isNaN(start.getTime())) return "";
+
+  const end = endDate ? new Date(endDate) : new Date();
+  if (isNaN(end.getTime())) return "";
+
+  const diffInMs = end.getTime() - start.getTime();
+  if (diffInMs < 0) return "0s";
+
+  const diffInSecs = Math.floor(diffInMs / 1000);
+  const diffInMins = Math.floor(diffInSecs / 60);
+  const diffInHrs = Math.floor(diffInMins / 60);
+  const diffInDays = Math.floor(diffInHrs / 24);
+
+  if (diffInDays > 0) return `${diffInDays}d`;
+  if (diffInHrs > 0) {
+    const remainingMins = diffInMins % 60;
+    return remainingMins > 0 ? `${diffInHrs}h ${remainingMins}m` : `${diffInHrs}h`;
+  }
+  if (diffInMins > 0) return `${diffInMins}m`;
+  return `${diffInSecs}s`;
+}

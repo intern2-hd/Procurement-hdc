@@ -109,10 +109,41 @@ def get_utc_now():
 
 
 def get_view_date(datestring):
-    """Returns the date in dd-mm-yyyy format."""
-    dateobj = datetime.strptime(datestring, "%Y-%m-%d")
+    """Returns the date in dd-mm-yyyy format. Handles both string and datetime objects."""
+    if not datestring:
+        return ""
+    if isinstance(datestring, str):
+        dateobj = datetime.strptime(datestring, "%Y-%m-%d")
+    else:
+        dateobj = datestring
     formatted_date = dateobj.strftime("%d-%m-%Y")
     return formatted_date
+
+
+def get_view_timestamp(dt_obj):
+    """Returns a formatted timestamp like '28th Jan, 2026 06:20 PM'."""
+    if not dt_obj:
+        return ""
+
+    if isinstance(dt_obj, str):
+        try:
+            # Try to parse standard ISO format or the one returned by get_ist_now
+            dt_obj = datetime.strptime(dt_obj, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            try:
+                dt_obj = datetime.fromisoformat(dt_obj)
+            except ValueError:
+                return dt_obj
+
+    # Day suffix (st, nd, rd, th)
+    day = dt_obj.day
+    if 10 <= day <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+
+    # Format: 28th Jan, 2026 06:20 PM
+    return dt_obj.strftime(f"{day}{suffix} %b, %Y %I:%M %p")
 
 
 def format_number(number):
@@ -1974,7 +2005,6 @@ def render_export_upload_template(ticket_id, project_name, remarks, currency):
 
 def trigger_export_upload_mail(ticket, currency, file_path, original_filename):
     recipient_emails = [
-       
         "utsav@hairdramacompany.com",
     ]
 
@@ -2364,12 +2394,11 @@ def extract_pincode_and_city(address: str):
     return pincode, city
 
 
-
-
 def extract_pincode_and_city(address: str):
     pincode, city = None, None
-    if not address: return pincode, city
-    
+    if not address:
+        return pincode, city
+
     # 1. Extract Pincode (5-6 digits)
     pin_match = re.search(r"(?:\b)(\d{5,6})(?:\b)", str(address))
     if pin_match:
@@ -2384,9 +2413,11 @@ def extract_pincode_and_city(address: str):
         if len(parts) > 1:
             city = parts[-1].split(":")[-1].strip()
             # If city is just a number, it's a pincode, so clear it
-            if city.isdigit(): city = None 
-            
+            if city.isdigit():
+                city = None
+
     return pincode, city
+
 
 def extract_export_order_data(download_url: str):
     response = requests.get(download_url)
@@ -2406,15 +2437,21 @@ def extract_export_order_data(download_url: str):
         "qty": ["QUANTITY", "QTY", "TOTAL PCS", "PCS", "PIECES"],
         "rate": ["PRICE", "RATE", "UNIT PRICE", "EURO"],
         "desc": ["DESCRIPTION", "PRODUCT CATEGORY", "ITEM NAME"],
-        "hsn": ["HSN", "HS CODE", "STATISTICAL CODE"]
+        "hsn": ["HSN", "HS CODE", "STATISTICAL CODE"],
     }
 
     def get_value_after_keyword(row_list, keyword):
         for idx, cell in enumerate(row_list):
             if keyword.upper() in str(cell).upper():
-                for next_cell in row_list[idx + 1:]:
+                for next_cell in row_list[idx + 1 :]:
                     val = str(next_cell).strip()
-                    if val and val.upper() not in ["NAME", "DATE", "PI.NO", "PHONE", "EMAIL ADDRESS"]:
+                    if val and val.upper() not in [
+                        "NAME",
+                        "DATE",
+                        "PI.NO",
+                        "PHONE",
+                        "EMAIL ADDRESS",
+                    ]:
                         return val
         return ""
 
@@ -2428,11 +2465,14 @@ def extract_export_order_data(download_url: str):
             header_data["invoice_date"] = get_value_after_keyword(row_list, "DATE")
         if "NAME" in row_text and i < 15:
             val = get_value_after_keyword(row_list, "NAME")
-            if val: header_data["buyer_name"] = val
+            if val:
+                header_data["buyer_name"] = val
 
         # Country & State Logic (State defaults to Country)
         if "COUNTRY" in row_text or "DESTINATION" in row_text:
-            country = get_value_after_keyword(row_list, "DESTINATION") or get_value_after_keyword(row_list, "COUNTRY")
+            country = get_value_after_keyword(
+                row_list, "DESTINATION"
+            ) or get_value_after_keyword(row_list, "COUNTRY")
             if country:
                 header_data["ship_country"] = country
                 header_data["bill_country"] = country
@@ -2441,7 +2481,9 @@ def extract_export_order_data(download_url: str):
 
         # Address Extraction
         if "INVOICE ADDRESS" in row_text:
-            header_data["bill_address"] = get_value_after_keyword(row_list, "INVOICE ADDRESS")
+            header_data["bill_address"] = get_value_after_keyword(
+                row_list, "INVOICE ADDRESS"
+            )
 
         if "DELIVERY ADDRESS" in row_text:
             ship_addr = get_value_after_keyword(row_list, "DELIVERY ADDRESS")
@@ -2450,31 +2492,35 @@ def extract_export_order_data(download_url: str):
                 pin, city = extract_pincode_and_city(ship_addr)
                 header_data["ship_pincode"] = pin
                 # Fallback city to country if city extraction fails
-                header_data["ship_city"] = city if city else header_data.get("ship_country")
+                header_data["ship_city"] = (
+                    city if city else header_data.get("ship_country")
+                )
 
         # Contact Exclusions
         if "PHONE" in row_text or "MOB" in row_text or "CONTACT" in row_text:
-            phone_val = get_value_after_keyword(row_list, "PHONE") or get_value_after_keyword(row_list, "MOB")
-            
+            phone_val = get_value_after_keyword(
+                row_list, "PHONE"
+            ) or get_value_after_keyword(row_list, "MOB")
+
             if phone_val:
                 # 🚫 EMAIL FILTER: If it contains '@', it's not a phone number
                 if "@" in phone_val:
-                    header_data["bill_email"] = phone_val # Move it to email instead
+                    header_data["bill_email"] = phone_val  # Move it to email instead
                 else:
                     # 📱 PHONE VALIDATOR: Remove everything except digits and '+'
-                    clean_phone = re.sub(r'[^\d+]', '', phone_val)
-                    
+                    clean_phone = re.sub(r"[^\d+]", "", phone_val)
+
                     # Exclude company internal numbers
                     if not any(x in clean_phone for x in ["9873776819", "7229032443"]):
                         # Only assign if it actually looks like a phone number (at least 7 digits)
-                        if len(re.sub(r'\D', '', clean_phone)) >= 7:
+                        if len(re.sub(r"\D", "", clean_phone)) >= 7:
                             header_data["ship_phone"] = phone_val
                             header_data["bill_phone"] = phone_val
 
     # --- ADDRESS FALLBACKS ---
     if not header_data.get("bill_address") and header_data.get("ship_address"):
         header_data["bill_address"] = header_data.get("ship_address")
-    
+
     header_data["bill_city"] = header_data.get("ship_city")
     header_data["bill_pincode"] = header_data.get("ship_pincode")
 
@@ -2484,14 +2530,18 @@ def extract_export_order_data(download_url: str):
 
     for i, row in enumerate(text_matrix):
         row_upper = [cell.upper().strip() for cell in row]
-        
+
         # Check if row contains a keyword similar to "SKU CODE" or "STYLE NO"
-        style_match = process.extractOne("SKU CODE", row_upper, scorer=fuzz.token_set_ratio)
+        style_match = process.extractOne(
+            "SKU CODE", row_upper, scorer=fuzz.token_set_ratio
+        )
         if style_match and style_match[1] > 80:
             item_header_idx = i
             for target, synonyms in COLUMN_SYNONYMS.items():
                 for idx, cell in enumerate(row_upper):
-                    best_match = process.extractOne(cell, synonyms, scorer=fuzz.token_set_ratio)
+                    best_match = process.extractOne(
+                        cell, synonyms, scorer=fuzz.token_set_ratio
+                    )
                     if best_match and best_match[1] > 85:
                         col_map[target] = idx
                         break
@@ -2504,30 +2554,35 @@ def extract_export_order_data(download_url: str):
             style_idx = col_map.get("style", 3)
             style_no = str(row_vals[style_idx]).strip()
 
-            if not style_no or style_no.lower() in ["nan", ""] or "TOTAL" in style_no.upper():
+            if (
+                not style_no
+                or style_no.lower() in ["nan", ""]
+                or "TOTAL" in style_no.upper()
+            ):
                 continue
 
             try:
                 # Use regex to extract numbers only (handles € symbols or commas)
                 qty_raw = str(row_vals[col_map.get("qty", 6)]).strip()
-                qty = int(float(re.sub(r'[^\d.]', '', qty_raw)))
-                
-                rate_raw = str(row_vals[col_map.get("rate", 5)]).strip()
-                rate = float(re.sub(r'[^\d.]', '', rate_raw.replace(",", "")))
+                qty = int(float(re.sub(r"[^\d.]", "", qty_raw)))
 
-                items.append({
-                    "style_no": style_no,
-                    "description": str(row_vals[col_map.get("desc", 2)]).strip(),
-                    "hsn": str(row_vals[col_map.get("hsn", 0)]).strip(),
-                    "qty": qty,
-                    "rate": rate,
-                    "amount": qty * rate,
-                })
+                rate_raw = str(row_vals[col_map.get("rate", 5)]).strip()
+                rate = float(re.sub(r"[^\d.]", "", rate_raw.replace(",", "")))
+
+                items.append(
+                    {
+                        "style_no": style_no,
+                        "description": str(row_vals[col_map.get("desc", 2)]).strip(),
+                        "hsn": str(row_vals[col_map.get("hsn", 0)]).strip(),
+                        "qty": qty,
+                        "rate": rate,
+                        "amount": qty * rate,
+                    }
+                )
             except:
                 continue
 
     return {"header_data": header_data, "items": items}
-
 
 
 def format_seconds_to_hms(seconds):
@@ -2536,7 +2591,7 @@ def format_seconds_to_hms(seconds):
     """
     if not seconds:
         return "00m 00s"
-    
+
     seconds = int(seconds)
     hours = seconds // 3600
     minutes = (seconds % 3600) // 60
@@ -2547,16 +2602,14 @@ def format_seconds_to_hms(seconds):
     return f"{minutes:02d}m {secs:02d}s"
 
 
-
-
 def send_rm_request_email(worker_name, tasks_payload):
     try:
         # Assuming setup_mail() is your existing helper that configures Flask-Mail
-        mail = setup_mail() 
+        mail = setup_mail()
 
         # 1. Define RM Handlers
         recipients = ["inv.ahmd@hairdramacompany.com", "utsav@hairdramacompany.com"]
-        
+
         subject = f"🚨 Raw Material Request - {worker_name}"
 
         # 2. Build the HTML Content
@@ -2564,7 +2617,7 @@ def send_rm_request_email(worker_name, tasks_payload):
         for task in tasks_payload:
             # Build Component Rows for this specific task
             component_rows = ""
-            for comp in task['components']:
+            for comp in task["components"]:
                 component_rows += f"""
                 <tr>
                     <td style="padding:6px; border:1px solid #eee;">{comp['material_sku']}</td>
@@ -2612,20 +2665,18 @@ def send_rm_request_email(worker_name, tasks_payload):
         """
 
         msg = Message(
-        subject=subject,
-        recipients=recipients,
-        html=html_body,
-        sender=os.getenv("MAIL_DEFAULT_SENDER"),
-          )
-    # Send directly using the mail object
-        mail.send(msg) 
+            subject=subject,
+            recipients=recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+        # Send directly using the mail object
+        mail.send(msg)
         print("✅ Mail Sent Successfully")
         return True
     except Exception as e:
         print(f"❌ RM Mail failed: {e}")
         return False
-
-
 
 
 #     df.columns = [col.strip() for col in df.columns]

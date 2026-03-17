@@ -6,6 +6,7 @@ import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2 } from "lucide-react"
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { PoReceivedDialog } from "./PoReceivedDialog";
+import { cn, getSLA } from "@/lib/utils";
 
 export type MR = BaseMR & {
   vendor_informed: boolean; // The field received from the backend
@@ -30,14 +31,39 @@ const sortHeader =
     );
   };
 
-// Function to convert date to tick and null to cross
-function dateToTick(date: string) {
+function StatusCell({
+  done,
+  date,
+  prevDate,
+  show,
+}: {
+  done: boolean;
+  date?: string | null;
+  prevDate?: string | null;
+  show: boolean;
+}) {
+  if (!show) return <div className="flex items-center justify-center">—</div>;
+
+  const sla = getSLA(prevDate, date);
+
   return (
-    <div className="flex items-center justify-center gap-1">
-      {date ? (
-        <span className="text-green-600">✅</span>
-      ) : (
-        <span className="text-red-600">❌</span>
+    <div className="flex flex-col items-center justify-center gap-0.5">
+      <div className="flex items-center gap-1">
+        {done ? (
+          <span className="text-green-600 text-sm">✅</span>
+        ) : (
+          <span className="text-red-600 text-sm">❌</span>
+        )}
+      </div>
+      {prevDate && (
+        <span
+          className={cn(
+            "text-[9px] font-medium whitespace-nowrap",
+            done ? "text-gray-500" : "text-blue-600 font-bold",
+          )}
+        >
+          {done ? sla : `pending ${sla}`}
+        </span>
       )}
     </div>
   );
@@ -50,12 +76,21 @@ const renderVendorInformedCell = (
 ) => {
   const isReleased = !!row.original.po_drive_id;
   const isVendorInformed = row.original.vendor_informed;
+  const prevDate = row.original.po_released_date;
+  const doneDate = row.original.vendor_informed_date;
+
+  const sla = getSLA(prevDate, doneDate);
 
   // 1. Success State: Vendor has been informed
   if (isVendorInformed) {
     return (
-      <div className="flex justify-center text-green-600">
-        <CheckCircle2 className="h-5 w-5" />
+      <div className="flex flex-col items-center justify-center gap-0.5">
+        <div className="text-green-600">
+          <CheckCircle2 className="h-5 w-5" />
+        </div>
+        {prevDate && (
+          <span className="text-[9px] text-gray-500 font-medium">{sla}</span>
+        )}
       </div>
     );
   }
@@ -63,7 +98,7 @@ const renderVendorInformedCell = (
   // 2. Actionable State: PO is released, but vendor not informed yet
   if (isReleased && !isVendorInformed) {
     return (
-      <div className="flex justify-center">
+      <div className="flex flex-col items-center justify-center gap-1">
         <Button
           variant="ghost"
           size="sm"
@@ -77,14 +112,17 @@ const renderVendorInformedCell = (
           <MessageSquarePlus className="h-4 w-4" />
           Inform
         </Button>
+        {prevDate && (
+          <span className="text-[9px] text-blue-600 font-bold">pending {sla}</span>
+        )}
       </div>
     );
   }
 
   // 3. Waiting State: PO not even released yet (Grayed out/Disabled look)
   return (
-    <div className="flex justify-center text-gray-400 italic text-xs">
-      Waiting for PO
+    <div className="flex justify-center text-gray-400 italic text-[10px]">
+      Waiting for Release
     </div>
   );
 };
@@ -186,8 +224,15 @@ const getColumns = (
     accessorKey: "mr_review",
     header: "PO Request Review",
     cell: ({ row }) => {
-      const date = row.original.mr_review_date;
-      return dateToTick(date);
+      const mr = row.original;
+      return (
+        <StatusCell
+          done={!!mr.mr_review_date}
+          date={mr.mr_review_date}
+          prevDate={mr.created_at}
+          show={true}
+        />
+      );
     },
   },
   {
@@ -198,24 +243,45 @@ const getColumns = (
     accessorKey: "po_created",
     header: "PO Created",
     cell: ({ row }) => {
-      const date = row.original.po_created_date;
-      return dateToTick(date);
+      const mr = row.original;
+      return (
+        <StatusCell
+          done={!!mr.po_created_date}
+          date={mr.po_created_date}
+          prevDate={mr.mr_review_date}
+          show={!!mr.mr_review_date}
+        />
+      );
     },
   },
   {
     accessorKey: "po_review",
     header: "PO Review",
     cell: ({ row }) => {
-      const date = row.original.po_review_date;
-      return dateToTick(date);
+      const mr = row.original;
+      return (
+        <StatusCell
+          done={!!mr.po_review_date}
+          date={mr.po_review_date}
+          prevDate={mr.po_created_date}
+          show={!!mr.po_created_date}
+        />
+      );
     },
   },
   {
     accessorKey: "po_approved",
     header: "PO Approved",
     cell: ({ row }) => {
-      const date = row.original.po_approved_date;
-      return dateToTick(date);
+      const mr = row.original;
+      return (
+        <StatusCell
+          done={!!mr.po_approved_date}
+          date={mr.po_approved_date}
+          prevDate={mr.po_review_date}
+          show={!!mr.po_review_date}
+        />
+      );
     },
   },
   {
@@ -226,8 +292,15 @@ const getColumns = (
     accessorKey: "po_drive_id",
     header: "PO Released",
     cell: ({ row }) => {
-      const date = row.original.po_drive_id;
-      return dateToTick(date);
+      const mr = row.original;
+      return (
+        <StatusCell
+          done={!!mr.po_drive_id}
+          date={mr.po_released_date}
+          prevDate={mr.po_approved_date}
+          show={!!mr.po_approved_date}
+        />
+      );
     },
   },
   {
@@ -245,7 +318,15 @@ const getColumns = (
     header: "Purchase Book Ref",
     cell: ({ row }) => {
       const date = row.original.purchase_booking_ref_date;
-      return dateToTick(date);
+      return (
+        <div className="flex items-center justify-center">
+          {date ? (
+            <span className="text-green-600">✅</span>
+          ) : (
+            <span className="text-red-600">❌</span>
+          )}
+        </div>
+      );
     },
   },
   {

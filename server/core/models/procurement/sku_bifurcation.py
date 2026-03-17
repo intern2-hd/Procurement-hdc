@@ -10,7 +10,7 @@ class SkuBifurcation(db.Model):
     mrid = db.Column(db.Integer, db.ForeignKey(MR.id), nullable=False, index=True)
     skuid = db.Column(db.Integer, db.ForeignKey(Product.id), nullable=False, index=True)
     rate = db.Column(db.Float, nullable=False)
-    qty = db.Column(db.Integer, nullable=False)
+    qty = db.Column(db.Float, nullable=False)
     tax = db.Column(db.Float, nullable=False)
     comparative_statement = db.Column(db.String(200), nullable=False)
 

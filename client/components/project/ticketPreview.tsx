@@ -1015,6 +1015,7 @@ export default function TicketPreview({
                 >
                   ID {getSortIcon("project_id")}
                 </th>
+                <th className="px-6 py-3 text-left">sub_ticket_count</th>
                 <th className="px-6 py-3 text-left">Project Name</th>
                 <th
                   className="px-6 py-3 text-left cursor-pointer hover:text-blue-500 transition-colors"
@@ -1022,17 +1023,16 @@ export default function TicketPreview({
                 >
                   deadline {getSortIcon("deadline_date")}
                 </th>
+                <th className="px-6 py-3 text-left">Requester</th>
                 <th className="px-6 py-3 text-left">Owner</th>
                 <th className="px-6 py-3 text-left">SKU Metrics</th>
                 <th className="px-6 py-3 text-left">SKU / Qty</th>
                 <th className="px-6 py-3 text-left min-w-[200px] text-purple-600">
                   Completion Qty
                 </th>
-                <th className="px-6 py-3 text-left">sub_ticket_count</th>
                 <th className="px-6 py-3 text-left">Ticket Type</th>
                 <th className="px-6 py-3 text-left">Department</th>
                 <th className="px-6 py-3 text-left">Status</th>
-                <th className="px-6 py-3 text-left">Requester</th>
                 <th className="px-6 py-3 text-left">Raised On</th>
                 {showPackagingVoucherColumn && (
                   <th className="px-6 py-3 text-left min-w-[160px]">
@@ -1109,6 +1109,10 @@ export default function TicketPreview({
     px-4 py-4"
                     >
                       #{ticket.project_id}
+                    </td>
+
+                    <td className="px-4 py-4 dark:text-blue-400">
+                      {ticket.sub_ticket_count || "0"}
                     </td>
 
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">
@@ -1233,6 +1237,10 @@ export default function TicketPreview({
                           )}
                         </div>
                       </div>
+                    </td>
+
+                    <td className="px-4 py-4  dark:text-gray-400">
+                      {ownerLookup(ticket.requester_id, allUsers)}
                     </td>
 
                     <td className="px-4 py-4">
@@ -1377,9 +1385,6 @@ export default function TicketPreview({
                       </div>
                     </td>
 
-                    <td className="px-4 py-4 dark:text-blue-400">
-                      {ticket.sub_ticket_count || "0"}
-                    </td>
                     <td className="px-4 py-4 dark:text-purple-500">
                       {ticket.ticket_type || "General"}{" "}
                     </td>
@@ -1405,10 +1410,6 @@ export default function TicketPreview({
                       >
                         {ticket.status}
                       </div>
-                    </td>
-
-                    <td className="px-4 py-4  dark:text-gray-400">
-                      {ownerLookup(ticket.requester_id, allUsers)}
                     </td>
 
                     <td className="px-4 py-4 ">

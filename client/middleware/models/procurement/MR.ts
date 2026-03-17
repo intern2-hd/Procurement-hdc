@@ -3,6 +3,8 @@ export type MR = {
   owner: number;
   date: string;
   grn: boolean;
+  created_at: string;
+  is_priority: boolean;
 
   details: string;
   vendor_code: number;
@@ -40,6 +42,17 @@ export type MR = {
 
   rate: number;
   qty: number;
+
+  po_released_date: string;
+  vendor_informed_date: string;
+
+  // Formatted fields
+  po_created_date_formatted?: string;
+  po_review_date_formatted?: string;
+  po_approved_date_formatted?: string;
+  mr_review_date_formatted?: string;
+  po_released_date_formatted?: string;
+  vendor_informed_date_formatted?: string;
 
   // PO Status
   is_open?: boolean;

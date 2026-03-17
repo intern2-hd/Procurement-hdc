@@ -116,7 +116,7 @@ const mrFormSchema = z
             .min(0.01, "Rate is required and must be positive"),
           qty: z.coerce
             .number()
-            .min(1, "Quantity is required and must be positive"),
+            .min(0.01, "Quantity is required and must be positive"),
           amount_before_tax: z.coerce
             .number()
             .min(0.01, "Amount Before Tax should be positive"),
