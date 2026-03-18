@@ -161,6 +161,11 @@ export const dashboardNavLinks: NavLink[] = [
 
 export const procurementNavLinks: NavLink[] = [
   {
+    name: "Overview",
+    url: "/procurement/overview",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
+  {
     name: "Purchase Lists",
     url: "/procurement/purchase-list",
     roles: [1, 2, 4, 7, 10],
@@ -193,11 +198,12 @@ export const productionNavLinks: NavLink[] = [
     name: "Daily Display Board",
     url: "/worker-task-master/production-tv-view",
     roles: [1, 2, 3, 4, 5, 7, 10],
-  },{
+  },
+  {
     name: "SKU Summary",
     url: "/worker-task-master/production-sku-summary",
     roles: [1, 2, 3, 4, 5, 7, 10],
-  }
+  },
 ];
 
 export const warehouseNavLinks: NavLink[] = [
