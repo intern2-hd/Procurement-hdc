@@ -2,6 +2,7 @@ export type PR = {
   id: number;
   owner: number;
   date: string;
+  created_at: string;
   is_new: boolean;
   remarks: string;
 

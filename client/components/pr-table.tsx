@@ -180,7 +180,7 @@ export function PRTable({ data }: PRTableProps) {
             <StatusCell
               done={!!pr.pr_reviewed_date}
               date={pr.pr_reviewed_date}
-              prevDate={pr.date}
+              prevDate={pr.created_at}
               show={true}
             />
           );
