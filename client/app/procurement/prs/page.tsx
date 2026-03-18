@@ -346,7 +346,7 @@ function PRsPage() {
           </Button>
         </div>
         <TabsContent value={activeTab}>
-                    <PRTable data={displayPrs} />         {" "}
+          <PRTable data={displayPrs} />         {" "}
           {/* Pagination (uses display variables) */}         {" "}
           <div className="flex flex-wrap items-center justify-between mt-6 gap-4 px-2 py-3 border rounded-lg p-1 shadow-sm">
             {/* Left: Prev/Next */}
@@ -390,12 +390,9 @@ function PRsPage() {
                 Go
               </Button>
             </div>
-          </div>
-                 {" "}
-        </TabsContent>
-             {" "}
-      </Tabs>
-         {" "}
+          </div>{" "}
+        </TabsContent>{" "}
+      </Tabs>{" "}
     </>
   );
 }

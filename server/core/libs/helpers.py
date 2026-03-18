@@ -99,8 +99,8 @@ def get_ist_now_datetime():
     """Returns the current IST time as a datetime object for comparison."""
     india_timezone = pytz.timezone("Asia/Kolkata")
     ist_now = datetime.now(pytz.utc).astimezone(india_timezone)
-    # NOTE: Return the object itself, not a formatted string
-    return ist_now
+    # NOTE: Return the object itself, stripped of tzinfo so it is natively saved exactly as IST wall-clock time
+    return ist_now.replace(tzinfo=None)
 
 
 def get_utc_now():

@@ -70,6 +70,9 @@ class MR(db.Model):
     vendor_informed_date = db.Column(db.DateTime(), nullable=True, index=True)
 
     po_released_date = db.Column(db.DateTime(), nullable=True, index=True)
+    po_released_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
     po_drive_id = db.Column(db.String(100), nullable=True)
     jobwork_out_order_no = db.Column(db.String(100), nullable=True)
     material_out_challan_no = db.Column(db.String(100), nullable=True)

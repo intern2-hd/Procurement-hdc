@@ -401,4 +401,17 @@ export class DashboardService {
       url: "/api/dashboard/production/raw-materials",
     });
   }
+  public static getProcurementOverview(
+    start_date?: string,
+    end_date?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/dashboard/overview",
+      query: {
+        start_date: start_date,
+        end_date: end_date,
+      },
+    });
+  }
 }

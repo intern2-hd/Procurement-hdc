@@ -855,28 +855,29 @@ function PurchaseListDetailPage() {
 
       {/* Print Section (Hidden on screen) */}
       <div className="hidden print:block p-10 bg-white min-h-screen text-black">
-        <div className="flex justify-between items-start border-b pb-6 mb-8">
-          <div>
+        <div className="border-b pb-4 mb-6">
+          <div className="flex justify-between items-baseline mb-2">
             <h1 className="text-2xl font-bold uppercase">Purchase Requisition</h1>
-            <p className="text-sm text-gray-600 mt-1">
-              ID: #{list.id} | Department: {list.department_name}
-            </p>
-          </div>
-          <div className="text-right">
             <p className="text-sm font-semibold">
-              {formatCustomDate(list.created_at)}
+              Created: {formatCustomDate(list.created_at)}
             </p>
-            <p className="text-xs text-gray-500 mt-1">{list.location_name}</p>
           </div>
-        </div>
-
-        <div className="mb-8 grid grid-cols-2 gap-8 text-sm">
-          <div>
-            <p className="text-muted-foreground uppercase text-[10px] font-bold tracking-wider mb-1">
-              Type & Reason
-            </p>
-            <p className="font-semibold">{list.type_name}</p>
-            <p className="italic text-gray-600 mt-1">"{list.reason_name}"</p>
+          <div className="flex flex-wrap items-center gap-x-2 text-[11px] uppercase text-gray-600">
+            <span>
+              ID: <strong>#{list.id}</strong>
+            </span>
+            <span className="text-gray-300">|</span>
+            <span>
+              Dept: <strong>{list.department_name}</strong>
+            </span>
+            <span className="text-gray-300">|</span>
+            <span>
+              Type: <strong>{list.type_name}</strong>
+            </span>
+            <span className="text-gray-300">|</span>
+            <span>
+              Reason: <strong>{list.reason_name}</strong>
+            </span>
           </div>
         </div>
 

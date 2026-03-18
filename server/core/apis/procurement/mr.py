@@ -1174,6 +1174,7 @@ def po_upload(user_id, user_role, mrid):
         update_data = {
             "po_drive_id": po_drive_id,
             "updated_by": user_id,
+            "po_released_by": user_id,
             "po_released_date": get_ist_now_datetime(),
         }
         if challan_drive_id:
