@@ -246,33 +246,56 @@ function PackPage() {
         {/* Floating Bottom Panel */}
         {order && allSkusChecked && (
           <div className="fixed bottom-8 left-1/2 -translate-x-1/2 w-[95%] max-w-2xl z-50 animate-in fade-in slide-in-from-bottom-10">
-            <div className="bg-card/80 backdrop-blur-2xl border-2 border-primary/20 p-3 rounded-[2.5rem] shadow-2xl flex items-center justify-between gap-4">
-              <button
-                onClick={() => setCheckedQty(!checkedQty)}
-                className={cn(
-                  "flex-1 flex items-center justify-center gap-3 py-5 rounded-[1.8rem] transition-all font-black text-xs uppercase tracking-widest",
-                  checkedQty
-                    ? "bg-green-600 text-white shadow-lg"
-                    : "bg-muted text-muted-foreground",
-                )}
-              >
-                <CheckCircle2 className="w-5 h-5" />
-                Total QTY: {order.total_qty}
-              </button>
+            <div className="bg-card/80 backdrop-blur-2xl border-2 border-primary/20 p-3 rounded-[2.5rem] shadow-2xl flex flex-col gap-3">
+              {/* Transporter and Barcode Information explicitly visible to the QC person */}
+              <div className="bg-background/60 rounded-[1.8rem] px-6 py-4 flex flex-wrap justify-between items-center text-sm font-black uppercase tracking-widest text-primary border shadow-inner">
+                <div className="flex gap-2 items-center">
+                  <span className="text-muted-foreground text-[10px]">
+                    Transporter:
+                  </span>
+                  <span className="bg-primary/10 px-4 py-1.5 rounded-xl border border-primary/20 text-lg sm:text-2xl tracking-tighter italic">
+                    {order.transporter_name || "UNASSIGNED"}
+                  </span>
+                </div>
+                <div className="flex gap-2 items-center mt-2 sm:mt-0">
+                  <span className="text-muted-foreground text-[10px]">
+                    Barcode:
+                  </span>
+                  <span className="bg-primary/10 px-3 py-1.5 rounded-lg border border-primary/20 font-mono tracking-normal text-xs sm:text-sm">
+                    {order.barcode}
+                  </span>
+                </div>
+              </div>
 
-              <button
-                onClick={handleSubmit}
-                disabled={!canSubmit || loading}
-                className={cn(
-                  "flex-[1.5] py-5 rounded-[1.8rem] font-black uppercase tracking-[0.1em] transition-all transform active:scale-95 flex items-center justify-center gap-2 shadow-xl",
-                  canSubmit
-                    ? "bg-primary text-primary-foreground hover:opacity-90 shadow-primary/20"
-                    : "bg-muted text-muted-foreground cursor-not-allowed opacity-50",
-                )}
-              >
-                {loading ? "Submitting..." : "SUBMIT QC"}
-                <ChevronRight className="w-5 h-5" />
-              </button>
+              {/* Action Buttons row */}
+              <div className="flex flex-row items-center justify-between gap-4">
+                <button
+                  onClick={() => setCheckedQty(!checkedQty)}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-3 py-5 rounded-[1.8rem] transition-all font-black text-xs uppercase tracking-widest",
+                    checkedQty
+                      ? "bg-green-600 text-white shadow-lg"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  <CheckCircle2 className="w-5 h-5" />
+                  Total QTY: {order.total_qty}
+                </button>
+
+                <button
+                  onClick={handleSubmit}
+                  disabled={!canSubmit || loading}
+                  className={cn(
+                    "flex-[1.5] py-5 rounded-[1.8rem] font-black uppercase tracking-[0.1em] transition-all transform active:scale-95 flex items-center justify-center gap-2 shadow-xl",
+                    canSubmit
+                      ? "bg-primary text-primary-foreground hover:opacity-90 shadow-primary/20"
+                      : "bg-muted text-muted-foreground cursor-not-allowed opacity-50",
+                  )}
+                >
+                  {loading ? "Submitting..." : "SUBMIT QC"}
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </div>
             </div>
           </div>
         )}

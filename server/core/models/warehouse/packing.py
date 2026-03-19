@@ -15,6 +15,11 @@ class PicklistStatusEnum(enum.Enum):
     cancelled = "cancelled"
 
 
+class ActivityTypeEnum(enum.Enum):
+    manifest_qc = "manifest_qc"
+    picklist = "picklist"
+
+
 class PackingOrder(db.Model):
     __tablename__ = "packing_orders"
 
@@ -44,6 +49,11 @@ class PackingOrder(db.Model):
     )
 
     packed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    transporter_name = db.Column(db.String(255), nullable=True, index=True)
+    is_transporter_picked = db.Column(
+        db.Boolean, default=False, nullable=False, index=True
+    )
 
     # Relationship
     items = db.relationship(
@@ -153,3 +163,30 @@ class PackingPicklistItem(db.Model):
     # Relationships
     picklist = db.relationship("PackingPicklist", back_populates="items")
     product = db.relationship("Product")
+
+
+class WarehouseActivityLog(db.Model):
+    __tablename__ = "warehouse_activity_logs"
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+
+    # Will hold manifest_no or picklist_id
+    reference_id = db.Column(db.String(100), nullable=False, index=True)
+    activity_type = db.Column(db.Enum(ActivityTypeEnum), nullable=False)
+
+    start_time = db.Column(db.DateTime(timezone=True), nullable=True)
+    last_action_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    end_time = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    # Total break seconds accumulated (e.g., auto-detected gaps > 10 mins)
+    break_duration = db.Column(db.Integer, default=0, nullable=False)
+
+    created_at = db.Column(
+        db.DateTime(timezone=True), default=helpers.get_ist_now, nullable=False
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=helpers.get_ist_now,
+        onupdate=helpers.get_ist_now,
+        nullable=False,
+    )

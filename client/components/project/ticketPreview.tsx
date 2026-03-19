@@ -1125,8 +1125,7 @@ export default function TicketPreview({
                         <div
                           className={cn(
                             "flex items-center gap-1.5 text-sm",
-                            isOverdue(ticket.deadline_date, ticket.status) &&
-                              !ticket.revised_deadline
+                            isOverdue(ticket.deadline_date, ticket.status)
                               ? "text-red-600 dark:text-red-400 font-bold"
                               : "text-gray-500 dark:text-gray-400",
                           )}

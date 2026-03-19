@@ -366,7 +366,7 @@ class Product(db.Model):
             cls.name,
             cls.mrp,
             cls.bin,
-        )
+        ).where((cls.status != ProductStatusEnum.discontinued) | (cls.status.is_(None)))
 
         # Fixed typo: changed 'excute' to 'execute'
         rows = db.session.execute(stmt).all()
