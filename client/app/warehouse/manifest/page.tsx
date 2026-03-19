@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Check,
   Loader2,
+  Truck,
 } from "lucide-react";
 import { withAuth } from "@/components/auth/withAuth";
 import { PackingService } from "@/middleware/services/warehouse/PackingService";
@@ -26,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Link from "next/link";
 
-type UploadType = "picklist" | "manifest";
+type UploadType = "picklist" | "manifest" | "transporter";
 
 function WarehouseUploadPage() {
   const [loading, setLoading] = useState(false);
@@ -44,6 +45,8 @@ function WarehouseUploadPage() {
   const [closeLoading, setCloseLoading] = useState<string | null>(null);
   const [picklistLoading, setPicklistLoading] = useState<number | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [transporters, setTransporters] = useState<any[]>([]);
+  const [transporterLoading, setTransporterLoading] = useState<string | null>(null);
 
   useEffect(() => {
     const preventDefault = (e: DragEvent) => {
@@ -89,6 +92,33 @@ function WarehouseUploadPage() {
     }
   };
 
+  const loadTransporters = async () => {
+    setFetchingList(true);
+    try {
+      const data = await PackingService.getTransporters();
+      setTransporters(data);
+    } catch (err) {
+      toast.error("Failed to refresh transporters");
+    } finally {
+      setFetchingList(false);
+    }
+  };
+
+  const handleMarkTransporterPicked = async (transporter: string, date: string) => {
+    const key = `${transporter}-${date}`;
+    if (transporterLoading === key) return;
+    setTransporterLoading(key);
+    try {
+      await PackingService.markTransporterPicked({ transporter, date });
+      toast.success(`${transporter || "UNASSIGNED"} marked as Picked`);
+      loadTransporters();
+    } catch {
+      toast.error("Failed to mark transporter");
+    } finally {
+      setTransporterLoading(null);
+    }
+  };
+
   const loadPendingOrders = async (manifestNo: string) => {
     setFetchingPending(true);
     try {
@@ -105,8 +135,10 @@ function WarehouseUploadPage() {
   useEffect(() => {
     if (uploadType === "picklist") {
       loadPicklists();
-    } else {
+    } else if (uploadType === "manifest") {
       loadManifests();
+    } else {
+      loadTransporters();
     }
   }, [uploadType]);
   useEffect(() => {
@@ -151,8 +183,6 @@ function WarehouseUploadPage() {
     if (file) {
       uploadFile(file);
     }
-
-    e.dataTransfer.clearData();
   };
 
   const handlePrintMissing = (pl: any) => {
@@ -303,7 +333,7 @@ function WarehouseUploadPage() {
           onValueChange={(v) => setUploadType(v as UploadType)}
           className="w-[300px]"
         >
-          <TabsList className="grid w-full grid-cols-2 bg-muted/50 p-1 rounded-xl">
+          <TabsList className="grid w-full grid-cols-3 bg-muted/50 p-1 rounded-xl">
             <TabsTrigger value="picklist" className="rounded-lg font-bold">
               <ListChecks className="w-4 h-4 mr-2" />
               Pick List
@@ -312,37 +342,43 @@ function WarehouseUploadPage() {
               <FileText className="w-4 h-4 mr-2" />
               Manifest
             </TabsTrigger>
+            <TabsTrigger value="transporter" className="rounded-lg font-bold">
+              <Truck className="w-4 h-4 mr-2" />
+              Transporters
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
 
-      <div
-        onClick={() => fileInputRef.current?.click()}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        className={cn(
-          "p-12 rounded-[2.5rem] border-4 border-dashed bg-card text-center cursor-pointer transition-all",
-          dragActive
-            ? "border-primary bg-primary/5"
-            : "border-muted-foreground/20 hover:border-primary/40",
-        )}
-      >
-        {loading ? (
-          <Loader2 className="mx-auto w-12 h-12 text-primary animate-spin mb-4" />
-        ) : (
-          <CloudUpload className="mx-auto w-12 h-12 text-primary mb-4" />
-        )}
-        <h2 className="text-xl font-bold">
-          {loading ? "Uploading..." : `Drag & Drop ${uploadType} Excel`}
-        </h2>
-        <input
-          ref={fileInputRef}
-          type="file"
-          className="hidden"
-          onChange={(e) => e.target.files && uploadFile(e.target.files[0])}
-        />
-      </div>
+      {uploadType !== "transporter" && (
+        <div
+          onClick={() => fileInputRef.current?.click()}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={cn(
+            "p-12 rounded-[2.5rem] border-4 border-dashed bg-card text-center cursor-pointer transition-all",
+            dragActive
+              ? "border-primary bg-primary/5"
+              : "border-muted-foreground/20 hover:border-primary/40",
+          )}
+        >
+          {loading ? (
+            <Loader2 className="mx-auto w-12 h-12 text-primary animate-spin mb-4" />
+          ) : (
+            <CloudUpload className="mx-auto w-12 h-12 text-primary mb-4" />
+          )}
+          <h2 className="text-xl font-bold">
+            {loading ? "Uploading..." : `Drag & Drop ${uploadType} Excel`}
+          </h2>
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            onChange={(e) => e.target.files && uploadFile(e.target.files[0])}
+          />
+        </div>
+      )}
 
       {uploadType === "picklist" ? (
         <div className="space-y-6">
@@ -369,6 +405,7 @@ function WarehouseUploadPage() {
                   <tr>
                     <th className="px-8 py-5">No</th>
                     <th className="px-8 py-5 text-center">Uploaded At</th>
+                    <th className="px-8 py-5 text-center">Speed</th>
                     <th className="px-8 py-5 text-center">Progress</th>
                     <th className="px-8 py-5 text-center">Issues</th>
                     <th className="px-8 py-5 text-right">Actions</th>
@@ -393,6 +430,18 @@ function WarehouseUploadPage() {
                         {/* Uploaded At - Formatted from API */}
                         <td className="px-8 py-6 text-center text-muted-foreground whitespace-nowrap">
                           {pl.created_at}
+                        </td>
+
+                        {/* Speed Section */}
+                        <td className="px-8 py-6 text-center text-[11px] font-black tracking-widest text-primary bg-primary/5 rounded-lg border-l-4 border-primary/20">
+                          <div className="flex flex-col items-center gap-1">
+                            <span>{pl.avg_time || "N/A"}</span>
+                            {pl.total_net_time && pl.total_net_time !== "N/A" && (
+                              <span className="text-[9px] text-muted-foreground bg-white/50 px-2 py-0.5 dark:bg-black/50 rounded-full border border-primary/10">
+                                {pl.total_net_time} net
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Progress Section */}
@@ -480,7 +529,7 @@ function WarehouseUploadPage() {
             </div>
           )}
         </div>
-      ) : (
+      ) : uploadType === "manifest" ? (
         <div className="space-y-6">
           <div className="flex items-center gap-2">
             <div className="w-2 h-8 bg-primary rounded-full" />
@@ -504,6 +553,7 @@ function WarehouseUploadPage() {
                     <th className="px-8 py-5">Manifest</th>
                     <th className="px-8 py-5 text-center">Channel</th>
                     <th className="px-8 py-5 text-center">Uploaded At</th>
+                    <th className="px-8 py-5 text-center">Speed</th>
                     <th className="px-8 py-5 text-center">Orders</th>
                     <th className="px-8 py-5 text-center">Qty</th>
                     <th className="px-8 py-5 text-center">Issues</th>
@@ -532,6 +582,18 @@ function WarehouseUploadPage() {
                         {/* Uploaded */}
                         <td className="px-8 py-6 text-center text-muted-foreground whitespace-nowrap">
                           {m.created_at}
+                        </td>
+
+                        {/* Speed Section */}
+                        <td className="px-8 py-6 text-center text-[11px] font-black tracking-widest text-primary bg-primary/5 rounded-lg border-l-4 border-primary/20">
+                          <div className="flex flex-col items-center gap-1">
+                            <span>{m.avg_time || "N/A"}</span>
+                            {m.total_net_time && m.total_net_time !== "N/A" && (
+                              <span className="text-[9px] text-muted-foreground bg-white/50 px-2 py-0.5 rounded-full border border-primary/10">
+                                {m.total_net_time} net
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Order Progress */}
@@ -682,6 +744,101 @@ function WarehouseUploadPage() {
                   </table>
                 </div>
               )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          <div className="flex items-center gap-2">
+            <div className="w-2 h-8 bg-primary rounded-full" />
+            <h2 className="text-2xl font-black uppercase italic tracking-tighter">
+              Active Transporters
+            </h2>
+          </div>
+
+          {fetchingList ? (
+            <div className="flex flex-col items-center justify-center py-20 bg-card border rounded-[2rem] shadow-sm">
+              <Loader2 className="w-10 h-10 text-primary animate-spin mb-4" />
+              <p className="text-sm font-bold text-muted-foreground animate-pulse">
+                FETCHING TRANSPORTERS...
+              </p>
+            </div>
+          ) : (
+            <div className="bg-card border rounded-[2rem] overflow-scroll no-scrollbar shadow-xl">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-muted/30 text-[10px] uppercase font-black tracking-widest text-muted-foreground">
+                  <tr>
+                    <th className="px-8 py-5">Date</th>
+                    <th className="px-8 py-5 text-center">Transporter</th>
+                    <th className="px-8 py-5 text-center">Progress</th>
+                    <th className="px-8 py-5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-muted/10 font-medium">
+                  {transporters.map((t) => {
+                    const isComplete = t.percent === 100;
+                    const key = `${t.transporter}-${t.raw_date}`;
+
+                    return (
+                      <tr
+                        key={key}
+                        className="hover:bg-muted/5 transition-colors text-sm"
+                      >
+                        <td className="px-8 py-6 font-black text-primary uppercase">
+                          {t.date}
+                        </td>
+                        <td className="px-8 py-6 text-center">{t.transporter}</td>
+                        <td className="px-8 py-6">
+                          <div className="flex flex-col items-center gap-1">
+                            <span className="text-[10px] font-black uppercase tracking-tighter hover:underline">
+                              {t.progress}
+                            </span>
+                            <div className="w-24 h-1.5 bg-muted rounded-full overflow-hidden">
+                              <div
+                                className={cn(
+                                  "h-full transition-all duration-700",
+                                  t.percent === 100 ? "bg-green-500" : "bg-primary",
+                                )}
+                                style={{ width: `${t.percent}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-8 py-6 text-right">
+                          {isComplete ? (
+                            <button
+                              disabled={transporterLoading === key}
+                              onClick={() =>
+                                handleMarkTransporterPicked(
+                                  t.transporter,
+                                  t.raw_date,
+                                )
+                              }
+                              className={cn(
+                                "px-5 py-2 rounded-lg text-white font-black text-[10px] flex items-center gap-2 transition-all shadow-lg ml-auto",
+                                transporterLoading === key
+                                  ? "bg-green-300 cursor-not-allowed"
+                                  : "bg-green-500 hover:bg-green-600 shadow-green-500/20",
+                              )}
+                            >
+                              {transporterLoading === key ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3 h-3" />
+                              )}
+                              MARK PICKED
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-bold text-muted-foreground uppercase italic px-5 py-2 inline-block">
+                              Processing...
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
