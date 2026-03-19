@@ -1,4 +1,4 @@
-from core import db
+from core import db, cache
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -209,6 +209,7 @@ def bulk_upload(user_id, user_role):
                             AppSettings(setting_key=ts_key, setting_value=now_str)
                         )
                     db.session.commit()
+                    cache.clear()
                     print(f"Saved Tally Inventory upload time: {now_str}")
                 except Exception as ts_err:
                     print(f"Warning: Failed to save Tally upload timestamp: {ts_err}")

@@ -11,6 +11,7 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs.helpers import (
     get_ist_now,
+    get_ist_now_datetime,
     send_email,
     get_today_date,
     send_warehouse_email,
@@ -23,7 +24,59 @@ from core.models.warehouse.packing import (
     PackingPicklistItem,
     PicklistStatusEnum,
     ImageIssueEnum,
+    WarehouseActivityLog,
+    ActivityTypeEnum,
 )
+
+MAX_IDLE_SECONDS = 600  # 10 minutes
+
+
+def record_activity(reference_id, activity_type):
+    now = get_ist_now_datetime()
+    log = WarehouseActivityLog.query.filter_by(
+        reference_id=str(reference_id), activity_type=activity_type
+    ).first()
+
+    if not log:
+        log = WarehouseActivityLog(
+            reference_id=str(reference_id),
+            activity_type=activity_type,
+            start_time=now,
+            last_action_at=now,
+            break_duration=0,
+        )
+        db.session.add(log)
+    else:
+        if log.last_action_at:
+            last_action_naive = (
+                log.last_action_at.replace(tzinfo=None)
+                if log.last_action_at.tzinfo
+                else log.last_action_at
+            )
+            gap = (now - last_action_naive).total_seconds()
+            if gap > MAX_IDLE_SECONDS:
+                log.break_duration += int(gap)
+        log.last_action_at = now
+
+
+def finalize_activity(reference_id, activity_type):
+    now = get_ist_now_datetime()
+    log = WarehouseActivityLog.query.filter_by(
+        reference_id=str(reference_id), activity_type=activity_type
+    ).first()
+    if log and not log.end_time:
+        if log.last_action_at:
+            last_action_naive = (
+                log.last_action_at.replace(tzinfo=None)
+                if log.last_action_at.tzinfo
+                else log.last_action_at
+            )
+            gap = (now - last_action_naive).total_seconds()
+            if gap > MAX_IDLE_SECONDS:
+                log.break_duration += int(gap)
+        log.end_time = now
+        log.last_action_at = now
+
 
 packing_resources = Blueprint("packing_resources", __name__)
 
@@ -103,6 +156,15 @@ def upload_manifest(user_id, user_role):
                 {"error": "Manifest data is too short or invalid"}, 400
             )
 
+        transporter_col_idx = None
+        for r_idx in range(min(15, len(raw_data))):
+            for c_idx, cell in enumerate(raw_data[r_idx]):
+                if str(cell).strip() == "External TransporterName":
+                    transporter_col_idx = c_idx
+                    break
+            if transporter_col_idx is not None:
+                break
+
         # 3. Process Data with Order Mapping
         orders_map = {}
         all_cleaned_skus = set()
@@ -123,11 +185,20 @@ def upload_manifest(user_id, user_role):
             )
             qty_raw = str(row[5]).strip()
 
+            transporter_name = ""
+            if transporter_col_idx is not None and len(row) > transporter_col_idx:
+                transporter_name = str(row[transporter_col_idx]).strip()
+
             if not order_no or order_no == "nan" or not barcode:
                 continue
 
             if order_no not in orders_map:
-                orders_map[order_no] = {"barcode": barcode, "qty": 0, "skus": []}
+                orders_map[order_no] = {
+                    "barcode": barcode,
+                    "qty": 0,
+                    "skus": [],
+                    "transporter": transporter_name,
+                }
 
             # Handle Quantity
             try:
@@ -178,6 +249,7 @@ def upload_manifest(user_id, user_role):
             order.total_qty = o_data["qty"]
             order.channel = channel
             order.status = "pending"
+            order.transporter_name = o_data["transporter"]
             order.updated_at = now
 
             db.session.flush()
@@ -446,6 +518,7 @@ def get_order(user_id, user_role, barcode):
                 "order_no": order.order_no,
                 "total_qty": order.total_qty,
                 "barcode": order.barcode,
+                "transporter_name": order.transporter_name,
                 "items": items_data,
             },
             200,
@@ -483,6 +556,8 @@ def submit_order(user_id, user_role):
                     item.image_issue = status
 
         order.packed_at = now
+
+        record_activity(order.manifest_no, ActivityTypeEnum.manifest_qc)
 
         db.session.commit()
         return APIResponse.respond({"message": "Order QC Successful"}, 200)
@@ -709,6 +784,11 @@ def get_picklist_summary(user_id, user_role):
             .all()
         )
 
+        logs = WarehouseActivityLog.query.filter_by(
+            activity_type=ActivityTypeEnum.picklist
+        ).all()
+        log_map = {str(l.reference_id): l for l in logs}
+
         picklists = []
         for r in results:
             issue_items = (
@@ -723,6 +803,40 @@ def get_picklist_summary(user_id, user_role):
                 {"sku": i.sku, "qty": i.label_missing_qty} for i in issue_items
             ]
 
+            log = log_map.get(str(r.id))
+            avg_time = "N/A"
+            total_net_time = "N/A"
+            if log and log.start_time:
+                end_t = log.end_time or log.last_action_at or log.start_time
+                start_naive = (
+                    log.start_time.replace(tzinfo=None)
+                    if log.start_time.tzinfo
+                    else log.start_time
+                )
+                end_naive = end_t.replace(tzinfo=None) if end_t.tzinfo else end_t
+                gross_secs = (end_naive - start_naive).total_seconds()
+                net_secs = max(0, gross_secs - log.break_duration)
+
+                # Calculate total net time formatted
+                hrs = int(net_secs // 3600)
+                mins = int((net_secs % 3600) // 60)
+                if hrs > 0:
+                    total_net_time = f"{hrs}h {mins}m"
+                elif mins > 0:
+                    total_net_time = f"{mins}m"
+                else:
+                    total_net_time = f"{int(net_secs)}s"
+
+                picked_units = int(r.picked) if r.picked else 0
+                if picked_units > 0:
+                    avg = int(net_secs / picked_units)
+                    if avg >= 60:
+                        m = avg // 60
+                        s = avg % 60
+                        avg_time = f"{m}m {s}s / unit"
+                    else:
+                        avg_time = f"{avg}s / unit"
+
             picklists.append(
                 {
                     "id": r.id,
@@ -733,6 +847,8 @@ def get_picklist_summary(user_id, user_role):
                     "label_issues": int(r.label_issues or 0),
                     "issue_details": issue_list,  # 🌟 Send this list to the frontend
                     "percent": (r.picked / r.total * 100) if r.total > 0 else 0,
+                    "avg_time": avg_time,
+                    "total_net_time": total_net_time,
                 }
             )
 
@@ -785,6 +901,7 @@ def update_pick_progress(user_id, user_role, item_id):
             item.picked_qty += increment
             if item.picked_qty == item.total_qty:
                 item.status = "picked"
+            record_activity(item.picklist_id, ActivityTypeEnum.picklist)
             db.session.commit()
             return APIResponse.respond(
                 {"success": True, "new_qty": item.picked_qty}, 200
@@ -806,6 +923,7 @@ def report_label_issue(user_id, user_role, item_id):
             item.label_missing_qty += 1
             if item.picked_qty == item.total_qty:
                 item.status = "picked"
+            record_activity(item.picklist_id, ActivityTypeEnum.picklist)
             db.session.commit()
             return APIResponse.respond({"success": True}, 200)
         return APIResponse.respond({"error": "Already fully picked"}, 400)
@@ -824,6 +942,7 @@ def finalize_picklist(user_id, user_role, picklist_id):
         #     return APIResponse.respond({"error": "Picking not complete"}, 400)
 
         picklist.status = "picked"  # Ensure your Enum supports this string
+        finalize_activity(picklist.id, ActivityTypeEnum.picklist)
         db.session.commit()
         return APIResponse.respond({"success": True}, 200)
     except Exception as e:
@@ -897,9 +1016,48 @@ def get_manifest_summary(user_id, user_role):
         # -------------------------------
         # RESPONSE FORMAT
         # -------------------------------
+        logs = WarehouseActivityLog.query.filter_by(
+            activity_type=ActivityTypeEnum.manifest_qc
+        ).all()
+        log_map = {str(l.reference_id): l for l in logs}
+
         manifests = []
 
         for r in final:
+            log = log_map.get(str(r.manifest_no))
+            avg_time = "N/A"
+            total_net_time = "N/A"
+            if log and log.start_time:
+                end_t = log.end_time or log.last_action_at or log.start_time
+                start_naive = (
+                    log.start_time.replace(tzinfo=None)
+                    if log.start_time.tzinfo
+                    else log.start_time
+                )
+                end_naive = end_t.replace(tzinfo=None) if end_t.tzinfo else end_t
+                gross_secs = (end_naive - start_naive).total_seconds()
+                net_secs = max(0, gross_secs - log.break_duration)
+
+                # Calculate total net time formatted
+                hrs = int(net_secs // 3600)
+                mins = int((net_secs % 3600) // 60)
+                if hrs > 0:
+                    total_net_time = f"{hrs}h {mins}m"
+                elif mins > 0:
+                    total_net_time = f"{mins}m"
+                else:
+                    total_net_time = f"{int(net_secs)}s"
+
+                packed_orders = int(r.packed_orders) if r.packed_orders else 0
+                if packed_orders > 0:
+                    avg = int(net_secs / packed_orders)
+                    if avg >= 60:
+                        m = avg // 60
+                        s = avg % 60
+                        avg_time = f"{m}m {s}s / order"
+                    else:
+                        avg_time = f"{avg}s / order"
+
             manifests.append(
                 {
                     "manifest_no": r.manifest_no,
@@ -914,6 +1072,8 @@ def get_manifest_summary(user_id, user_role):
                         if r.total_orders > 0
                         else 0
                     ),
+                    "avg_time": avg_time,
+                    "total_net_time": total_net_time,
                 }
             )
 
@@ -1095,9 +1255,103 @@ def close_manifest(user_id, user_role, manifest_no):
             .update({"status": "packed"}, synchronize_session=False)
         )
 
+        finalize_activity(manifest_no, ActivityTypeEnum.manifest_qc)
         db.session.commit()
 
         return APIResponse.respond({"message": f"{manifest_no} closed"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@packing_resources.route("/transporters", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def get_transporter_summary(user_id, user_role):
+    try:
+        # Cast created_at to date to group by day
+        date_expr = db.func.date(PackingOrder.created_at)
+
+        # Get orders not yet picked up by the transporter
+        results = (
+            db.session.query(
+                date_expr.label("upload_date"),
+                db.func.coalesce(PackingOrder.transporter_name, "UNASSIGNED").label(
+                    "transporter_name"
+                ),
+                db.func.count(PackingOrder.id).label("total_orders"),
+                db.func.count(db.case((PackingOrder.packed_at.isnot(None), 1))).label(
+                    "qc_done"
+                ),
+            )
+            .filter(PackingOrder.is_transporter_picked == False)
+            .group_by(
+                date_expr, db.func.coalesce(PackingOrder.transporter_name, "UNASSIGNED")
+            )
+            .order_by(date_expr.desc())
+            .all()
+        )
+
+        transporters = []
+        for r in results:
+            date_str = (
+                r.upload_date.strftime("%d %b %Y")
+                if hasattr(r.upload_date, "strftime")
+                else str(r.upload_date)
+            )
+            transporters.append(
+                {
+                    "date": date_str,
+                    "raw_date": str(r.upload_date),
+                    "transporter": r.transporter_name,
+                    "total_orders": r.total_orders,
+                    "qc_done": r.qc_done,
+                    "progress": f"{r.qc_done}/{r.total_orders}",
+                    "percent": (
+                        (r.qc_done / r.total_orders * 100) if r.total_orders > 0 else 0
+                    ),
+                }
+            )
+
+        return APIResponse.respond(transporters, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+@packing_resources.route(
+    "/transporter/mark-picked", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def mark_transporter_picked(user_id, user_role):
+    try:
+        data = request.get_json()
+        transporter = data.get("transporter")
+        date_str = data.get("date")
+
+        if not transporter or not date_str:
+            return APIResponse.respond({"error": "Missing parameters"}, 400)
+
+        # Match exactly what was grouped
+        if transporter == "UNASSIGNED":
+            trans_filter = (PackingOrder.transporter_name.is_(None)) | (
+                PackingOrder.transporter_name == ""
+            )
+        else:
+            trans_filter = PackingOrder.transporter_name == transporter
+
+        (
+            db.session.query(PackingOrder)
+            .filter(trans_filter)
+            .filter(db.func.date(PackingOrder.created_at) == date_str)
+            .filter(PackingOrder.is_transporter_picked == False)
+            .update({"is_transporter_picked": True}, synchronize_session=False)
+        )
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Successfully marked transporter orders as true."}, 200
+        )
 
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=True)

@@ -155,4 +155,22 @@ export class PackingService {
       url: `/warehouse/packing/manifest/${manifestNo}/close`,
     });
   }
+
+  public static getTransporters(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/warehouse/packing/transporters",
+    });
+  }
+
+  public static markTransporterPicked(body: {
+    transporter: string;
+    date: string;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/packing/transporter/mark-picked",
+      body: body,
+    });
+  }
 }
