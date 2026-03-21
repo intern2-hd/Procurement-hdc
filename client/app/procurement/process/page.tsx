@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation"; // 🚀 Add this
+import { useEffect, useState, Suspense } from "react"; // 🚀 Added Suspense
+import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
@@ -15,9 +15,10 @@ type TabType =
   | "grn-uploaded"
   | "closed";
 
-export default function GateEntryPage() {
+// 1. Move the logic into a separate internal component 🚀
+function GateEntryProcessContent() {
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get("tab") as TabType) || "pending"; // 🚀 Read from URL
+  const initialTab = (searchParams.get("tab") as TabType) || "pending";
 
   const [entries, setEntries] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -25,11 +26,8 @@ export default function GateEntryPage() {
   const limit = 20;
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
-
-  // Set initial state from URL param
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
 
-  // 🚀 Optional: Sync activeTab state if URL changes (useful for browser back/forward)
   useEffect(() => {
     const tabFromUrl = searchParams.get("tab") as TabType;
     if (tabFromUrl && tabFromUrl !== activeTab) {
@@ -94,5 +92,20 @@ export default function GateEntryPage() {
       activeTab={activeTab}
       setActiveTab={setActiveTab}
     />
+  );
+}
+
+// 2. The main export wraps the content in Suspense 🚀
+export default function GateEntryPage() {
+  return (
+    <Suspense fallback={
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-sm font-bold text-slate-500 animate-pulse uppercase tracking-widest">
+          Loading Process Tabs...
+        </div>
+      </div>
+    }>
+      <GateEntryProcessContent />
+    </Suspense>
   );
 }
