@@ -1,3 +1,5 @@
+from unicodedata import name
+
 from core.models.user.user import User
 from core import db
 from flask import Blueprint, request
@@ -10,15 +12,52 @@ from core.libs import helpers
 from core.models.procurement.gate_entry_point import GateEntry
 from sqlalchemy import func, or_, and_, exists
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
-from datetime import date
+from datetime import date, datetime
 from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.mr import MR
 from core.libs.helpers import send_warehouse_email
 import core.libs.helpers as helpers
 
 from sqlalchemy.orm import joinedload
-
+from dateutil import parser
 gate_entry_resource = Blueprint("gate_entry_resource", __name__)
+from core.models.procurement.sku_bifurcation import SkuBifurcation
+from core.models.product import Product
+from core.models.procurement.po_invoice import PoInvoice
+from core.models.procurement.mr import MR
+
+from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+
+
+def get_duration_text(start, end=None):
+    """Safely calculates duration between two timestamps."""
+    if not start:
+        return "N/A"
+    
+    # Use current time if process is still in this stage
+    finish_time = end if end else helpers.get_ist_now()
+    
+    try:
+        # 1. Convert Start to Datetime if it's a string
+        if isinstance(start, str):
+            # Handles formats like '2026-03-21 11:33:52' or ISO strings
+            start = datetime.fromisoformat(start.replace('Z', '').split('+')[0])
+        
+        # 2. Convert Finish to Datetime if it's a string
+        if isinstance(finish_time, str):
+            finish_time = datetime.fromisoformat(finish_time.replace('Z', '').split('+')[0])
+            
+        # 3. Perform Math
+        delta = finish_time - start
+        total_seconds = int(delta.total_seconds())
+        
+        if total_seconds < 0: return "0m"
+        if total_seconds < 3600: return f"{total_seconds // 60}m"
+        if total_seconds < 86400: return f"{total_seconds // 3600}h {(total_seconds % 3600) // 60}m"
+        return f"{total_seconds // 86400}d"
+    except Exception as e:
+        print(f"Timing Error: {e}")
+        return "Error"
 
 
 def sync_gate_entry_status(entry, user_id):
@@ -143,9 +182,49 @@ def sync_gate_entry_status(entry, user_id):
 
 
 def serialize_gate_entry(g):
+
+    linked_invoice = None
+    try:
+        linked_invoice = g.invoices[0] if g.invoices else None
+    except:
+        pass
+
+    grn_time = g.grn_done_at or (linked_invoice.grn_date if linked_invoice else None)
+    pb_time = g.purchase_booking_done_at or (linked_invoice.purchase_booking_date if linked_invoice else None)
+
+    # --- 2. QC TIMING FROM BATCHES ---
+    qc_finish_time = None
+    if g.qc_completed:
+        try:
+            # Find the latest end_time from completed batches
+            completed_batches = [b.end_time for b in g.qc_batches if b.status == 'completed' and b.end_time]
+            if completed_batches:
+                qc_finish_time = max(completed_batches)
+        except:
+            pass
+        # Fallback to entry update time if batches are missing
+        if not qc_finish_time:
+            qc_finish_time = g.updated_at
+
     return {
         "id": g.id,
         "gate_entry_no": g.gate_entry_no,
+        "timing": {
+            # User 1: Gate -> Identification (Created -> Checked At)
+            "identification": get_duration_text(g.created_at, g.physical_invoice_checked_at),
+            
+            # User 2: Identification -> GRN (Checked At -> GRN Time)
+            "grn": get_duration_text(g.physical_invoice_checked_at, grn_time) if g.physical_invoice_checked_at else "Waiting",
+            
+            # User 3: GRN -> QC (GRN Time -> QC Finish)
+            "qc": get_duration_text(grn_time, qc_finish_time) if (g.is_qc_required and grn_time) else "N/A",
+            
+            # User 4: QC Finish/GRN -> Booking (Final Step)
+            "booking": get_duration_text(
+                (qc_finish_time if g.is_qc_required else grn_time), 
+                pb_time
+            ) if (qc_finish_time or (not g.is_qc_required and grn_time)) else "Waiting"
+        },
         "location": g.location,
         "is_inward": g.is_inward,
         "parcel_name": g.parcel_name,
@@ -165,6 +244,8 @@ def serialize_gate_entry(g):
         "is_professional_vendor": g.is_professional_vendor,
         "professional_vendor_id": g.professional_vendor_id,
         "purchase_list_id": g.purchase_list_id,
+        "is_qc_required":g.is_qc_required,
+        "qc_completed":g.qc_completed
     }
 
 
@@ -295,6 +376,7 @@ def list_po_pending_entries(user_id, user_role):
 
         gate_entries = db.session.execute(query).scalars().all()
         serialized = [serialize_gate_entry(g) for g in gate_entries]
+        print("serilized gate-entry ",serialized)
 
         return APIResponse.respond(
             {
@@ -391,158 +473,73 @@ def list_po_uploaded_entries(user_id, user_role):
         return APIResponse.respond({"error": str(e)}, 500)
 
 
-@gate_entry_resource.route("/list/challan-list", methods=["GET"], strict_slashes=False)
+
+
+@gate_entry_resource.route("/list/qc-pending", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
-def list_challan_entries(user_id, user_role):
+def list_qc_pending_entries(user_id, user_role):
     try:
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
 
-        # --------------------------------------
-        # 🔹 Subquery: GateEntries having CHALLAN
-        # --------------------------------------
-        challan_ids_subquery = (
-            db.session.query(PoInvoice.gate_entry_id)
-            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
-            .distinct()
-            .subquery()
-        )
+        # ---------------------------------------------------------
+        # HYBRID FILTER: QC Pending Tab
+        # ---------------------------------------------------------
+        qc_filter = and_(
+            # 1. Must have a GRN number already assigned
+            GateEntry.grn_number.isnot(None),
+            GateEntry.grn_number != "",
+            
+            # 2. Must not be a document or sample
+            GateEntry.process_type.notin_(["document", "free_sample"]),
+            
+            # 3. 🚀 NEW CRITICAL FILTERS:
+            # - QC must be explicitly marked as REQUIRED
+            # - QC must NOT be completed yet
+            GateEntry.is_qc_required == True,
+            GateEntry.qc_completed == False,
 
-        # --------------------------------------
-        # 🔹 Subquery: GateEntries having INVOICE (non-challan)
-        # --------------------------------------
-        invoice_ids_subquery = (
-            db.session.query(PoInvoice.gate_entry_id)
-            .filter(PoInvoice.is_challan == False, PoInvoice.gate_entry_id.isnot(None))
-            .distinct()
-            .subquery()
-        )
-
-        # --------------------------------------
-        # 🔹 MAIN FILTER LOGIC
-        # --------------------------------------
-        base_filter = and_(
-            # 1️⃣ Must have challan
-            GateEntry.id.in_(challan_ids_subquery),
-            # 2️⃣ Must NOT be closed (Purchase Booking not done)
+            # 4. Flow logic check
             or_(
-                GateEntry.purchase_booking_number.is_(None),
-                GateEntry.purchase_booking_number == "",
+                GateEntry.status == "qc_pending",
+                GateEntry.status == "grn_done",
+                GateEntry.status == "processed"
             ),
-            # 3️⃣ FLOW LOGIC (NEW + OLD)
+
+            # 5. Stop-Gate: Ensure it hasn't moved to PB stage yet
             or_(
-                # -------------------------
-                # 🆕 CASE 1: Challan uploaded, invoice NOT uploaded
-                # -------------------------
-                GateEntry.id.notin_(invoice_ids_subquery),
-                # -------------------------
-                # 🆕 CASE 2: GRN done on challan, invoice still pending
-                # -------------------------
-                and_(
-                    GateEntry.grn_number.isnot(None),
-                    GateEntry.grn_number != "",
-                    GateEntry.id.notin_(invoice_ids_subquery),
-                ),
-                # -------------------------
-                # 🆕 CASE 3: GRN NOT REQUIRED
-                # -------------------------
-                and_(
-                    GateEntry.is_grn_required == False,
-                    GateEntry.is_physical_invoice_checked == True,
-                ),
-                # -------------------------
-                # 🆕 CASE 4: Explicit new statuses
-                # -------------------------
-                GateEntry.status.in_(["challan_uploaded", "invoice_pending"]),
-                # -------------------------
-                # 🧓 OLD FLOW (Backward compatibility)
-                # -------------------------
-                # GRN Required + GRN Done
-                and_(
-                    GateEntry.is_grn_required == True,
-                    GateEntry.grn_number.isnot(None),
-                    GateEntry.grn_number != "",
-                ),
-                # GRN not required + verified
-                and_(
-                    GateEntry.is_grn_required == False,
-                    GateEntry.is_physical_invoice_checked == True,
-                ),
-                # Legacy NULL fallback
-                and_(
-                    GateEntry.is_grn_required.is_(None),
-                    GateEntry.is_physical_invoice_checked == True,
-                ),
-                # Old processed status
-                GateEntry.status == "processed",
-            ),
+                GateEntry.purchase_booking_number == None,
+                GateEntry.purchase_booking_number == ""
+            )
         )
 
-        # --------------------------------------
-        # 🔹 COUNT
-        # --------------------------------------
-        total_count = (
-            db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
-        )
-
+        # Count total entries for pagination
+        total_count = db.session.query(func.count(GateEntry.id)).filter(qc_filter).scalar()
         total_pages = max((total_count + limit - 1) // limit, 1)
 
-        # --------------------------------------
-        # 🔹 FETCH DATA
-        # --------------------------------------
+        # Fetch data
         query = (
             db.select(GateEntry)
-            .where(base_filter)
-            .order_by(GateEntry.created_at.asc())
+            .where(qc_filter)
+            .order_by(GateEntry.updated_at.desc()) # Show recently updated GRNs at top
             .limit(limit)
             .offset(offset)
         )
 
-        entries = db.session.execute(query).scalars().all()
-
-        # --------------------------------------
-        # 🔹 SERIALIZE
-        # --------------------------------------
+        gate_entries = db.session.execute(query).scalars().all()
+        
         serialized = []
-        for entry in entries:
-            data = serialize_gate_entry(entry)
-
-            # 🆕 Add extra flags for frontend (important)
-            has_invoice = (
-                db.session.query(PoInvoice.id)
-                .filter(
-                    PoInvoice.gate_entry_id == entry.id,
-                    PoInvoice.is_challan == False,
-                )
-                .first()
-                is not None
-            )
-
-            has_challan = (
-                db.session.query(PoInvoice.id)
-                .filter(
-                    PoInvoice.gate_entry_id == entry.id,
-                    PoInvoice.is_challan == True,
-                )
-                .first()
-                is not None
-            )
-
-            data["has_invoice"] = has_invoice
-            data["has_challan"] = has_challan
-
-            # Helpful UI state
-            data["flow_status"] = (
-                "waiting_invoice" if not has_invoice else "ready_for_pb"
-            )
-
+        for g in gate_entries:
+            data = serialize_gate_entry(g)
+            # Batch count helps UI show progress (e.g., "2 batches found")
+            data['batch_count'] = len(g.qc_batches) if hasattr(g, 'qc_batches') else 0
+            # Explicitly pass these flags for safety
+            data['is_qc_required'] = g.is_qc_required
+            data['qc_completed'] = g.qc_completed
             serialized.append(data)
 
-        # --------------------------------------
-        # 🔹 RESPONSE
-        # --------------------------------------
         return APIResponse.respond(
             {
                 "entries": serialized,
@@ -555,7 +552,113 @@ def list_challan_entries(user_id, user_role):
         )
 
     except Exception as e:
-        print("Challan List Error:", e)
+        import traceback
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)       
+
+
+@gate_entry_resource.route("/list/challan-list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def list_challan_entries(user_id, user_role):
+    try:
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 20))
+        offset = (page - 1) * limit
+
+        # --- Subqueries remain the same ---
+        challan_ids_subquery = (
+            db.session.query(PoInvoice.gate_entry_id)
+            .filter(PoInvoice.is_challan == True, PoInvoice.gate_entry_id.isnot(None))
+            .distinct().subquery()
+        )
+        invoice_ids_subquery = (
+            db.session.query(PoInvoice.gate_entry_id)
+            .filter(PoInvoice.is_challan == False, PoInvoice.gate_entry_id.isnot(None))
+            .distinct().subquery()
+        )
+
+        # --------------------------------------
+        # 🔹 MAIN FILTER LOGIC (Updated for QC)
+        # --------------------------------------
+        base_filter = and_(
+            GateEntry.id.in_(challan_ids_subquery),
+            or_(
+                GateEntry.purchase_booking_number.is_(None),
+                GateEntry.purchase_booking_number == "",
+            ),
+            # 🚀 NEW QC LOGIC: 
+            # Must be (QC Not Required) OR (QC Required AND QC Completed)
+            or_(
+                GateEntry.is_qc_required == False,
+                and_(GateEntry.is_qc_required == True, GateEntry.qc_completed == True),
+                GateEntry.is_qc_required.is_(None) # Fallback for legacy data
+            ),
+            # --- Flow Logic ---
+            or_(
+                GateEntry.id.notin_(invoice_ids_subquery),
+                and_(
+                    GateEntry.grn_number.isnot(None),
+                    GateEntry.grn_number != "",
+                    GateEntry.id.notin_(invoice_ids_subquery),
+                ),
+                and_(
+                    GateEntry.is_grn_required == False,
+                    GateEntry.is_physical_invoice_checked == True,
+                ),
+                GateEntry.status.in_(["challan_uploaded", "invoice_pending", "qc_verified"]),
+                # Processed status usually implies logic is done
+                GateEntry.status == "processed", 
+            ),
+        )
+
+        total_count = db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
+        total_pages = max((total_count + limit - 1) // limit, 1)
+
+        query = (
+            db.select(GateEntry)
+            .where(base_filter)
+            .order_by(GateEntry.created_at.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        entries = db.session.execute(query).scalars().all()
+
+        serialized = []
+        for entry in entries:
+            data = serialize_gate_entry(entry)
+
+            # 🆕 Fetch specific document flags
+            has_invoice = db.session.query(PoInvoice.id).filter(
+                PoInvoice.gate_entry_id == entry.id, PoInvoice.is_challan == False
+            ).first() is not None
+
+            # 🚀 ADD QC FLAGS FOR UI
+            data["is_qc_required"] = entry.is_qc_required
+            data["qc_completed"] = entry.qc_completed
+            data["has_invoice"] = has_invoice
+            
+            # Helpful UI state update
+            if not has_invoice:
+                data["flow_status"] = "waiting_invoice"
+            elif entry.is_qc_required and not entry.qc_completed:
+                data["flow_status"] = "qc_pending"
+            else:
+                data["flow_status"] = "ready_for_pb"
+
+            serialized.append(data)
+
+        return APIResponse.respond({
+            "entries": serialized,
+            "page": page,
+            "limit": limit,
+            "total_count": total_count,
+            "total_pages": total_pages,
+        }, 200)
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
         return APIResponse.respond({"error": str(e)}, 500)
 
 
@@ -768,6 +871,8 @@ def gate_entry_detail(user_id, user_role, id):
             "professional_vendor_id": gate_entry.professional_vendor_id,
             "purchase_list_id": gate_entry.purchase_list_id,
             "vendor_name": gate_entry.vendor_name,
+            "is_qc_required":gate_entry.is_qc_required,
+            "qc_completed":gate_entry.qc_completed
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -874,6 +979,8 @@ def update_gate_entry_status(user_id, user_role, id):
 
         is_grn_required_val = gate_data.get("is_grn_required")
 
+        is_qc_required_val = gate_data.get("is_qc_required")
+
         print("Process Type:", process_type)
 
         # -------------------------
@@ -944,32 +1051,50 @@ def update_gate_entry_status(user_id, user_role, id):
         entry.updated_by = user_id
 
         if is_grn_required_val is not None:
+            # Only update timestamp if it wasn't set before or if value changed
+            if entry.is_grn_required_checked_at is None:
+                entry.is_grn_required_checked_at = helpers.get_ist_now()
+                entry.is_grn_checked_by = user_id
+            
             entry.is_grn_required = is_grn_required_val
 
-            # --- NEW LOGIC START ---
-            # If GRN is not required, auto-fill the grn_number
+            # Auto-fill logic if GRN not required
             if is_grn_required_val is False:
                 entry.grn_number = "Not Required"
-
-                linked_invoice = PoInvoice.query.filter_by(
-                    gate_entry_id=entry.id
-                ).first()
+                linked_invoice = PoInvoice.query.filter_by(gate_entry_id=entry.id).first()
                 if linked_invoice:
-
                     linked_invoice.grn_number = "Not Required"
                     linked_invoice.grn_date = helpers.get_ist_now()
                     linked_invoice.grn_uploaded_by = user_id
 
+        # -------------------------
+        # Handle QC Required Timestamp 🚀
+        # -------------------------
+        if is_qc_required_val is not None:
+            # Only update timestamp if it hasn't been recorded yet
+            
+                
+            
+            entry.is_qc_required = is_qc_required_val
+            
+            # Workflow logic
+            if is_qc_required_val is False:
+                entry.qc_completed = True
+            else:
+                entry.qc_completed = False
+
+        # -------------------------
+        # Handle Physical Invoice Timestamp
+        # -------------------------
         if is_verified and not entry.is_physical_invoice_checked:
             entry.is_physical_invoice_checked = True
             entry.physical_invoice_checked_at = helpers.get_ist_now()
             entry.physical_invoice_checked_by = user_id
 
-        has_challan, has_invoice = get_invoice_flags(entry.id)
-
-        # Update status and handle email triggers
+        # Common updates
+        entry.updated_by = user_id
         sync_gate_entry_status(entry, user_id)
-
+        
         db.session.commit()
         # --- EMAIL TRIGGER LOGIC END ---
 
@@ -1018,9 +1143,11 @@ def update_gate_entry_extra(user_id, user_role, id):
         # Update only the provided fields
         if grn_number is not None:
             entry.grn_number = grn_number
+            entry.grn_done_at = helpers.get_ist_now()
 
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
+            entry.purchase_booking_done_at = helpers.get_ist_now()
 
         entry.updated_by = user_id
 
@@ -1166,3 +1293,341 @@ def update_gate_entry_remarks(user_id, user_role, id):
         db.session.rollback()
         print("Error updating remarks:", e)
         return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+
+def force_naive_datetime(val):
+    """
+    Converts any input (str or datetime) into a naive datetime 
+    object so math operations don't crash.
+    """
+    if val is None:
+        return None
+    if isinstance(val, str):
+        # Automatically handles ISO strings, 'Z', and '+05:30'
+        val = parser.parse(val)
+    
+    # Remove timezone info so we can subtract it from other naive datetimes
+    return val.replace(tzinfo=None)
+
+@gate_entry_resource.route("/admin/gate-entry-sla", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def get_gate_entry_sla(user_id, user_role):
+    try:
+        entries = GateEntry.query.options(joinedload(GateEntry.po_invoices))\
+            .order_by(GateEntry.created_at.desc()).all()
+        
+        now = force_naive_datetime(helpers.get_ist_now())
+        result = []
+
+        for entry in entries:
+            invoice_data = entry.po_invoices[0] if entry.po_invoices else None
+            
+            # 1. Standardize Entry In Time
+            entry_in_time = force_naive_datetime(entry.in_time)
+            
+            # 2. Gate to Document Upload
+            upload_time = 0
+            upload_dt = None
+            
+            if invoice_data:
+                upload_dt = force_naive_datetime(invoice_data.created_at)
+                upload_time = (upload_dt - entry_in_time).total_seconds()
+            elif entry.status != "closed":
+                upload_time = (now - entry_in_time).total_seconds()
+
+            # 3. Document to GRN
+            grn_time = 0
+            if invoice_data and invoice_data.grn_date:
+                # Convert grn_date (date object) to datetime
+                grn_dt = datetime.combine(invoice_data.grn_date, datetime.min.time())
+                if upload_dt:
+                    grn_time = (grn_dt - upload_dt).total_seconds()
+
+            # 4. GRN to Purchase Booking
+            booking_time = 0
+            if invoice_data and invoice_data.purchase_booking_date and invoice_data.grn_date:
+                book_dt = datetime.combine(invoice_data.purchase_booking_date, datetime.min.time())
+                grn_dt = datetime.combine(invoice_data.grn_date, datetime.min.time())
+                booking_time = (book_dt - grn_dt).total_seconds()
+
+            result.append({
+                "id": entry.id,
+                "gate_entry_no": entry.gate_entry_no,
+                "vendor": entry.vendor_name or entry.parcel_name,
+                "status": entry.status,
+                "in_time": entry_in_time.isoformat(),
+                "metrics": {
+                    "gate_to_upload": {
+                        "label": "Digitization",
+                        "seconds": max(0, upload_time),
+                        "formatted": helpers.format_seconds_to_hms(max(0, upload_time)),
+                        "is_delayed": upload_time > (2 * 3600)
+                    },
+                    "upload_to_grn": {
+                        "label": "Warehouse/GRN",
+                        "seconds": max(0, grn_time),
+                        "formatted": helpers.format_seconds_to_hms(max(0, grn_time)),
+                        "is_delayed": grn_time > (24 * 3600)
+                    },
+                    "grn_to_booking": {
+                        "label": "Accounts/Booking",
+                        "seconds": max(0, booking_time),
+                        "formatted": helpers.format_seconds_to_hms(max(0, booking_time)),
+                        "is_delayed": booking_time > (48 * 3600)
+                    }
+                },
+                "total_cycle_time": helpers.format_seconds_to_hms(max(0, upload_time + grn_time + booking_time))
+            })
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        print(traceback.format_exc()) # This will show you exactly which line failed
+        return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+@gate_entry_resource.route("/qc/get-po-skus/<path:po_number>", methods=["GET"],strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def get_po_skus_for_qc(user_id,user_role, po_number):
+    try:
+        # 1. Find the Purchase Order record to get the 'id' (mrid)
+        mr_record = MR.query.filter_by(po_number=po_number).first()
+        
+        if not mr_record:
+            print(f"MR record not found for PO: {po_number}")
+            return APIResponse.respond({"message": f"MR record for PO {po_number} not found"}, 404)
+
+        target_mrid = mr_record.id 
+
+        # 2. Fetch SKUs joined with Product details using that target_mrid
+        skus_with_details = db.session.query(
+            SkuBifurcation, 
+            Product.sku, 
+            Product.name,
+            Product.image_url
+        ).join(
+            Product, SkuBifurcation.skuid == Product.id
+        ).filter(
+            SkuBifurcation.mrid == target_mrid
+        ).all()
+        
+        # 3. Serialize the combined data
+        result = []
+        for s_record, sku_code, product_name, img in skus_with_details:
+            result.append({
+                "id": s_record.id,
+                "skuid": s_record.skuid,
+                "sku_code": sku_code or "N/A", # Handle None
+                "product_name": product_name or "Unknown Product", # Handle None
+                "image_url": img,
+                "expected_qty": s_record.qty,
+                "rate": s_record.rate
+            })
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        db.session.rollback()
+        print("Error updating remarks:", e)
+        return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+
+@gate_entry_resource.route("/qc/create-batch", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def create_qc_batch(user_id,user_role):
+    data = request.get_json()
+    gate_entry_id = data.get('gate_entry_id')
+    batch_no = data.get('batch_no') # e.g., "BATCH-1"
+
+    try:
+        new_batch = QCBatch(
+            gate_entry_id=gate_entry_id,
+            batch_no=batch_no,
+            status="in_progress",
+            created_by=user_id,
+            start_time=helpers.get_ist_now()
+        )
+        db.session.add(new_batch)
+        db.session.commit()
+
+        return APIResponse.respond({
+            "id": new_batch.id,
+            "batch_no": new_batch.batch_no,
+            "status": new_batch.status,
+            "start_time": new_batch.start_time.isoformat()
+        }, 200)
+    except Exception as e:
+        db.session.rollback()
+        print("Error updating remarks:", e)
+        return {"message": "Internal Server Error", "error": str(e)}, 500
+    
+
+
+
+@gate_entry_resource.route("/qc/save-batch-items", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def save_batch_items(user_id, user_role):
+    data = request.get_json()
+    batch_id = data.get('batch_id')
+    items = data.get('items', [])
+    finalize_batch = data.get('finalize_batch', False)
+
+    try:
+        # Use filter_by to be safe with column names
+        batch = QCBatch.query.filter_by(id=batch_id).first()
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        # 1. Update items (Delete and Re-add)
+        QCBatchItem.query.filter_by(batch_id=batch_id).delete()
+        for item in items:
+            new_item = QCBatchItem(
+                batch_id=batch_id,
+                sku_id=int(item['sku_id']),
+                received_qty=int(item.get('qc_qty', 0)),
+                passed_qty=int(item.get('passed', 0)),
+                failed_qty=int(item.get('failed', 0)),
+                item_remarks=item.get('remarks', "")
+            )
+            db.session.add(new_item)
+
+        # 2. Logic: Handle Locking vs Drafting
+        if finalize_batch:
+            batch.status = "completed"
+            
+            # Get current time as datetime object
+            now_val = helpers.get_ist_now()
+            if isinstance(now_val, str):
+                now_dt = datetime.strptime(now_val.split('.')[0], '%Y-%m-%d %H:%M:%S')
+            else:
+                now_dt = now_val
+            
+            batch.end_time = now_dt
+
+            # Calculate Duration only if start_time exists
+            if batch.start_time:
+                st = batch.start_time
+                if isinstance(st, str):
+                    try:
+                        st = datetime.strptime(st.split('.')[0], '%Y-%m-%d %H:%M:%S')
+                    except:
+                        st = now_dt
+                
+                diff = batch.end_time - st
+                batch.duration_seconds = int(diff.total_seconds())
+        else:
+            # 🚀 Save Progress path: keep it editable
+            batch.status = "in_progress"
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Batch synced successfully"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc() # Check terminal for the exa
+
+
+
+@gate_entry_resource.route("/qc/delete-batch/<int:batch_id>", methods=["DELETE"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def delete_qc_batch(user_id,user_role, batch_id):
+    try:
+        batch = QCBatch.query.get(batch_id)
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        # Delete associated items first
+        QCBatchItem.query.filter_by(batch_id=batch_id).delete()
+        
+        # Delete the batch header
+        db.session.delete(batch)
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Batch deleted successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+    
+
+@gate_entry_resource.route("/qc/list-batches/<int:gate_entry_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def list_entry_batches(user_id, user_role, gate_entry_id):
+    try:
+        batches = (
+            QCBatch.query.filter_by(gate_entry_id=gate_entry_id)
+            .options(joinedload(QCBatch.items))
+            .order_by(QCBatch.created_at.desc())
+            .all()
+        )
+
+        result = []
+        for b in batches:
+            items_list = []
+            for i in b.items:
+                product = Product.query.get(i.sku_id)
+                items_list.append({
+                    "id": i.id,
+                    "sku_id": i.sku_id,
+                    "sku_code": product.sku if product else "N/A",
+                    "product_name": product.name if product else "Unknown",
+                    "image_url": product.image_url if product else None,
+                    "qc_qty": i.received_qty,
+                    "passed": i.passed_qty,
+                    "failed": i.failed_qty,
+                    "remarks": i.item_remarks or ""
+                })
+
+            result.append({
+                "id": b.id,
+                "batch_no": b.batch_no,
+                "status": b.status,
+                "duration_seconds": b.duration_seconds,
+                # 🚀 FIXED LINE BELOW
+                "formatted_duration": helpers.format_seconds_to_hms(b.duration_seconds) if hasattr(helpers, 'format_seconds_to_hms') else f"{b.duration_seconds // 60}m {b.duration_seconds % 60}s",
+                "items": items_list
+            })
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        # print traceback to see if anything else is breaking
+        import traceback
+        traceback.print_exc()
+        return APIResponse.respond({"message": str(e)}, 500)   
+    
+
+@gate_entry_resource.route("/qc/finalize-gate-entry/<int:gate_entry_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
+    try:
+        entry = GateEntry.query.get(gate_entry_id)
+        if not entry:
+            return APIResponse.respond({"message": "Entry not found"}, 404)
+
+        # 1. Logic check: Are all batches completed?
+        incomplete_batches = QCBatch.query.filter_by(
+            gate_entry_id=gate_entry_id, 
+            status="in_progress"
+        ).count()
+        
+        if incomplete_batches > 0:
+            return APIResponse.respond({"message": f"Please complete all {incomplete_batches} active batches first"}, 400)
+
+        # 2. Update Gate Entry Status
+        entry.qc_completed = True
+        entry.status = "pending_pb" # Optional: Update status to move it in the pipeline
+        entry.updated_by = user_id
+        
+        db.session.commit()
+        return APIResponse.respond({"message": "QC Finalized. Ready for Purchase Booking."}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)    

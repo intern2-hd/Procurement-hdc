@@ -86,6 +86,10 @@ class GateEntry(db.Model):
 
     is_challan_flow = db.Column(db.Boolean, default=False, nullable=True)
 
+    is_qc_required = db.Column(db.Boolean, default=True) 
+    
+    qc_completed = db.Column(db.Boolean, default=False)
+
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])
     updater = db.relationship("User", foreign_keys=[updated_by])
