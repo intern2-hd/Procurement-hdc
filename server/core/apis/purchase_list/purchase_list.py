@@ -7,7 +7,7 @@ from core import db
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs.response import APIResponse
-from core.libs.helpers import get_ist_now, get_ist_now_datetime
+from core.libs.helpers import get_ist_now, get_ist_now_datetime, get_ist_now_aware
 from core.models.purchase_list.purchase_list import (
     PurchaseList,
     PurchaseListItem,
@@ -201,19 +201,19 @@ def generate_token(user_id, user_role, id):
     token_entry = PurchaseListAccessToken.query.filter_by(purchase_list_id=id).first()
 
     # If a valid token exists, reuse it. Only regenerate if expired or missing.
-    if token_entry and token_entry.expires_at > get_ist_now_datetime():
+    if token_entry and token_entry.expires_at > get_ist_now_aware():
         # Valid token exists, we just use it
         pass
     elif token_entry:
         # Token exists but expired, renew it
         token_entry.token = str(uuid.uuid4())
-        token_entry.expires_at = get_ist_now_datetime() + timedelta(hours=72)
+        token_entry.expires_at = get_ist_now_aware() + timedelta(hours=72)
     else:
         # No token at all, create new
         token_entry = PurchaseListAccessToken(
             purchase_list_id=id,
             token=str(uuid.uuid4()),
-            expires_at=get_ist_now_datetime() + timedelta(hours=72),
+            expires_at=get_ist_now_aware() + timedelta(hours=72),
         )
         db.session.add(token_entry)
 
@@ -230,7 +230,7 @@ def generate_token(user_id, user_role, id):
 )
 def get_shopping_list(token):
     token_entry = PurchaseListAccessToken.query.filter_by(token=token).first()
-    if not token_entry or token_entry.expires_at < get_ist_now_datetime():
+    if not token_entry or token_entry.expires_at < get_ist_now_aware():
         return APIResponse.respond({"message": "Invalid or expired token"}, 401)
 
     purchase_list = PurchaseList.query.get(token_entry.purchase_list_id)
@@ -242,7 +242,7 @@ def get_shopping_list(token):
 )
 def record_transaction(token):
     token_entry = PurchaseListAccessToken.query.filter_by(token=token).first()
-    if not token_entry or token_entry.expires_at < get_ist_now_datetime():
+    if not token_entry or token_entry.expires_at < get_ist_now_aware():
         return APIResponse.respond({"message": "Invalid or expired token"}, 401)
 
     data = request.get_json()
@@ -266,7 +266,7 @@ def record_transaction(token):
             purchase_list_id=token_entry.purchase_list_id,
             vendor_id=vendor_id,
             is_professional_vendor=is_pro,
-            transaction_date=get_ist_now_datetime(),
+            transaction_date=get_ist_now_aware(),
         )
         db.session.add(transaction)
         db.session.flush()

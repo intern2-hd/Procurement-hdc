@@ -96,11 +96,23 @@ def get_today_date():
 
 
 def get_ist_now_datetime():
-    """Returns the current IST time as a datetime object for comparison."""
+    """Returns the current IST time as a NAIVE datetime object.
+    Use this for columns defined as db.DateTime() WITHOUT timezone=True
+    (e.g. PR, MR stage timestamps). Naive IST is stored as-is by PostgreSQL.
+    """
     india_timezone = pytz.timezone("Asia/Kolkata")
     ist_now = datetime.now(pytz.utc).astimezone(india_timezone)
-    # NOTE: Return the object itself, stripped of tzinfo so it is natively saved exactly as IST wall-clock time
     return ist_now.replace(tzinfo=None)
+
+
+def get_ist_now_aware():
+    """Returns the current IST time as a TIMEZONE-AWARE datetime object.
+    Use this for columns defined as db.DateTime(timezone=True)
+    (e.g. PurchaseListAccessToken.expires_at, Issue.created_at)
+    and for comparing with tz-aware values from such columns.
+    """
+    india_timezone = pytz.timezone("Asia/Kolkata")
+    return datetime.now(pytz.utc).astimezone(india_timezone)
 
 
 def get_utc_now():
