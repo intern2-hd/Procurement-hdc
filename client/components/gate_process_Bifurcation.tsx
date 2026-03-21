@@ -17,7 +17,7 @@ import { GateEntryPointService } from "@/middleware/services/procurement/gateEnt
 import { UsersService } from "@/middleware";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
 import { PurchaseListService } from "@/middleware/services/procurement/PurchaseListService";
-import { Loader2, Search, X, LockOpen, Check, Info, Badge } from "lucide-react"; // Import LockOpen for the change button
+import { Loader2, Search, X, LockOpen, Check, Info, Badge , ShieldCheck} from "lucide-react"; // Import LockOpen for the change button
 import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
@@ -31,6 +31,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@radix-ui/react-accordion";
+import QCBatchManager from "./Qc_Batch_Manager";
 
 // --- Custom Components for better UX (Unchanged) ---
 
@@ -518,6 +519,10 @@ export default function GateEntryBifurcation({ entry }) {
     entry?.purchase_list_id || null,
   );
 
+  const [isQcRequired, setIsQcRequired] = useState(entry?.is_qc_required ?? true);
+
+  
+
   // Submit loading
   const [submitLoading, setSubmitLoading] = useState(false);
 
@@ -751,6 +756,7 @@ export default function GateEntryBifurcation({ entry }) {
       is_physical_invoice_checked: isPhysicalVerified,
 
       is_grn_required: isGrnRequired,
+      is_qc_required: isQcRequired,
 
       remarks:
         processType === "purchase_goods" ||
@@ -879,48 +885,36 @@ export default function GateEntryBifurcation({ entry }) {
   ]);
 
   const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
-    const isInPoFlow =
-      processType === "purchase_goods" ||
-      processType === "job_work" ||
-      processType === "Service & Expense" ||
-      processType === "cash_purchase_unregistered";
-    const poSelected = Boolean(form.po_number);
-
-    if (!isInPoFlow || !poSelected || invoiceData.length === 0) {
-      return { targetInvoiceForPB: null, shouldShowPBUpload: false };
-    }
+    // ... (Keep your existing isInPoFlow and PoSelected logic) ...
 
     const allInvoices = [...newlyUploaded, ...previouslyUploaded];
 
-    const isInitialSubmission = !entry?.process_type;
-
-    // Find the first invoice that has a GRN but is missing the PB number/date
+    // Find the invoice that is ready for Booking
     const invoiceToProcess = allInvoices.find(
       (inv) =>
-        inv.gate_entry_id === entry.id && // Specifically linked to this Gate Entry
-        Boolean(inv.grn_number) && // GRN must be done (User 2 finished)
-        !inv.purchase_booking_number, // PB must be empty (User 3 needs to work)
+        inv.gate_entry_id === entry.id && 
+        Boolean(inv.grn_number) && 
+        !inv.purchase_booking_number
     );
 
-    console.log("invoice purchase booking section", invoiceToProcess);
+    console.log("Invoice to precoess pb and entry id", invoiceToProcess,entry.id)
 
-    // Show the PB component if there's an invoice needing PB, and the form is not locked.
-    const showPBUpload = Boolean(invoiceToProcess) && !isLocked && showPbUI;
+    // 🚀 NEW LOGIC: Determine if we are allowed to see the PB UI
+    // Scenario A: QC was required and it IS finished (qc_completed === true)
+    // Scenario B: QC was NEVER required (is_qc_required === false)
+    const isQcValidForBooking = entry?.is_qc_required === false || entry?.qc_completed === true;
+
+    const showPBUpload = 
+        Boolean(invoiceToProcess) && 
+        !isLocked && 
+        showPbUI && 
+        isQcValidForBooking; // 🚀 Only show if QC is finished or not needed
 
     return {
       targetInvoiceForPB: invoiceToProcess,
       shouldShowPBUpload: showPBUpload,
     };
-  }, [
-    processType,
-    form.po_number,
-    newlyUploaded,
-    previouslyUploaded,
-    isLocked,
-    invoiceData,
-    showPbUI,
-    entry.id,
-  ]);
+}, [processType, form.po_number, newlyUploaded, previouslyUploaded, isLocked, showPbUI, entry.id, entry?.is_qc_required, entry?.qc_completed]);
 
   const handleGrnSuccess = async (grnNumber) => {
     try {
@@ -982,6 +976,9 @@ export default function GateEntryBifurcation({ entry }) {
     ["processed", "pending_grn", "pending_pb", "completed", "grn_done"].includes(
       currentStatus,
     ) || isJobWorkOut;
+  
+    
+    
   // Show the section if a PO is selected and at least one invoice exists
   const hasInvoices =
     (newlyUploaded?.length || 0) + (previouslyUploaded?.length || 0) > 0;
@@ -992,9 +989,25 @@ export default function GateEntryBifurcation({ entry }) {
     form.po_number &&
     (hasInvoices || isJobWorkOut);
 
+
+
+  const shouldShowQCManager = useMemo(() => {
+  const isInPoFlow =
+    processType === "purchase_goods" ||
+    processType === "job_work" ||
+    processType === "cash_purchase_unregistered";
+
   return (
-    <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg max-w-lg mx-auto">
-      {/* HEADER */}
+    isInPoFlow && 
+    form.grn_number &&           // Step 1: GRN must be done
+    entry?.is_qc_required &&     // Step 2: DB flag must be true
+    !entry?.qc_completed &&      // Step 3: Not already finished
+    !isLocked                    // Step 4: Page not in Read-Only mode
+  );
+}, [processType, form.grn_number, entry, isLocked]);
+
+  return (
+<div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg w-full max-w-4xl mx-auto">      {/* HEADER */}
       <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg border dark:border-gray-700">
         <h2 className="text-xl font-bold text-gray-800 dark:text-gray-200">
           Gate Entry Bifurcation
@@ -1287,37 +1300,53 @@ export default function GateEntryBifurcation({ entry }) {
               <div className="flex flex-col gap-6">
                 {/* 1. PURCHASE BOOKING SECTION (Priority for User 3) */}
                 {shouldShowPBUpload && (
-                  <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
-                    <div className="flex justify-between items-center mb-4">
-                      <div className="flex items-center gap-2">
-                        <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
-                        <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
-                          Step 3: Purchase Booking Required
-                        </h4>
-                      </div>
-                      <button
-                        onClick={() => setShowPbUI(false)}
-                        className="p-1 hover:bg-blue-100 dark:hover:bg-blue-900 rounded-full transition-colors"
-                      >
-                        <X className="w-5 h-5 text-blue-600" />
-                      </button>
-                    </div>
+  <div className="space-y-6">
+    {/* 🚀 READ-ONLY QC SUMMARY (Visible to User 3) */}
+    {entry?.is_qc_required && entry?.qc_completed && (
+      <div className="bg-emerald-50/50 dark:bg-emerald-950/20 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-900 shadow-sm">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="text-emerald-600" size={20} />
+            <h4 className="font-bold text-emerald-900 dark:text-emerald-100 uppercase text-xs">
+              Quality Control Verified
+            </h4>
+          </div>
+          <span className="text-[10px] bg-emerald-600 text-white px-2 py-1 rounded-md font-bold uppercase">
+            QC Passed
+          </span>
+        </div>
+        
+        {/* We reuse your component but it will be locked because qc_completed is true */}
+        <QCBatchManager 
+          gateEntryId={entry.id}
+          poNumber={form.po_number}
+          onComplete={() => {}} // No action needed here as it's already done
+        />
+      </div>
+    )}
 
-                    <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-blue-100 dark:border-blue-900">
-                      <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
-                        Target File:{" "}
-                        <span className="font-bold">
-                          {targetInvoiceForPB?.file_name}
-                        </span>
-                      </p>
-                    </div>
+    {/* --- PURCHASE BOOKING BLOCK --- */}
+    <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
+      <div className="flex items-center gap-2 mb-4">
+        <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
+        <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
+          Step 3: Purchase Booking Required
+        </h4>
+      </div>
 
-                    <PurchaseBookingComponent
-                      invoiceData={targetInvoiceForPB}
-                      onPBSubmitSuccess={handlePbSucess}
-                    />
-                  </div>
-                )}
+      <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-blue-100">
+        <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
+          Target File: <span className="font-bold">{targetInvoiceForPB?.file_name}</span>
+        </p>
+      </div>
+
+      <PurchaseBookingComponent
+        invoiceData={targetInvoiceForPB}
+        onPBSubmitSuccess={handlePbSucess}
+      />
+    </div>
+  </div>
+)}
 
                 {/* 2. GRN UPLOAD SECTION (Priority for User 2) */}
                 {shouldShowGrnUpload && (
@@ -1354,6 +1383,27 @@ export default function GateEntryBifurcation({ entry }) {
                   </div>
                 )}
               </div>
+
+              {shouldShowQCManager && (
+    <div className="bg-emerald-50 dark:bg-emerald-950/40 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 shadow-sm">
+      <div className="flex items-center gap-2 mb-4">
+        <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+        <h4 className="font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-tight">
+          Step 2.5: Quality Control Batches
+        </h4>
+      </div>
+      
+      {/* This is your new isolated component */}
+      <QCBatchManager 
+        gateEntryId={entry.id}
+        poNumber={form.po_number}
+        onComplete={() => {
+          toast.success("QC Process Completed");
+          reload(); // This refreshes the entry data and hides this UI
+        }}
+      />
+    </div>
+  )}
 
               {/* --- INVOICE LIST SECTION --- */}
               {/* We show this only if we aren't "forced" into an upload UI,
@@ -1419,60 +1469,60 @@ export default function GateEntryBifurcation({ entry }) {
         >
           {isAlreadyVerified ? (
             <div className="flex items-center gap-3 text-green-700 dark:text-green-300 font-semibold">
-              {/* Existing Verified UI */}✅ Invoice Already Verified
+              ✅ Invoice Already Verified
             </div>
           ) : (
             <div className="space-y-5">
-              {/* ✅ Physical Invoice Checkbox */}
+              {/* 1. Physical Invoice Checkbox */}
               <div className="flex items-center gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-orange-300">
                 <Checkbox
                   id="physical-check"
                   checked={isPhysicalVerified}
-                  onCheckedChange={(checked) => setIsPhysicalVerified(checked)}
-                  className="
-              h-6 w-6
-              border-2 border-orange-600
-              data-[state=checked]:bg-orange-600
-              data-[state=checked]:text-white
-            "
+                  onCheckedChange={(checked) => setIsPhysicalVerified(checked as boolean)}
+                  className="h-6 w-6 border-2 border-orange-600 data-[state=checked]:bg-orange-600 data-[state=checked]:text-white"
                 />
-                <label
-                  htmlFor="physical-check"
-                  className="text-sm font-bold text-orange-900 dark:text-orange-200 cursor-pointer uppercase"
-                >
+                <label htmlFor="physical-check" className="text-sm font-bold text-orange-900 dark:text-orange-200 cursor-pointer uppercase">
                   Physical Invoice Received
                 </label>
               </div>
 
-              {/* ✅ GRN Required Checkbox */}
+              {/* 2. GRN Required Checkbox */}
               <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
                 <Checkbox
                   id="grn-required-check"
                   checked={isGrnRequired}
-                  onCheckedChange={(checked) => setIsGrnRequired(checked)}
-                  className="
-              h-6 w-6
-              border-2 border-gray-600
-              data-[state=checked]:bg-gray-800
-              data-[state=checked]:text-white
-            "
+                  onCheckedChange={(checked) => setIsGrnRequired(checked as boolean)}
+                  className="h-6 w-6 border-2 border-gray-600 data-[state=checked]:bg-gray-800 data-[state=checked]:text-white"
                 />
                 <div className="space-y-1">
-                  <label
-                    htmlFor="grn-required-check"
-                    className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
-                  >
+                  <label htmlFor="grn-required-check" className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase">
                     GRN Required?
                   </label>
                   <p className="text-xs text-gray-600 dark:text-gray-400">
-                    {isGrnRequired
-                      ? "Entry will move to GRN Pending flow"
-                      : "GRN will be skipped (Direct Booking / Sample)"}
+                    {isGrnRequired ? "Entry will move to GRN Pending flow" : "GRN will be skipped"}
                   </p>
                 </div>
               </div>
 
-              {/* ✅ Action Button */}
+              {/* 3. ✅ QC Required Checkbox */}
+              <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
+          <Checkbox
+            id="qc-required-check"
+            checked={isQcRequired}
+            onCheckedChange={(checked) => setIsQcRequired(checked as boolean)}
+            className="h-6 w-6 border-2 border-emerald-600 data-[state=checked]:bg-emerald-600 data-[state=checked]:text-white"
+          />
+          <div className="space-y-1">
+            <label htmlFor="qc-required-check" className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase">
+              Quality Control Required?
+            </label>
+            <p className="text-xs text-gray-600 dark:text-gray-400">
+              {isQcRequired ? "Move to QC Batch Manager after GRN" : "Skip QC flow"}
+            </p>
+          </div>
+        </div>
+
+              {/* 4. Action Button */}
               <Button
                 size="sm"
                 className="w-full h-11 bg-orange-600 hover:bg-orange-700 text-white font-bold tracking-wide"

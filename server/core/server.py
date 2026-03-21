@@ -39,6 +39,8 @@ from core.models.Worker.ProductionTask import ProductionTask
 from core.models.Worker.TaskSession import TaskSession
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 from core.models.Worker.ProductionRemarks import ProductionRemark
+from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+
 
 
 # Register all routes

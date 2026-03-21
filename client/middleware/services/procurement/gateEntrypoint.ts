@@ -44,6 +44,20 @@ public static getGateEntryByInvoiceUpload(page: number, limit: number): Cancelab
     },
   });
 }
+
+public static getGateEntryByQCPending(page: number, limit: number): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/procurement/gate-entry/list/qc-pending",
+    query: {
+      page,
+      limit,
+    },
+    errors: {
+      500: "Internal Server Error",
+    },
+  });
+}
 public static getGateEntryByChallanUpload(page:number,limit:number):CancelablePromise<any>{
     return __request(OpenAPI,{
       method:"GET",
@@ -150,4 +164,112 @@ public static updateGateEntryRemarks(id: number, remarks: string): CancelablePro
     });
 }
 
+/**
+     * Fetches SLA performance data for gate entries, including
+     * digitization, GRN, and Purchase Booking timestamps.
+     * @returns CancelablePromise<any>
+     */
+    public static getGateEntrySlaReport(): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/procurement/gate-entry/admin/gate-entry-sla",
+            errors: {
+                403: "Forbidden",
+                500: "Internal Server Error",
+            },
+        });
+    }
+    public static getPoSkusForQc(poNumber: string): CancelablePromise<any>{
+       return __request(OpenAPI,{
+        method:"GET",
+        url:`/procurement/gate-entry/qc/get-po-skus/${poNumber}`,
+        errors:{
+            404:"PO not found",
+            500:"Internal Server Error",
+        },
+       })
+    }
+
+   
+    /**
+     * Creates a new QC Batch and starts the performance timer.
+     * @param data Object containing gate_entry_id and batch_no
+     */
+    public static createQcBatch(data: { gate_entry_id: number; batch_no: string }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/procurement/gate-entry/qc/create-batch",
+            body: data,
+            errors: {
+                400: "Invalid data provided",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    /**
+     * Saves the QC results (passed/failed quantities) for a specific batch.
+     * @param data Object containing batch_id and array of items
+     */
+    public static saveBatchItems(data: { 
+        batch_id: number; 
+        items: Array<{
+            sku_id: number; 
+            qc_qty: number; 
+            passed: number; 
+            failed: number; 
+            remarks: string;
+        }> 
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/procurement/gate-entry/qc/save-batch-items",
+            body: data,
+            errors: {
+                404: "Batch not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    /**
+     * Deletes a QC Batch and its associated SKU results.
+     * @param batchId The primary key ID of the batch
+     */
+    public static deleteQcBatch(batchId: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "DELETE",
+            url: `/procurement/gate-entry/qc/delete-batch/${batchId}`,
+            errors: {
+                404: "Batch not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    /**
+     * Lists all existing QC batches for a specific Gate Entry.
+     * @param gateEntryId The ID of the Gate Entry
+     */
+    public static listEntryBatches(gateEntryId: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/procurement/gate-entry/qc/list-batches/${gateEntryId}`,
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static QcFinialedBatches(gateEntryId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST", // 🚀 CHANGE THIS FROM "GET" TO "POST"
+        url: `/procurement/gate-entry/qc/finalize-gate-entry/${gateEntryId}`,
+        errors: {
+            400: "Incomplete Batches",
+            404: "Not Found",
+            500: "Internal Server Error",
+        },
+    });
+}
 }

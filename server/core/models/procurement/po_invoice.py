@@ -51,6 +51,9 @@ class PoInvoice(db.Model):
 
     gate_entry = db.relationship("GateEntry",backref="po_invoices")
 
+    debit_note_number = db.Column(db.String(100), nullable=True)
+    debit_note_date = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now, nullable=True)
+
 
     # new  back Refernce to the Users table
 
