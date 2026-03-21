@@ -11,7 +11,7 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs.helpers import (
     get_ist_now,
-    get_ist_now_datetime,
+    get_ist_now_aware,
     send_email,
     get_today_date,
     send_warehouse_email,
@@ -32,7 +32,7 @@ MAX_IDLE_SECONDS = 600  # 10 minutes
 
 
 def record_activity(reference_id, activity_type):
-    now = get_ist_now_datetime()
+    now = get_ist_now_aware()
     log = WarehouseActivityLog.query.filter_by(
         reference_id=str(reference_id), activity_type=activity_type
     ).first()
@@ -48,30 +48,20 @@ def record_activity(reference_id, activity_type):
         db.session.add(log)
     else:
         if log.last_action_at:
-            last_action_naive = (
-                log.last_action_at.replace(tzinfo=None)
-                if log.last_action_at.tzinfo
-                else log.last_action_at
-            )
-            gap = (now - last_action_naive).total_seconds()
+            gap = (now - log.last_action_at).total_seconds()
             if gap > MAX_IDLE_SECONDS:
                 log.break_duration += int(gap)
         log.last_action_at = now
 
 
 def finalize_activity(reference_id, activity_type):
-    now = get_ist_now_datetime()
+    now = get_ist_now_aware()
     log = WarehouseActivityLog.query.filter_by(
         reference_id=str(reference_id), activity_type=activity_type
     ).first()
     if log and not log.end_time:
         if log.last_action_at:
-            last_action_naive = (
-                log.last_action_at.replace(tzinfo=None)
-                if log.last_action_at.tzinfo
-                else log.last_action_at
-            )
-            gap = (now - last_action_naive).total_seconds()
+            gap = (now - log.last_action_at).total_seconds()
             if gap > MAX_IDLE_SECONDS:
                 log.break_duration += int(gap)
         log.end_time = now

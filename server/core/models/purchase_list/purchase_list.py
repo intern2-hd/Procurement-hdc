@@ -24,7 +24,7 @@ class ProfessionalVendor(db.Model):
     shop_name = db.Column(db.String(255), nullable=True)
     phone_number = db.Column(db.String(100), nullable=True)
     created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_datetime
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
     )
 
 
@@ -47,12 +47,12 @@ class PurchaseList(db.Model):
     approved_by_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
     created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_datetime
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
     )
     updated_at = db.Column(
         db.DateTime(timezone=True),
-        default=helpers.get_ist_now_datetime,
-        onupdate=helpers.get_ist_now_datetime,
+        default=helpers.get_ist_now_aware,
+        onupdate=helpers.get_ist_now_aware,
     )
 
     # Relationships
@@ -97,7 +97,7 @@ class PurchaseListAccessToken(db.Model):
     )
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
     created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_datetime
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
     )
 
 
@@ -117,10 +117,10 @@ class PurchaseListTransaction(db.Model):
     is_professional_vendor = db.Column(db.Boolean, default=False, nullable=False)
 
     transaction_date = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_datetime
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
     )
     created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_datetime
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
     )
 
     details = db.relationship(

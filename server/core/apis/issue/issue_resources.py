@@ -12,7 +12,7 @@ from sqlalchemy import func, case
 import os
 from datetime import timedelta
 from flask_mail import Message
-from core.libs.helpers import get_ist_now_datetime, setup_mail
+from core.libs.helpers import get_ist_now_aware, setup_mail
 
 issue_resources = Blueprint("issue_resources", __name__)
 
@@ -42,7 +42,7 @@ def send_issues_digest_api():
     Table 2: Resolved issues in last 7 days.
     """
     try:
-        now = get_ist_now_datetime()
+        now = get_ist_now_aware()
         seven_days_ago = now - timedelta(days=7)
 
         # 1. Fetch Data
@@ -308,7 +308,7 @@ def get_issue_stats(user_id, user_role):
         ).count()
 
         # 2. Advanced Metrics (Velocity & Trends)
-        now = get_ist_now_datetime()
+        now = get_ist_now_aware()
         thirty_days_ago = now - timedelta(days=30)
 
         # Calculate Average Resolution Time (Velocity)
@@ -379,9 +379,9 @@ def create_issue(user_id, user_role):
         return APIResponse.respond({"error": "Missing required fields"}, 400)
 
     try:
-        from core.libs.helpers import get_ist_now_datetime
+        from core.libs.helpers import get_ist_now_aware
 
-        now_dt = get_ist_now_datetime()
+        now_dt = get_ist_now_aware()
 
         # Check for existing open issue of same type+ref
         existing = (
@@ -489,9 +489,9 @@ def batch_update_issues(user_id, user_role):
 
 def _execute_sync():
     try:
-        from core.libs.helpers import get_ist_now_datetime
+        from core.libs.helpers import get_ist_now_aware
 
-        now_dt = get_ist_now_datetime()
+        now_dt = get_ist_now_aware()
 
         from datetime import timedelta
 
