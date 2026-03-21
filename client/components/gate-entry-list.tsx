@@ -21,6 +21,8 @@ import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogFooter, DialogHeader } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
+// 🆕 Added Activity Icon
+import { Activity } from "lucide-react";
 
 type GateEntry = {
   id: number;
@@ -36,6 +38,13 @@ type GateEntry = {
   document_remarks?: string;
   process_type?: string;
   purchase_booking_number?: string | null;
+  timing?: {
+    identification: string;
+    grn: string;
+    qc: string;
+    booking: string;
+  };
+
 };
 
 export default function GateEntryList({
@@ -55,6 +64,7 @@ export default function GateEntryList({
   activeTab?:
     | "pending"
     | "invoice-uploaded"
+    | "QC Pending"
     | "challan-uploaded"
     | "grn-uploaded"
     | "closed";
@@ -62,6 +72,7 @@ export default function GateEntryList({
     tab:
       | "pending"
       | "invoice-uploaded"
+      | "QC Pending"
       | "challan-uploaded"
       | "grn-uploaded"
       | "closed",
@@ -72,6 +83,8 @@ export default function GateEntryList({
   reload?: () => void;
 }) {
   const router = useRouter();
+
+  const [viewMode, setViewMode] = useState<"list" | "sla">("list");
 
   // 🔎 SEARCH TEXT
   const [searchText, setSearchText] = useState("");
@@ -169,7 +182,7 @@ export default function GateEntryList({
     pbNumber && String(pbNumber).trim() !== "" ? "✔" : "✖";
 
   // number of table columns (keep in sync)
-  const COLUMN_COUNT = 11;
+  const COLUMN_COUNT = 12;
 
   return (
     <div className="p-4 sm:p-6">
@@ -182,7 +195,17 @@ export default function GateEntryList({
           </p>
         </div>
 
-        <div className="flex gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+          {/* 🚀 NEW: SLA OVERVIEW BUTTON */}
+          <Button
+            variant="secondary"
+            className="w-full sm:w-auto bg-slate-100 text-slate-900 hover:bg-slate-200 font-semibold"
+            onClick={() => router.push("/procurement/process/SlaOverview/")}
+          >
+            <Activity className="mr-2 h-4 w-4 text-blue-600" />
+            SLA Overview
+          </Button>
+
           <Button
             className="w-full sm:w-auto"
             onClick={() => router.push("/procurement/add-gate-entry")}
@@ -219,13 +242,22 @@ export default function GateEntryList({
           GRN Pending ({activeTab === "invoice-uploaded" ? total_count : ""})
         </Button>
         <Button
+          variant={activeTab === "QC Pending" ? "default" : "outline"}
+          onClick={() => {
+            setActiveTab("QC Pending");
+            setPage(1);
+          }}
+        >
+           QC Pending ({activeTab === "QC Pending" ? total_count : ""})
+        </Button>
+        <Button
           variant={activeTab === "challan-uploaded" ? "default" : "outline"}
           onClick={() => {
             setActiveTab("challan-uploaded");
             setPage(1);
           }}
         >
-          Challan Pending ({activeTab === "challan-uploaded" ? total_count : ""})
+          Invoice Pending ({activeTab === "challan-uploaded" ? total_count : ""})
         </Button>
 
         <Button
@@ -286,6 +318,7 @@ export default function GateEntryList({
 
               <TableHead>Invoice Status</TableHead>
               <TableHead>GRN Status</TableHead>
+              <TableHead>QC Status </TableHead>
               <TableHead>PB Status</TableHead>
               <TableHead>Remarks</TableHead>
             </TableRow>
@@ -319,51 +352,67 @@ export default function GateEntryList({
                     <TableCell>{e.no_of_packets ?? "—"}</TableCell>
                     <TableCell>{e.bill_no || "—"}</TableCell>
 
-                    <TableCell
-                      title={e.po_number ? "PO uploaded" : "PO not uploaded"}
-                    >
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          e.po_number
-                            ? "bg-green-100 text-green-800"
-                            : "bg-red-100 text-red-800"
-                        }`}
-                      >
-                        {poUploadedIndicator(e.po_number)}
-                      </span>
-                    </TableCell>
+                    {/* 1. Invoice/PO Status */}
+<TableCell title={e.po_number ? "PO uploaded" : "PO not uploaded"}>
+  <div className="flex flex-col items-center gap-1">
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+      e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+    }`}>
+      {poUploadedIndicator(e.po_number)}
+    </span>
+    <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 rounded">
+      {e.timing?.identification}
+    </span>
+  </div>
+</TableCell>
 
-                    <TableCell
-                      title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}
-                    >
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          e.grn_number
-                            ? "bg-green-100 text-green-800"
-                            : "bg-red-100 text-red-800"
-                        }`}
-                      >
-                        {grnUploadedIndicator(e.grn_number)}
-                      </span>
-                    </TableCell>
+{/* 2. GRN Status */}
+<TableCell title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}>
+  <div className="flex flex-col items-center gap-1">
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+      e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+    }`}>
+      {grnUploadedIndicator(e.grn_number)}
+    </span>
+    <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 rounded">
+      {e.timing?.grn}
+    </span>
+  </div>
+</TableCell>
 
-                    <TableCell
-                      title={
-                        e.puchase_booking_number
-                          ? "GRN uploaded"
-                          : "GRN not uploaded"
-                      }
-                    >
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          e.purchase_booking_number
-                            ? "bg-green-100 text-green-800"
-                            : "bg-red-100 text-red-800"
-                        }`}
-                      >
-                        {pbUploadedIndicator(e.grn_number)}
-                      </span>
-                    </TableCell>
+{/* 3. QC Status (New) */}
+<TableCell title={e.qc_completed ? "QC Completed" : "QC Pending"}>
+  <div className="flex flex-col items-center gap-1">
+    {!e.is_qc_required ? (
+      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Skipped</span>
+    ) : (
+      <>
+        <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+          e.qc_completed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+        }`}>
+          {e.qc_completed ? "✔" : "✖"}
+        </span>
+        <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 rounded">
+          {e.timing?.qc}
+        </span>
+      </>
+    )}
+  </div>
+</TableCell>
+
+{/* 4. PB Status */}
+<TableCell title={e.purchase_booking_number ? "PB uploaded" : "PB not uploaded"}>
+  <div className="flex flex-col items-center gap-1">
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+      e.purchase_booking_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+    }`}>
+      {pbUploadedIndicator(e.purchase_booking_number)}
+    </span>
+    <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 rounded">
+      {e.timing?.booking}
+    </span>
+  </div>
+</TableCell>
 
                     <TableCell 
         className="max-w-[240px] truncate text-blue-600 hover:underline cursor-pointer"

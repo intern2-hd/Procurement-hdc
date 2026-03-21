@@ -288,8 +288,9 @@ def get_po_invoice(order_number):
 @check_jwt
 @role_required([1, 2, 4, 7])
 def update_po_invoice(user_id, user_role, invoice_id):
-    """Update GRN, Purchase Booking, and Remarks details for an invoice"""
+    """Update GRN, Purchase Booking, Debit Note, and Remarks details for an invoice"""
     try:
+        from datetime import datetime
         data = request.json
         invoice = PoInvoice.query.get(invoice_id)
 
@@ -300,10 +301,7 @@ def update_po_invoice(user_id, user_role, invoice_id):
         new_grn_number = data.get("grn_number")
         if new_grn_number and new_grn_number != invoice.grn_number:
             invoice.grn_number = new_grn_number
-            # Only set date if it wasn't set before
             if not invoice.grn_date:
-                from datetime import datetime
-
                 invoice.grn_date = datetime.utcnow()
                 invoice.grn_uploaded_by = user_id
 
@@ -323,16 +321,21 @@ def update_po_invoice(user_id, user_role, invoice_id):
         if new_pb_number and new_pb_number != invoice.purchase_booking_number:
             invoice.purchase_booking_number = new_pb_number
             if not invoice.purchase_booking_date:
-                from datetime import datetime
-
                 invoice.purchase_booking_date = datetime.utcnow()
                 invoice.purchase_booking_uploaded_by = user_id
 
+        # === 🚀 Debit Note Number & Date (NEW) ===
+        new_dn_number = data.get("debit_note_number")
+        if new_dn_number and new_dn_number != invoice.debit_note_number:
+            invoice.debit_note_number = new_dn_number
+            # We set the date only if it wasn't already set
+            if not invoice.debit_note_date:
+                invoice.debit_note_date = datetime.utcnow()
+        
         # === Remarks ===
         new_remarks = data.get("remarks")
         if new_remarks is not None and new_remarks != invoice.remarks:
             invoice.remarks = new_remarks
-            # remarks changes will be tracked automatically via updated_at column (if you set it in model)
 
         db.session.commit()
 
@@ -341,18 +344,14 @@ def update_po_invoice(user_id, user_role, invoice_id):
                 "invoice_id": invoice.id,
                 "order_number": invoice.order_number,
                 "file_name": invoice.file_name,
-                "file_url": invoice.file_url,
-                "download_url": invoice.download_url,
                 "grn_number": invoice.grn_number,
                 "grn_date": str(invoice.grn_date) if invoice.grn_date else None,
                 "purchase_booking_number": invoice.purchase_booking_number,
-                "purchase_booking_date": (
-                    str(invoice.purchase_booking_date)
-                    if invoice.purchase_booking_date
-                    else None
-                ),
+                "purchase_booking_date": str(invoice.purchase_booking_date) if invoice.purchase_booking_date else None,
+                # 🚀 Return Debit Note info in response
+                "debit_note_number": invoice.debit_note_number,
+                "debit_note_date": str(invoice.debit_note_date) if invoice.debit_note_date else None,
                 "remarks": invoice.remarks,
-                "created_at": str(invoice.created_at) if invoice.created_at else None,
                 "updated_at": str(invoice.updated_at) if invoice.updated_at else None,
             },
             200,

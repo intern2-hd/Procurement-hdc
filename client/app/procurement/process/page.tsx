@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation"; // 🚀 Add this
 import dynamic from "next/dynamic";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
@@ -9,29 +10,36 @@ const GateEntryList = dynamic(() => import("@/components/gate-entry-list"), { ss
 type TabType =
   | "pending"
   | "invoice-uploaded"
+  | "QC Pending"
   | "challan-uploaded"
   | "grn-uploaded"
   | "closed";
 
 export default function GateEntryPage() {
+  const searchParams = useSearchParams();
+  const initialTab = (searchParams.get("tab") as TabType) || "pending"; // 🚀 Read from URL
+
   const [entries, setEntries] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-
   const [page, setPage] = useState<number>(1);
   const limit = 20;
-
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
 
-  const [activeTab, setActiveTab] = useState<TabType>("pending");
+  // Set initial state from URL param
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
 
-  // -----------------------------
-  // Fetch entries
-  // -----------------------------
+  // 🚀 Optional: Sync activeTab state if URL changes (useful for browser back/forward)
+  useEffect(() => {
+    const tabFromUrl = searchParams.get("tab") as TabType;
+    if (tabFromUrl && tabFromUrl !== activeTab) {
+      setActiveTab(tabFromUrl);
+    }
+  }, [searchParams]);
+
   const loadGateEntries = async () => {
     try {
       setIsLoading(true);
-
       let data;
       switch (activeTab) {
         case "pending":
@@ -40,6 +48,9 @@ export default function GateEntryPage() {
         case "invoice-uploaded":
           data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
           break;
+        case "QC Pending":
+          data = await GateEntryPointService.getGateEntryByQCPending(page, limit);
+          break;  
         case "challan-uploaded":
           data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
           break;
@@ -67,7 +78,6 @@ export default function GateEntryPage() {
     loadGateEntries();
   }, [page, activeTab]);
 
-  // Reset page when tab changes
   useEffect(() => {
     setPage(1);
   }, [activeTab]);
