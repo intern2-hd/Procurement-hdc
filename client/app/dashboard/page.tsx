@@ -3,7 +3,13 @@
 import { useEffect, useState, useMemo } from "react";
 import { DashboardQuadrantCard } from "@/components/ui/DashboardQuadrantCard";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Package, DollarSign, ShieldCheck, Users } from "lucide-react";
+import {
+  Package,
+  DollarSign,
+  ShieldCheck,
+  Users,
+  ShoppingCart,
+} from "lucide-react";
 import { DashboardService } from "@/middleware";
 import useStore from "@/stores/authStore";
 import { dashboardCardsConfig } from "@/config/permissions";

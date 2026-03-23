@@ -414,4 +414,18 @@ export class DashboardService {
       },
     });
   }
+
+  public static getProcurementDecisionMaking(
+    start_date?: string,
+    end_date?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/dashboard/decision-making",
+      query: {
+        start_date: start_date,
+        end_date: end_date,
+      },
+    });
+  }
 }

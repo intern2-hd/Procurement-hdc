@@ -5,6 +5,8 @@ from core.models.procurement.pr import PR
 from core.models.procurement.rfq import RFQ
 from core.models.procurement.mr import MR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+from core.models.procurement.gate_entry_point import GateEntry
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.models.user.user import User
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
@@ -417,6 +419,840 @@ def get_procurement_overview(user_id, user_role):
             },
             200,
         )
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+@procurement_dashboard_bp.route("/decision-making", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def get_procurement_decision_making(user_id, user_role):
+    try:
+        end_date_str = request.args.get("end_date")
+        start_date_str = request.args.get("start_date")
+
+        end_date = (
+            datetime.datetime.strptime(end_date_str, "%Y-%m-%d")
+            if end_date_str
+            else datetime.datetime.now()
+        )
+        if start_date_str:
+            start_date = datetime.datetime.strptime(start_date_str, "%Y-%m-%d")
+        else:
+            start_date = end_date - datetime.timedelta(days=30)
+
+        start_dt = start_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_dt = end_date.replace(hour=23, minute=59, second=59, microsecond=999999)
+        today_start = datetime.datetime.now().replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+
+        # -------------------------------------------------------------
+        # 1. PR to PO Metrics
+        # -------------------------------------------------------------
+        prs_raised = (
+            db.session.query(PR)
+            .filter(PR.created_at >= start_dt, PR.created_at <= end_dt)
+            .all()
+        )
+        raised_count = len(prs_raised)
+        raised_ids = [p.id for p in prs_raised]
+
+        closed_cohort_count = 0
+        total_still_open = sum(1 for p in prs_raised if p.is_new)
+        pr_overall_seconds = []
+
+        pr_within_sla_seconds = []
+        pr_crossed_sla_seconds = []
+        within_sla_count = 0
+        crossed_sla_count = 0
+
+        stage_times_overall = defaultdict(list)
+        stage_times_within_sla = defaultdict(list)
+        stage_times_crossed_sla = defaultdict(list)
+
+        max_time_pr_overall = None
+        max_time_overall_sec = -1
+        max_time_pr_within = None
+        max_time_within_sec = -1
+        max_time_pr_crossed = None
+        max_time_crossed_sec = -1
+
+        stage_all_times = defaultdict(list)
+        stage_configs = [
+            ("PR Create to PR Review", "created_at", "pr_reviewed_at"),
+            ("PR Review to PR Approve", "pr_reviewed_at", "pr_approved_at"),
+            ("PR Approve to RFQ Raise", "pr_approved_at", "rfq_raised_at"),
+            ("RFQ Raise to PO Raise", "rfq_raised_at", "po_raised_at"),
+            ("PO Raise to PO Request Review", "po_raised_at", "po_req_reviewed_at"),
+            ("PO Request Review to PO Create", "po_req_reviewed_at", "po_created_at"),
+            ("PO Create to PO Review", "po_created_at", "po_reviewed_at"),
+            ("PO Review to PO Approve", "po_reviewed_at", "po_approved_at"),
+            ("PO Approve to PO Release", "po_approved_at", "po_released_at"),
+        ]
+
+        if raised_ids:
+            # Need complete PR lifecycle to calculate staged SLA & bottlenecks
+            bifurcations = SkuPRBifurcation.query.filter(
+                SkuPRBifurcation.prid.in_(raised_ids)
+            ).all()
+            bifs_by_pr = defaultdict(list)
+            for b in bifurcations:
+                bifs_by_pr[b.prid].append(b)
+
+            rfq_ids = list(set(b.rfqid for b in bifurcations if b.rfqid))
+            mr_ids = list(set(b.mrid for b in bifurcations if b.mrid))
+
+            rfqs = (
+                {r.id: r for r in RFQ.query.filter(RFQ.id.in_(rfq_ids)).all()}
+                if rfq_ids
+                else {}
+            )
+            mrs = (
+                {m.id: m for m in MR.query.filter(MR.id.in_(mr_ids)).all()}
+                if mr_ids
+                else {}
+            )
+
+            for pid in raised_ids:
+                pr = next((p for p in prs_raised if p.id == pid), None)
+                if not pr:
+                    continue
+                pr_bifs = bifs_by_pr[pid]
+
+                # PR is closed if EVERY SKU has a released PO
+                is_closed = False
+                if pr_bifs:
+                    total_skus = len(pr_bifs)
+                    released_skus = sum(
+                        1 for b in pr_bifs if b.mrid in mrs and mrs[b.mrid].po_drive_id
+                    )
+                    is_closed = total_skus == released_skus and total_skus > 0
+
+                if is_closed:
+                    closed_cohort_count += 1
+
+                pr_rfqs = sorted(
+                    [rfqs[b.rfqid] for b in pr_bifs if b.rfqid in rfqs],
+                    key=lambda x: x.created_at,
+                )
+                pr_mrs = sorted(
+                    [mrs[b.mrid] for b in pr_bifs if b.mrid in mrs],
+                    key=lambda x: x.created_at,
+                )
+                first_rfq = pr_rfqs[0] if pr_rfqs else None
+                first_mr = pr_mrs[0] if pr_mrs else None
+
+                lifecycle = {
+                    "created_at": pr.created_at,
+                    "pr_reviewed_at": pr.pr_reviewed_date,
+                    "pr_approved_at": pr.pr_approved_date,
+                    "rfq_raised_at": first_rfq.created_at if first_rfq else None,
+                    "po_raised_at": first_mr.created_at if first_mr else None,
+                    "po_req_reviewed_at": first_mr.mr_review_date if first_mr else None,
+                    "po_created_at": first_mr.po_created_date if first_mr else None,
+                    "po_reviewed_at": first_mr.po_review_date if first_mr else None,
+                    "po_approved_at": first_mr.po_approved_date if first_mr else None,
+                    "po_released_at": first_mr.po_released_date if first_mr else None,
+                }
+
+                pr_stage_diffs = {}
+                for label, ks, ke in stage_configs:
+                    ts, te = lifecycle.get(ks), lifecycle.get(ke)
+                    if ts and te:
+                        s_diff = (te - ts).total_seconds()
+                        if s_diff >= 0:
+                            pr_stage_diffs[label] = s_diff
+                            stage_times_overall[label].append(s_diff)
+
+                s, e = lifecycle["created_at"], lifecycle["po_released_at"]
+                if s and e:
+                    diff = (e - s).total_seconds()
+                    if diff >= 0:
+                        pr_overall_seconds.append(diff)
+
+                        # Max overall time update
+                        if diff > max_time_overall_sec:
+                            max_time_overall_sec = diff
+                            max_s_name = "N/A"
+                            max_s_sec = -1
+                            for label, sd in pr_stage_diffs.items():
+                                if sd > max_s_sec:
+                                    max_s_sec = sd
+                                    max_s_name = label
+                            max_time_pr_overall = {
+                                "pr_id": pr.id,
+                                "total_time": format_delta(
+                                    datetime.timedelta(seconds=diff)
+                                ),
+                                "worst_stage": max_s_name,
+                                "worst_stage_time": (
+                                    format_delta(datetime.timedelta(seconds=max_s_sec))
+                                    if max_s_sec >= 0
+                                    else "N/A"
+                                ),
+                            }
+
+                        if diff <= (48 * 3600):
+                            within_sla_count += 1
+                            pr_within_sla_seconds.append(diff)
+                            for label, sd in pr_stage_diffs.items():
+                                stage_times_within_sla[label].append(sd)
+
+                            if diff > max_time_within_sec:
+                                max_time_within_sec = diff
+                                max_s_name = "N/A"
+                                max_s_sec = -1
+                                for label, sd in pr_stage_diffs.items():
+                                    if sd > max_s_sec:
+                                        max_s_sec = sd
+                                        max_s_name = label
+                                max_time_pr_within = {
+                                    "pr_id": pr.id,
+                                    "total_time": format_delta(
+                                        datetime.timedelta(seconds=diff)
+                                    ),
+                                    "worst_stage": max_s_name,
+                                    "worst_stage_time": (
+                                        format_delta(
+                                            datetime.timedelta(seconds=max_s_sec)
+                                        )
+                                        if max_s_sec >= 0
+                                        else "N/A"
+                                    ),
+                                }
+                        else:
+                            crossed_sla_count += 1
+                            pr_crossed_sla_seconds.append(diff)
+                            for label, sd in pr_stage_diffs.items():
+                                stage_times_crossed_sla[label].append(sd)
+
+                            if diff > max_time_crossed_sec:
+                                max_time_crossed_sec = diff
+                                max_s_name = "N/A"
+                                max_s_sec = -1
+                                for label, sd in pr_stage_diffs.items():
+                                    if sd > max_s_sec:
+                                        max_s_sec = sd
+                                        max_s_name = label
+                                max_time_pr_crossed = {
+                                    "pr_id": pr.id,
+                                    "total_time": format_delta(
+                                        datetime.timedelta(seconds=diff)
+                                    ),
+                                    "worst_stage": max_s_name,
+                                    "worst_stage_time": (
+                                        format_delta(
+                                            datetime.timedelta(seconds=max_s_sec)
+                                        )
+                                        if max_s_sec >= 0
+                                        else "N/A"
+                                    ),
+                                }
+
+        def get_worst(st_times):
+            w_metrics = None
+            w_time = -1
+            for l, tms in st_times.items():
+                if tms:
+                    avg = sum(tms) / len(tms)
+                    if avg > w_time:
+                        w_time = avg
+                        w_metrics = {
+                            "stage_name": l,
+                            "avg_time": format_delta(datetime.timedelta(seconds=avg)),
+                            "min_time": format_delta(
+                                datetime.timedelta(seconds=min(tms))
+                            ),
+                            "max_time": format_delta(
+                                datetime.timedelta(seconds=max(tms))
+                            ),
+                            "count": len(tms),
+                        }
+            return w_metrics
+
+        pr_metrics = {
+            "raised": raised_count,
+            "closed": closed_cohort_count,
+            "pending": total_still_open,
+            "overall": {
+                "avg_time": (
+                    format_delta(
+                        datetime.timedelta(
+                            seconds=sum(pr_overall_seconds) / len(pr_overall_seconds)
+                        )
+                    )
+                    if pr_overall_seconds
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(datetime.timedelta(seconds=min(pr_overall_seconds)))
+                    if pr_overall_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(datetime.timedelta(seconds=max(pr_overall_seconds)))
+                    if pr_overall_seconds
+                    else "N/A"
+                ),
+                "max_time_details": max_time_pr_overall,
+                "worst_average_stage": get_worst(stage_times_overall),
+            },
+            "within_sla": {
+                "count": within_sla_count,
+                "avg_time": (
+                    format_delta(
+                        datetime.timedelta(
+                            seconds=sum(pr_within_sla_seconds)
+                            / len(pr_within_sla_seconds)
+                        )
+                    )
+                    if pr_within_sla_seconds
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(datetime.timedelta(seconds=min(pr_within_sla_seconds)))
+                    if pr_within_sla_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(datetime.timedelta(seconds=max(pr_within_sla_seconds)))
+                    if pr_within_sla_seconds
+                    else "N/A"
+                ),
+                "max_time_details": max_time_pr_within,
+                "worst_average_stage": get_worst(stage_times_within_sla),
+            },
+            "crossed_sla": {
+                "count": crossed_sla_count,
+                "avg_time": (
+                    format_delta(
+                        datetime.timedelta(
+                            seconds=sum(pr_crossed_sla_seconds)
+                            / len(pr_crossed_sla_seconds)
+                        )
+                    )
+                    if pr_crossed_sla_seconds
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(
+                        datetime.timedelta(seconds=min(pr_crossed_sla_seconds))
+                    )
+                    if pr_crossed_sla_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(
+                        datetime.timedelta(seconds=max(pr_crossed_sla_seconds))
+                    )
+                    if pr_crossed_sla_seconds
+                    else "N/A"
+                ),
+                "max_time_details": max_time_pr_crossed,
+                "worst_average_stage": get_worst(stage_times_crossed_sla),
+            },
+        }
+
+        # -------------------------------------------------------------
+        # 2. Gate Entry Metrics
+        # -------------------------------------------------------------
+        gate_entries = GateEntry.query.filter(
+            GateEntry.in_time >= start_dt, GateEntry.in_time <= end_dt
+        ).all()
+        ge_in = sum(1 for ge in gate_entries if ge.is_inward)
+        ge_out = sum(1 for ge in gate_entries if not ge.is_inward)
+
+        ge_closed = sum(
+            1 for ge in gate_entries if ge.status.lower() == "closed" or ge.closed_at
+        )
+        ge_pending = len(gate_entries) - ge_closed
+
+        # Pre-fetch PO due dates to check reliability
+        ge_po_numbers = list(set([ge.po_number for ge in gate_entries if ge.po_number]))
+        ge_mrs = (
+            MR.query.filter(MR.po_number.in_(ge_po_numbers)).all()
+            if ge_po_numbers
+            else []
+        )
+        ge_po_due_map = {
+            m.po_number: m.po_due_date for m in ge_mrs if m.po_number and m.po_due_date
+        }
+
+        location_stats = defaultdict(int)
+        ge_seconds = []
+        ge_within_sla_seconds = []
+        ge_crossed_sla_seconds = []
+        ge_within_sla_count = 0
+        ge_crossed_sla_count = 0
+
+        ge_times_overall = defaultdict(list)
+        ge_times_within_sla = defaultdict(list)
+        ge_times_crossed_sla = defaultdict(list)
+
+        max_ge_overall_sec = -1
+        max_time_ge_overall = None
+        max_ge_within_sec = -1
+        max_time_ge_within = None
+        max_ge_crossed_sec = -1
+        max_time_ge_crossed = None
+
+        vendor_reliability = defaultdict(
+            lambda: {"on_time": 0, "late": 0, "internal_sla_met": 0}
+        )
+        total_deliveries = 0
+        on_time_deliveries = 0
+        late_deliveries = 0
+
+        for ge in gate_entries:
+            loc = ge.location or "Unknown"
+            location_stats[loc] += 1
+
+            # Reliability Check (Only for non-professional/registered vendors)
+            if not ge.is_professional_vendor:
+                if ge.po_number and ge.po_number in ge_po_due_map:
+                    due_date = ge_po_due_map[ge.po_number]
+                    inward_date = ge.in_time.date()
+                    v_name = ge.vendor_name or ge.parcel_name or "Unknown Vendor"
+
+                    total_deliveries += 1
+                    if inward_date <= due_date:
+                        vendor_reliability[v_name]["on_time"] += 1
+                        on_time_deliveries += 1
+                    else:
+                        vendor_reliability[v_name]["late"] += 1
+                        late_deliveries += 1
+
+            if ge.closed_at and ge.in_time:
+                diff = (ge.closed_at - ge.in_time).total_seconds()
+
+                # Check internal SLA metric for vendor reliability
+                if (
+                    not ge.is_professional_vendor
+                    and ge.po_number
+                    and ge.po_number in ge_po_due_map
+                ):
+                    v_name = ge.vendor_name or ge.parcel_name or "Unknown Vendor"
+                    if diff <= (48 * 3600):
+                        vendor_reliability[v_name]["internal_sla_met"] += 1
+
+                if diff >= 0:
+                    ge_seconds.append(diff)
+
+                    ge_stages = [
+                        (
+                            "Inward to Physical Invoice Check",
+                            ge.in_time,
+                            ge.physical_invoice_checked_at,
+                        ),
+                        (
+                            "Invoice Check to GRN Checked",
+                            ge.physical_invoice_checked_at,
+                            ge.is_grn_required_checked_at,
+                        ),
+                        (
+                            "GRN Required to Challan Upload",
+                            ge.is_grn_required_checked_at,
+                            ge.challan_uploaded_at,
+                        ),
+                        (
+                            "Challan to GRN Done",
+                            ge.challan_uploaded_at or ge.is_grn_required_checked_at,
+                            ge.grn_done_at,
+                        ),
+                        (
+                            "GRN to Invoice Received",
+                            ge.grn_done_at,
+                            ge.invoice_received_at,
+                        ),
+                        (
+                            "Invoice Received to Purchase Booking",
+                            ge.invoice_received_at,
+                            ge.purchase_booking_done_at,
+                        ),
+                        (
+                            "Purchase Booking to Closed",
+                            ge.purchase_booking_done_at,
+                            ge.closed_at,
+                        ),
+                    ]
+
+                    ge_stage_diffs = {}
+                    for label, ts, te in ge_stages:
+                        if ts and te:
+                            s_diff = (te - ts).total_seconds()
+                            if s_diff >= 0:
+                                ge_stage_diffs[label] = s_diff
+                                ge_times_overall[label].append(s_diff)
+
+                    if diff > max_ge_overall_sec:
+                        max_ge_overall_sec = diff
+                        m_n = "N/A"
+                        m_s = -1
+                        for l, sd in ge_stage_diffs.items():
+                            if sd > m_s:
+                                m_s = sd
+                                m_n = l
+                        max_time_ge_overall = {
+                            "gate_entry_no": ge.gate_entry_no,
+                            "vendor_name": ge.vendor_name or ge.parcel_name,
+                            "total_time": format_delta(
+                                datetime.timedelta(seconds=diff)
+                            ),
+                            "worst_stage": m_n,
+                            "worst_stage_time": (
+                                format_delta(datetime.timedelta(seconds=m_s))
+                                if m_s >= 0
+                                else "N/A"
+                            ),
+                        }
+
+                    if diff <= (48 * 3600):
+                        ge_within_sla_count += 1
+                        ge_within_sla_seconds.append(diff)
+                        for l, sd in ge_stage_diffs.items():
+                            ge_times_within_sla[l].append(sd)
+
+                        if diff > max_ge_within_sec:
+                            max_ge_within_sec = diff
+                            m_n = "N/A"
+                            m_s = -1
+                            for l, sd in ge_stage_diffs.items():
+                                if sd > m_s:
+                                    m_s = sd
+                                    m_n = l
+                            max_time_ge_within = {
+                                "gate_entry_no": ge.gate_entry_no,
+                                "vendor_name": ge.vendor_name or ge.parcel_name,
+                                "total_time": format_delta(
+                                    datetime.timedelta(seconds=diff)
+                                ),
+                                "worst_stage": m_n,
+                                "worst_stage_time": (
+                                    format_delta(datetime.timedelta(seconds=m_s))
+                                    if m_s >= 0
+                                    else "N/A"
+                                ),
+                            }
+                    else:
+                        ge_crossed_sla_count += 1
+                        ge_crossed_sla_seconds.append(diff)
+                        for l, sd in ge_stage_diffs.items():
+                            ge_times_crossed_sla[l].append(sd)
+
+                        if diff > max_ge_crossed_sec:
+                            max_ge_crossed_sec = diff
+                            m_n = "N/A"
+                            m_s = -1
+                            for l, sd in ge_stage_diffs.items():
+                                if sd > m_s:
+                                    m_s = sd
+                                    m_n = l
+                            max_time_ge_crossed = {
+                                "gate_entry_no": ge.gate_entry_no,
+                                "vendor_name": ge.vendor_name or ge.parcel_name,
+                                "total_time": format_delta(
+                                    datetime.timedelta(seconds=diff)
+                                ),
+                                "worst_stage": m_n,
+                                "worst_stage_time": (
+                                    format_delta(datetime.timedelta(seconds=m_s))
+                                    if m_s >= 0
+                                    else "N/A"
+                                ),
+                            }
+
+        # Vendor Scorecard Format
+        vendor_scorecard = []
+        for v, stats in vendor_reliability.items():
+            t = stats["on_time"] + stats["late"]
+            if t > 0:
+                vendor_scorecard.append(
+                    {
+                        "vendor_name": v,
+                        "on_time": stats["on_time"],
+                        "late": stats["late"],
+                        "total": t,
+                        "reliability_score": round((stats["on_time"] / t) * 100, 1),
+                        "internal_sla_score": round(
+                            (stats["internal_sla_met"] / t) * 100, 1
+                        ),
+                    }
+                )
+        vendor_scorecard.sort(
+            key=lambda x: (
+                x["reliability_score"],
+                x["internal_sla_score"],
+                -x["total"],
+            ),
+            reverse=True,
+        )
+
+        ge_metrics = {
+            "total_inward": ge_in,
+            "total_outward": ge_out,
+            "closed": ge_closed,
+            "pending": ge_pending,
+            "locations": [{"name": k, "count": v} for k, v in location_stats.items()],
+            "overall": {
+                "avg_time": (
+                    format_delta(
+                        datetime.timedelta(seconds=sum(ge_seconds) / len(ge_seconds))
+                    )
+                    if ge_seconds
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(datetime.timedelta(seconds=min(ge_seconds)))
+                    if ge_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(datetime.timedelta(seconds=max(ge_seconds)))
+                    if ge_seconds
+                    else "N/A"
+                ),
+                "max_time_details": max_time_ge_overall,
+                "worst_average_stage": get_worst(ge_times_overall),
+            },
+            "within_sla": {
+                "count": ge_within_sla_count,
+                "avg_time": (
+                    format_delta(
+                        datetime.timedelta(
+                            seconds=sum(ge_within_sla_seconds)
+                            / len(ge_within_sla_seconds)
+                        )
+                    )
+                    if ge_within_sla_seconds
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(datetime.timedelta(seconds=min(ge_within_sla_seconds)))
+                    if ge_within_sla_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(datetime.timedelta(seconds=max(ge_within_sla_seconds)))
+                    if ge_within_sla_seconds
+                    else "N/A"
+                ),
+                "max_time_details": max_time_ge_within,
+                "worst_average_stage": get_worst(ge_times_within_sla),
+            },
+            "crossed_sla": {
+                "count": ge_crossed_sla_count,
+                "avg_time": (
+                    format_delta(
+                        datetime.timedelta(
+                            seconds=sum(ge_crossed_sla_seconds)
+                            / len(ge_crossed_sla_seconds)
+                        )
+                    )
+                    if ge_crossed_sla_seconds
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(
+                        datetime.timedelta(seconds=min(ge_crossed_sla_seconds))
+                    )
+                    if ge_crossed_sla_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(
+                        datetime.timedelta(seconds=max(ge_crossed_sla_seconds))
+                    )
+                    if ge_crossed_sla_seconds
+                    else "N/A"
+                ),
+                "max_time_details": max_time_ge_crossed,
+                "worst_average_stage": get_worst(ge_times_crossed_sla),
+            },
+            "reliability": {
+                "total_measured": total_deliveries,
+                "on_time": on_time_deliveries,
+                "late": late_deliveries,
+                "scorecard": vendor_scorecard,  # Return all vendors
+            },
+        }
+
+        # -------------------------------------------------------------
+        # 3. Overdue POs
+        # -------------------------------------------------------------
+        open_pos_all = OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.is_open == True
+        ).all()
+
+        pos_in_range = OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.date >= start_dt.date(),
+            OpenPurchaseOrder.date <= end_dt.date(),
+        ).all()
+        new_po_released_in_range_count = len(set(p.order_number for p in pos_in_range))
+        closed_po_in_range_count = len(
+            set(p.order_number for p in pos_in_range if not p.is_open)
+        )
+
+        # We will keep `overdue_table` for open pos which are overdue to display the list,
+        # but risk metrics are calculated across all open pos.
+        all_open_po_numbers = list(set(p.order_number for p in open_pos_all))
+
+        from core.models.procurement.payment import POAdvance, Payment
+        from core.models.procurement.mr_type import MRType
+        from sqlalchemy.orm import selectinload
+
+        mrs_for_open_pos = (
+            MR.query.options(selectinload(MR.advances))
+            .filter(MR.po_number.in_(all_open_po_numbers))
+            .all()
+            if all_open_po_numbers
+            else []
+        )
+        po_to_owner = {m.po_number: m.owner for m in mrs_for_open_pos if m.po_number}
+
+        mr_type_ids = list(set(m.type for m in mrs_for_open_pos if m.type))
+        mr_types = (
+            MRType.query.filter(MRType.id.in_(mr_type_ids)).all() if mr_type_ids else []
+        )
+        type_id_to_name = {t.id: t.name for t in mr_types}
+        po_to_type = {
+            m.po_number: type_id_to_name.get(m.type, "Unknown Type")
+            for m in mrs_for_open_pos
+            if m.po_number
+        }
+
+        # Calculate Advance from Payment Table (unique list of open POs)
+        payments = Payment.query.filter(
+            Payment.po_number.in_(all_open_po_numbers),
+            Payment.payment_type == "Advance",
+        ).all()
+
+        po_to_advance = {}
+        for p in payments:
+            if p.po_number:
+                po_to_advance[p.po_number] = po_to_advance.get(p.po_number, 0) + float(
+                    p.amount
+                )
+
+        users_for_owners = (
+            User.query.filter(User.id.in_(list(set(po_to_owner.values())))).all()
+            if po_to_owner
+            else []
+        )
+        user_map = {
+            u.id: u.email.split("@")[0] if u.email else "Unknown"
+            for u in users_for_owners
+        }
+
+        overdue_table = []
+        oldest_due_on = None
+        total_advance_all_open = 0.0
+
+        # Risk Categories:
+        # 1. New + Overdue of Focus Types
+        # 2. Only Overdue of Focus Types
+        total_risk_all_focus = 0.0
+        total_risk_overdue_focus = 0.0
+
+        focus_types = [
+            "finished goods",
+            "raw material",
+            "packaging material",
+            "job work",
+            "packaging",
+        ]
+
+        po_groups_all = defaultdict(list)
+        for po in open_pos_all:
+            po_groups_all[po.order_number].append(po)
+
+        for order_number, pos_list in po_groups_all.items():
+            party_name = pos_list[0].party_name
+            items_summary = ", ".join(set(po.item_name for po in pos_list))
+            ordered_quantity = sum(po.ordered_quantity for po in pos_list)
+            balance_quantity = sum(po.balance_quantity for po in pos_list)
+
+            due_on_dt = (
+                min(po.due_on for po in pos_list if po.due_on)
+                if any(po.due_on for po in pos_list)
+                else None
+            )
+            days_overdue = 0
+            is_overdue = False
+            if due_on_dt:
+                due_dt = datetime.datetime.combine(due_on_dt, datetime.time.min)
+                days_overdue = (today_start - due_dt).days
+                if days_overdue > 0:
+                    is_overdue = True
+
+                # Update oldest due_on
+                if not oldest_due_on or due_on_dt < oldest_due_on:
+                    oldest_due_on = due_on_dt
+
+            advance_amount = po_to_advance.get(order_number, 0.0)
+            received_value = sum(
+                (p.ordered_quantity - p.balance_quantity) * (p.rate or 0)
+                for p in pos_list
+            )
+            advance_at_risk = max(0.0, float(advance_amount) - float(received_value))
+
+            total_advance_all_open += advance_amount
+            po_type_name = po_to_type.get(order_number, "Unknown Type")
+            is_focus = po_type_name.lower() in focus_types
+
+            if is_focus:
+                total_risk_all_focus += advance_at_risk
+
+            if is_overdue and is_focus:
+                total_risk_overdue_focus += advance_at_risk
+
+            if is_overdue:
+                owner_id = po_to_owner.get(order_number)
+                owner_name = user_map.get(owner_id, "System") if owner_id else "Unknown"
+
+                overdue_table.append(
+                    {
+                        "order_number": order_number,
+                        "items_summary": items_summary,
+                        "party_name": party_name,
+                        "ordered_quantity": ordered_quantity,
+                        "balance_quantity": balance_quantity,
+                        "due_on": due_on_dt.strftime("%Y-%m-%d") if due_on_dt else None,
+                        "days_overdue": days_overdue,
+                        "owner_name": owner_name,
+                        "advance_at_risk": advance_at_risk,
+                        "po_type": po_type_name,
+                    }
+                )
+
+        overdue_table.sort(key=lambda x: x["days_overdue"], reverse=True)
+        overdue_count_live = len(overdue_table)
+
+        po_metrics = {
+            "new_released_in_range": new_po_released_in_range_count,
+            "closed_in_range": closed_po_in_range_count,
+            "live_overdue_count": overdue_count_live,
+            "oldest_due_date": (
+                oldest_due_on.strftime("%Y-%m-%d") if oldest_due_on else "N/A"
+            ),
+            "total_advance_open": total_advance_all_open,
+            "total_risk_all_focus": total_risk_all_focus,
+            "total_risk_overdue_focus": total_risk_overdue_focus,
+        }
+
+        return APIResponse.respond(
+            {
+                "pr_metrics": pr_metrics,
+                "gate_entry_metrics": ge_metrics,
+                "overdue_pos": overdue_table,
+                "po_metrics": po_metrics,
+            },
+            200,
+        )
+
     except Exception as e:
         import traceback
 
