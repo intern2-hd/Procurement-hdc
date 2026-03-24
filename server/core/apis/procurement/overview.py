@@ -488,11 +488,23 @@ def get_procurement_decision_making(user_id, user_role):
             ("PR Approve to RFQ Raise", "pr_approved_at", "rfq_raised_at"),
             ("RFQ Raise to PO Raise", "rfq_raised_at", "po_raised_at"),
             ("PO Raise to PO Request Review", "po_raised_at", "po_req_reviewed_at"),
-            ("PO Request Review to PO Create", "po_req_reviewed_at", "po_created_at"),
+            ("PO Req Review to PO Create", "po_req_reviewed_at", "po_created_at"),
             ("PO Create to PO Review", "po_created_at", "po_reviewed_at"),
             ("PO Review to PO Approve", "po_reviewed_at", "po_approved_at"),
             ("PO Approve to PO Release", "po_approved_at", "po_released_at"),
         ]
+
+        ACTIONABLE_PERSONS = {
+            "PR Create to PR Review": "Bhavin",
+            "PR Review to PR Approve": "Vivek",
+            "PR Approve to RFQ Raise": "Abhishek Chavada",
+            "RFQ Raise to PO Raise": "Abhishek Chavada",
+            "PO Raise to PO Request Review": "Bhavin",
+            "PO Req Review to PO Create": "Bhaskar",
+            "PO Create to PO Review": "Bhavin",
+            "PO Review to PO Approve": "Vivek",
+            "PO Approve to PO Release": "Bhaskar",
+        }
 
         if raised_ids:
             # Need complete PR lifecycle to calculate staged SLA & bottlenecks
@@ -594,6 +606,9 @@ def get_procurement_decision_making(user_id, user_role):
                                     if max_s_sec >= 0
                                     else "N/A"
                                 ),
+                                "actionable_person": ACTIONABLE_PERSONS.get(
+                                    max_s_name, "N/A"
+                                ),
                             }
 
                         if diff <= (48 * 3600):
@@ -623,6 +638,9 @@ def get_procurement_decision_making(user_id, user_role):
                                         if max_s_sec >= 0
                                         else "N/A"
                                     ),
+                                    "actionable_person": ACTIONABLE_PERSONS.get(
+                                        max_s_name, "N/A"
+                                    ),
                                 }
                         else:
                             crossed_sla_count += 1
@@ -651,6 +669,9 @@ def get_procurement_decision_making(user_id, user_role):
                                         if max_s_sec >= 0
                                         else "N/A"
                                     ),
+                                    "actionable_person": ACTIONABLE_PERSONS.get(
+                                        max_s_name, "N/A"
+                                    ),
                                 }
 
         def get_worst(st_times):
@@ -671,6 +692,7 @@ def get_procurement_decision_making(user_id, user_role):
                                 datetime.timedelta(seconds=max(tms))
                             ),
                             "count": len(tms),
+                            "actionable_person": ACTIONABLE_PERSONS.get(l, "N/A"),
                         }
             return w_metrics
 
