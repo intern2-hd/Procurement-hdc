@@ -256,6 +256,18 @@ public static adminDeleteTask(taskId: number): CancelablePromise<any> {
         url: `/worker/productionTask/admin/manage-task/${taskId}`,
     });
 }
+
+
+public static getProductionSummary(range: string = 'week'): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/productionTask/admin/production-summary`,
+        errors: {
+            403: `Forbidden`, 
+            500: `Internal Server Error`,
+        },
+    });
+}
   
 }
 

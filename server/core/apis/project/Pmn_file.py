@@ -350,7 +350,7 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
                 ticket.customer_name or "",                              # Ship To Name
                 addr1,                            # Ship Address 1
                 addr2,                            # Ship Address 2
-                "7299032443",                                # Ship Phone1
+                ticket.customer_phone or "7299032443",                                # Ship Phone1
                 "mitva.shah@hairdramacompany.com",                                        # Ship Email1
                 "India",                                   # Ship Country
                 state_name or "",                 # Ship State

@@ -588,6 +588,7 @@ export default function GateEntryBifurcation({ entry }) {
     try {
       setPoLoading(true);
       const res = await GateEntryPointService.openPoList();
+      console.log("Raw PO response:", res);
       setPoList(res?.open_purchase_orders || []);
       console.log("Fetched POs:", res);
     } catch (err) {

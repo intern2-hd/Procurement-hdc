@@ -90,6 +90,10 @@ class GateEntry(db.Model):
     
     qc_completed = db.Column(db.Boolean, default=False)
 
+    po_number_added_at = db.Column(db.DateTime, nullable=True)
+
+
+
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])
     updater = db.relationship("User", foreign_keys=[updated_by])
