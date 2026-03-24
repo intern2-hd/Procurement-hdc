@@ -46,6 +46,7 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
         GateEntryPointService.listEntryBatches(gateEntryId)
       ]);
       setAvailableSkus(skuRes?.data || skuRes || []);
+      console.log("Fetched Skus", skuRes);
       setBatches(batchRes?.data || batchRes || []);
     } catch (err) {
       toast.error("Failed to sync QC data");

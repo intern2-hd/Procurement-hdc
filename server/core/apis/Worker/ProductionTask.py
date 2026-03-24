@@ -14,7 +14,7 @@ from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
 from sqlalchemy.orm import joinedload
-from datetime import datetime
+from datetime import datetime,timedelta
 from core.models.Worker.TaskSession import TaskSession
 from sqlalchemy import func,Date, cast,case, or_
 from core.models.Worker.ProductionRemarks import ProductionRemark
@@ -252,7 +252,8 @@ def update_task_status(user_id, user_role, task_id):
             session = TaskSession.query.filter_by(
                 task_id=task_id, 
                 worker_id=user_id, 
-                status='active'
+                status='active',
+                 
             ).first()
             
             if session:
@@ -263,6 +264,12 @@ def update_task_status(user_id, user_role, task_id):
                 # Calculate duration
                 duration = now - session.start_time
                 session.total_seconds = int(duration.total_seconds())
+
+            if new_status == "completed":
+                # Ensure the quantity is transferred
+                task.completed_qty = task.assigned_qty 
+                
+           
             
             task.status = new_status
 
@@ -350,6 +357,110 @@ def get_admin_tasks(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+@Production_Task_Routes.route("/admin/production-summary", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 4]) 
+def get_production_summary(user_id, user_role):
+    try:
+        now = datetime.now()
+        time_range = request.args.get('range', 'week')
+        
+        if time_range == 'today':
+            start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        elif time_range == 'month':
+            start_date = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        else:
+            start_date = now - timedelta(days=30) 
+
+        summary_query = db.session.query(
+            User.department.label("dept"),
+            Product.sku.label("sku_code"),
+            Product.name.label("sku_name"),
+            Product.image_url.label("image"),
+            ProductionTask.status.label("task_status"),
+            ProductionTask.assigned_qty.label("units_volume"),
+            func.sum(func.coalesce(TaskSession.total_seconds, 0)).label("total_seconds_spent")
+        ).select_from(ProductionTask)\
+         .join(Product, ProductionTask.sku_id == Product.id)\
+         .join(User, ProductionTask.worker_id == User.id)\
+         .outerjoin(TaskSession, ProductionTask.id == TaskSession.task_id)\
+         .filter(
+             User.department.isnot(None),
+             User.department != '',
+             ProductionTask.created_at >= start_date
+         )\
+         .group_by(User.department, Product.sku, Product.name, Product.image_url, ProductionTask.status,ProductionTask.id).all()
+
+        dept_data = {}
+        sku_details = {}
+
+        for dept, sku_code, sku_name, image, status, volume, seconds in summary_query:
+            if dept not in dept_data:
+                dept_data[dept] = {"total_units": 0, "completed_units": 0, "completed_seconds": 0}
+            
+            dept_data[dept]["total_units"] += int(volume or 0)
+            
+            if status == 'completed':
+                dept_data[dept]["completed_units"] += int(volume or 0)
+                dept_data[dept]["completed_seconds"] += int(seconds or 0)
+
+            # 🚀 CRITICAL: Added 'department' key to SKU metadata
+            sku_key = f"{dept}_{sku_code}" # Unique key per dept-sku combo
+            if sku_key not in sku_details:
+                sku_details[sku_key] = {
+                    "name": sku_name, 
+                    "code": sku_code, 
+                    "image": image, 
+                    "volume": 0,
+                    "department": dept # 👈 Frontend uses this to filter
+                }
+            sku_details[sku_key]["volume"] += int(volume or 0)
+
+        formatted_depts = []
+        for d_name, d_val in dept_data.items():
+            dept_workers = db.session.query(
+                User.name,
+                func.sum(ProductionTask.assigned_qty).label("worker_total_units"),
+                func.sum(case((ProductionTask.status == 'completed', func.coalesce(TaskSession.total_seconds, 0)), else_=0)).label("worker_completed_seconds"),
+                func.sum(case((ProductionTask.status == 'completed', ProductionTask.assigned_qty), else_=0)).label("worker_completed_units")
+            ).select_from(User)\
+             .join(ProductionTask, User.id == ProductionTask.worker_id)\
+             .outerjoin(TaskSession, ProductionTask.id == TaskSession.task_id)\
+             .filter(User.department == d_name, ProductionTask.created_at >= start_date)\
+             .group_by(User.name).all()
+
+            comp_units = d_val["completed_units"]
+            comp_seconds = d_val["completed_seconds"]
+            avg_speed_dept = int(comp_seconds / comp_units) if comp_units > 0 else 0
+
+            formatted_depts.append({
+                "department": d_name,
+                "total_units": d_val["total_units"],
+                "avg_time_per_unit": helpers.format_seconds_to_hms(avg_speed_dept) if avg_speed_dept > 0 else "N/A (Pending)",
+                # 🚨 Efficiency Logic: Completed vs Total Assigned
+                "efficiency_score": round((comp_units / d_val["total_units"] * 100), 1) if d_val["total_units"] > 0 else 0,
+                "workers": [
+                    {
+                        "name": w.name, 
+                        "units": int(w.worker_total_units or 0), 
+                        "speed": helpers.format_seconds_to_hms(int(w.worker_completed_seconds / w.worker_completed_units)) if (w.worker_completed_units or 0) > 0 else "Counting..."
+                    } for w in dept_workers
+                ]
+            })
+
+        # Sort SKUs globally but keep their department labels for the frontend filter
+        sorted_skus = sorted(sku_details.values(), key=lambda x: x["volume"], reverse=True)
+
+        return APIResponse.respond({
+            "department_metrics": formatted_depts,
+            "top_skus": sorted_skus, # Now has 50+ items, frontend will filter to top 5
+            "last_updated": now.isoformat()
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=e)
 
 
 

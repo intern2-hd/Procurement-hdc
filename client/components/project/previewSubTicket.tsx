@@ -874,6 +874,7 @@ export default function PreviewSubTicket({
                   {sortConfig.field === "project_id" &&
                     (sortConfig.order === "asc" ? "↑" : "↓")}
                 </th>
+                <th className="px-6 py-3 text-left font-semibold">Parent ID</th>
 
                 <th className="px-6 py-3 text-left font-semibold">Project Name</th>
                 <th
@@ -891,7 +892,6 @@ export default function PreviewSubTicket({
                 <th className="px-6 py-3 text-left font-semibold">
                   Completion Qty
                 </th>
-                <th className="px-6 py-3 text-left font-semibold">Parent ID</th>
                 <th className="px-6 py-3 text-left font-semibold">Ticket Type</th>
                 <th className="px-6 py-3 text-left font-semibold">Department</th>
                 <th className="px-6 py-3 text-left font-semibold">Status</th>
@@ -948,6 +948,19 @@ export default function PreviewSubTicket({
 
                     <td className="sticky left-[80px] z-10 bg-gray-900 px-4 py-4 font-semibold text-blue-400 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.3)]">
                       #{ticket.project_id}
+                    </td>
+
+                    <td className="px-4 py-4">
+                      {ticket.parent_id ? (
+                        <Link
+                          href={`/project-house/sub_project/${ticket.parent_id}`}
+                          className="text-gray-300 hover:underline"
+                        >
+                          #{ticket.parent_id}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
                     </td>
 
                     <td className="px-4 py-4 font-medium text-purple-400">
@@ -1198,18 +1211,7 @@ export default function PreviewSubTicket({
                       </div>
                     </td>
 
-                    <td className="px-4 py-4">
-                      {ticket.parent_id ? (
-                        <Link
-                          href={`/project-house/sub-tickets/${ticket.parent_id}`}
-                          className="text-gray-300 hover:underline"
-                        >
-                          #{ticket.parent_id}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
+                    
 
                     <td className="px-4 py-4 text-gray-300">
                       {ticket.ticket_type || "N/A"}

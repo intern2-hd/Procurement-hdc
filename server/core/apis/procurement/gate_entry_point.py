@@ -1011,6 +1011,13 @@ def update_gate_entry_status(user_id, user_role, id):
             "Service & Expense",
             "cash_purchase_unregistered",
         ]:
+            incoming_po_val = str(gate_data.get("purchase_list_id")) if process_type == "cash_purchase_unregistered" else po_number
+            
+            # If a PO is being provided now, but was empty before, set the timestamp
+            if incoming_po_val and not entry.po_number:
+                entry.po_number_added_at = helpers.get_ist_now()
+            # --- TIMESTAMP LOGIC END ---
+
             if process_type == "cash_purchase_unregistered":
                 professional_vendor_id = gate_data.get("professional_vendor_id")
                 purchase_list_id = gate_data.get("purchase_list_id")
@@ -1023,9 +1030,6 @@ def update_gate_entry_status(user_id, user_role, id):
                 entry.professional_vendor_id = professional_vendor_id
                 entry.purchase_list_id = purchase_list_id
                 entry.is_professional_vendor = True
-
-                # We use the existing po_number column to store the Purchase List ID as well
-                # This ensures backward compatibility with GRN/Payment flows.
                 entry.po_number = str(purchase_list_id)
             else:
                 if not po_number:
