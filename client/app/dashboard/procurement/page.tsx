@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from "react";
 import { format, subDays } from "date-fns";
+import Link from "next/link";
 import {
   Calendar as CalendarIcon,
   Clock,
@@ -231,8 +232,14 @@ const ProcurementDecisionDashboard = () => {
                     <span className="font-bold text-indigo-600">
                       {metrics.worst_average_stage.avg_time}
                     </span>{" "}
-                    | Max: {metrics.worst_average_stage.max_time}
+                    | Min: {metrics.worst_average_stage.min_time} | Max:{" "}
+                    {metrics.worst_average_stage.max_time}
                   </p>
+                  {metrics.worst_average_stage.actionable_person && (
+                    <p className="text-[10px] mt-2 font-black bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded inline-block">
+                      Responsible: {metrics.worst_average_stage.actionable_person}
+                    </p>
+                  )}
                 </>
               ) : (
                 <p className="text-xs italic">No stage data</p>
@@ -246,7 +253,7 @@ const ProcurementDecisionDashboard = () => {
                 <>
                   <div className="flex justify-between items-start">
                     <p
-                      className="text-sm font-bold truncate max-w-[150px]"
+                      className="text-sm font-bold block"
                       title={metrics.max_time_details.worst_stage}
                     >
                       {metrics.max_time_details.worst_stage}
@@ -264,6 +271,11 @@ const ProcurementDecisionDashboard = () => {
                     </span>{" "}
                     | Total: {metrics.max_time_details.total_time}
                   </p>
+                  {metrics.max_time_details.actionable_person && (
+                    <p className="text-[10px] mt-2 font-black bg-rose-50 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded inline-block">
+                      Responsible: {metrics.max_time_details.actionable_person}
+                    </p>
+                  )}
                 </>
               ) : (
                 <p className="text-xs italic">No outlaw case data</p>
@@ -343,41 +355,48 @@ const ProcurementDecisionDashboard = () => {
         <div className="flex items-center gap-2 pb-2 border-b dark:border-slate-800">
           <Truck className="h-5 w-5 text-indigo-500" />
           <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-            PO processing work flow
+            PO Processing Work Flow
           </h2>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           {/* PR Summary Card */}
-          <Card className="shadow-sm border-l-4 border-l-blue-500 rounded-lg">
-            <CardHeader className="pb-2">
-              <CardDescription className="font-semibold text-slate-500 uppercase text-[10px]">
-                Pipeline Summary
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex justify-between items-end">
-                <div>
-                  <div className="text-3xl font-black text-slate-800 dark:text-slate-100">
-                    {pr_metrics?.raised || 0}
+          <Link
+            href="/procurement/prs"
+            target="_blank"
+            className="block outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-lg"
+          >
+            <Card className="h-full shadow-sm border-l-4 border-l-blue-500 rounded-lg cursor-pointer hover:bg-slate-50/10 transition-colors">
+              <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                <CardDescription className="font-semibold text-slate-500 uppercase text-[10px]">
+                  PR Pipeline Summary
+                </CardDescription>
+                <TrendingUp className="w-3 h-3 text-blue-500" />
+              </CardHeader>
+              <CardContent>
+                <div className="flex justify-between items-end">
+                  <div>
+                    <div className="text-3xl font-black text-slate-800 dark:text-slate-100">
+                      {pr_metrics?.raised || 0}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-bold uppercase">
+                      Raised
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-400 font-bold uppercase">
-                    Raised
+                  <div className="text-right">
+                    <div className="text-lg font-bold text-emerald-600">
+                      {pr_metrics?.closed || 0}{" "}
+                      <span className="text-[8px] text-slate-400">Closed</span>
+                    </div>
+                    <div className="text-lg font-bold text-amber-500">
+                      {pr_metrics?.pending || 0}{" "}
+                      <span className="text-[8px] text-slate-400">Pending</span>
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-lg font-bold text-emerald-600">
-                    {pr_metrics?.closed || 0}{" "}
-                    <span className="text-[8px] text-slate-400">Closed</span>
-                  </div>
-                  <div className="text-lg font-bold text-amber-500">
-                    {pr_metrics?.pending || 0}{" "}
-                    <span className="text-[8px] text-slate-400">Pending</span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          </Link>
 
           {/* Within SLA Card */}
           <Card
@@ -401,12 +420,18 @@ const ProcurementDecisionDashboard = () => {
               />
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-slate-800 dark:text-slate-100">
-                {pr_metrics?.within_sla?.count || 0}
+              <div className="flex justify-between items-end gap-2">
+                <div className="text-3xl font-black text-slate-800 dark:text-slate-100">
+                  {pr_metrics?.within_sla?.count || 0}
+                </div>
+                <div className="flex flex-col text-[10px] text-right text-slate-400 font-bold uppercase gap-0.5">
+                  <span className="text-emerald-600">
+                    Avg: {pr_metrics?.within_sla?.avg_time}
+                  </span>
+                  <span>Min: {pr_metrics?.within_sla?.min_time}</span>
+                  <span>Max: {pr_metrics?.within_sla?.max_time}</span>
+                </div>
               </div>
-              <p className="text-[10px] text-slate-400 font-bold mt-1 uppercase">
-                Avg Time: {pr_metrics?.within_sla?.avg_time}
-              </p>
             </CardContent>
           </Card>
 
@@ -432,12 +457,18 @@ const ProcurementDecisionDashboard = () => {
               />
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-slate-800 dark:text-slate-100">
-                {pr_metrics?.crossed_sla?.count || 0}
+              <div className="flex justify-between items-end gap-2">
+                <div className="text-3xl font-black text-slate-800 dark:text-slate-100">
+                  {pr_metrics?.crossed_sla?.count || 0}
+                </div>
+                <div className="flex flex-col text-[10px] text-right text-slate-400 font-bold uppercase gap-0.5">
+                  <span className="text-rose-600">
+                    Avg: {pr_metrics?.crossed_sla?.avg_time}
+                  </span>
+                  <span>Min: {pr_metrics?.crossed_sla?.min_time}</span>
+                  <span>Max: {pr_metrics?.crossed_sla?.max_time}</span>
+                </div>
               </div>
-              <p className="text-[10px] text-slate-400 font-bold mt-1 uppercase">
-                Avg Time: {pr_metrics?.crossed_sla?.avg_time}
-              </p>
             </CardContent>
           </Card>
 
@@ -500,68 +531,65 @@ const ProcurementDecisionDashboard = () => {
         <div className="flex items-center gap-2 pb-2 border-b dark:border-slate-800 mt-10">
           <Package className="h-5 w-5 text-emerald-500" />
           <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-            inward processing work flow
+            Inward Processing Work Flow
           </h2>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-          <Card className="shadow-sm border-l-4 border-l-blue-500 rounded-lg">
-            <CardHeader className="pb-2">
-              <CardDescription className="font-semibold text-slate-500 uppercase text-[10px]">
-                Inward vs Outward
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex justify-between items-center">
-                <div className="text-xl font-black text-emerald-600" title="Inward">
-                  {gate_entry_metrics?.total_inward || 0}{" "}
-                  <span className="text-[8px] uppercase">IN</span>
+          <Link
+            href="/procurement/process"
+            target="_blank"
+            className="block outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-lg"
+          >
+            <Card className="h-full shadow-sm border-l-4 border-l-blue-500 rounded-lg col-span-1 cursor-pointer hover:bg-slate-50/10 transition-colors">
+              <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                <CardDescription className="font-semibold text-slate-500 uppercase text-[10px]">
+                  GE Pipeline Summary
+                </CardDescription>
+                <Package className="w-3 h-3 text-blue-500" />
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center">
+                    <div className="flex flex-col">
+                      <span className="text-xl font-black text-emerald-600">
+                        {gate_entry_metrics?.total_inward || 0}
+                      </span>
+                      <span className="text-[8px] text-slate-400 font-bold uppercase">
+                        Inward
+                      </span>
+                    </div>
+                    <div className="flex flex-col text-right">
+                      <span className="text-xl font-black text-blue-600">
+                        {gate_entry_metrics?.total_outward || 0}
+                      </span>
+                      <span className="text-[8px] text-slate-400 font-bold uppercase">
+                        Outward
+                      </span>
+                    </div>
+                  </div>
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
+                    <div className="flex flex-col">
+                      <span className="text-sm font-bold text-emerald-600">
+                        {gate_entry_metrics?.closed || 0}
+                      </span>
+                      <span className="text-[8px] text-slate-400 font-bold uppercase">
+                        Closed
+                      </span>
+                    </div>
+                    <div className="flex flex-col text-right">
+                      <span className="text-sm font-bold text-amber-500">
+                        {gate_entry_metrics?.pending || 0}
+                      </span>
+                      <span className="text-[8px] text-slate-400 font-bold uppercase">
+                        Pending
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div className="text-xl font-black text-blue-600" title="Outward">
-                  {gate_entry_metrics?.total_outward || 0}{" "}
-                  <span className="text-[8px] uppercase">OUT</span>
-                </div>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {gate_entry_metrics?.locations
-                  ?.slice(0, 2)
-                  .map((l: any, i: number) => (
-                    <span
-                      key={i}
-                      className="text-[8px] font-bold bg-slate-100 dark:bg-slate-800 px-1 rounded truncate max-w-[50%]"
-                    >
-                      {l.name}: {l.count}
-                    </span>
-                  ))}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="shadow-sm border-l-4 border-l-amber-500 rounded-lg">
-            <CardHeader className="pb-2">
-              <CardDescription className="font-semibold text-slate-500 uppercase text-[10px]">
-                Status Summary
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex justify-between items-end">
-                <div className="text-2xl font-black text-emerald-600">
-                  {gate_entry_metrics?.closed || 0}
-                </div>
-                <div className="text-[10px] text-slate-400 font-bold uppercase">
-                  Closed
-                </div>
-              </div>
-              <div className="flex justify-between items-end mt-1">
-                <div className="text-2xl font-black text-amber-500">
-                  {gate_entry_metrics?.pending || 0}
-                </div>
-                <div className="text-[10px] text-slate-400 font-bold uppercase">
-                  Pending
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          </Link>
 
           <Card
             className={cn(
@@ -584,12 +612,18 @@ const ProcurementDecisionDashboard = () => {
               />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-black text-slate-800 dark:text-slate-100">
-                {gate_entry_metrics?.within_sla?.count || 0}
+              <div className="flex justify-between items-end gap-2">
+                <div className="text-2xl font-black text-slate-800 dark:text-slate-100">
+                  {gate_entry_metrics?.within_sla?.count || 0}
+                </div>
+                <div className="flex flex-col text-[10px] text-right text-slate-400 font-bold uppercase gap-0.5">
+                  <span className="text-emerald-600">
+                    Avg: {gate_entry_metrics?.within_sla?.avg_time}
+                  </span>
+                  <span>Min: {gate_entry_metrics?.within_sla?.min_time}</span>
+                  <span>Max: {gate_entry_metrics?.within_sla?.max_time}</span>
+                </div>
               </div>
-              <p className="text-[10px] text-slate-400 font-bold mt-1 uppercase">
-                Avg: {gate_entry_metrics?.within_sla?.avg_time}
-              </p>
             </CardContent>
           </Card>
 
@@ -614,11 +648,49 @@ const ProcurementDecisionDashboard = () => {
               />
             </CardHeader>
             <CardContent>
+              <div className="flex justify-between items-end gap-2 text-rose-600">
+                <div className="text-2xl font-black text-slate-800 dark:text-slate-100">
+                  {gate_entry_metrics?.crossed_sla?.count || 0}
+                </div>
+                <div className="flex flex-col text-[10px] text-right text-slate-400 font-bold uppercase gap-0.5">
+                  <span className="text-rose-600">
+                    Avg: {gate_entry_metrics?.crossed_sla?.avg_time}
+                  </span>
+                  <span>Min: {gate_entry_metrics?.crossed_sla?.min_time}</span>
+                  <span>Max: {gate_entry_metrics?.crossed_sla?.max_time}</span>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* GE Overall Efficiency Card */}
+          <Card
+            className={cn(
+              "shadow-sm border-l-4 border-l-indigo-400 rounded-lg cursor-pointer",
+              geExpandedSLA === "overall" && "ring-1 ring-indigo-400",
+            )}
+            onClick={() =>
+              setGeExpandedSLA(geExpandedSLA === "overall" ? null : "overall")
+            }
+          >
+            <CardHeader className="pb-2 flex flex-row items-center justify-between">
+              <CardDescription className="font-semibold text-indigo-600 uppercase text-[10px]">
+                Overall Efficiency
+              </CardDescription>
+              <ChevronDown
+                className={cn(
+                  "w-3 h-3 text-indigo-500 transition-transform",
+                  geExpandedSLA === "overall" && "rotate-180",
+                )}
+              />
+            </CardHeader>
+            <CardContent>
               <div className="text-2xl font-black text-slate-800 dark:text-slate-100">
-                {gate_entry_metrics?.crossed_sla?.count || 0}
+                {gate_entry_metrics?.overall?.avg_time}
               </div>
               <p className="text-[10px] text-slate-400 font-bold mt-1 uppercase">
-                Avg: {gate_entry_metrics?.crossed_sla?.avg_time}
+                Min: {gate_entry_metrics?.overall?.min_time} | Max:{" "}
+                {gate_entry_metrics?.overall?.max_time}
               </p>
             </CardContent>
           </Card>
@@ -691,6 +763,12 @@ const ProcurementDecisionDashboard = () => {
           <BottleneckDetails
             metrics={gate_entry_metrics?.crossed_sla}
             title="GE Crossed SLA"
+          />
+        )}
+        {geExpandedSLA === "overall" && (
+          <BottleneckDetails
+            metrics={gate_entry_metrics?.overall}
+            title="GE Overall Pipeline"
           />
         )}
 
