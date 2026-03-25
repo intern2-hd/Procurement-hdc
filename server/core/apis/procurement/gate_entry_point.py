@@ -28,6 +28,9 @@ from core.models.procurement.mr import MR
 
 from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
 
+from core.models.procurement.job_work import JobWork
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+
 
 def get_duration_text(start, end=None):
     """Safely calculates duration between two timestamps."""
@@ -690,6 +693,15 @@ def list_pb_uploaded_entries(user_id, user_role):
             .subquery()
         )
 
+        qc_ready_condition = or_(
+            GateEntry.is_qc_required.is_(False), 
+            GateEntry.is_qc_required.is_(None),
+            GateEntry.qc_completed.is_(True),
+            GateEntry.is_qc_required.is_(True)
+            
+
+        )
+
         # ---------------------------
         # Scenario A: Standard PB flow
         # ---------------------------
@@ -699,6 +711,7 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.grn_number.isnot(None),
             GateEntry.grn_number != "",
             GateEntry.process_type.notin_(["document", "free_sample"]),
+            qc_ready_condition,
             # ✅ allow entries with invoice OR without challan
             GateEntry.id.notin_(only_challan_subquery),
             or_(
@@ -715,6 +728,7 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.is_grn_required == False,
             # ✅ same condition
             GateEntry.id.notin_(only_challan_subquery),
+            qc_ready_condition,
             or_(
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
@@ -728,6 +742,7 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.status == "grn_done",
             # ✅ same condition
             GateEntry.id.notin_(only_challan_subquery),
+            qc_ready_condition,
             or_(
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
@@ -1393,21 +1408,19 @@ def get_gate_entry_sla(user_id, user_role):
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
-@gate_entry_resource.route("/qc/get-po-skus/<path:po_number>", methods=["GET"],strict_slashes=False)
+@gate_entry_resource.route("/qc/get-po-skus/<path:po_number>", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
-def get_po_skus_for_qc(user_id,user_role, po_number):
+def get_po_skus_for_qc(user_id, user_role, po_number):
     try:
-        # 1. Find the Purchase Order record to get the 'id' (mrid)
+        # 1. Find the MR record
         mr_record = MR.query.filter_by(po_number=po_number).first()
-        
         if not mr_record:
-            print(f"MR record not found for PO: {po_number}")
             return APIResponse.respond({"message": f"MR record for PO {po_number} not found"}, 404)
 
         target_mrid = mr_record.id 
 
-        # 2. Fetch SKUs joined with Product details using that target_mrid
+        # 2. Fetch standard SKUs associated with this PO
         skus_with_details = db.session.query(
             SkuBifurcation, 
             Product.sku, 
@@ -1419,22 +1432,65 @@ def get_po_skus_for_qc(user_id,user_role, po_number):
             SkuBifurcation.mrid == target_mrid
         ).all()
         
-        # 3. Serialize the combined data
         result = []
         for s_record, sku_code, product_name, img in skus_with_details:
+            sku_code_str = (sku_code or "").strip().upper()
+            
+            # CONDITION: If SKU starts with 'HDC', expand via Job Work table
+            if sku_code_str.startswith("HDC"):
+                # A. Find the PRID associated with this specific SKU line
+                pr_link = SkuPRBifurcation.query.filter_by(
+                    mrid=target_mrid, 
+                    skuid=s_record.skuid
+                ).first()
+
+                if pr_link:
+                    # B. Fetch Job Work record(s) and join with Product directly
+                    # We query the JobWork table for this PRID and get the product info
+                    job_items = db.session.query(
+                        JobWork,
+                        Product.sku,
+                        Product.name,
+                        Product.image_url
+                    ).join(
+                        Product, JobWork.skuid == Product.id
+                    ).filter(
+                        JobWork.prid == pr_link.prid
+                    ).all()
+                    
+                    if job_items:
+                        for j_record, j_sku, j_name, j_img in job_items:
+                            result.append({
+                                "id": j_record.id,
+                                "skuid": j_record.skuid,
+                                "sku_code": j_sku,
+                                "product_name": j_name,
+                                "image_url": j_img,
+                                "expected_qty": j_record.qty,
+                                "rate": j_record.Vendor_rate,
+                                "is_bom_item": True,
+                                "parent_sku": sku_code_str
+                            })
+                        # Once processed as Job Work, skip adding the HDC parent item
+                        continue 
+
+            # Standard entry for non-HDC items
             result.append({
                 "id": s_record.id,
                 "skuid": s_record.skuid,
-                "sku_code": sku_code or "N/A", # Handle None
-                "product_name": product_name or "Unknown Product", # Handle None
+                "sku_code": sku_code or "N/A",
+                "product_name": product_name or "Unknown Product",
                 "image_url": img,
                 "expected_qty": s_record.qty,
-                "rate": s_record.rate
+                "rate": s_record.rate,
+                "is_bom_item": False
             })
+
         return APIResponse.respond(result, 200)
+
     except Exception as e:
         db.session.rollback()
-        print("Error updating remarks:", e)
+        print("Error fetching SKUs:", e)
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
