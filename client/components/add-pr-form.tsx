@@ -59,28 +59,18 @@ import { cn } from "@/lib/utils";
 import JobBomSelectionDialog from "./job_work_bom";
 
 const OtherJobWorkSchema = z.object({
-  vendor_code: z.number().optional(),
+  // Use coerce to handle empty strings from the Combobox
+  vendor_code: z.coerce.number().optional().or(z.literal("")), 
   skuid: z.string().optional(),
   process_type: z.string().optional(),
-  qty: z.number().min(0.01, "Quantity is required and must be positive").optional(),
-  cop_in_house: z.number().optional(),
-  cop_in_job: z.number().optional(),
-  vendor_rate: z.number().optional(),
+  // Use coerce here as well to handle the <Input type="number" />
+  qty: z.coerce.number().optional(), 
+  cop_in_house: z.coerce.number().optional(),
+  cop_in_job: z.coerce.number().optional(),
+  vendor_rate: z.coerce.number().optional(),
   remarks: z.string().optional(),
-  bom_data: z
-    .array(
-      z.object({
-        SelectedSkus: z.array(z.string()).optional(),
-        unit_of_measure: z.string().optional(),
-        quantity: z
-          .number()
-          .min(0.01, "Quantity is required and must be positive")
-          .optional(),
-        image_url: z.string().optional(),
-        remarks: z.string().optional(),
-      }),
-    )
-    .optional(),
+  // Change bom_data to z.any() temporarily to see if the error goes away
+  bom_data: z.array(z.any()).optional(), 
 });
 
 const prFormSchema = z.object({
@@ -533,14 +523,19 @@ export default function AddPRForm({
   };
 
   // Handle form errors and show toasts
-  const onError = (errors: any) => {
-    // Show toast only for the first error
-    const firstError = Object.entries(errors)[0];
-    if (firstError) {
-      const [field, error] = firstError as [string, any];
-      toast.error(error.message || `${field} is required`);
-    }
-  };
+ const onError = (errors: any) => {
+  console.log("Full Error Object:", errors); // Check the "path" array in the console
+  
+  // This will drill down into the nested errors
+  Object.keys(errors).forEach((key) => {
+    console.error(`Field ${key} has error:`, errors[key]);
+  });
+
+  const firstError = Object.entries(errors)[0];
+  if (firstError) {
+    toast.error("Validation Error: check console for details");
+  }
+};
 
   // Handle Smooth SKU Removal
   const handleRemoveSku = async (index: number) => {

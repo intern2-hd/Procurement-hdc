@@ -2431,6 +2431,18 @@ def extract_pincode_and_city(address: str):
     return pincode, city
 
 
+    #used for export couriere 
+def clean_float(val):
+    if not val or str(val).strip().lower() in ["nan", "nat", ""]: 
+        return 0.0
+    # Removes everything except numbers and dots
+    cleaned = re.sub(r"[^\d.]", "", str(val).replace(",", "").strip())
+    try:
+        return float(cleaned) if cleaned else 0.0
+    except ValueError:
+        return 0.0     
+
+
 def extract_export_order_data(download_url: str):
     response = requests.get(download_url)
     response.raise_for_status()
@@ -2450,6 +2462,7 @@ def extract_export_order_data(download_url: str):
         "rate": ["PRICE", "RATE", "UNIT PRICE", "EURO"],
         "desc": ["DESCRIPTION", "PRODUCT CATEGORY", "ITEM NAME"],
         "hsn": ["HSN", "HS CODE", "STATISTICAL CODE"],
+        "courier": ["Courier (Shipping charges)","COURIER", "SHIPPING CHARGES", "FREIGHT", "TRANSPORT COST"],
     }
 
     def get_value_after_keyword(row_list, keyword):
@@ -2560,11 +2573,29 @@ def extract_export_order_data(download_url: str):
             break
 
     # 3. EXTRACTION USING FUZZY MAP
+
+    total_courier_value = 0.0
     if item_header_idx is not None:
         for i in range(item_header_idx + 1, len(text_matrix)):
             row_vals = text_matrix[i]
             style_idx = col_map.get("style", 3)
             style_no = str(row_vals[style_idx]).strip()
+
+            row_text = " ".join([str(c) for c in row_vals]).upper()
+            if "COURIER" in row_text or "SHIPPING CHARGES" in row_text:
+                if total_courier_value == 0.0: # Only take the first one found
+                    for cell in reversed(row_vals):
+                        clean_cell = str(cell).strip().upper()
+                        if not clean_cell or clean_cell in ["NAT", "NAN"]:
+                            continue
+                        match = re.search(r"(\d+\.?\d*)", clean_cell)
+                        if match:
+                            try:
+                                total_courier_value = float(match.group(1))
+                                print(f"DEBUG: Found Courier Value: {total_courier_value}")
+                                break
+                            except: continue
+                continue
 
             if (
                 not style_no
@@ -2589,10 +2620,14 @@ def extract_export_order_data(download_url: str):
                         "qty": qty,
                         "rate": rate,
                         "amount": qty * rate,
+                        "courier_charge": total_courier_value,  # Add courier charge to each item for now
                     }
                 )
             except:
                 continue
+
+    if total_courier_value > 0 and items:
+        items[0]["courier_charge"] = total_courier_value    
 
     return {"header_data": header_data, "items": items}
 
