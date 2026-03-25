@@ -697,7 +697,7 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.is_qc_required.is_(False), 
             GateEntry.is_qc_required.is_(None),
             GateEntry.qc_completed.is_(True),
-            GateEntry.is_qc_required.is_(True)
+            
             
 
         )
@@ -1167,6 +1167,7 @@ def update_gate_entry_extra(user_id, user_role, id):
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
             entry.purchase_booking_done_at = helpers.get_ist_now()
+            entry.closed_at = helpers.get_ist_now()
 
         entry.updated_by = user_id
 

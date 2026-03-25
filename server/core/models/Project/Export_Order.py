@@ -102,6 +102,7 @@ class ExportOrderFileItem(db.Model):
     rate = db.Column(db.Float, default=0.0) # Price per unit
     mrp = db.Column(db.Float, nullable=True) # Retail price if applicable
     amount = db.Column(db.Float) # Total for this line (qty * rate)
+    courier_charges = db.Column(db.Float, default=0.0) # If applicable
 
     product = db.relationship("Product")
 

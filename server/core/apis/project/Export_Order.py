@@ -181,7 +181,8 @@ def upload_export_order_file(user_id, user_role, ticket_id):
                 product_description=row.get("description"),
                 qty=qty,
                 rate=row.get("rate"),
-                amount=row.get("amount")
+                amount=row.get("amount"),
+                courier_charges=row.get("courier", 0)
             )
             db.session.add(item)
 
@@ -342,7 +343,7 @@ def generate_export_excel(user_id, user_role, file_id):
                 file_record.bill_state if file_record.bill_state else "",
                 file_record.ship_city if file_record.ship_city else "",
                 file_record.ship_pincode if file_record.ship_pincode else "",
-                "", "", "", "", "", "Gujarat-Bulk", "", "", "", "",
+                "", item.courier_charges if item.courier_charges is not None else 0, "", "", "", "Gujarat-Bulk", "", "", "", "",
                 "Confirmed",
                 order_date,
                 item.item_code if item.item_code else "",
