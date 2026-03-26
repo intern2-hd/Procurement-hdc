@@ -7,6 +7,7 @@ from core.models.procurement.mr import MR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from core.models.procurement.gate_entry_point import GateEntry
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+from core.models.procurement.QC_Batch import QCBatch
 from core.models.user.user import User
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
@@ -504,6 +505,9 @@ def get_procurement_decision_making(user_id, user_role):
             "PO Create to PO Review": "Bhavin",
             "PO Review to PO Approve": "Vivek",
             "PO Approve to PO Release": "Bhaskar",
+            "Inward to Physical Invoice Check": "Abhishek Chavada",
+            "Invoice Checked to GRN & QC Done": "Shavez",
+            "QC Done to Purchase Booking": "Inder",
         }
 
         if raised_ids:
@@ -829,6 +833,16 @@ def get_procurement_decision_making(user_id, user_role):
         on_time_deliveries = 0
         late_deliveries = 0
 
+        ge_ids = [ge.id for ge in gate_entries]
+        qc_batches = (
+            QCBatch.query.filter(QCBatch.gate_entry_id.in_(ge_ids)).all()
+            if ge_ids
+            else []
+        )
+        ge_qc_map = defaultdict(list)
+        for qcb in qc_batches:
+            ge_qc_map[qcb.gate_entry_id].append(qcb)
+
         for ge in gate_entries:
             loc = ge.location or "Unknown"
             location_stats[loc] += 1
@@ -862,7 +876,45 @@ def get_procurement_decision_making(user_id, user_role):
                         vendor_reliability[v_name]["internal_sla_met"] += 1
 
                 if diff >= 0:
-                    ge_seconds.append(diff)
+                    # Calculate QC Done time for this GE
+                    ge_qcs = ge_qc_map.get(ge.id, [])
+                    qc_done_at = None
+                    if ge_qcs:
+                        qc_done_at = max(
+                            (q.end_time for q in ge_qcs if q.end_time), default=None
+                        )
+                    # Fallback if flag is set but no batches found with end_time
+                    if not qc_done_at and ge.qc_completed:
+                        qc_done_at = ge.updated_at
+
+                    # Determine when both GRN and QC are finished
+                    grn_qc_done_at = None
+                    if ge.grn_done_at and qc_done_at:
+                        grn_qc_done_at = max(ge.grn_done_at, qc_done_at)
+
+                    # For Challan flow, we wait for invoice. We exclude this wait time from overall SLA.
+                    invoice_wait_seconds = 0
+                    if ge.is_challan_flow and grn_qc_done_at and ge.invoice_received_at:
+                        if ge.invoice_received_at > grn_qc_done_at:
+                            invoice_wait_seconds = (
+                                ge.invoice_received_at - grn_qc_done_at
+                            ).total_seconds()
+
+                    # Adjusted diff for SLA (Internal Process Time)
+                    adjusted_diff = max(0, diff - invoice_wait_seconds)
+                    ge_seconds.append(adjusted_diff)
+
+                    # Start of Booking stage
+                    # If challan flow, start after invoice received and grn/qc done
+                    # If regular flow, start after grn/qc done
+                    booking_start_at = grn_qc_done_at
+                    if ge.is_challan_flow and ge.invoice_received_at:
+                        if grn_qc_done_at:
+                            booking_start_at = max(
+                                grn_qc_done_at, ge.invoice_received_at
+                            )
+                        else:
+                            booking_start_at = ge.invoice_received_at
 
                     ge_stages = [
                         (
@@ -871,34 +923,14 @@ def get_procurement_decision_making(user_id, user_role):
                             ge.physical_invoice_checked_at,
                         ),
                         (
-                            "Invoice Check to GRN Checked",
+                            "Invoice Checked to GRN & QC Done",
                             ge.physical_invoice_checked_at,
-                            ge.is_grn_required_checked_at,
+                            grn_qc_done_at,
                         ),
                         (
-                            "GRN Required to Challan Upload",
-                            ge.is_grn_required_checked_at,
-                            ge.challan_uploaded_at,
-                        ),
-                        (
-                            "Challan to GRN Done",
-                            ge.challan_uploaded_at or ge.is_grn_required_checked_at,
-                            ge.grn_done_at,
-                        ),
-                        (
-                            "GRN to Invoice Received",
-                            ge.grn_done_at,
-                            ge.invoice_received_at,
-                        ),
-                        (
-                            "Invoice Received to Purchase Booking",
-                            ge.invoice_received_at,
-                            ge.purchase_booking_done_at,
-                        ),
-                        (
-                            "Purchase Booking to Closed",
-                            ge.purchase_booking_done_at,
-                            ge.closed_at,
+                            "QC Done to Purchase Booking",
+                            booking_start_at,
+                            ge.purchase_booking_done_at or ge.closed_at,
                         ),
                     ]
 
@@ -910,8 +942,8 @@ def get_procurement_decision_making(user_id, user_role):
                                 ge_stage_diffs[label] = s_diff
                                 ge_times_overall[label].append(s_diff)
 
-                    if diff > max_ge_overall_sec:
-                        max_ge_overall_sec = diff
+                    if adjusted_diff > max_ge_overall_sec:
+                        max_ge_overall_sec = adjusted_diff
                         m_n = "N/A"
                         m_s = -1
                         for l, sd in ge_stage_diffs.items():
@@ -922,7 +954,7 @@ def get_procurement_decision_making(user_id, user_role):
                             "gate_entry_no": ge.gate_entry_no,
                             "vendor_name": ge.vendor_name or ge.parcel_name,
                             "total_time": format_delta(
-                                datetime.timedelta(seconds=diff)
+                                datetime.timedelta(seconds=adjusted_diff)
                             ),
                             "worst_stage": m_n,
                             "worst_stage_time": (
@@ -932,14 +964,14 @@ def get_procurement_decision_making(user_id, user_role):
                             ),
                         }
 
-                    if diff <= (48 * 3600):
+                    if adjusted_diff <= (48 * 3600):
                         ge_within_sla_count += 1
-                        ge_within_sla_seconds.append(diff)
+                        ge_within_sla_seconds.append(adjusted_diff)
                         for l, sd in ge_stage_diffs.items():
                             ge_times_within_sla[l].append(sd)
 
-                        if diff > max_ge_within_sec:
-                            max_ge_within_sec = diff
+                        if adjusted_diff > max_ge_within_sec:
+                            max_ge_within_sec = adjusted_diff
                             m_n = "N/A"
                             m_s = -1
                             for l, sd in ge_stage_diffs.items():
@@ -950,7 +982,7 @@ def get_procurement_decision_making(user_id, user_role):
                                 "gate_entry_no": ge.gate_entry_no,
                                 "vendor_name": ge.vendor_name or ge.parcel_name,
                                 "total_time": format_delta(
-                                    datetime.timedelta(seconds=diff)
+                                    datetime.timedelta(seconds=adjusted_diff)
                                 ),
                                 "worst_stage": m_n,
                                 "worst_stage_time": (
@@ -961,12 +993,12 @@ def get_procurement_decision_making(user_id, user_role):
                             }
                     else:
                         ge_crossed_sla_count += 1
-                        ge_crossed_sla_seconds.append(diff)
+                        ge_crossed_sla_seconds.append(adjusted_diff)
                         for l, sd in ge_stage_diffs.items():
                             ge_times_crossed_sla[l].append(sd)
 
-                        if diff > max_ge_crossed_sec:
-                            max_ge_crossed_sec = diff
+                        if adjusted_diff > max_ge_crossed_sec:
+                            max_ge_crossed_sec = adjusted_diff
                             m_n = "N/A"
                             m_s = -1
                             for l, sd in ge_stage_diffs.items():
@@ -977,7 +1009,7 @@ def get_procurement_decision_making(user_id, user_role):
                                 "gate_entry_no": ge.gate_entry_no,
                                 "vendor_name": ge.vendor_name or ge.parcel_name,
                                 "total_time": format_delta(
-                                    datetime.timedelta(seconds=diff)
+                                    datetime.timedelta(seconds=adjusted_diff)
                                 ),
                                 "worst_stage": m_n,
                                 "worst_stage_time": (
