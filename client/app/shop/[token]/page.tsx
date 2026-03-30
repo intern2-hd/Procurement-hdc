@@ -48,7 +48,7 @@ export default function MobileShopPage() {
   // Form State for current transaction
   const [transactionForm, setTransactionForm] = useState({
     vendor_id: null as number | null,
-    is_professional: false,
+    is_provisional: false, // Default to Registered
     vendor_name: "",
     shop_name: "",
     phone_number: "",
@@ -108,6 +108,7 @@ export default function MobileShopPage() {
         product_name: listItem.product_name,
         image_url: listItem.image_url,
         requested_qty: listItem.requested_qty,
+        purchased_qty: listItem.purchased_qty || 0,
         uom: listItem.uom,
         qty: 0,
         rate: 0,
@@ -115,7 +116,15 @@ export default function MobileShopPage() {
       };
     });
 
-    setTransactionForm((prev) => ({ ...prev, items: initialItems }));
+    // Fully reset vendor form fields to avoid duplicate previous entries
+    setTransactionForm({
+      vendor_id: null,
+      is_provisional: false,
+      vendor_name: "",
+      shop_name: "",
+      phone_number: "",
+      items: initialItems,
+    });
     setIsBuying(true);
   };
 
@@ -137,7 +146,7 @@ export default function MobileShopPage() {
     try {
       await PurchaseListService.recordTransaction(token as string, {
         vendor_id: transactionForm.vendor_id as any,
-        is_professional: transactionForm.is_professional,
+        is_provisional: transactionForm.is_provisional,
         vendor_name: transactionForm.vendor_name,
         shop_name: transactionForm.shop_name,
         phone_number: transactionForm.phone_number,
@@ -173,9 +182,9 @@ export default function MobileShopPage() {
   if (!list) return <div className="p-10 text-center">Invalid Link</div>;
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-32">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 pb-32 transition-colors">
       {/* Header */}
-      <div className="bg-indigo-700 text-white p-6 pb-14 sticky top-0 z-10 shadow-lg rounded-b-3xl">
+      <div className="bg-indigo-700 dark:bg-indigo-900 text-white p-5 pb-10 sticky top-0 z-10 shadow-lg rounded-b-[2.5rem]">
         <div className="flex justify-between items-start mb-4">
           <div>
             <h1 className="text-2xl font-bold">Shopping List</h1>
@@ -195,16 +204,16 @@ export default function MobileShopPage() {
 
       {/* Stats Summary */}
       <div className="px-4 -mt-5 relative z-20">
-        <div className="bg-white rounded-2xl shadow-md p-4 flex justify-around border">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-md p-4 flex justify-around border dark:border-slate-800">
           <div className="text-center">
             <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">
               Total Items
             </p>
-            <p className="text-lg font-bold text-slate-800">
+            <p className="text-lg font-bold text-slate-800 dark:text-slate-100">
               {list.items?.length || 0}
             </p>
           </div>
-          <div className="w-px bg-slate-100 h-8 self-center"></div>
+          <div className="w-px bg-slate-100 dark:bg-slate-800 h-8 self-center"></div>
           <div className="text-center">
             <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">
               Remaining
@@ -220,17 +229,17 @@ export default function MobileShopPage() {
       {/* Search Bar */}
       <div className="px-4 mt-4">
         <div className="relative group">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 transition-colors group-focus-within:text-indigo-500" />
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-slate-500 transition-colors group-focus-within:text-indigo-500" />
           <Input
             placeholder="Search by name or SKU..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-11 h-12 bg-white border-slate-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-sm"
+            className="pl-11 h-12 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-sm dark:text-slate-200"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery("")}
-              className="absolute right-4 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-slate-100 transition-colors"
+              className="absolute right-4 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <X className="h-3 w-3 text-slate-400" />
             </button>
@@ -264,10 +273,10 @@ export default function MobileShopPage() {
             <div
               key={item.id}
               onClick={() => !isComplete && toggleItemSelection(item.id)}
-              className={`relative overflow-hidden bg-white rounded-2xl border transition-all duration-300 transform ${
+              className={`relative overflow-hidden bg-white dark:bg-slate-900 rounded-2xl border transition-all duration-300 transform ${
                 isSelected
-                  ? "border-indigo-500 ring-2 ring-indigo-200 scale-[1.02]"
-                  : "border-slate-200"
+                  ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-900/40 scale-[1.02]"
+                  : "border-slate-200 dark:border-slate-800 shadow-sm"
               }`}
             >
               {isComplete && (
@@ -281,7 +290,7 @@ export default function MobileShopPage() {
               <div className="flex p-3 gap-4">
                 {/* Product Image */}
                 <div
-                  className="relative h-24 w-24 rounded-xl bg-slate-100 overflow-hidden flex-shrink-0 border cursor-pointer active:scale-95 transition-transform"
+                  className="relative h-24 w-24 rounded-xl bg-slate-100 dark:bg-slate-800/50 overflow-hidden flex-shrink-0 border dark:border-slate-800 cursor-pointer active:scale-95 transition-transform"
                   onClick={(e) => {
                     if (item.image_url) {
                       e.stopPropagation();
@@ -301,7 +310,7 @@ export default function MobileShopPage() {
                       </div>
                     </>
                   ) : (
-                    <div className="h-full w-full flex items-center justify-center text-slate-300">
+                    <div className="h-full w-full flex items-center justify-center text-slate-300 dark:text-slate-600">
                       <ShoppingBag className="h-8 w-8" />
                     </div>
                   )}
@@ -309,33 +318,33 @@ export default function MobileShopPage() {
 
                 {/* Content */}
                 <div className="flex-1 min-w-0 py-1">
-                  <h3 className="font-bold text-slate-800 truncate leading-tight mb-1">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 truncate leading-tight mb-1">
                     {item.product_name}
                   </h3>
-                  <p className="text-xs font-mono text-indigo-600 mb-2 uppercase tracking-tighter">
+                  <p className="text-xs font-mono text-indigo-600 dark:text-indigo-400 mb-2 uppercase tracking-tighter">
                     {item.sku}
                   </p>
 
-                  <div className="flex items-end justify-between">
+                  <div className="flex items-end justify-between mt-auto">
                     <div>
-                      <p className="text-[10px] text-slate-400 font-semibold uppercase">
-                        Quantity Req.
+                      <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-tight">
+                        Req.
                       </p>
-                      <p className="text-base font-bold text-slate-900 leading-none">
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-200 leading-none">
                         {item.requested_qty}{" "}
-                        <span className="text-xs font-normal text-slate-500">
+                        <span className="text-[9px] font-normal text-slate-400 ml-1">
                           {item.uom}
                         </span>
                       </p>
                     </div>
 
                     <div className="text-right">
-                      <p className="text-[10px] text-slate-400 font-semibold uppercase">
+                      <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-tight">
                         Purchased
                       </p>
                       <p
-                        className={`text-base font-bold leading-none ${
-                          isComplete ? "text-green-600" : "text-slate-900"
+                        className={`text-sm font-bold leading-none ${
+                          isComplete ? "text-green-600" : "text-indigo-600/80"
                         }`}
                       >
                         {item.purchased_qty}
@@ -346,9 +355,9 @@ export default function MobileShopPage() {
               </div>
 
               {/* Progress Bar */}
-              <div className="h-1 bg-slate-100 w-full mt-1">
+              <div className="h-1 bg-slate-100 dark:bg-slate-800 w-full">
                 <div
-                  className={`h-full transition-all duration-500 ${
+                  className={`h-full transition-all duration-700 ease-in-out ${
                     isComplete ? "bg-green-500" : "bg-indigo-500"
                   }`}
                   style={{
@@ -361,7 +370,7 @@ export default function MobileShopPage() {
               </div>
 
               {isSelected && (
-                <div className="absolute inset-0 bg-indigo-600/5 pointer-events-none" />
+                <div className="absolute inset-0 bg-indigo-600/5 pointer-events-none transition-opacity" />
               )}
             </div>
           );
@@ -370,10 +379,10 @@ export default function MobileShopPage() {
 
       {/* Floating Action Bar */}
       {selectedItems.length > 0 && (
-        <div className="fixed bottom-0 inset-x-0 p-4 bg-white border-t border-slate-100 shadow-[0_-10px_20px_rgba(0,0,0,0.05)] z-20 transition-all animate-in slide-in-from-bottom duration-300">
+        <div className="fixed bottom-0 inset-x-0 p-4 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 shadow-[0_-10px_20px_rgba(0,0,0,0.05)] z-20 transition-all animate-in slide-in-from-bottom duration-300">
           <div className="max-w-md mx-auto flex items-center gap-4">
             <div className="flex-1">
-              <p className="text-xs text-slate-500 font-medium">
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium font-bold italic tracking-tighter">
                 Buying {selectedItems.length} items
               </p>
               <div className="flex -space-x-2 overflow-hidden mt-1">
@@ -382,7 +391,7 @@ export default function MobileShopPage() {
                   return (
                     <div
                       key={id}
-                      className="inline-block h-8 w-8 rounded-full ring-2 ring-white bg-slate-200 overflow-hidden border flex items-center justify-center"
+                      className="inline-block h-8 w-8 rounded-full ring-2 ring-white dark:ring-slate-900 bg-slate-200 dark:bg-slate-800 overflow-hidden border dark:border-slate-700 flex items-center justify-center"
                     >
                       {itm.image_url ? (
                         <img
@@ -391,13 +400,13 @@ export default function MobileShopPage() {
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <ShoppingBag className="h-4 w-4 text-slate-400" />
+                        <ShoppingBag className="h-4 w-4 text-slate-400 dark:text-slate-500" />
                       )}
                     </div>
                   );
                 })}
                 {selectedItems.length > 5 && (
-                  <div className="inline-block h-8 w-8 rounded-full ring-2 ring-white bg-indigo-50 flex items-center justify-center text-[10px] font-bold text-indigo-600 border border-indigo-100">
+                  <div className="inline-block h-8 w-8 rounded-full ring-2 ring-white dark:ring-slate-900 bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center text-[10px] font-bold text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800">
                     +{selectedItems.length - 5}
                   </div>
                 )}
@@ -405,7 +414,7 @@ export default function MobileShopPage() {
             </div>
             <Button
               onClick={startBuying}
-              className="bg-indigo-600 hover:bg-indigo-700 h-12 px-6 rounded-xl font-bold shadow-lg shadow-indigo-200"
+              className="bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-700 dark:hover:bg-indigo-800 h-12 px-6 rounded-xl font-bold shadow-lg shadow-indigo-200 dark:shadow-none"
             >
               Enter Shop Details <ChevronRight className="h-4 w-4 ml-1" />
             </Button>
@@ -415,137 +424,224 @@ export default function MobileShopPage() {
 
       {/* Transaction Modal */}
       <Dialog open={isBuying} onOpenChange={setIsBuying}>
-        <DialogContent className="max-w-full h-full sm:h-auto sm:max-w-2xl overflow-y-auto p-0 gap-0 border-none sm:rounded-3xl">
-          <div className="sticky top-0 bg-white z-10 border-b p-4 flex items-center gap-4">
-            <Button variant="ghost" size="icon" onClick={() => setIsBuying(false)}>
-              <ArrowLeft className="h-5 w-5" />
+        <DialogContent className="max-w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] sm:max-w-3xl flex flex-col p-0 gap-0 border-none sm:rounded-3xl overflow-hidden shadow-2xl dark:bg-slate-900 transition-colors">
+          <div className="bg-white dark:bg-slate-900 z-10 border-b dark:border-slate-800 p-4 flex items-center gap-4 shrink-0 transition-colors">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setIsBuying(false)}
+              className="rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <ArrowLeft className="h-5 w-5 dark:text-slate-300" />
             </Button>
-            <DialogTitle className="text-lg font-bold">
-              Shopping Details
-            </DialogTitle>
+            <div>
+              <DialogTitle className="text-lg font-bold dark:text-slate-100">
+                Shopping Receipt
+              </DialogTitle>
+              <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">
+                {transactionForm.items.length} Items Selected
+              </p>
+            </div>
           </div>
+          <div className="flex-1 overflow-y-auto px-6 py-6 space-y-8 min-h-0 bg-white dark:bg-slate-950/20 transition-colors">
+            {/* Vendor Type Selection */}
+            <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl">
+              <button
+                onClick={() =>
+                  setTransactionForm((prev) => ({
+                    ...prev,
+                    is_provisional: false,
+                    vendor_id: null,
+                    vendor_name: "",
+                    shop_name: "",
+                    phone_number: "",
+                  }))
+                }
+                className={`flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all ${
+                  !transactionForm.is_provisional
+                    ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
+                    : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                }`}
+              >
+                Registered Vendor
+              </button>
+              <button
+                onClick={() =>
+                  setTransactionForm((prev) => ({
+                    ...prev,
+                    is_provisional: true,
+                    vendor_id: null,
+                    vendor_name: "",
+                    shop_name: "",
+                    phone_number: "",
+                  }))
+                }
+                className={`flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all ${
+                  transactionForm.is_provisional
+                    ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
+                    : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                }`}
+              >
+                Provisional Vendor
+              </button>
+            </div>
 
-          <div className="p-6 space-y-8 pb-32">
-            {/* Vendor Section */}
+            {/* Vendor Details Section */}
             <section className="space-y-4">
               <div className="flex items-center gap-2 mb-2">
-                <div className="h-8 w-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                <div className="h-8 w-8 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                   <Store className="h-5 w-5" />
                 </div>
-                <h3 className="text-slate-800 font-bold">Vendor Information</h3>
+                <h3 className="text-slate-800 dark:text-slate-100 font-bold">
+                  {transactionForm.is_provisional
+                    ? "Provisional Shop Details"
+                    : "Select Registered Vendor"}
+                </h3>
               </div>
 
               <div className="grid gap-4">
-                <div className="space-y-2">
-                  <Label>Select Vendor</Label>
-                  <Combobox
-                    options={vendors.map((v) => ({
-                      label: `${v.name} (${v.shop_name})`,
-                      value: String(v.id),
-                    }))}
-                    value={String(transactionForm.vendor_id || "")}
-                    onChange={(val) => {
-                      const v = vendors.find((vend) => String(vend.id) === val);
-                      if (v) {
-                        setTransactionForm((prev) => ({
-                          ...prev,
-                          vendor_id: v.id,
-                          vendor_name: v.name,
-                          shop_name:
-                            v.shop_name === "Registered" ? "" : v.shop_name,
-                          is_professional: v.is_professional,
-                        }));
-                      }
-                    }}
-                    placeholder="Search existing vendors..."
-                  />
-                </div>
+                {!transactionForm.is_provisional ? (
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold uppercase text-slate-500">
+                      Search Vendor
+                    </Label>
+                    <Combobox
+                      options={vendors
+                        .filter((v) => !v.is_provisional)
+                        .map((v) => ({
+                          label: `${v.name} (${v.shop_name})`,
+                          value: String(v.id),
+                        }))}
+                      value={String(transactionForm.vendor_id || "")}
+                      onChange={(val) => {
+                        const v = vendors.find((vend) => String(vend.id) === val);
+                        if (v) {
+                          setTransactionForm((prev) => ({
+                            ...prev,
+                            vendor_id: v.id,
+                            vendor_name: v.name || "",
+                            shop_name: v.shop_name || "",
+                            is_provisional: false,
+                          }));
+                        }
+                      }}
+                      placeholder="Select from registered list..."
+                      className="rounded-xl h-12"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-5 animate-in fade-in slide-in-from-top-2 duration-300">
+                    <div className="space-y-2">
+                      <Label className="text-xs font-bold uppercase text-slate-500">
+                        Vendor / Person Name
+                      </Label>
+                      <div className="relative">
+                        <Input
+                          placeholder="Type or select existing..."
+                          value={transactionForm.vendor_name || ""}
+                          list="provisional-vendor-suggestions"
+                          autoComplete="off"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const existing = vendors.find(
+                              (v) => v.is_provisional && v.name === val,
+                            );
 
-                <div className="relative">
-                  <div className="absolute inset-0 flex items-center">
-                    <span className="w-full border-t border-slate-100" />
-                  </div>
-                  <div className="relative flex justify-center text-xs uppercase">
-                    <span className="bg-white px-2 text-slate-400 font-bold">
-                      Or Enter New
-                    </span>
-                  </div>
-                </div>
+                            setTransactionForm((prev) => ({
+                              ...prev,
+                              vendor_name: val,
+                              vendor_id: existing ? existing.id : null,
+                              shop_name: existing
+                                ? existing.shop_name || ""
+                                : prev.shop_name,
+                              phone_number: existing
+                                ? existing.phone_number || ""
+                                : prev.phone_number,
+                            }));
+                          }}
+                          className="rounded-xl h-12 border-slate-200 focus:ring-indigo-500 pr-10"
+                        />
+                        <datalist id="provisional-vendor-suggestions">
+                          {vendors
+                            .filter((v) => v.is_provisional)
+                            .map((v) => (
+                              <option key={v.id} value={v.name}>
+                                {v.shop_name ? `(${v.shop_name})` : ""}
+                              </option>
+                            ))}
+                        </datalist>
+                        {transactionForm.vendor_id && (
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2 text-emerald-500">
+                            <Check className="h-5 w-5" />
+                          </div>
+                        )}
+                      </div>
+                    </div>
 
-                <div className="grid gap-4">
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold uppercase text-slate-500">
-                      Contact Person Name
-                    </Label>
-                    <Input
-                      placeholder="e.g. Ramesh Bhai"
-                      value={transactionForm.vendor_name}
-                      onChange={(e) =>
-                        setTransactionForm((prev) => ({
-                          ...prev,
-                          vendor_name: e.target.value,
-                          is_professional: true,
-                          vendor_id: null,
-                        }))
-                      }
-                      className="rounded-xl border-slate-200 focus:ring-indigo-500"
-                    />
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label className="text-xs font-bold uppercase text-slate-500">
+                          Shop Name (Optional)
+                        </Label>
+                        <Input
+                          placeholder="e.g. Jai Shri Fabrics"
+                          value={transactionForm.shop_name || ""}
+                          onChange={(e) =>
+                            setTransactionForm((prev) => ({
+                              ...prev,
+                              shop_name: e.target.value,
+                            }))
+                          }
+                          className="rounded-xl h-12 border-slate-200"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label className="text-xs font-bold uppercase text-slate-500">
+                          WhatsApp / Phone (Optional)
+                        </Label>
+                        <Input
+                          type="tel"
+                          placeholder="10-digit number"
+                          value={transactionForm.phone_number || ""}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/\D/g, ""); // Keep only digits
+                            if (val.length <= 10) {
+                              setTransactionForm((prev) => ({
+                                ...prev,
+                                phone_number: val,
+                              }));
+                            }
+                          }}
+                          className="rounded-xl h-12 border-slate-200 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold uppercase text-slate-500">
-                      Shop / Business Name
-                    </Label>
-                    <Input
-                      placeholder="e.g. Jai Shri Fabrics"
-                      value={transactionForm.shop_name}
-                      onChange={(e) =>
-                        setTransactionForm((prev) => ({
-                          ...prev,
-                          shop_name: e.target.value,
-                        }))
-                      }
-                      className="rounded-xl border-slate-200"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold uppercase text-slate-500">
-                      WhatsApp / Phone No.
-                    </Label>
-                    <Input
-                      placeholder="+91 99999 00000"
-                      value={transactionForm.phone_number}
-                      onChange={(e) =>
-                        setTransactionForm((prev) => ({
-                          ...prev,
-                          phone_number: e.target.value,
-                        }))
-                      }
-                      className="rounded-xl border-slate-200"
-                    />
-                  </div>
-                </div>
+                )}
               </div>
             </section>
 
             {/* Items Entry Section */}
             <section className="space-y-4">
               <div className="flex items-center gap-2 mb-2">
-                <div className="h-8 w-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                <div className="h-8 w-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
                   <ShoppingBag className="h-5 w-5" />
                 </div>
-                <h3 className="text-slate-800 font-bold">Purchased Items</h3>
+                <h3 className="text-slate-800 dark:text-slate-100 font-bold">
+                  Purchased Items
+                </h3>
               </div>
 
               <div className="space-y-6">
                 {transactionForm.items.map((item, idx) => (
                   <div
                     key={item.list_item_id}
-                    className="bg-slate-50 p-4 rounded-2xl border border-slate-100 space-y-4"
+                    className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-4"
                   >
                     <div className="flex gap-3">
                       {/* Small Image */}
                       <div
-                        className="h-16 w-16 rounded-xl bg-white border overflow-hidden flex-shrink-0 cursor-pointer active:scale-95 transition-transform"
+                        className="h-16 w-16 rounded-xl bg-white dark:bg-slate-800 border dark:border-slate-700 overflow-hidden flex-shrink-0 cursor-pointer active:scale-95 transition-transform"
                         onClick={() =>
                           item.image_url && setSelectedImage(item.image_url)
                         }
@@ -557,7 +653,7 @@ export default function MobileShopPage() {
                             className="h-full w-full object-cover"
                           />
                         ) : (
-                          <div className="h-full w-full flex items-center justify-center text-slate-300">
+                          <div className="h-full w-full flex items-center justify-center text-slate-300 dark:text-slate-600">
                             <ShoppingBag className="h-6 w-6" />
                           </div>
                         )}
@@ -566,19 +662,22 @@ export default function MobileShopPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex justify-between items-start">
                           <div>
-                            <p className="font-bold text-slate-800 text-sm leading-tight">
+                            <p className="font-bold text-slate-800 dark:text-slate-100 text-sm leading-tight">
                               {item.product_name}
                             </p>
-                            <p className="text-[10px] font-mono text-indigo-600 uppercase mt-0.5">
+                            <p className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 uppercase mt-0.5">
                               {item.sku}
                             </p>
                           </div>
                           <div className="text-right">
-                            <p className="text-[10px] uppercase font-bold text-slate-400">
-                              Required
+                            <p className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
+                              Balance
                             </p>
-                            <p className="text-sm font-bold text-slate-900">
-                              {item.requested_qty}{" "}
+                            <p className="text-sm font-bold text-orange-600">
+                              {Math.max(
+                                0,
+                                item.requested_qty - (item.purchased_qty || 0),
+                              )}{" "}
                               <span className="text-[10px] font-normal text-slate-500 uppercase">
                                 {item.uom}
                               </span>
@@ -590,7 +689,7 @@ export default function MobileShopPage() {
 
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <Label className="text-[10px] uppercase font-bold text-slate-400">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
                           Buying Quantity
                         </Label>
                         <Input
@@ -605,11 +704,11 @@ export default function MobileShopPage() {
                               items: newItems,
                             }));
                           }}
-                          className="bg-white border-none shadow-sm rounded-xl h-11"
+                          className="bg-white dark:bg-slate-900 border-none shadow-sm rounded-xl h-11 dark:text-slate-200"
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label className="text-[10px] uppercase font-bold text-slate-400">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
                           Rate (₹)
                         </Label>
                         <Input
@@ -624,16 +723,16 @@ export default function MobileShopPage() {
                               items: newItems,
                             }));
                           }}
-                          className="bg-white border-none shadow-sm rounded-xl h-11"
+                          className="bg-white dark:bg-slate-900 border-none shadow-sm rounded-xl h-11 dark:text-slate-200"
                         />
                       </div>
                       <div className="col-span-2 space-y-1.5">
-                        <Label className="text-[10px] uppercase font-bold text-slate-400">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
                           Vendor UOM (Weight/PCS etc)
                         </Label>
                         <Input
                           placeholder="e.g. Kilograms"
-                          value={item.vendor_uom}
+                          value={item.vendor_uom || ""}
                           list="uom-suggestions"
                           onChange={(e) => {
                             const newItems = [...transactionForm.items];
@@ -643,9 +742,9 @@ export default function MobileShopPage() {
                               items: newItems,
                             }));
                           }}
-                          className="bg-white border-none shadow-sm rounded-xl h-11"
+                          className="bg-white dark:bg-slate-900 border-none shadow-sm rounded-xl h-11 dark:text-slate-200"
                         />
-                        <p className="text-[10px] text-slate-400">
+                        <p className="text-[10px] text-slate-400 dark:text-slate-500 italic">
                           Stock Unit:{" "}
                           {
                             list.items.find((i: any) => i.id === item.list_item_id)
@@ -665,11 +764,11 @@ export default function MobileShopPage() {
             </section>
           </div>
 
-          <div className="fixed bottom-0 inset-x-0 p-4 bg-white border-t sm:relative sm:border-t-0 flex flex-col gap-3">
+          <div className="bg-white dark:bg-slate-900 border-t dark:border-slate-800 p-4 z-20 transition-colors">
             <Button
               onClick={handleTransactionSubmit}
               disabled={isSubmitLoading}
-              className="h-14 rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold text-lg shadow-xl shadow-indigo-100"
+              className="w-full h-14 rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold text-lg shadow-xl shadow-indigo-100 dark:shadow-none"
             >
               {isSubmitLoading ? (
                 <Loader2 className="h-5 w-5 animate-spin mr-2" />

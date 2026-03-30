@@ -847,8 +847,8 @@ def get_procurement_decision_making(user_id, user_role):
             loc = ge.location or "Unknown"
             location_stats[loc] += 1
 
-            # Reliability Check (Only for non-professional/registered vendors)
-            if not ge.is_professional_vendor:
+            # Reliability Check (Only for non-provisional/registered vendors)
+            if not ge.is_provisional_vendor:
                 if ge.po_number and ge.po_number in ge_po_due_map:
                     due_date = ge_po_due_map[ge.po_number]
                     inward_date = ge.in_time.date()
@@ -867,7 +867,7 @@ def get_procurement_decision_making(user_id, user_role):
 
                 # Check internal SLA metric for vendor reliability
                 if (
-                    not ge.is_professional_vendor
+                    not ge.is_provisional_vendor
                     and ge.po_number
                     and ge.po_number in ge_po_due_map
                 ):

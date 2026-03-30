@@ -41,11 +41,11 @@ class GateEntry(db.Model):
 
     purchase_booking_number = db.Column(db.String(200), nullable=True)
 
-    # 🆕 NEW: Integration with Professional Vendors & Purchase Lists
-    is_professional_vendor = db.Column(db.Boolean, default=False, nullable=True)
-    professional_vendor_id = db.Column(
+    # 🆕 NEW: Integration with Provisional Vendors & Purchase Lists
+    is_provisional_vendor = db.Column(db.Boolean, default=False, nullable=True)
+    provisional_vendor_id = db.Column(
         db.Integer, nullable=True
-    )  # Links to professional_vendors.id
+    )  # Links to provisional_vendors.id
     purchase_list_id = db.Column(
         db.Integer, nullable=True
     )  # Links to purchase_lists.id
@@ -86,13 +86,11 @@ class GateEntry(db.Model):
 
     is_challan_flow = db.Column(db.Boolean, default=False, nullable=True)
 
-    is_qc_required = db.Column(db.Boolean, default=True) 
-    
+    is_qc_required = db.Column(db.Boolean, default=True)
+
     qc_completed = db.Column(db.Boolean, default=False)
 
     po_number_added_at = db.Column(db.DateTime, nullable=True)
-
-
 
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])

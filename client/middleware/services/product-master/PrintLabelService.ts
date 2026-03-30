@@ -58,21 +58,7 @@ export class PrintLabelService {
           console.error("Error processing base64 PDF:", e);
         }
       }
-      // Method 2: Check if it starts with %PDF (raw PDF data as string)
-      else if (response.startsWith("%PDF")) {
-        try {
-          // Convert the string to a Uint8Array using TextEncoder
-          const encoder = new TextEncoder();
-          const uint8Array = encoder.encode(response);
-          // Create a blob from the Uint8Array
-          pdfBlob = new Blob([uint8Array], {
-            type: "application/pdf",
-          });
-        } catch (e) {
-          console.error("Error processing raw PDF string:", e);
-        }
-      }
-      // Method 3: Try as raw binary string (might work in some cases)
+      // Method 2: Try as raw binary string (handles %PDF and others)
       else {
         try {
           const bytes = new Uint8Array(response.length);
@@ -98,7 +84,7 @@ export class PrintLabelService {
 
     // If it's an ArrayBuffer or similar
     if (response instanceof ArrayBuffer || response instanceof Uint8Array) {
-      const blob = new Blob([response], { type: "application/pdf" });
+      const blob = new Blob([response as BlobPart], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank");
       setTimeout(() => URL.revokeObjectURL(url), 1000);

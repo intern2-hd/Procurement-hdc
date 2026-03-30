@@ -176,11 +176,9 @@ function PurchaseListPage() {
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[180px]">Actions</TableHead>
+              <TableHead className="w-[100px]">Actions</TableHead>
               <TableHead>ID</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Department</TableHead>
-              <TableHead>Reason</TableHead>
+              <TableHead>Owner</TableHead>
               <TableHead>Location</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Created At</TableHead>
@@ -190,7 +188,7 @@ function PurchaseListPage() {
             {filteredLists.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={6}
                   className="text-center py-10 text-muted-foreground"
                 >
                   No {activeTab} purchase lists found.
@@ -243,13 +241,11 @@ function PurchaseListPage() {
                     </div>
                   </TableCell>
                   <TableCell className="font-medium whitespace-nowrap">
-                    #{list.id}
+                    {list.id}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    {list.type_name}
+                  <TableCell className="whitespace-nowrap italic text-muted-foreground">
+                    {list.creator_name}
                   </TableCell>
-                  <TableCell>{list.department_name}</TableCell>
-                  <TableCell>{list.reason_name}</TableCell>
                   <TableCell>{list.location_name}</TableCell>
                   <TableCell>{getStatusBadge(list.status)}</TableCell>
                   <TableCell className="whitespace-nowrap">

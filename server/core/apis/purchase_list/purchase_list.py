@@ -11,7 +11,7 @@ from core.libs.helpers import get_ist_now, get_ist_now_datetime, get_ist_now_awa
 from core.models.purchase_list.purchase_list import (
     PurchaseList,
     PurchaseListItem,
-    ProfessionalVendor,
+    ProvisionalVendor,
     PurchaseListAccessToken,
     PurchaseListTransaction,
     PurchaseListTransactionItem,
@@ -27,7 +27,7 @@ from .schemas import (
     purchase_list_schema,
     purchase_lists_schema,
     purchase_list_transaction_schema,
-    professional_vendors_schema,
+    provisional_vendors_schema,
 )
 
 purchase_list_resources = Blueprint("purchase_list_resources", __name__)
@@ -200,20 +200,22 @@ def generate_token(user_id, user_role, id):
 
     token_entry = PurchaseListAccessToken.query.filter_by(purchase_list_id=id).first()
 
-    # If a valid token exists, reuse it. Only regenerate if expired or missing.
-    if token_entry and token_entry.expires_at > get_ist_now_aware():
+    mask_token = str(uuid.uuid4())
+    expires_at = get_ist_now_datetime() + timedelta(hours=72)
+
+    if token_entry and token_entry.expires_at > get_ist_now_datetime():
         # Valid token exists, we just use it
         pass
     elif token_entry:
         # Token exists but expired, renew it
-        token_entry.token = str(uuid.uuid4())
-        token_entry.expires_at = get_ist_now_aware() + timedelta(hours=72)
+        token_entry.token = mask_token
+        token_entry.expires_at = expires_at
     else:
         # No token at all, create new
         token_entry = PurchaseListAccessToken(
             purchase_list_id=id,
-            token=str(uuid.uuid4()),
-            expires_at=get_ist_now_aware() + timedelta(hours=72),
+            token=mask_token,
+            expires_at=expires_at,
         )
         db.session.add(token_entry)
 
@@ -230,7 +232,7 @@ def generate_token(user_id, user_role, id):
 )
 def get_shopping_list(token):
     token_entry = PurchaseListAccessToken.query.filter_by(token=token).first()
-    if not token_entry or token_entry.expires_at < get_ist_now_aware():
+    if not token_entry or token_entry.expires_at < get_ist_now_datetime():
         return APIResponse.respond({"message": "Invalid or expired token"}, 401)
 
     purchase_list = PurchaseList.query.get(token_entry.purchase_list_id)
@@ -242,31 +244,43 @@ def get_shopping_list(token):
 )
 def record_transaction(token):
     token_entry = PurchaseListAccessToken.query.filter_by(token=token).first()
-    if not token_entry or token_entry.expires_at < get_ist_now_aware():
+    if not token_entry or token_entry.expires_at < get_ist_now_datetime():
         return APIResponse.respond({"message": "Invalid or expired token"}, 401)
 
     data = request.get_json()
     try:
         # Handle Vendor
         vendor_id = data.get("vendor_id")
-        is_pro = data.get("is_professional", False)
+        is_pro = data.get("is_provisional", False)
 
         if is_pro and not vendor_id:
-            # Create new professional vendor
-            pro_vendor = ProfessionalVendor(
-                name=data["vendor_name"],
-                shop_name=data.get("shop_name"),
-                phone_number=data.get("phone_number"),
-            )
-            db.session.add(pro_vendor)
-            db.session.flush()
-            vendor_id = pro_vendor.id
+            # Check if a provisional vendor with the same name already exists
+            existing_pro_vendor = ProvisionalVendor.query.filter_by(
+                name=data["vendor_name"]
+            ).first()
+            if existing_pro_vendor:
+                vendor_id = existing_pro_vendor.id
+                # Update details if provided
+                if data.get("shop_name"):
+                    existing_pro_vendor.shop_name = data.get("shop_name")
+                if data.get("phone_number"):
+                    existing_pro_vendor.phone_number = data.get("phone_number")
+            else:
+                # Create new provisional vendor
+                pro_vendor = ProvisionalVendor(
+                    name=data["vendor_name"],
+                    shop_name=data.get("shop_name"),
+                    phone_number=data.get("phone_number"),
+                )
+                db.session.add(pro_vendor)
+                db.session.flush()
+                vendor_id = pro_vendor.id
 
         transaction = PurchaseListTransaction(
             purchase_list_id=token_entry.purchase_list_id,
             vendor_id=vendor_id,
-            is_professional_vendor=is_pro,
-            transaction_date=get_ist_now_aware(),
+            is_provisional_vendor=is_pro,
+            transaction_date=get_ist_now_datetime(),
         )
         db.session.add(transaction)
         db.session.flush()
@@ -306,8 +320,8 @@ def get_vendor_uoms():
 def get_vendors():
     # Regular vendors (role 6)
     reg_vendors = User.get_all_vendors()
-    # Professional vendors
-    pro_vendors = ProfessionalVendor.query.all()
+    # Provisional vendors
+    pro_vendors = ProvisionalVendor.query.all()
 
     result = []
     for v in reg_vendors:
@@ -316,7 +330,7 @@ def get_vendors():
                 "id": v.id,
                 "name": v.name,
                 "shop_name": "Registered",
-                "is_professional": False,
+                "is_provisional": False,
             }
         )
     for v in pro_vendors:
@@ -325,7 +339,7 @@ def get_vendors():
                 "id": v.id,
                 "name": v.name,
                 "shop_name": v.shop_name,
-                "is_professional": True,
+                "is_provisional": True,
             }
         )
 
