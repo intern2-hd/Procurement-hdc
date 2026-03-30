@@ -276,14 +276,6 @@ function EditPurchaseListPage() {
           <div className="bg-card text-card-foreground p-6 rounded-lg shadow border transition-colors">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl font-semibold">Items</h2>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => append({ sku: "", qty: 1, uom: "" })}
-              >
-                <Plus className="h-4 w-4 mr-1" /> Add Item
-              </Button>
             </div>
 
             <div className="space-y-4">
@@ -385,6 +377,18 @@ function EditPurchaseListPage() {
                   </div>
                 </div>
               ))}
+
+              <div className="flex justify-end mt-4 px-2">
+                <Button
+                  type="button"
+                  size="icon"
+                  onClick={() => append({ sku: "", qty: 1, uom: "" })}
+                  className="h-10 w-10 rounded-full shadow-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-all hover:rotate-90"
+                  title="Add Another Item"
+                >
+                  <Plus className="h-6 w-6" />
+                </Button>
+              </div>
             </div>
           </div>
 

@@ -266,6 +266,8 @@ export const getResponseBody = async (response: Response): Promise<any> => {
         );
         if (isJSON) {
           return await response.json();
+        } else if (contentType.toLowerCase().includes("application/pdf")) {
+          return await response.blob();
         } else {
           return await response.text();
         }
@@ -365,55 +367,50 @@ export const request = <T>(
   });
 };
 
-
 export const request_auth = <T>(
-  config: OpenAPIConfig,
-  options: ApiRequestOptions,
+  config: OpenAPIConfig,
+  options: ApiRequestOptions,
 ): CancelablePromise<T> => {
-  return new CancelablePromise(async (resolve, reject, onCancel) => {
-    try {
-      const url = getUrl(config, options);
-      const formData = getFormData(options);
-      const body = getRequestBody(options);
-      let headers = await getHeaders(config, options);
+  return new CancelablePromise(async (resolve, reject, onCancel) => {
+    try {
+      const url = getUrl(config, options);
+      const formData = getFormData(options);
+      const body = getRequestBody(options);
+      let headers = await getHeaders(config, options); // --- THE NEW, CORRECTED CODE STARTS HERE ---
+      // Get the token directly from your TokenService
 
-      // --- THE NEW, CORRECTED CODE STARTS HERE ---
-      // Get the token directly from your TokenService
-      const token = tokenService.getAuthorizationHeader(); 
+      const token = tokenService.getAuthorizationHeader(); // If the service returns a token, add it to the headers.
+      // The TokenService already formats it with "Bearer " so we can add it directly.
 
-      // If the service returns a token, add it to the headers.
-      // The TokenService already formats it with "Bearer " so we can add it directly.
-      if (token) {
-        headers.set('Authorization', token);
-      }
-      // --- THE NEW, CORRECTED CODE ENDS HERE ---
+      if (token) {
+        headers.set("Authorization", token);
+      } // --- THE NEW, CORRECTED CODE ENDS HERE ---
+      if (!onCancel.isCancelled) {
+        const response = await sendRequest(
+          config,
+          options,
+          url,
+          body,
+          formData,
+          headers,
+          onCancel,
+        );
+        const responseBody = await getResponseBody(response);
+        const responseHeader = getResponseHeader(response, options.responseHeader);
 
-      if (!onCancel.isCancelled) {
-        const response = await sendRequest(
-          config,
-          options,
-          url,
-          body,
-          formData,
-          headers,
-          onCancel,
-        );
-        const responseBody = await getResponseBody(response);
-        const responseHeader = getResponseHeader(response, options.responseHeader);
+        const result: ApiResult = {
+          url,
+          ok: response.ok,
+          status: response.status,
+          statusText: response.statusText,
+          body: responseHeader ?? responseBody,
+        };
 
-        const result: ApiResult = {
-          url,
-          ok: response.ok,
-          status: response.status,
-          statusText: response.statusText,
-          body: responseHeader ?? responseBody,
-        };
-
-        catchErrorCodes(options, result);
-        resolve((result.body as any)?.data ?? result.body);
-      }
-    } catch (error) {
-      reject(error);
-    }
-  });
+        catchErrorCodes(options, result);
+        resolve((result.body as any)?.data ?? result.body);
+      }
+    } catch (error) {
+      reject(error);
+    }
+  });
 };

@@ -3,7 +3,7 @@ from marshmallow import fields
 from core.models.purchase_list.purchase_list import (
     PurchaseList,
     PurchaseListItem,
-    ProfessionalVendor,
+    ProvisionalVendor,
     PurchaseListAccessToken,
     PurchaseListTransaction,
     PurchaseListTransactionItem,
@@ -11,9 +11,9 @@ from core.models.purchase_list.purchase_list import (
 from core.models.product.product import Product
 
 
-class ProfessionalVendorSchema(ma.SQLAlchemyAutoSchema):
+class ProvisionalVendorSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
-        model = ProfessionalVendor
+        model = ProvisionalVendor
         load_instance = True
 
 
@@ -39,8 +39,14 @@ class PurchaseListSchema(ma.SQLAlchemyAutoSchema):
     location_name = fields.String(attribute="location.name", dump_only=True)
     department_name = fields.String(attribute="department.name", dump_only=True)
     created_by_name = fields.String(attribute="created_by.name", dump_only=True)
+    creator_name = fields.Method("get_creator_name")
     approved_by_name = fields.String(attribute="approved_by.name", dump_only=True)
     items = ma.Nested(PurchaseListItemSchema, many=True)
+
+    def get_creator_name(self, obj):
+        if obj.created_by and obj.created_by.email:
+            return obj.created_by.email.split("@")[0].split(".")[0].lower()
+        return "Unknown"
 
 
 class PurchaseListSummarySchema(ma.SQLAlchemyAutoSchema):
@@ -54,7 +60,13 @@ class PurchaseListSummarySchema(ma.SQLAlchemyAutoSchema):
     location_name = fields.String(attribute="location.name", dump_only=True)
     department_name = fields.String(attribute="department.name", dump_only=True)
     created_by_name = fields.String(attribute="created_by.name", dump_only=True)
+    creator_name = fields.Method("get_creator_name")
     approved_by_name = fields.String(attribute="approved_by.name", dump_only=True)
+
+    def get_creator_name(self, obj):
+        if obj.created_by and obj.created_by.email:
+            return obj.created_by.email.split("@")[0]
+        return "Unknown"
 
     # NEW: Include vendor info from transactions
     vendor_ids = fields.Method("get_vendor_ids")
@@ -65,7 +77,7 @@ class PurchaseListSummarySchema(ma.SQLAlchemyAutoSchema):
             purchase_list_id=obj.id
         ).all()
         return [
-            {"vendor_id": t.vendor_id, "is_professional": t.is_professional_vendor}
+            {"vendor_id": t.vendor_id, "is_provisional": t.is_provisional_vendor}
             for t in transactions
         ]
 
@@ -90,8 +102,8 @@ class PurchaseListTransactionSchema(ma.SQLAlchemyAutoSchema):
     vendor_name = fields.Method("get_vendor_name")
 
     def get_vendor_name(self, obj):
-        if obj.is_professional_vendor:
-            vendor = ProfessionalVendor.query.get(obj.vendor_id)
+        if obj.is_provisional_vendor:
+            vendor = ProvisionalVendor.query.get(obj.vendor_id)
             return vendor.name if vendor else "Unknown"
         else:
             from core.models.user.user import User
@@ -105,7 +117,7 @@ purchase_list_schema = PurchaseListSchema()
 purchase_lists_schema = PurchaseListSummarySchema(many=True)
 purchase_list_item_schema = PurchaseListItemSchema()
 purchase_list_items_schema = PurchaseListItemSchema(many=True)
-professional_vendor_schema = ProfessionalVendorSchema()
-professional_vendors_schema = ProfessionalVendorSchema(many=True)
+provisional_vendor_schema = ProvisionalVendorSchema()
+provisional_vendors_schema = ProvisionalVendorSchema(many=True)
 purchase_list_transaction_schema = PurchaseListTransactionSchema()
 purchase_list_transactions_schema = PurchaseListTransactionSchema(many=True)

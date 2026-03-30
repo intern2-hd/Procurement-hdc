@@ -103,7 +103,7 @@ export class PurchaseListService {
     token: string,
     body: {
       vendor_id?: number;
-      is_professional: boolean;
+      is_provisional: boolean;
       vendor_name?: string;
       shop_name?: string;
       phone_number?: string;
