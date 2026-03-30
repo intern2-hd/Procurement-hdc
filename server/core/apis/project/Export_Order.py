@@ -182,7 +182,7 @@ def upload_export_order_file(user_id, user_role, ticket_id):
                 qty=qty,
                 rate=row.get("rate"),
                 amount=row.get("amount"),
-                courier_charges=row.get("courier", 0)
+                courier_charges=row.get("courier_charge", 0)
             )
             db.session.add(item)
 
