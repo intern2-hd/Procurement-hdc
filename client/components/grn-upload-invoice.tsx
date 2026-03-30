@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "./ui/input";
-import { Loader2, CheckCircle, Search, FileText, ExternalLink } from "lucide-react";
+import { Switch } from "@/components/ui/switch"; // Ensure this is imported or use a checkbox
+import { Loader2, CheckCircle, Search, FileText, ExternalLink, ClipboardCheck } from "lucide-react";
 import { toast } from "sonner";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
 
@@ -18,18 +19,28 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
   const { invoice_id, file_name, created_at, file_url } = invoiceData;
   const gateEntryId = gateEntryData?.id;
 
+  // --- STATES ---
   const [grnNumber, setGrnNumber] = useState("");
+  const [totalGrnQty, setTotalGrnQty] = useState(""); 
+  const [isQcRequired, setIsQcRequired] = useState(true); 
   const [isLoading, setIsLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     setGrnNumber("");
+    setTotalGrnQty("");
+    setIsQcRequired(true);
     setSubmitted(false);
   }, [invoice_id]);
 
   const handleSubmit = async () => {
-    if (!grnNumber) {
+    // Basic Validation
+    if (!grnNumber.trim()) {
       toast.error("Please enter GRN Number");
+      return;
+    }
+    if (!totalGrnQty || parseFloat(totalGrnQty) <= 0) {
+      toast.error("Please enter a valid Total GRN Quantity");
       return;
     }
 
@@ -38,15 +49,26 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
       const payload = {
         gate_entry_id: gateEntryId,
         invoice_id: invoice_id,
-        grn_number: grnNumber,
+        grn_number: grnNumber.trim(),
+        total_grn_qty: parseFloat(totalGrnQty),
+        is_qc_required: isQcRequired,
       };
 
+      // 1. Backend Service Call
       await ProcurementPoProcessingInvoiceService.updatePoInvoice(invoice_id, payload);
-      toast.success("GRN submitted successfully!");
+      
+      toast.success("GRN and QC details submitted successfully!");
       setSubmitted(true);
-      onGrnSubmitSuccess(grnNumber);
+      
+      // 2. Callback to parent with the full data object
+      onGrnSubmitSuccess({
+        grnNumber: grnNumber.trim(),
+        totalGrnQty: parseFloat(totalGrnQty),
+        isQcRequired: isQcRequired
+      });
+
     } catch (error) {
-      toast.error("Failed to submit GRN");
+      toast.error("Failed to submit GRN details");
       console.error(error);
     } finally {
       setIsLoading(false);
@@ -64,11 +86,10 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
           </div>
           <div>
             <h3 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 leading-none">GRN Submission</h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Link warehouse entry to document</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Link warehouse entry and set QC status</p>
           </div>
         </div>
         
-        {/* FILE LINK - PREVENT OVERFLOW */}
         <div className="bg-white dark:bg-zinc-900 rounded-lg border border-zinc-200 dark:border-zinc-800 p-2 flex items-center justify-between gap-3 group">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <Search className="w-4 h-4 text-zinc-400 shrink-0" />
@@ -104,7 +125,8 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
 
         {/* INPUT SECTION */}
         {!submitted ? (
-          <div className="space-y-4">
+          <div className="space-y-5">
+            {/* GRN NUMBER */}
             <div className="space-y-2">
               <Label htmlFor="grn-input" className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
                 GRN Number <span className="text-red-500">*</span>
@@ -112,18 +134,53 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
               <Input
                 id="grn-input"
                 autoFocus
-                placeholder="Enter unique GRN ID..."
+                placeholder="Ex: GRN/26-27/001"
                 value={grnNumber}
                 onChange={(e) => setGrnNumber(e.target.value)}
                 disabled={isLoading}
-                className="h-11 bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 transition-all"
+                className="h-11 bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 transition-all"
+              />
+            </div>
+
+            {/* TOTAL GRN QTY */}
+            <div className="space-y-2">
+              <Label htmlFor="qty-input" className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+                Total GRN Quantity <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="qty-input"
+                type="number"
+                placeholder="Enter total qty received"
+                value={totalGrnQty}
+                onChange={(e) => setTotalGrnQty(e.target.value)}
+                disabled={isLoading}
+                className="h-11 bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 transition-all"
+              />
+            </div>
+
+            {/* QC TOGGLE */}
+            <div className="flex items-center justify-between p-3 rounded-xl border border-zinc-100 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-amber-100 dark:bg-amber-900/30 rounded-lg">
+                  <ClipboardCheck className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div className="space-y-0.5">
+                  <Label htmlFor="qc-toggle" className="text-sm font-bold text-zinc-700 dark:text-zinc-300">QC Required?</Label>
+                  <p className="text-[10px] text-zinc-500">Enable to send items for quality inspection</p>
+                </div>
+              </div>
+              <Switch
+                id="qc-toggle"
+                checked={isQcRequired}
+                onCheckedChange={setIsQcRequired}
+                disabled={isLoading}
               />
             </div>
 
             <Button
               onClick={handleSubmit}
-              disabled={isLoading || !grnNumber}
-              className="w-full h-11 bg-zinc-900 dark:bg-blue-600 hover:bg-zinc-800 dark:hover:bg-blue-500 text-white font-bold rounded-xl transition-all shadow-lg active:scale-[0.98]"
+              disabled={isLoading || !grnNumber }
+              className="w-full h-12 bg-zinc-900 dark:bg-blue-600 hover:bg-zinc-800 dark:hover:bg-blue-500 text-white font-bold rounded-xl transition-all shadow-lg active:scale-[0.98]"
             >
               {isLoading ? (
                 <>
@@ -140,7 +197,10 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
             <div className="p-1 bg-green-100 dark:bg-green-900/50 rounded-full shrink-0">
               <CheckCircle className="w-5 h-5" />
             </div>
-            <p className="text-sm font-semibold">GRN verified and saved successfully.</p>
+            <div>
+              <p className="text-sm font-bold">Success!</p>
+              <p className="text-xs opacity-90">GRN details verified and saved to Gate Entry.</p>
+            </div>
           </div>
         )}
       </div>

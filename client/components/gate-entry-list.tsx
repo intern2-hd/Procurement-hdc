@@ -320,7 +320,11 @@ export default function GateEntryList({
               <TableHead>GRN Status</TableHead>
               <TableHead>QC Status </TableHead>
               <TableHead>PB Status</TableHead>
+              
               <TableHead>Remarks</TableHead>
+              <TableHead>GRN Qty</TableHead> {/* 🆕 New */}
+              <TableHead>QC Batches</TableHead> {/* 🆕 New */}
+              <TableHead>QC Result (P/F)</TableHead>
             </TableRow>
           </TableHeader>
 
@@ -420,6 +424,34 @@ export default function GateEntryList({
       >
         {e.remarks || e.document_remarks || "Add Remarks +"}
       </TableCell>
+       {/* 🆕 Total GRN Qty */}
+<TableCell className="font-bold text-blue-600">
+  {e.total_grn_qty || 0}
+</TableCell>
+
+{/* 🆕 Total QC Batches */}
+<TableCell>
+  {!e.is_qc_required ?(
+    <span className="text-gray-400 text-xs italic">N/A</span>
+  ): (
+     <span className="bg-slate-100 px-2 py-1 rounded text-xs font-semibold">
+    {e.qc_stats?.total_batches || 0} Batches
+  </span>
+  )}
+ 
+</TableCell>
+
+{/* 🆕 Total Passed / Failed */}
+<TableCell>
+  {!e.is_qc_required ? (
+    <span className="text-gray-400 text-xs italic">N/A</span>
+  ) : (
+    <div className="flex flex-col text-[10px] font-bold">
+       <span className="text-emerald-600">P: {e.qc_stats?.total_passed}</span>
+       <span className="text-red-600">F: {e.qc_stats?.total_failed}</span>
+    </div>
+  )}
+</TableCell>
                   </TableRow>
                 ))}
 
@@ -431,6 +463,8 @@ export default function GateEntryList({
                     >
                       No entries found
                     </TableCell>
+
+                   
                   </TableRow>
                 )}
               </>

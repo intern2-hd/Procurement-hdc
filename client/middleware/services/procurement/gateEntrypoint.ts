@@ -214,6 +214,7 @@ public static updateGateEntryRemarks(id: number, remarks: string): CancelablePro
     public static saveBatchItems(data: { 
         batch_id: number; 
         items: Array<{
+            vinculum_qty:number;
             sku_id: number; 
             qc_qty: number; 
             passed: number; 
