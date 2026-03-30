@@ -17,15 +17,13 @@ class PurchaseListStatusEnum(enum.Enum):
     COMPLETED = "Completed"
 
 
-class ProfessionalVendor(db.Model):
-    __tablename__ = "professional_vendors"
+class ProvisionalVendor(db.Model):
+    __tablename__ = "provisional_vendors"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     name = db.Column(db.String(255), nullable=False)
     shop_name = db.Column(db.String(255), nullable=True)
     phone_number = db.Column(db.String(100), nullable=True)
-    created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
-    )
+    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
 
 
 class PurchaseList(db.Model):
@@ -46,13 +44,11 @@ class PurchaseList(db.Model):
     created_by_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     approved_by_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
-    created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
-    )
+    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
     updated_at = db.Column(
-        db.DateTime(timezone=True),
-        default=helpers.get_ist_now_aware,
-        onupdate=helpers.get_ist_now_aware,
+        db.DateTime(),
+        default=helpers.get_ist_now_datetime,
+        onupdate=helpers.get_ist_now_datetime,
     )
 
     # Relationships
@@ -95,10 +91,8 @@ class PurchaseListAccessToken(db.Model):
     token = db.Column(
         db.String(100), default=lambda: str(uuid.uuid4()), unique=True, nullable=False
     )
-    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
-    created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
-    )
+    expires_at = db.Column(db.DateTime(), nullable=False)
+    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
 
 
 class PurchaseListTransaction(db.Model):
@@ -113,15 +107,11 @@ class PurchaseListTransaction(db.Model):
     # Polymorphic-ish vendor link
     vendor_id = db.Column(
         db.Integer, nullable=False
-    )  # Can be User.id (if role 6) OR ProfessionalVendor.id
-    is_professional_vendor = db.Column(db.Boolean, default=False, nullable=False)
+    )  # Can be User.id (if role 6) OR ProvisionalVendor.id
+    is_provisional_vendor = db.Column(db.Boolean, default=False, nullable=False)
 
-    transaction_date = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
-    )
-    created_at = db.Column(
-        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
-    )
+    transaction_date = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
+    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
 
     details = db.relationship(
         "PurchaseListTransactionItem",

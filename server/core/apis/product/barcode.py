@@ -10,6 +10,7 @@ from core.libs.barcode import (
     draw_FBA_UAE_label,
     mm_to_points,
 )
+import io
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
@@ -21,7 +22,7 @@ product_barcode_resources = Blueprint("product_barcode_resources", __name__)
 
 @product_barcode_resources.route("/print", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 4, 7,3,2])
+@role_required([1, 4, 7, 3, 2])
 def print_barcode(user, role):
     """Print Barcode label of products"""
 
@@ -45,10 +46,12 @@ def print_barcode(user, role):
         width = mm_to_points(width_mm)
         height = mm_to_points(height_mm)
 
-        c = canvas.Canvas(filename, pagesize=(width, height))
+        output = io.BytesIO()
+        c = canvas.Canvas(output, pagesize=(width, height))
 
         for i in range(len(sku)):
-            if barcodetype[i] == "general":
+            btype = str(barcodetype[i]).lower().strip()
+            if btype == "general":
                 draw_general_label(
                     c,
                     width,
@@ -61,18 +64,16 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )
-            elif barcodetype[i] == "demo":
+            elif btype == "demo":
                 draw_Demo_label(
                     c,
                     width,
                     height,
-                    
-                    
                     copies=quantity[i],
-                   
-                    
-                )    
-            elif barcodetype[i] == "amazon":
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
+            elif btype == "amazon":
                 draw_amazon_label(
                     c,
                     width,
@@ -84,7 +85,7 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )
-            elif barcodetype[i] == "inventory":
+            elif btype == "inventory":
                 draw_inventory_label(
                     c,
                     width,
@@ -95,7 +96,7 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )
-            elif barcodetype[i] == "FBA_UAE":
+            elif btype == "fba_uae":
                 draw_FBA_UAE_label(
                     c,
                     width,
@@ -108,17 +109,14 @@ def print_barcode(user, role):
                     y_offset=margin_y,
                 )
 
-             
-
         c.save()
+        output.seek(0)
 
-        file_path = os.path.join(os.getcwd(), filename)
-        response = send_file(file_path, as_attachment=False, mimetype="application/pdf")
-
-        # Start a new thread to delete the file after sending the response
-        thread = Thread(target=delete_file_later, args=(file_path,))
-        thread.start()
-
-        return response
+        return send_file(
+            output,
+            as_attachment=False,
+            mimetype="application/pdf",
+            download_name="labels.pdf",
+        )
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)

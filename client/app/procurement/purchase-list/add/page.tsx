@@ -315,15 +315,6 @@ function AddPurchaseListPage() {
                   Add all the products you need for this purchase.
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => append({ sku: "", qty: 1, uom: "" })}
-                className="bg-indigo-50 border-indigo-200 text-indigo-600 hover:bg-indigo-100"
-              >
-                <Plus className="h-4 w-4 mr-1.5" /> Add Item
-              </Button>
             </div>
 
             <div className="space-y-4">
@@ -470,6 +461,18 @@ function AddPurchaseListPage() {
                   </div>
                 );
               })}
+
+              <div className="flex justify-end mt-4 px-2">
+                <Button
+                  type="button"
+                  size="icon"
+                  onClick={() => append({ sku: "", qty: 1, uom: "" })}
+                  className="h-10 w-10 rounded-full shadow-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-all hover:rotate-90"
+                  title="Add Another Item"
+                >
+                  <Plus className="h-6 w-6" />
+                </Button>
+              </div>
             </div>
           </div>
 
