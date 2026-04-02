@@ -314,7 +314,7 @@ const chartData = useMemo(() => {
                     <p className={`text-lg font-black ${selectedDept === dept.department ? "text-blue-400" : "text-blue-600"}`}>{dept.avg_time_per_unit}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">Capacity</p>
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">Total Dept Units</p>
                     <p className="text-lg font-black">{dept.total_units}</p>
                   </div>
                 </div>

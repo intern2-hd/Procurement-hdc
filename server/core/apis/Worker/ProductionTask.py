@@ -38,20 +38,19 @@ from core.libs.helpers import send_rm_request_email
 def task_creation(user_id, user_role):
     try:
         data = request.get_json()
-        worker_id = data.get("worker_id")
+        # 🚀 Now accepting a list of workers from the UI
+        worker_ids = data.get("worker_ids", [])  
         tasks_input = data.get("tasks", [])
         priority = data.get("priority", "medium")
         work_type = data.get("work_type", "production")
+        
+        # 🚀 UI passes 'parallel' or 'sequential'
+        flow_type = data.get("flow_type", "parallel") 
 
-        if not worker_id or not tasks_input:
-            return APIResponse.respond({"error": "worker_id and tasks required"}, 400)
+        if not worker_ids or not tasks_input:
+            return APIResponse.respond({"error": "worker_ids and tasks required"}, 400)
 
-        # 1. Validate Worker
-        worker = db.session.get(User, worker_id)
-        if not worker:
-            return APIResponse.respond({"error": "Worker not found"}, 404)
-
-        created_tasks = []
+        created_tasks_count = 0
         mail_payload = []
 
         for item in tasks_input:
@@ -62,77 +61,96 @@ def task_creation(user_id, user_role):
             if not sku_id or not qty:
                 continue
 
-            # 2. Validate Product
             product = db.session.get(Product, sku_id)
             if not product:
                 continue
 
-            # 3. Handle Ticket-Specific Logic
+            # Check allocation if ticket exists
             if ticket_id:
                 ticket_sku = db.session.query(TicketSku).filter_by(
                     ticket_id=ticket_id, sku_id=sku_id
                 ).first()
-                
                 if not ticket_sku:
                     return APIResponse.respond({"error": f"SKU {product.sku} not in ticket"}, 400)
 
-                # Over-allocation check
                 total_assigned = db.session.query(
                     db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
                 ).filter_by(ticket_id=ticket_id, sku_id=sku_id).scalar()
 
-                available_qty = ticket_sku.qty - total_assigned
-                if qty > available_qty:
-                    return APIResponse.respond({
-                        "error": f"Over allocation for {product.sku}",
-                        "available_qty": available_qty
-                    }, 400)
+                if qty > (ticket_sku.qty - total_assigned):
+                    return APIResponse.respond({"error": f"Over allocation for {product.sku}"}, 400)
 
-            # 4. GATHER DATA FROM PRODUCTBOMBING (The Recipe)
+            # Get BOM Recipe
             bombing_records = ProductBombing.get_by_product(sku_id)
-            task_bom_list = []
-            for bomb in bombing_records:
-                task_bom_list.append({
-                    "material_sku": bomb.sku,
-                    "total_required": round(bomb.quantity * qty, 4),
-                    "uom": bomb.unit_of_measure or "pcs",
-                    "material_image": bomb.image_url 
-                })
+            task_bom_list = [{
+                "material_sku": b.sku,
+                "total_required": round(b.quantity * qty, 4),
+                "uom": b.unit_of_measure or "pcs",
+                "material_image": b.image_url 
+            } for b in bombing_records]
 
-            # 5. Create Database Entry
-            new_task = ProductionTask(
-                ticket_id=ticket_id,
-                sku_id=sku_id,
-                worker_id=worker_id,
-                assigned_qty=qty,
-                status="assigned",
-                priority=priority,
-                work_type=work_type
-            )
-            db.session.add(new_task)
-            created_tasks.append(new_task)
+            # 🚀 Logic to link tasks together using the first Task ID
+            current_group_reference = None
 
-            # 6. Add to Mail Payload
-            mail_payload.append({
-                "sku_code": product.sku,
-                "product_name": product.name,
-                "image_url": product.image_url,
-                "qty": qty,
-                "components": task_bom_list
-            })
+            for index, w_id in enumerate(worker_ids):
+                worker_obj = db.session.get(User, w_id)
+                if not worker_obj:
+                    continue
+
+                # Parallel: Everyone is a final stage. 
+                # Sequential: Only the last worker in the list is the final stage.
+                is_last = True if flow_type == "parallel" else (index == len(worker_ids) - 1)
+
+                new_task = ProductionTask(
+                    ticket_id=ticket_id,
+                    sku_id=sku_id,
+                    worker_id=w_id,
+                    assigned_qty=qty,
+                    status="assigned",
+                    priority=priority,
+                    work_type=work_type,
+                    flow_type=flow_type,
+                    step_number=index + 1 if flow_type == "sequential" else 0,
+                    is_last_stage=is_last
+                )
+                
+                db.session.add(new_task)
+                # 🚀 Flush to generate the ID for the current_group_reference
+                db.session.flush() 
+
+                if flow_type == "sequential":
+                    if index == 0:
+                        current_group_reference = str(new_task.id)
+                    new_task.group_id = current_group_reference
+                else:
+                    # For parallel, we can use a unique code or leave as is
+                    new_task.group_id = f"P-{new_task.id}"
+
+                created_tasks_count += 1
+
+                worker_name = worker_obj.name if worker_obj else "Unknown"
+
+                # 🚀 Add to Mail Payload (Usually only for the first person in sequential 
+                # or everyone in parallel)
+                if flow_type == "parallel" or index == 0:
+                    mail_payload.append({
+                       "sku_code": product.sku,
+    "product_name": product.name,
+    "image_url": product.image_url, # 🚀 Ensure this matches the email function
+    "qty": qty,
+    "components": task_bom_list
+                    })
 
         db.session.commit()
-        print(f"Created {len(created_tasks)} tasks for worker {worker.name}",mail_payload)
-        # 7. SEND THE EMAIL TO WAREHOUSE
+        
+        # Notify warehouse
         if mail_payload:
-            # Change this to your actual RM Handler email address
-            print("Sending RM Request Email with payload:", mail_payload)
-            
-            send_rm_request_email(worker.name, mail_payload)
+            # You can loop through or send a bulk email depending on your helper
+            send_rm_request_email(worker_name,mail_payload)
 
         return APIResponse.respond({
-            "message": "Tasks created & RM handler notified",
-            "count": len(created_tasks)
+            "message": f"Successfully created {created_tasks_count} tasks ({flow_type})",
+            "count": created_tasks_count
         }, 201)
 
     except Exception as e:
@@ -366,14 +384,24 @@ def get_production_summary(user_id, user_role):
     try:
         now = datetime.now()
         time_range = request.args.get('range', 'week')
+        today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
         
         if time_range == 'today':
-            start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            start_date = today_midnight
+        elif time_range == 'week':
+            start_date = today_midnight - timedelta(days=7)
         elif time_range == 'month':
-            start_date = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            start_date = start_date = today_midnight - timedelta(days=30) 
         else:
-            start_date = now - timedelta(days=30) 
+            start_date = today_midnight - timedelta(days=90)    
 
+        # 🚀 1. SUBQUERY: Sum seconds per task first to avoid duplicating 'assigned_qty' in joins
+        time_subquery = db.session.query(
+            TaskSession.task_id,
+            func.sum(func.coalesce(TaskSession.total_seconds, 0)).label("task_total_seconds")
+        ).group_by(TaskSession.task_id).subquery()
+
+        # 🚀 2. MAIN QUERY: Fetch tasks (Excluding Maintenance)
         summary_query = db.session.query(
             User.department.label("dept"),
             Product.sku.label("sku_code"),
@@ -381,54 +409,69 @@ def get_production_summary(user_id, user_role):
             Product.image_url.label("image"),
             ProductionTask.status.label("task_status"),
             ProductionTask.assigned_qty.label("units_volume"),
-            func.sum(func.coalesce(TaskSession.total_seconds, 0)).label("total_seconds_spent")
+            func.coalesce(time_subquery.c.task_total_seconds, 0).label("total_seconds_spent")
         ).select_from(ProductionTask)\
          .join(Product, ProductionTask.sku_id == Product.id)\
          .join(User, ProductionTask.worker_id == User.id)\
-         .outerjoin(TaskSession, ProductionTask.id == TaskSession.task_id)\
+         .outerjoin(time_subquery, ProductionTask.id == time_subquery.c.task_id)\
          .filter(
              User.department.isnot(None),
              User.department != '',
-             ProductionTask.created_at >= start_date
-         )\
-         .group_by(User.department, Product.sku, Product.name, Product.image_url, ProductionTask.status,ProductionTask.id).all()
+             ProductionTask.created_at >= start_date,
+             ProductionTask.work_type != 'maintenance'  # 👈 NO MAINTENANCE SKUS
+         ).all()
 
         dept_data = {}
         sku_details = {}
 
-        for dept, sku_code, sku_name, image, status, volume, seconds in summary_query:
+        # 3. Process the Data
+        for row in summary_query:
+            dept = row.dept
+            sku_code = row.sku_code
+            status = row.task_status
+            volume = int(row.units_volume or 0)
+            seconds = int(row.total_seconds_spent or 0)
+
             if dept not in dept_data:
                 dept_data[dept] = {"total_units": 0, "completed_units": 0, "completed_seconds": 0}
             
-            dept_data[dept]["total_units"] += int(volume or 0)
+            # Department Goal (Total assigned)
+            dept_data[dept]["total_units"] += volume
             
             if status == 'completed':
-                dept_data[dept]["completed_units"] += int(volume or 0)
-                dept_data[dept]["completed_seconds"] += int(seconds or 0)
+                dept_data[dept]["completed_units"] += volume
+                dept_data[dept]["completed_seconds"] += seconds
 
-            # 🚀 CRITICAL: Added 'department' key to SKU metadata
-            sku_key = f"{dept}_{sku_code}" # Unique key per dept-sku combo
-            if sku_key not in sku_details:
-                sku_details[sku_key] = {
-                    "name": sku_name, 
-                    "code": sku_code, 
-                    "image": image, 
-                    "volume": 0,
-                    "department": dept # 👈 Frontend uses this to filter
-                }
-            sku_details[sku_key]["volume"] += int(volume or 0)
+                # SKU Logic: Only Completed + Not Maintenance
+                sku_key = f"{dept}_{sku_code}"
+                if sku_key not in sku_details:
+                    sku_details[sku_key] = {
+                        "name": row.sku_name, 
+                        "code": sku_code, 
+                        "image": row.image, 
+                        "volume": 0, 
+                        "department": dept
+                    }
+                sku_details[sku_key]["volume"] += volume
 
+        # 4. Format Department & Worker Metrics
         formatted_depts = []
         for d_name, d_val in dept_data.items():
+            # Get unique workers and their stats for this period
+            # We use distinct sum logic here too to prevent duplication
             dept_workers = db.session.query(
                 User.name,
                 func.sum(ProductionTask.assigned_qty).label("worker_total_units"),
-                func.sum(case((ProductionTask.status == 'completed', func.coalesce(TaskSession.total_seconds, 0)), else_=0)).label("worker_completed_seconds"),
+                func.sum(case((ProductionTask.status == 'completed', func.coalesce(time_subquery.c.task_total_seconds, 0)), else_=0)).label("worker_completed_seconds"),
                 func.sum(case((ProductionTask.status == 'completed', ProductionTask.assigned_qty), else_=0)).label("worker_completed_units")
             ).select_from(User)\
              .join(ProductionTask, User.id == ProductionTask.worker_id)\
-             .outerjoin(TaskSession, ProductionTask.id == TaskSession.task_id)\
-             .filter(User.department == d_name, ProductionTask.created_at >= start_date)\
+             .outerjoin(time_subquery, ProductionTask.id == time_subquery.c.task_id)\
+             .filter(
+                 User.department == d_name, 
+                 ProductionTask.created_at >= start_date,
+                 ProductionTask.work_type != 'maintenance' # 👈 NO MAINTENANCE
+             )\
              .group_by(User.name).all()
 
             comp_units = d_val["completed_units"]
@@ -438,24 +481,23 @@ def get_production_summary(user_id, user_role):
             formatted_depts.append({
                 "department": d_name,
                 "total_units": d_val["total_units"],
-                "avg_time_per_unit": helpers.format_seconds_to_hms(avg_speed_dept) if avg_speed_dept > 0 else "N/A (Pending)",
-                # 🚨 Efficiency Logic: Completed vs Total Assigned
+                "avg_time_per_unit": helpers.format_seconds_to_hms(avg_speed_dept) if avg_speed_dept > 0 else "N/A",
                 "efficiency_score": round((comp_units / d_val["total_units"] * 100), 1) if d_val["total_units"] > 0 else 0,
                 "workers": [
                     {
                         "name": w.name, 
                         "units": int(w.worker_total_units or 0), 
-                        "speed": helpers.format_seconds_to_hms(int(w.worker_completed_seconds / w.worker_completed_units)) if (w.worker_completed_units or 0) > 0 else "Counting..."
+                        "speed": helpers.format_seconds_to_hms(int(w.worker_completed_seconds / w.worker_completed_units)) 
+                                 if (w.worker_completed_units or 0) > 0 else "Counting..."
                     } for w in dept_workers
                 ]
             })
 
-        # Sort SKUs globally but keep their department labels for the frontend filter
         sorted_skus = sorted(sku_details.values(), key=lambda x: x["volume"], reverse=True)
 
         return APIResponse.respond({
             "department_metrics": formatted_depts,
-            "top_skus": sorted_skus, # Now has 50+ items, frontend will filter to top 5
+            "top_skus": sorted_skus, 
             "last_updated": now.isoformat()
         }, 200)
 
