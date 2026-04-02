@@ -262,6 +262,10 @@ public static getProductionSummary(range: string = 'week'): CancelablePromise<an
     return __request(OpenAPI, {
         method: "GET",
         url: `/worker/productionTask/admin/production-summary`,
+        // 🚀 Add this query block
+        query: {
+            'range': range,
+        },
         errors: {
             403: `Forbidden`, 
             500: `Internal Server Error`,
