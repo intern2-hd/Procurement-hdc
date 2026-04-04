@@ -95,6 +95,8 @@ class GateEntry(db.Model):
 
     po_number_added_at = db.Column(db.DateTime, nullable=True)
 
+    total_grn_qty = db.Column(db.Float, default=0.0, nullable=True)
+
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])
     updater = db.relationship("User", foreign_keys=[updated_by])

@@ -104,7 +104,10 @@ const handleFinalizeQC = async () => {
     
     if (onComplete) onComplete();
   } catch (err) {
-    toast.error("Finalization failed");
+    const errorMsg = err.response?.data?.message || "Finalization failed";
+  toast.error(errorMsg, {
+    description: "Check if all items from GRN were added to batches."
+  });
   } finally {
     setIsFinalizing(false);
   }
@@ -122,13 +125,13 @@ const handleFinalizeQC = async () => {
   return (
     <div className="flex flex-col gap-8 w-full max-w-4xl mx-auto">
       {/* SUMMARY STATS BAR */}
-      <div className="grid grid-cols-3 gap-4 bg-slate-900 p-6 rounded-[2.5rem] shadow-2xl">
+      <div className="grid grid-cols-3 gap-4 bg-white-400 dark:bg-slate-700 p-6 rounded-[2.5rem] shadow-2xl">
           <div className="text-center">
-            <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Allocated</p>
+            <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Total Allocated</p>
             <p className="text-3xl font-black text-blue-400">{overallStats.alloc}</p>
           </div>
           <div className="text-center border-x border-slate-800">
-            <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Passed</p>
+            <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Total Passed</p>
             <p className="text-3xl font-black text-emerald-400">{overallStats.pass}</p>
           </div>
           <div className="text-center">
@@ -187,11 +190,13 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
   const addItem = (skuCode: string) => {
     const sku = availableSkus.find(s => s.sku_code === skuCode);
     if (!sku || selectedItems.find(i => i.sku_id === sku.skuid)) return;
+    
     setSelectedItems([...selectedItems, { 
         sku_id: sku.skuid, 
         sku_code: sku.sku_code, 
         product_name: sku.product_name, 
         image_url: sku.image_url,
+        vinculum_qty: sku.qty || 0, // Initial value from API
         qc_qty: 0, 
         passed: 0, 
         failed: 0, 
@@ -206,7 +211,6 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
   };
 
   const handleSyncData = async (isFinalize = false) => {
-    // 🛡️ Guard: Only allow "Complete" if math matches
     if (isFinalize) {
       const isIncorrect = selectedItems.some(
         (i) => Number(i.passed) + Number(i.failed) !== Number(i.qc_qty) || Number(i.qc_qty) === 0
@@ -218,8 +222,11 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
     }
 
     setIsSubmitting(true);
+    
+    // ✅ Updated payload to include vinculum_qty
     const cleanedItems = selectedItems.map(item => ({
         sku_id: item.sku_id,
+        vinculum_qty: Number(item.vinculum_qty) || 0, 
         qc_qty: Number(item.qc_qty) || 0,
         passed: Number(item.passed) || 0,
         failed: Number(item.failed) || 0,
@@ -230,7 +237,7 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
       await GateEntryPointService.saveBatchItems({
         batch_id: batch.id,
         items: cleanedItems,
-        finalize_batch: isFinalize // 🚀 Param to let backend know whether to Lock or stay in Draft
+        finalize_batch: isFinalize 
       });
       toast.success(isFinalize ? "Batch Locked Successfully" : "Draft Progress Saved");
       onRefresh();
@@ -242,10 +249,15 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
   };
 
   return (
-    <div className={`bg-white border rounded-[2.5rem] overflow-hidden shadow-xl shadow-slate-200/40 transition-all ${batch.status === 'completed' ? 'border-emerald-100 opacity-80' : 'border-slate-200'}`}>
-      <div className="px-8 py-6 bg-slate-900 flex flex-col sm:flex-row justify-between items-center gap-4">
-        <div className="flex items-center gap-4 text-white cursor-pointer" onClick={() => setIsOpen(!isOpen)}>
-           <div className={`h-10 w-10 rounded-xl flex items-center justify-center font-black ${batch.status === 'completed' ? 'bg-emerald-500' : 'bg-blue-500'}`}>
+    <div className={`bg-white dark:bg-slate-900 border rounded-[2.5rem] overflow-hidden shadow-xl transition-all ${
+      batch.status === 'completed' 
+        ? 'border-emerald-100 dark:border-emerald-900/30 opacity-90' 
+        : 'border-slate-200 dark:border-slate-800'
+    }`}>
+      {/* HEADER SECTION */}
+      <div className="px-8 py-6 bg-slate-50 dark:bg-slate-800/50 flex flex-col sm:flex-row justify-between items-center gap-4 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center gap-4 cursor-pointer" onClick={() => setIsOpen(!isOpen)}>
+           <div className={`h-10 w-10 rounded-xl flex items-center justify-center font-black text-white ${batch.status === 'completed' ? 'bg-emerald-500' : 'bg-blue-500'}`}>
                 {batch.batch_no.split('-')[1] || 'QC'}
            </div>
            <div>
@@ -253,8 +265,8 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
                 {batch.status === 'completed' ? 'RECORD LOCKED' : 'DRAFT MODE'}
               </p>
               <div className="flex items-center gap-2">
-                <h4 className="font-black text-xl uppercase tracking-tight">{batch.batch_no}</h4>
-                <ChevronDown size={18} className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                <h4 className="font-black text-xl uppercase tracking-tight text-slate-900 dark:text-slate-100">{batch.batch_no}</h4>
+                <ChevronDown size={18} className={`text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
               </div>
            </div>
         </div>
@@ -262,17 +274,19 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
         <div className="flex items-center gap-3 w-full sm:w-auto">
           {batch.status !== 'completed' && (
             <Select onValueChange={addItem}>
-              <SelectTrigger className="w-full sm:w-[240px] h-10 bg-white/10 border-white/20 text-white rounded-xl text-[10px] font-black uppercase">
+              <SelectTrigger className="w-full sm:w-[240px] h-10 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl text-[10px] font-black uppercase">
                  <SelectValue placeholder="+ ALLOCATE SKU" />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="dark:bg-slate-900 dark:border-slate-700">
                  {availableSkus.map(s => (
-                   <SelectItem key={s.id} value={s.sku_code}>{s.sku_code} - {s.product_name}</SelectItem>
+                   <SelectItem key={s.id} value={s.sku_code} className="text-[10px] font-bold uppercase">
+                     {s.sku_code} - {s.product_name}
+                   </SelectItem>
                  ))}
               </SelectContent>
             </Select>
           )}
-          <Button variant="ghost" onClick={onDelete} disabled={batch.status === 'completed'} className="text-white/40 hover:text-red-400 hover:bg-white/5 rounded-xl">
+          <Button variant="ghost" onClick={onDelete} disabled={batch.status === 'completed'} className="text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-xl">
              <Trash2 size={20} />
           </Button>
         </div>
@@ -284,59 +298,81 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
                 <table className="w-full border-separate border-spacing-y-3">
                 <thead>
                     <tr className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                    <th className="text-left px-4 w-[30%]">Item</th>
-                    <th className="text-center w-[15%]">Allocated</th>
-                    <th className="text-center w-[15%]">Passed</th>
-                    <th className="text-center w-[15%]">Failed</th>
+                    <th className="text-left px-4 w-[25%]">Item</th>
+                    <th className="text-center w-[12%]">Vinculum Qty</th> 
+                    <th className="text-center w-[12%]">Allocated</th>
+                    <th className="text-center w-[12%]">Passed</th>
+                    <th className="text-center w-[12%]">Failed</th>
                     <th className="text-center w-[10%]">Status</th>
-                    <th className="text-right px-4 w-[15%]">Remarks</th>
+                    <th className="text-right px-4 w-[17%]">Remarks</th>
                     </tr>
                 </thead>
                 <tbody>
                     {selectedItems.map(item => {
                     const isAllocated = Number(item.qc_qty) > 0;
                     const isBalanced = isAllocated && (Number(item.passed) + Number(item.failed) === Number(item.qc_qty));
+                    const matchesSystem = Number(item.qc_qty) === Number(item.vinculum_qty);
+
                     return (
-                        <tr key={item.sku_id} className="bg-slate-50/50 hover:bg-slate-50 transition-colors group">
-                        <td className="px-4 py-4 rounded-l-2xl border-l border-y border-slate-100 flex items-center gap-3">
-                            {item.image_url && <img src={item.image_url} className="w-9 h-9 rounded-lg object-cover" />}
+                        <tr key={item.sku_id} className="bg-slate-50/50 dark:bg-slate-800/30 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group">
+                        <td className="px-4 py-4 rounded-l-2xl border-l border-y border-slate-100 dark:border-slate-800 flex items-center gap-3">
+                            {item.image_url && <img src={item.image_url} className="w-9 h-9 rounded-lg object-cover bg-white" />}
                             <div className="min-w-0">
-                                <p className="font-black text-blue-600 text-[10px] mb-1 leading-none uppercase">{item.sku_code}</p>
-                                <p className="text-[11px] font-bold text-slate-800 uppercase truncate max-w-[150px]">{item.product_name}</p>
+                                <p className="font-black text-blue-600 dark:text-blue-400 text-[10px] mb-1 leading-none uppercase">{item.sku_code}</p>
+                                <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 uppercase truncate max-w-[150px]">{item.product_name}</p>
                             </div>
                         </td>
-                        <td className="px-2 py-4 border-y border-slate-100 text-center">
+                        
+                        {/* ✅ Vinculum Qty - Editable and Styled for Dark Mode */}
+                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
                             <Input 
                                 disabled={batch.status === 'completed'}
-                                type="number" value={item.qc_qty || ""} placeholder="0"
-                                className="h-9 w-20 mx-auto text-center font-black bg-white rounded-xl"
+                                type="number" 
+                                value={item.vinculum_qty || ""} 
+                                placeholder="0"
+                                className="h-9 w-20 mx-auto text-center font-black bg-transparent border-none text-slate-400 dark:text-slate-500 focus:text-blue-500 transition-colors"
+                                onChange={(e) => updateItem(item.sku_id, 'vinculum_qty', e.target.value)}
+                            />
+                        </td>
+
+                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
+                            <Input 
+                                disabled={batch.status === 'completed'}
+                                type="number" 
+                                value={item.qc_qty || ""} 
+                                placeholder="0"
+                                className={`h-9 w-20 mx-auto text-center font-black rounded-xl border-none ${
+                                    !matchesSystem && isAllocated 
+                                    ? 'bg-amber-50 dark:bg-amber-900/20 text-amber-600' 
+                                    : 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-inner'
+                                }`}
                                 onChange={(e) => updateItem(item.sku_id, 'qc_qty', e.target.value)}
                             />
                         </td>
-                        <td className="px-2 py-4 border-y border-slate-100 text-center">
+                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
                             <Input 
                                 disabled={batch.status === 'completed' || !isAllocated}
                                 type="number" value={item.passed || ""} placeholder="0"
-                                className="h-9 w-20 mx-auto text-center font-black bg-emerald-50 text-emerald-700 border-none rounded-xl disabled:opacity-30"
+                                className="h-9 w-20 mx-auto text-center font-black bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 border-none rounded-xl disabled:opacity-30"
                                 onChange={(e) => updateItem(item.sku_id, 'passed', e.target.value)}
                             />
                         </td>
-                        <td className="px-2 py-4 border-y border-slate-100 text-center">
+                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
                             <Input 
                                 disabled={batch.status === 'completed' || !isAllocated}
                                 type="number" value={item.failed || ""} placeholder="0"
-                                className="h-9 w-20 mx-auto text-center font-black bg-red-50 text-red-700 border-none rounded-xl disabled:opacity-30"
+                                className="h-9 w-20 mx-auto text-center font-black bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border-none rounded-xl disabled:opacity-30"
                                 onChange={(e) => updateItem(item.sku_id, 'failed', e.target.value)}
                             />
                         </td>
-                        <td className="px-2 py-4 border-y border-slate-100 text-center">
+                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
                             {isBalanced ? <CheckCircle2 className="text-emerald-500 mx-auto" size={20} /> : <AlertCircle className="text-amber-400 mx-auto" size={20} />}
                         </td>
-                        <td className="px-4 py-4 rounded-r-2xl border-r border-y border-slate-100">
+                        <td className="px-4 py-4 rounded-r-2xl border-r border-y border-slate-100 dark:border-slate-800">
                             <Input 
                                 disabled={batch.status === 'completed'}
                                 value={item.remarks || ""} placeholder="..."
-                                className="h-9 text-[10px] bg-white rounded-xl border-slate-100"
+                                className="h-9 text-[10px] bg-white dark:bg-slate-950 rounded-xl border-slate-100 dark:border-slate-800 text-slate-900 dark:text-slate-100"
                                 onChange={(e) => updateItem(item.sku_id, 'remarks', e.target.value)}
                             />
                         </td>
@@ -346,13 +382,12 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
                 </table>
             </div>
             
-            
             {batch.status !== 'completed' && (
                 <div className="mt-8 flex justify-end gap-3">
-                    <Button variant="outline" disabled={isSubmitting} onClick={() => handleSyncData(false)} className="rounded-xl h-12 px-6 font-black uppercase text-[10px] flex gap-2">
-                       <Save size={16} /> Save Progress (Stay Editable)
+                    <Button variant="outline" disabled={isSubmitting} onClick={() => handleSyncData(false)} className="rounded-xl h-12 px-6 font-black uppercase text-[10px] flex gap-2 border-slate-200 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                       <Save size={16} /> Save Progress
                     </Button>
-                    <Button disabled={isSubmitting || selectedItems.length === 0} onClick={() => handleSyncData(true)} className="bg-slate-900 text-white rounded-xl h-12 px-12 font-black uppercase text-[10px] shadow-xl">
+                    <Button disabled={isSubmitting || selectedItems.length === 0} onClick={() => handleSyncData(true)} className="bg-slate-900 dark:bg-blue-600 text-white rounded-xl h-12 px-12 font-black uppercase text-[10px] shadow-xl hover:bg-slate-800 dark:hover:bg-blue-500">
                        {isSubmitting ? <Loader2 className="animate-spin" size={16} /> : "Complete & Lock Batch"}
                     </Button>
                 </div>

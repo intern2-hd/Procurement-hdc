@@ -54,6 +54,7 @@ class QCBatchItem(db.Model):
     # External Integration Flag (Vinculum)
     is_vinculum_updated = db.Column(db.Boolean, default=False)
     vinculum_updated_at = db.Column(db.DateTime, nullable=True)
+    vinculum_qty_added = db.Column(db.Integer,nullable=True,default=0)
 
     item_remarks = db.Column(db.Text, nullable=True)
 

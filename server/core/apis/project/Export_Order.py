@@ -182,7 +182,7 @@ def upload_export_order_file(user_id, user_role, ticket_id):
                 qty=qty,
                 rate=row.get("rate"),
                 amount=row.get("amount"),
-                courier_charges=row.get("courier", 0)
+                courier_charges=row.get("courier_charge", 0)
             )
             db.session.add(item)
 
@@ -333,7 +333,7 @@ def generate_export_excel(user_id, user_role, file_id):
                 file_record.ship_state if file_record.ship_state else "",
                 file_record.bill_city if file_record.bill_city else "",
                 file_record.bill_pincode if file_record.bill_pincode else "",
-                "YES", # Bill same as ship
+                "", # Bill same as ship
                 file_record.ship_name or "",
                 file_record.ship_address[:45] if file_record.bill_address else "", # Bill Address 1
                 file_record.ship_address[45:90] if file_record.bill_address and len(file_record.bill_address) > 45 else "", # Bill Address 2

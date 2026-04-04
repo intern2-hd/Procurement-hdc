@@ -825,7 +825,6 @@ export default function GateEntryBifurcation({ entry }) {
       is_physical_invoice_checked: isPhysicalVerified,
 
       is_grn_required: isGrnRequired,
-      is_qc_required: isQcRequired,
 
       remarks:
         processType === "purchase_goods" ||
@@ -934,7 +933,9 @@ export default function GateEntryBifurcation({ entry }) {
     );
 
     // Prioritize the linked one, otherwise take the first available
-    const invoiceToProcess = linkedInvoiceNeedingGrn || firstAvailableInvoice;
+    const invoiceToProcess = allInvoices.find(
+      (inv) => inv.gate_entry_id === entry.id && !inv.grn_number,
+    );
 
     const showGrnUpload =
       Boolean(invoiceToProcess) && !isLocked && !isInitialSubmission && showGrnUI;
@@ -994,34 +995,39 @@ export default function GateEntryBifurcation({ entry }) {
     entry?.qc_completed,
   ]);
 
-  const handleGrnSuccess = async (grnNumber) => {
+  // ✅ Corrected Parent Handler
+  const handleGrnSuccess = async (grnData) => {
+    // Destructure the object sent by the component
+    const { grnNumber, totalGrnQty, isQcRequired } = grnData;
+
     try {
-      // 1. Update gate entry in backend
+      // 1. Update gate entry in backend with all fields
       await GateEntryPointService.updateGateEntryExtra(entry.id, {
         grn_number: grnNumber,
+        total_grn_qty: totalGrnQty,
+        is_qc_required: isQcRequired,
       });
 
-      // 2. Update LOCAL UI state so UI reflects the change instantly
-
+      // 2. Update LOCAL UI state
       setForm((prev) => ({
         ...prev,
         grn_number: grnNumber,
+        total_grn_qty: totalGrnQty,
+        is_qc_required: isQcRequired,
       }));
 
-      toast.success("GRN added to Gate Entry");
+      toast.success("GRN and QC status updated successfully");
 
-      // 3. Hide the GRN component smoothly
+      // 3. Hide the GRN component
       setShowGrnUI(false);
 
-      // 4. Trigger next step:
-      // PB upload if required -> (existing logic will auto detect)
+      // 4. Refresh data
       fetchInvoice(form.po_number);
     } catch (err) {
       console.error(err);
-      toast.error("Failed to update GRN in Gate Entry");
+      toast.error("Failed to update GRN details in Gate Entry");
     }
   };
-
   const handlePbSucess = async (PbNumber: any) => {
     try {
       await GateEntryPointService.updateGateEntryExtra(entry.id, {
@@ -1073,12 +1079,11 @@ export default function GateEntryBifurcation({ entry }) {
 
     return (
       isInPoFlow &&
-      form.grn_number && // Step 1: GRN must be done
-      entry?.is_qc_required && // Step 2: DB flag must be true
-      !entry?.qc_completed && // Step 3: Not already finished
-      !isLocked // Step 4: Page not in Read-Only mode
+      form.grn_number && // Must have a GRN
+      entry?.is_qc_required // Must not be finished yet
+      // ❌ !isLocked REMOVED: Now works even if UI is locked
     );
-  }, [processType, form.grn_number, entry, isLocked]);
+  }, [processType, form.grn_number, entry]); // Removed isLocked from dependencies
 
   return (
     <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg w-full max-w-4xl mx-auto">
@@ -1097,6 +1102,9 @@ export default function GateEntryBifurcation({ entry }) {
           </p>
           <p>
             <strong>No. Of Cartons:</strong> {entry?.no_of_packets}
+          </p>
+          <p>
+            <strong>Total GRN QTY:</strong> {entry?.total_grn_qty}
           </p>
         </div>
       </div>
@@ -1601,6 +1609,26 @@ export default function GateEntryBifurcation({ entry }) {
         </section>
       )}
       {/* INVOICE UPLOAD & LISTING (Modified) */}
+      {shouldShowQCManager && (
+        <div className="bg-emerald-50 dark:bg-emerald-950/40 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 shadow-sm">
+          <div className="flex items-center gap-2 mb-4">
+            <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+            <h4 className="font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-tight">
+              Step 2.5: Quality Control Batches
+            </h4>
+          </div>
+
+          {/* This is your new isolated component */}
+          <QCBatchManager
+            gateEntryId={entry.id}
+            poNumber={form.po_number}
+            onComplete={() => {
+              toast.success("QC Process Completed");
+              reload(); // This refreshes the entry data and hides this UI
+            }}
+          />
+        </div>
+      )}
       {/* INVOICE / GRN FLOW - Appears only if PO is selected */}
       {form.po_number && !isJobWorkOut && (
         <section className="space-y-6">
@@ -1612,28 +1640,6 @@ export default function GateEntryBifurcation({ entry }) {
                 {shouldShowPBUpload && (
                   <div className="space-y-6">
                     {/* 🚀 READ-ONLY QC SUMMARY (Visible to User 3) */}
-                    {entry?.is_qc_required && entry?.qc_completed && (
-                      <div className="bg-emerald-50/50 dark:bg-emerald-950/20 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-900 shadow-sm">
-                        <div className="flex items-center justify-between mb-4">
-                          <div className="flex items-center gap-2">
-                            <ShieldCheck className="text-emerald-600" size={20} />
-                            <h4 className="font-bold text-emerald-900 dark:text-emerald-100 uppercase text-xs">
-                              Quality Control Verified
-                            </h4>
-                          </div>
-                          <span className="text-[10px] bg-emerald-600 text-white px-2 py-1 rounded-md font-bold uppercase">
-                            QC Passed
-                          </span>
-                        </div>
-
-                        {/* We reuse your component but it will be locked because qc_completed is true */}
-                        <QCBatchManager
-                          gateEntryId={entry.id}
-                          poNumber={form.po_number}
-                          onComplete={() => {}} // No action needed here as it's already done
-                        />
-                      </div>
-                    )}
 
                     {/* --- PURCHASE BOOKING BLOCK --- */}
                     <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
@@ -1691,32 +1697,11 @@ export default function GateEntryBifurcation({ entry }) {
                     <GrnUploadComponent
                       gateEntryData={entry}
                       invoiceData={targetInvoiceForGrn}
-                      onGrnSubmitSuccess={(grnNum) => handleGrnSuccess(grnNum)}
+                      onGrnSubmitSuccess={(data) => handleGrnSuccess(data)}
                     />
                   </div>
                 )}
               </div>
-
-              {shouldShowQCManager && (
-                <div className="bg-emerald-50 dark:bg-emerald-950/40 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 shadow-sm">
-                  <div className="flex items-center gap-2 mb-4">
-                    <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <h4 className="font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-tight">
-                      Step 2.5: Quality Control Batches
-                    </h4>
-                  </div>
-
-                  {/* This is your new isolated component */}
-                  <QCBatchManager
-                    gateEntryId={entry.id}
-                    poNumber={form.po_number}
-                    onComplete={() => {
-                      toast.success("QC Process Completed");
-                      reload(); // This refreshes the entry data and hides this UI
-                    }}
-                  />
-                </div>
-              )}
 
               {/* --- INVOICE LIST SECTION --- */}
               {/* We show this only if we aren't "forced" into an upload UI,
@@ -1824,29 +1809,6 @@ export default function GateEntryBifurcation({ entry }) {
                     {isGrnRequired
                       ? "Entry will move to GRN Pending flow"
                       : "GRN will be skipped"}
-                  </p>
-                </div>
-              </div>
-
-              {/* 3. ✅ QC Required Checkbox */}
-              <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
-                <Checkbox
-                  id="qc-required-check"
-                  checked={isQcRequired}
-                  onCheckedChange={(checked) => setIsQcRequired(checked as boolean)}
-                  className="h-6 w-6 border-2 border-emerald-600 data-[state=checked]:bg-emerald-600 data-[state=checked]:text-white"
-                />
-                <div className="space-y-1">
-                  <label
-                    htmlFor="qc-required-check"
-                    className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
-                  >
-                    Quality Control Required?
-                  </label>
-                  <p className="text-xs text-gray-600 dark:text-gray-400">
-                    {isQcRequired
-                      ? "Move to QC Batch Manager after GRN"
-                      : "Skip QC flow"}
                   </p>
                 </div>
               </div>

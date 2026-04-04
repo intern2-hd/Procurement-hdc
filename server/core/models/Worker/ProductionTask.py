@@ -27,6 +27,16 @@ class ProductionTask(db.Model):
     # 🟢 Work Type: maintenance, customization, production, sampling
     work_type = db.Column(db.String(50), default="production", index=True,nullable=True)
 
+    # Values: 'parallel' (Standard) or 'sequential' (Relay)
+    flow_type = db.Column(db.String(20), default="parallel") 
+    
+    # For sequential tasks, we link them by a common ID
+    group_id = db.Column(db.String(100), nullable=True)
+
+    step_number = db.Column(db.Integer, default=0)
+
+    is_last_stage = db.Column(db.Boolean, default=True)
+
     sku = db.relationship("Product")
     worker = db.relationship("User")
     ticket = db.relationship("Ticket")

@@ -102,6 +102,11 @@ export const productNavLinks: NavLink[] = [
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
   { name: "Categories", url: "/product-master/categories", roles: [1, 2, 4, 7] },
+
+
+  {name: "Products-Type", url:"/product-master/product-type", roles:[1,2,4,7]},
+
+  
   {
     name: "Rm-Categories",
     url: "/product-master/rm-categories",

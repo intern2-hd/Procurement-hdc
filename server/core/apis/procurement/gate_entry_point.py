@@ -221,6 +221,18 @@ def serialize_gate_entry(g):
         if not qc_finish_time:
             qc_finish_time = g.updated_at
 
+    total_passed = 0.0
+    total_failed = 0.0
+    qc_batches_count = 0
+
+    if g.qc_batches:
+        qc_batches_count = len(g.qc_batches)
+        for batch in g.qc_batches:
+            # Sum up passed/failed qty from items in each batch
+            if batch.items:
+                total_passed += sum(item.passed_qty or 0.0 for item in batch.items)
+                total_failed += sum(item.failed_qty or 0.0 for item in batch.items)
+
     return {
         "id": g.id,
         "gate_entry_no": g.gate_entry_no,
@@ -272,6 +284,13 @@ def serialize_gate_entry(g):
         "identified_items": g.identified_items,
         "is_qc_required": g.is_qc_required,
         "qc_completed": g.qc_completed,
+        "total_grn_qty": g.total_grn_qty,
+        "qc_stats": {
+            "total_batches": qc_batches_count,
+            "total_passed": total_passed,
+            "total_failed": total_failed,
+            "total_checked": total_passed + total_failed,
+        },
     }
 
 
@@ -918,9 +937,10 @@ def gate_entry_detail(user_id, user_role, id):
             "provisional_vendor_id": gate_entry.provisional_vendor_id,
             "purchase_list_id": gate_entry.purchase_list_id,
             "vendor_name": gate_entry.vendor_name,
+            "identified_items": gate_entry.identified_items,
             "is_qc_required": gate_entry.is_qc_required,
             "qc_completed": gate_entry.qc_completed,
-            "identified_items": gate_entry.identified_items,
+            "total_grn_qty": gate_entry.total_grn_qty,
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -1146,20 +1166,6 @@ def update_gate_entry_status(user_id, user_role, id):
                     linked_invoice.grn_uploaded_by = user_id
 
         # -------------------------
-        # Handle QC Required Timestamp 🚀
-        # -------------------------
-        if is_qc_required_val is not None:
-            # Only update timestamp if it hasn't been recorded yet
-
-            entry.is_qc_required = is_qc_required_val
-
-            # Workflow logic
-            if is_qc_required_val is False:
-                entry.qc_completed = True
-            else:
-                entry.qc_completed = False
-
-        # -------------------------
         # Handle Physical Invoice Timestamp
         # -------------------------
         if is_verified and not entry.is_physical_invoice_checked:
@@ -1196,56 +1202,49 @@ def update_gate_entry_status(user_id, user_role, id):
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
-@gate_entry_resource.route(
-    "/update-extra/<int:id>", methods=["PUT"], strict_slashes=False
-)
+@gate_entry_resource.route("/update-extra/<int:id>", methods=["PUT"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def update_gate_entry_extra(user_id, user_role, id):
     try:
         data = request.get_json() or {}
-        print("Extra Update Data:", data)
-
+        print("grn-pb data", data)
         grn_number = data.get("grn_number")
+        total_grn_qty = data.get("total_grn_qty")  # 🆕 New
+        is_qc_required = data.get("is_qc_required")  # 🆕 New
         purchase_booking_number = data.get("purchase_booking_number")
 
-        if not grn_number and not purchase_booking_number:
-            return {"message": "grn_number or purchase_booking_number required"}, 400
-
-        entry = GateEntry.query.filter_by(id=id).first()
+        entry = GateEntry.query.get(id)
         if not entry:
             return {"message": "Gate entry not found"}, 404
 
-        # Update only the provided fields
+        # 1. Handle GRN Data
         if grn_number is not None:
             entry.grn_number = grn_number
+            entry.total_grn_qty = total_grn_qty  # Store the qty
             entry.grn_done_at = helpers.get_ist_now()
 
+        # 2. Handle QC Logic (Moved to this step)
+        if is_qc_required is not None:
+            entry.is_qc_required = is_qc_required
+            # If QC is NOT required, mark it as completed immediately
+            entry.qc_completed = not is_qc_required
+
+        # 3. Handle Purchase Booking
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
             entry.purchase_booking_done_at = helpers.get_ist_now()
-            entry.closed_at = helpers.get_ist_now()
+            if not entry.closed_at:
+                entry.closed_at = helpers.get_ist_now()
 
         entry.updated_by = user_id
-
-        # RECALCULATE STATUS
         sync_gate_entry_status(entry, user_id)
-
         db.session.commit()
 
-        return {
-            "message": "Gate entry updated successfully",
-            "entry": {
-                "id": entry.id,
-                "grn_number": entry.grn_number,
-                "purchase_booking_number": entry.purchase_booking_number,
-                "updated_by": entry.updated_by,
-            },
-        }, 200
+        return {"message": "Gate entry updated successfully"}, 200
 
     except Exception as e:
         db.session.rollback()
-        print("Error:", e)
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
@@ -1635,9 +1634,11 @@ def save_batch_items(user_id, user_role):
                 received_qty=int(item.get("qc_qty", 0)),
                 passed_qty=int(item.get("passed", 0)),
                 failed_qty=int(item.get("failed", 0)),
+                vinculum_qty_added=int(item.get("vinculum_qty")),
                 item_remarks=item.get("remarks", ""),
             )
             db.session.add(new_item)
+            print("new items", new_item)
 
         # 2. Logic: Handle Locking vs Drafting
         if finalize_batch:
@@ -1728,6 +1729,7 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
                         "qc_qty": i.received_qty,
                         "passed": i.passed_qty,
                         "failed": i.failed_qty,
+                        "vinculum_qty": i.vinculum_qty_added,
                         "remarks": i.item_remarks or "",
                     }
                 )
@@ -1761,37 +1763,62 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
     "/qc/finalize-gate-entry/<int:gate_entry_id>", methods=["POST"]
 )
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
     try:
         entry = GateEntry.query.get(gate_entry_id)
         if not entry:
-            return APIResponse.respond({"message": "Entry not found"}, 404)
+            return {"message": "Entry not found"}, 404
 
-        # 1. Logic check: Are all batches completed?
+        # 1. Check for incomplete batches
         incomplete_batches = QCBatch.query.filter_by(
             gate_entry_id=gate_entry_id, status="in_progress"
         ).count()
 
         if incomplete_batches > 0:
-            return APIResponse.respond(
-                {
-                    "message": f"Please complete all {incomplete_batches} active batches first"
-                },
-                400,
-            )
+            return {
+                "message": f"Please lock all {incomplete_batches} active batches first"
+            }, 400
 
-        # 2. Update Gate Entry Status
-        entry.qc_completed = True
-        entry.status = (
-            "pending_pb"  # Optional: Update status to move it in the pipeline
+        # 2. Calculate Total Allocated QC Quantity
+        # Note: Changed from 'qc_qty' to 'received_qty' based on your SQL structure
+        total_qc_qty = (
+            db.session.query(func.sum(func.coalesce(QCBatchItem.received_qty, 0)))
+            .join(QCBatch, QCBatchItem.batch_id == QCBatch.id)
+            .filter(QCBatch.gate_entry_id == gate_entry_id)
+            .scalar()
+            or 0.0
         )
+
+        total_grn_qty = float(entry.total_grn_qty or 0)
+
+        # DEBUG log to your terminal
+        print(
+            f"GATE ENTRY {gate_entry_id} -> GRN: {total_grn_qty} | QC Total: {total_qc_qty}"
+        )
+
+        # 3. Validation Logic
+        if total_qc_qty != total_grn_qty:
+            # Allow Admin (ID 1) to bypass mismatch
+            if int(user_id) != 1:
+                return {
+                    "message": f"Quantity Mismatch! GRN expects {total_grn_qty}, but total QC across all batches is {total_qc_qty}.",
+                    "grn_qty": total_grn_qty,
+                    "qc_qty": total_qc_qty,
+                }, 400
+
+        # 4. Success Path
+        entry.qc_completed = True
+        entry.status = "pending_pb"  # Moves to Purchase Booking Pending
         entry.updated_by = user_id
 
         db.session.commit()
-        return APIResponse.respond(
-            {"message": "QC Finalized. Ready for Purchase Booking."}, 200
-        )
+        return {
+            "message": "QC Finalized successfully. Ready for Purchase Booking."
+        }, 200
+
     except Exception as e:
         db.session.rollback()
-        return APIResponse.respond({"message": str(e)}, 500)
+        import traceback
+
+        traceback.print_exc()  # This will show the exact line of failure in your console
+        return {"message": "Server Error", "error": str(e)}, 500
