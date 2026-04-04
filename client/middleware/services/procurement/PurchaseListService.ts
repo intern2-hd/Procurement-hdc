@@ -145,4 +145,73 @@ export class PurchaseListService {
       },
     });
   }
+
+  public static getTransactions(id: number): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/purchase-list/list/${id}/transactions`,
+      errors: {
+        404: "List Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static editTransaction(
+    transactionId: number,
+    data: any,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/purchase-list/transaction/${transactionId}`,
+      body: data,
+      errors: {
+        400: "Invalid Request",
+        404: "Transaction Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static raisePRs(body: {
+    transaction_ids: number[];
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/purchase-list/transaction/raise-prs`,
+      body: body,
+      errors: {
+        400: "Invalid Request",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getReviewedItems(
+    purchaseListId: number,
+    vendorId: number,
+  ): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/purchase-list/reviewed-items`,
+      query: {
+        purchase_list_id: purchaseListId,
+        vendor_id: vendorId,
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static completeList(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/purchase-list/complete/${id}`,
+      errors: {
+        404: "List Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

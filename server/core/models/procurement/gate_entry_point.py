@@ -50,6 +50,9 @@ class GateEntry(db.Model):
         db.Integer, nullable=True
     )  # Links to purchase_lists.id
 
+    # 🆕 NEW: Stores the list of verified items (JSON) for identification stage
+    identified_items = db.Column(db.JSON, nullable=True)
+
     # Audit fields
     in_time = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)

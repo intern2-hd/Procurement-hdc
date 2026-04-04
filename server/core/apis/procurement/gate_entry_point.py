@@ -269,6 +269,7 @@ def serialize_gate_entry(g):
         "is_provisional_vendor": g.is_provisional_vendor,
         "provisional_vendor_id": g.provisional_vendor_id,
         "purchase_list_id": g.purchase_list_id,
+        "identified_items": g.identified_items,
         "is_qc_required": g.is_qc_required,
         "qc_completed": g.qc_completed,
     }
@@ -919,6 +920,7 @@ def gate_entry_detail(user_id, user_role, id):
             "vendor_name": gate_entry.vendor_name,
             "is_qc_required": gate_entry.is_qc_required,
             "qc_completed": gate_entry.qc_completed,
+            "identified_items": gate_entry.identified_items,
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -1071,6 +1073,7 @@ def update_gate_entry_status(user_id, user_role, id):
             if process_type == "cash_purchase_unregistered":
                 provisional_vendor_id = gate_data.get("provisional_vendor_id")
                 purchase_list_id = gate_data.get("purchase_list_id")
+                identified_items = gate_data.get("identified_items")
 
                 if not provisional_vendor_id:
                     return {"message": "provisional_vendor_id is required"}, 400
@@ -1081,6 +1084,25 @@ def update_gate_entry_status(user_id, user_role, id):
                 entry.purchase_list_id = purchase_list_id
                 entry.is_provisional_vendor = True
                 entry.po_number = str(purchase_list_id)
+
+                # Store identified items (Verified receipt at gate)
+                entry.identified_items = gate_data.get("identified_items")
+
+                # 🆕 PREVENTION OF DUPLICATES
+                if purchase_list_id and provisional_vendor_id:
+                    from core.models.purchase_list.purchase_list import (
+                        PurchaseListTransaction,
+                        PurchaseListTransactionStatusEnum,
+                    )
+
+                    txns = PurchaseListTransaction.query.filter_by(
+                        purchase_list_id=purchase_list_id,
+                        vendor_id=provisional_vendor_id,
+                        is_provisional_vendor=True,
+                        status=PurchaseListTransactionStatusEnum.REVIEWED,
+                    ).all()
+                    for t in txns:
+                        t.status = PurchaseListTransactionStatusEnum.INWARDED
             else:
                 if not po_number:
                     return {"message": "po_number is required"}, 400

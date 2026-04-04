@@ -39,7 +39,13 @@ interface SkuBifurcationRowProps {
   inventoryLookup: Record<string, Inventory>;
   pendingPRs: Array<{
     prid: number;
-    skus: Array<{ id: number; skuid: number; sku: string; qty: number }>;
+    skus: Array<{
+      id: number;
+      skuid: number;
+      sku: string;
+      qty: number;
+      delivery_date: string | null;
+    }>;
   }>;
   prOptions: Array<{ label: string; value: string; disabled: boolean }>;
   defaultSkuItem: any;
@@ -133,11 +139,91 @@ const SkuBifurcationRowComponent = ({
               <Select
                 value={field.value ? String(field.value) : ""}
                 onValueChange={(val) => {
-                  field.onChange(Number(val));
-                  // Reset SKU (unique ID), QTY, and UOM when PR ID changes
-                  form.setValue(`sku_bifurcation.${index}.sku`, "");
-                  form.setValue(`sku_bifurcation.${index}.qty`, 0);
-                  form.setValue(`sku_bifurcation.${index}.uom`, "");
+                  const prId = Number(val);
+                  field.onChange(prId);
+
+                  const currentRows = form.getValues("sku_bifurcation");
+                  const selectedPr = pendingPRs.find((pr) => pr.prid === prId);
+
+                  if (!selectedPr || selectedPr.skus.length === 0) {
+                    // Reset current row only
+                    const reset = currentRows.map((row, i) =>
+                      i === index
+                        ? {
+                            ...row,
+                            prid: prId,
+                            sku: "",
+                            pr_line_item_id: undefined,
+                            qty: 0,
+                            uom: "",
+                            delivery_date: undefined,
+                          }
+                        : row,
+                    );
+                    form.setValue("sku_bifurcation", reset as any, {
+                      shouldValidate: false,
+                    });
+                    return;
+                  }
+
+                  // Find line item IDs already used in OTHER rows
+                  const usedLineItemIds = new Set(
+                    currentRows
+                      .filter((_, i) => i !== index)
+                      .map((r) => r.pr_line_item_id)
+                      .filter(Boolean),
+                  );
+
+                  const availableSkus = selectedPr.skus.filter(
+                    (item) => !usedLineItemIds.has(item.id),
+                  );
+
+                  if (availableSkus.length === 0) {
+                    const reset = currentRows.map((row, i) =>
+                      i === index
+                        ? {
+                            ...row,
+                            prid: prId,
+                            sku: "",
+                            pr_line_item_id: undefined,
+                            qty: 0,
+                            uom: "",
+                            delivery_date: undefined,
+                          }
+                        : row,
+                    );
+                    form.setValue("sku_bifurcation", reset as any, {
+                      shouldValidate: false,
+                    });
+                    return;
+                  }
+
+                  // Build all new rows (one per available SKU from this PR)
+                  const newRows = availableSkus.map((item) => {
+                    const skuData = skuLookup[item.sku];
+                    return {
+                      prid: prId,
+                      sku: item.sku,
+                      pr_line_item_id: item.id,
+                      uom: skuData?.unit_of_measure ?? "",
+                      rate: 0,
+                      qty: item.qty,
+                      delivery_date: item.delivery_date
+                        ? new Date(item.delivery_date)
+                        : undefined,
+                      payment_terms: "",
+                    };
+                  });
+
+                  // Atomically replace current row + insert remaining — all in one setValue
+                  const updatedRows = [
+                    ...currentRows.slice(0, index), // rows before current
+                    ...newRows, // first SKU replaces current row, rest are new
+                    ...currentRows.slice(index + 1), // rows after current
+                  ];
+                  form.setValue("sku_bifurcation", updatedRows as any, {
+                    shouldValidate: false,
+                  });
                 }}
               >
                 <SelectTrigger>

@@ -80,7 +80,13 @@ interface AddRFQProps {
   allInventory: Array<Inventory>;
   pendingPRs: Array<{
     prid: number;
-    skus: Array<{ skuid: number; sku: string; qty: number }>;
+    skus: Array<{
+      id: number;
+      skuid: number;
+      sku: string;
+      qty: number;
+      delivery_date: string | null;
+    }>;
   }>;
 }
 
@@ -378,6 +384,7 @@ export default function AddRFQForm({
         {/* SKU Bifurcation Section */}
         <div className="space-y-4">
           <h3 className="text-lg font-medium">SKU Bifurcation</h3>
+
           {fieldsSku.map((field, index) => (
             <SkuBifurcationRow
               key={field.id}

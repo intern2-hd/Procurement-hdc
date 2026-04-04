@@ -13,6 +13,14 @@ import {
 } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Table,
+  TableHeader,
+  TableRow,
+  TableHead,
+  TableBody,
+  TableCell,
+} from "@/components/ui/table";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { UsersService } from "@/middleware";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
@@ -26,6 +34,7 @@ import {
   Info,
   Badge,
   ShieldCheck,
+  Plus,
 } from "lucide-react"; // Import LockOpen for the change button
 import { toast } from "sonner";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
@@ -213,6 +222,7 @@ const PurchaseListSelect = ({
       const s = search.toLowerCase();
       return (
         p.id.toString().includes(s) ||
+        p.title?.toLowerCase().includes(s) ||
         p.type_name?.toLowerCase().includes(s) ||
         p.department_name?.toLowerCase().includes(s)
       );
@@ -235,7 +245,7 @@ const PurchaseListSelect = ({
         align="start"
       >
         <Input
-          placeholder="Search List (ID, Type, Dept)..."
+          placeholder="Search List (ID, Title, Type, Dept)..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="dark:bg-gray-800 dark:border-gray-700"
@@ -264,7 +274,9 @@ const PurchaseListSelect = ({
                     setIsOpen(false);
                   }}
                 >
-                  <p className="font-semibold">List #{list.id}</p>
+                  <p className="font-semibold">
+                    List #{list.id} {list.title && `- ${list.title}`}
+                  </p>
                   <div className="flex gap-2 text-[10px] text-gray-500">
                     <span className="bg-blue-100 text-blue-700 px-1 rounded">
                       {list.type_name}
@@ -528,6 +540,29 @@ export default function GateEntryBifurcation({ entry }) {
     entry?.purchase_list_id || null,
   );
 
+  // 🆕 Receipt Verification states
+  const [verifiedItems, setVerifiedItems] = useState<any[]>(
+    entry?.identified_items || [],
+  );
+  const [isFetchingReceipt, setIsFetchingReceipt] = useState(false);
+  const [otherChargeReason, setOtherChargeReason] = useState("");
+  const [otherChargeAmount, setOtherChargeAmount] = useState("");
+
+  const handleAddOtherCharge = () => {
+    if (!otherChargeReason || !otherChargeAmount) return;
+    const newCharge = {
+      product_name: `Charge: ${otherChargeReason}`,
+      sku: "MISC-CHARGE",
+      qty: 1,
+      uom: "unit",
+      total_amount: parseFloat(otherChargeAmount),
+      is_other_charge: true,
+    };
+    setVerifiedItems([...verifiedItems, newCharge]);
+    setOtherChargeReason("");
+    setOtherChargeAmount("");
+  };
+
   const [isQcRequired, setIsQcRequired] = useState(entry?.is_qc_required ?? true);
 
   // Submit loading
@@ -676,6 +711,32 @@ export default function GateEntryBifurcation({ entry }) {
     }
   }, [processType, fetchProData]);
 
+  // 🆕 Load Reviewed items for verification form
+  useEffect(() => {
+    const fetchReviewed = async () => {
+      if (
+        processType === "cash_purchase_unregistered" &&
+        selectedProVendorId &&
+        selectedPurchaseListId &&
+        !isLocked // Only auto-fetch if not already identified
+      ) {
+        try {
+          setIsFetchingReceipt(true);
+          const items = await PurchaseListService.getReviewedItems(
+            selectedPurchaseListId,
+            selectedProVendorId,
+          );
+          setVerifiedItems(items || []);
+        } catch (err) {
+          console.error("Error fetching reviewed items:", err);
+        } finally {
+          setIsFetchingReceipt(false);
+        }
+      }
+    };
+    fetchReviewed();
+  }, [processType, selectedProVendorId, selectedPurchaseListId, isLocked]);
+
   // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
     if (
@@ -777,6 +838,7 @@ export default function GateEntryBifurcation({ entry }) {
       // 🆕 New fields for cash purchase
       provisional_vendor_id: selectedProVendorId,
       purchase_list_id: selectedPurchaseListId,
+      identified_items: verifiedItems,
     };
 
     // ❗ Only if user manually typed in GRN/PB fields (if you have them)
@@ -1253,7 +1315,11 @@ export default function GateEntryBifurcation({ entry }) {
             {selectedPurchaseListId ? (
               <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex justify-between items-center border border-green-200 dark:border-green-800">
                 <p className="font-semibold text-green-800 dark:text-green-300">
-                  List #{selectedPurchaseListId}
+                  List #{selectedPurchaseListId}{" "}
+                  {purchaseLists.find((l) => l.id == selectedPurchaseListId)
+                    ?.title &&
+                    `- ${purchaseLists.find((l) => l.id == selectedPurchaseListId)
+                      ?.title}`}
                 </p>
                 {!isLocked && (
                   <Button
@@ -1282,6 +1348,244 @@ export default function GateEntryBifurcation({ entry }) {
               />
             )}
           </div>
+
+          {/* 🆕 CONSOLIDATED VERIFICATION SECTION */}
+          {(selectedPurchaseListId ||
+            (entry?.identified_items && entry.identified_items.length > 0)) && (
+            <div className="mt-8 space-y-4 border-t pt-6 border-slate-100 dark:border-slate-800">
+              <section className="bg-emerald-50/20 dark:bg-emerald-900/10 border border-emerald-100 dark:border-emerald-800/50 rounded-xl overflow-hidden shadow-sm">
+                <Accordion
+                  type="single"
+                  collapsible
+                  defaultValue={!isLocked ? "receipt" : ""}
+                  className="w-full"
+                >
+                  <AccordionItem value="receipt" className="border-none">
+                    <AccordionTrigger className="px-5 py-4 hover:no-underline hover:bg-emerald-50/40 transition-colors group">
+                      <div className="flex items-center gap-3 w-full">
+                        <div className="bg-emerald-100 dark:bg-emerald-900/40 p-2 rounded-lg group-hover:scale-110 transition-transform">
+                          <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                        </div>
+                        <div className="text-left flex-1">
+                          <span className="block font-bold text-slate-800 dark:text-slate-100 text-sm">
+                            Gate Verified Receipt{" "}
+                            {!isLocked ? "(Editor Mode)" : "(Click to view items)"}
+                          </span>
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-500 font-medium font-sans">
+                            {(verifiedItems || []).length} items confirmed at gate
+                          </span>
+                        </div>
+                        <div className="mr-8 bg-emerald-600 text-white px-3 py-1 rounded-lg text-xs font-bold shadow-sm font-mono">
+                          Total: ₹
+                          {(verifiedItems || [])
+                            .reduce(
+                              (sum, item) => sum + Number(item.total_amount || 0),
+                              0,
+                            )
+                            .toLocaleString()}
+                        </div>
+                      </div>
+                    </AccordionTrigger>
+                    <AccordionContent className="px-5 pb-5">
+                      {isFetchingReceipt ? (
+                        <div className="flex justify-center p-8 bg-slate-50/50 rounded-xl border border-dashed text-slate-400 items-center gap-2">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                          <span>Fetching verified items...</span>
+                        </div>
+                      ) : (verifiedItems || []).length === 0 ? (
+                        <div className="p-10 text-center border-2 border-dashed rounded-xl bg-slate-50/30 flex flex-col items-center gap-2">
+                          <Search className="h-8 w-8 text-slate-300" />
+                          <p className="text-sm text-slate-500 italic max-w-[240px]">
+                            No reviewed items found. Ensure shopping transactions
+                            are "Reviewed".
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="overflow-hidden border rounded-lg bg-white dark:bg-slate-950 mt-1">
+                          <Table>
+                            <TableHeader className="bg-slate-50 dark:bg-slate-900 font-sans">
+                              <TableRow>
+                                <TableHead className="w-[100px] text-[10px] uppercase font-bold py-2">
+                                  Image
+                                </TableHead>
+                                <TableHead className="text-[10px] uppercase font-bold py-2">
+                                  Product / SKU
+                                </TableHead>
+                                <TableHead className="text-center text-[10px] uppercase font-bold">
+                                  Verified Qty
+                                </TableHead>
+                                <TableHead className="text-right text-[10px] uppercase font-bold">
+                                  Amount
+                                </TableHead>
+                                {!isLocked && (
+                                  <TableHead className="w-[60px]"></TableHead>
+                                )}
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody className="font-sans">
+                              {verifiedItems.map((item, idx) => (
+                                <TableRow
+                                  key={idx}
+                                  className="h-10 border-slate-50 dark:border-slate-900"
+                                >
+                                  <TableCell className="py-2">
+                                    {item.is_other_charge ? (
+                                      <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center border border-indigo-200">
+                                        <Info className="h-5 w-5 text-indigo-400" />
+                                      </div>
+                                    ) : item.image_url ? (
+                                      <Popover>
+                                        <PopoverTrigger asChild>
+                                          <div className="relative w-12 h-12 border rounded-lg overflow-hidden cursor-zoom-in hover:border-emerald-500 transition-colors bg-slate-50">
+                                            <img
+                                              src={item.image_url}
+                                              alt={item.product_name}
+                                              className="w-full h-full object-cover"
+                                            />
+                                          </div>
+                                        </PopoverTrigger>
+                                        <PopoverContent className="w-80 p-0 border-none bg-transparent shadow-none shadow-emerald-500/10">
+                                          <div className="bg-white dark:bg-slate-900 p-2 rounded-xl border-4 border-emerald-500/20 shadow-2xl flex flex-col items-center">
+                                            <div className="w-full aspect-square bg-slate-50 dark:bg-slate-950 rounded-lg flex items-center justify-center overflow-hidden border border-slate-100 dark:border-slate-800">
+                                              <img
+                                                src={item.image_url}
+                                                alt={item.product_name}
+                                                className="max-w-full max-h-full object-contain"
+                                              />
+                                            </div>
+                                            <div className="mt-3 text-center text-[10px] text-muted-foreground font-bold pb-1 uppercase tracking-wider">
+                                              {item.sku}
+                                            </div>
+                                          </div>
+                                        </PopoverContent>
+                                      </Popover>
+                                    ) : (
+                                      <div className="w-12 h-12 bg-slate-100 dark:bg-slate-800 rounded-lg flex items-center justify-center border border-dashed border-slate-300">
+                                        <Search className="h-4 w-4 text-slate-300" />
+                                      </div>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className="py-2">
+                                    <div className="flex flex-col">
+                                      <span
+                                        className={`font-bold text-[12px] line-clamp-1 ${
+                                          item.is_other_charge
+                                            ? "text-indigo-600 dark:text-indigo-400"
+                                            : "text-slate-700 dark:text-slate-300"
+                                        }`}
+                                      >
+                                        {item.product_name}
+                                      </span>
+                                      <span className="font-mono text-[9px] text-muted-foreground uppercase opacity-70">
+                                        {item.sku}
+                                      </span>
+                                    </div>
+                                  </TableCell>
+                                  <TableCell className="text-center text-xs font-semibold text-slate-600 dark:text-slate-400 font-mono">
+                                    {!item.is_other_charge && (
+                                      <>
+                                        {item.qty}{" "}
+                                        <span className="text-[10px] opacity-60 font-sans">
+                                          {item.uom}
+                                        </span>
+                                      </>
+                                    )}
+                                    {item.is_other_charge && (
+                                      <span className="text-[10px] text-slate-400 uppercase font-bold italic">
+                                        Manual Add
+                                      </span>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className="text-right text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                    ₹{Number(item.total_amount).toLocaleString()}
+                                  </TableCell>
+                                  {!isLocked && (
+                                    <TableCell className="text-right">
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => {
+                                          setVerifiedItems(
+                                            verifiedItems.filter(
+                                              (_, i) => i !== idx,
+                                            ),
+                                          );
+                                        }}
+                                        className="text-slate-400 hover:text-red-500 hover:bg-red-50 h-8 w-8 p-0"
+                                      >
+                                        <X className="h-4 w-4" />
+                                      </Button>
+                                    </TableCell>
+                                  )}
+                                </TableRow>
+                              ))}
+                              {!isLocked && (
+                                <TableRow className="bg-slate-50/50 dark:bg-slate-900/50 border-t-2 border-slate-200/50">
+                                  <TableCell className="py-2">
+                                    <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center border border-dashed border-indigo-200">
+                                      <Plus className="h-4 w-4 text-indigo-400" />
+                                    </div>
+                                  </TableCell>
+                                  <TableCell className="py-2">
+                                    <Input
+                                      placeholder="Reason (e.g. Transport)"
+                                      className="h-9 text-xs font-sans border-slate-200 focus:ring-indigo-500"
+                                      value={otherChargeReason}
+                                      onChange={(e) =>
+                                        setOtherChargeReason(e.target.value)
+                                      }
+                                    />
+                                  </TableCell>
+                                  <TableCell className="py-2 text-center">
+                                    <span className="text-[10px] text-slate-400 uppercase font-bold italic">
+                                      Manual Add
+                                    </span>
+                                  </TableCell>
+                                  <TableCell className="py-2 text-right">
+                                    <div className="flex items-center gap-2 justify-end">
+                                      <Input
+                                        type="number"
+                                        placeholder="₹ 0.00"
+                                        className="h-9 w-24 text-right text-xs font-mono font-bold border-emerald-200 focus:ring-emerald-500"
+                                        value={otherChargeAmount}
+                                        onChange={(e) =>
+                                          setOtherChargeAmount(e.target.value)
+                                        }
+                                      />
+                                      <Button
+                                        size="sm"
+                                        onClick={handleAddOtherCharge}
+                                        disabled={
+                                          !otherChargeReason || !otherChargeAmount
+                                        }
+                                        className="h-9 w-9 p-0 bg-indigo-600 hover:bg-indigo-700 shadow-sm"
+                                      >
+                                        <Plus className="h-4 w-4" />
+                                      </Button>
+                                    </div>
+                                  </TableCell>
+                                  <TableCell></TableCell>
+                                </TableRow>
+                              )}
+                            </TableBody>
+                          </Table>
+                        </div>
+                      )}
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+                {!isLocked && (
+                  <div className="bg-amber-50/50 dark:bg-amber-900/10 p-3 border-t border-amber-100/50 dark:border-amber-800/50 flex gap-2 items-start">
+                    <Info className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
+                    <p className="text-[10px] text-amber-800 dark:text-amber-400 leading-normal">
+                      <b>Verification Check:</b> Please remove any items if they are
+                      physically missing from the parcel.
+                    </p>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
 
           <div className="space-y-2 pt-2">
             <Label htmlFor="cash-remarks">Remarks</Label>

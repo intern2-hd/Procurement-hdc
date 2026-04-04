@@ -16,6 +16,7 @@ from core.models.purchase_list.purchase_list import (
     PurchaseListTransaction,
     PurchaseListTransactionItem,
     PurchaseListStatusEnum,
+    PurchaseListTransactionStatusEnum,
 )
 from core.models.procurement.mr_type import MRType
 from core.models.procurement.mr_reason import MRReason
@@ -23,10 +24,16 @@ from core.models.procurement.mr_location import MRLocation
 from core.models.procurement.mr_department import MRDepartment
 from core.models.product.product import Product
 from core.models.user.user import User
+from core.models.procurement.pr import PR
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+from core.models.procurement.rfq import RFQ
+from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
+from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
 from .schemas import (
     purchase_list_schema,
     purchase_lists_schema,
     purchase_list_transaction_schema,
+    purchase_list_transactions_schema,
     provisional_vendors_schema,
 )
 
@@ -54,6 +61,7 @@ def create_list(user_id, user_role):
             reason_id=reason_db.id,
             location_id=location_db.id,
             department_id=department_db.id,
+            title=data.get("title"),
             created_by_id=user_id,
             status=PurchaseListStatusEnum.PENDING,
         )
@@ -122,6 +130,18 @@ def get_list_details(user_id, user_role, id):
 
 
 @purchase_list_resources.route(
+    "/list/<int:id>/transactions", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def get_list_transactions(user_id, user_role, id):
+    transactions = PurchaseListTransaction.query.filter_by(purchase_list_id=id).all()
+    return APIResponse.respond(
+        purchase_list_transactions_schema.dump(transactions), 200
+    )
+
+
+@purchase_list_resources.route(
     "/approve/<int:id>", methods=["PATCH"], strict_slashes=False
 )
 @check_jwt
@@ -133,6 +153,42 @@ def approve_list(user_id, user_role, id):
 
     purchase_list.status = PurchaseListStatusEnum.APPROVED
     purchase_list.approved_by_id = user_id
+    db.session.commit()
+    return APIResponse.respond(purchase_list_schema.dump(purchase_list), 200)
+
+
+@purchase_list_resources.route(
+    "/complete/<int:id>", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 7, 10])
+def complete_list(user_id, user_role, id):
+    purchase_list = PurchaseList.query.get(id)
+    if not purchase_list:
+        return APIResponse.respond({"message": "List not found"}, 404)
+
+    # Check if all transactions are processed (PR_RAISED or INWARDED)
+    for txn in purchase_list.transactions:
+        if txn.status not in [
+            PurchaseListTransactionStatusEnum.PR_RAISED,
+            PurchaseListTransactionStatusEnum.INWARDED,
+        ]:
+            return APIResponse.respond(
+                {
+                    "message": f"Cannot close list. Transaction #{txn.id} ({txn.status.value}) is not yet processed (PR Raised or Gate Inwarded)."
+                },
+                400,
+            )
+
+    purchase_list.status = PurchaseListStatusEnum.COMPLETED
+
+    # 🆕 Expire all active tokens for this list
+    now = get_ist_now_datetime()
+    PurchaseListAccessToken.query.filter(
+        PurchaseListAccessToken.purchase_list_id == id,
+        PurchaseListAccessToken.expires_at > now,
+    ).update({"expires_at": now})
+
     db.session.commit()
     return APIResponse.respond(purchase_list_schema.dump(purchase_list), 200)
 
@@ -166,6 +222,7 @@ def update_list(user_id, user_role, id):
         purchase_list.reason_id = reason_db.id
         purchase_list.location_id = location_db.id
         purchase_list.department_id = department_db.id
+        purchase_list.title = data.get("title")
 
         # Sync items: Delete old ones and add new ones (cleanest way for a relatively small list)
         PurchaseListItem.query.filter_by(purchase_list_id=id).delete()
@@ -195,8 +252,13 @@ def update_list(user_id, user_role, id):
 @role_required([1, 2, 4, 7, 10])
 def generate_token(user_id, user_role, id):
     purchase_list = PurchaseList.query.get(id)
-    if not purchase_list or purchase_list.status == PurchaseListStatusEnum.PENDING:
-        return APIResponse.respond({"message": "List not found or not approved"}, 400)
+    if not purchase_list or purchase_list.status in [
+        PurchaseListStatusEnum.PENDING,
+        PurchaseListStatusEnum.COMPLETED,
+    ]:
+        return APIResponse.respond(
+            {"message": "List not found, not approved, or already completed"}, 400
+        )
 
     token_entry = PurchaseListAccessToken.query.filter_by(purchase_list_id=id).first()
 
@@ -236,6 +298,11 @@ def get_shopping_list(token):
         return APIResponse.respond({"message": "Invalid or expired token"}, 401)
 
     purchase_list = PurchaseList.query.get(token_entry.purchase_list_id)
+    if not purchase_list or purchase_list.status == PurchaseListStatusEnum.COMPLETED:
+        return APIResponse.respond(
+            {"message": "This purchase list has been completed and is now locked."}, 403
+        )
+
     return APIResponse.respond(purchase_list_schema.dump(purchase_list), 200)
 
 
@@ -249,32 +316,54 @@ def record_transaction(token):
 
     data = request.get_json()
     try:
+        # Check if list is completed
+        purchase_list = PurchaseList.query.get(token_entry.purchase_list_id)
+        if (
+            not purchase_list
+            or purchase_list.status == PurchaseListStatusEnum.COMPLETED
+        ):
+            return APIResponse.respond(
+                {
+                    "message": "This purchase list is completed. No more transactions allowed."
+                },
+                403,
+            )
+
         # Handle Vendor
         vendor_id = data.get("vendor_id")
         is_pro = data.get("is_provisional", False)
 
-        if is_pro and not vendor_id:
-            # Check if a provisional vendor with the same name already exists
-            existing_pro_vendor = ProvisionalVendor.query.filter_by(
-                name=data["vendor_name"]
-            ).first()
-            if existing_pro_vendor:
-                vendor_id = existing_pro_vendor.id
-                # Update details if provided
-                if data.get("shop_name"):
-                    existing_pro_vendor.shop_name = data.get("shop_name")
-                if data.get("phone_number"):
-                    existing_pro_vendor.phone_number = data.get("phone_number")
+        if is_pro:
+            if vendor_id:
+                # Update existing provisional vendor by ID
+                existing_pro_vendor = ProvisionalVendor.query.get(vendor_id)
+                if existing_pro_vendor:
+                    if data.get("shop_name"):
+                        existing_pro_vendor.shop_name = data.get("shop_name")
+                    if data.get("phone_number"):
+                        existing_pro_vendor.phone_number = data.get("phone_number")
             else:
-                # Create new provisional vendor
-                pro_vendor = ProvisionalVendor(
-                    name=data["vendor_name"],
-                    shop_name=data.get("shop_name"),
-                    phone_number=data.get("phone_number"),
-                )
-                db.session.add(pro_vendor)
-                db.session.flush()
-                vendor_id = pro_vendor.id
+                # Check if a provisional vendor with the same name already exists
+                existing_pro_vendor = ProvisionalVendor.query.filter_by(
+                    name=data["vendor_name"]
+                ).first()
+                if existing_pro_vendor:
+                    vendor_id = existing_pro_vendor.id
+                    # Update details if provided
+                    if data.get("shop_name"):
+                        existing_pro_vendor.shop_name = data.get("shop_name")
+                    if data.get("phone_number"):
+                        existing_pro_vendor.phone_number = data.get("phone_number")
+                else:
+                    # Create new provisional vendor
+                    pro_vendor = ProvisionalVendor(
+                        name=data["vendor_name"],
+                        shop_name=data.get("shop_name"),
+                        phone_number=data.get("phone_number"),
+                    )
+                    db.session.add(pro_vendor)
+                    db.session.flush()
+                    vendor_id = pro_vendor.id
 
         transaction = PurchaseListTransaction(
             purchase_list_id=token_entry.purchase_list_id,
@@ -288,16 +377,24 @@ def record_transaction(token):
         for item in data.get("items", []):
             list_item = PurchaseListItem.query.get(item["list_item_id"])
             if list_item:
+                conv_factor = float(item.get("conversion_factor", 1.0))
+                base_qty = float(item["qty"]) * conv_factor
+                # Total amount (item["rate"]) divided by base quantity to get true per-unit base rate
+                base_rate = float(item["rate"]) / base_qty if base_qty else 0
+
                 trans_item = PurchaseListTransactionItem(
                     transaction_id=transaction.id,
                     purchase_list_item_id=list_item.id,
                     qty=item["qty"],
                     rate=item["rate"],
                     vendor_uom=item.get("vendor_uom"),
+                    conversion_factor=conv_factor,
+                    base_qty=base_qty,
+                    base_rate=base_rate,
                 )
                 db.session.add(trans_item)
-                # Update cumulative purchased quantity
-                list_item.purchased_qty += item["qty"]
+                # Update cumulative purchased quantity using base_qty
+                list_item.purchased_qty += base_qty
 
         db.session.commit()
         return APIResponse.respond({"message": "Transaction recorded"}, 201)
@@ -330,6 +427,7 @@ def get_vendors():
                 "id": v.id,
                 "name": v.name,
                 "shop_name": "Registered",
+                "phone_number": "",
                 "is_provisional": False,
             }
         )
@@ -339,8 +437,302 @@ def get_vendors():
                 "id": v.id,
                 "name": v.name,
                 "shop_name": v.shop_name,
+                "phone_number": v.phone_number,
                 "is_provisional": True,
             }
         )
 
     return APIResponse.respond(result, 200)
+
+
+@purchase_list_resources.route(
+    "/transaction/<int:transaction_id>", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def edit_transaction(user_id, user_role, transaction_id):
+    data = request.get_json()
+    transaction = PurchaseListTransaction.query.get(transaction_id)
+    if not transaction:
+        return APIResponse.respond({"message": "Transaction not found"}, 404)
+
+    try:
+        # Handle creating a new provisional vendor if selected
+        if (
+            data.get("is_provisional_vendor")
+            and data.get("vendor_name")
+            and not data.get("vendor_id")
+        ):
+            existing_pro_vendor = ProvisionalVendor.query.filter_by(
+                name=data["vendor_name"]
+            ).first()
+            if existing_pro_vendor:
+                transaction.vendor_id = existing_pro_vendor.id
+            else:
+                pro_vendor = ProvisionalVendor(name=data["vendor_name"])
+                db.session.add(pro_vendor)
+                db.session.flush()
+                transaction.vendor_id = pro_vendor.id
+        elif "vendor_id" in data:
+            transaction.vendor_id = data["vendor_id"]
+
+        if "is_provisional_vendor" in data:
+            transaction.is_provisional_vendor = data["is_provisional_vendor"]
+        if "status" in data:
+            transaction.status = data["status"]
+
+        # Edit quantities/rates if provided
+        if "items" in data:
+            for item in data["items"]:
+                txn_item = PurchaseListTransactionItem.query.filter_by(
+                    transaction_id=transaction_id,
+                    purchase_list_item_id=item["list_item_id"],
+                ).first()
+                if txn_item:
+                    old_base_qty = (
+                        txn_item.base_qty
+                        if txn_item.base_qty is not None
+                        else txn_item.qty
+                    )
+
+                    conv_factor = float(
+                        item.get("conversion_factor", txn_item.conversion_factor or 1.0)
+                    )
+                    new_qty = float(item["qty"])
+                    new_rate = float(item["rate"])
+
+                    new_base_qty = new_qty * conv_factor
+                    # Since new_rate is the total amount paid, we divide by base qty for per-unit rate
+                    new_base_rate = new_rate / new_base_qty if new_base_qty else 0
+
+                    # Determine diff to update main purchased_qty
+                    diff = new_base_qty - old_base_qty
+
+                    txn_item.qty = new_qty
+                    txn_item.rate = new_rate
+                    if "vendor_uom" in item:
+                        txn_item.vendor_uom = item["vendor_uom"]
+
+                    txn_item.conversion_factor = conv_factor
+                    txn_item.base_qty = new_base_qty
+                    txn_item.base_rate = new_base_rate
+
+                    if diff != 0:
+                        txn_item.purchase_list_item.purchased_qty += diff
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Transaction updated"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@purchase_list_resources.route(
+    "/transaction/raise-prs", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def raise_prs_for_transactions(user_id, user_role):
+    data = request.get_json()
+    transaction_ids = data.get("transaction_ids", [])
+    if not transaction_ids:
+        return APIResponse.respond({"message": "No transactions selected"}, 400)
+
+    try:
+        transactions = PurchaseListTransaction.query.filter(
+            PurchaseListTransaction.id.in_(transaction_ids)
+        ).all()
+
+        if len(transactions) != len(transaction_ids):
+            return APIResponse.respond({"message": "Some transactions not found"}, 404)
+
+        vendor_groups = {}
+        for txn in transactions:
+            if txn.is_provisional_vendor:
+                return APIResponse.respond(
+                    {
+                        "message": f"Transaction #{txn.id} is from a provisional vendor. Please edit and map it to a registered vendor first."
+                    },
+                    400,
+                )
+            if txn.status == PurchaseListTransactionStatusEnum.PR_RAISED:
+                return APIResponse.respond(
+                    {
+                        "message": f"Transaction #{txn.id} is already processed (PR Raised)."
+                    },
+                    400,
+                )
+            if txn.status != PurchaseListTransactionStatusEnum.REVIEWED:
+                return APIResponse.respond(
+                    {
+                        "message": f"Transaction #{txn.id} must be marked as REVIEWED before raising a PR. Please review it first."
+                    },
+                    400,
+                )
+            vendor_groups.setdefault(txn.vendor_id, []).append(txn)
+
+        # Generate PR and RFQ for each Vendor Group
+        for vendor_id, txns in vendor_groups.items():
+            base_pl = txns[0].purchase_list
+            vendor_name = (
+                User.get_by_id(vendor_id).name
+                if User.get_by_id(vendor_id)
+                else f"Vendor #{vendor_id}"
+            )
+
+            # 1. Create PR (Auto-Review and Auto-Approve)
+            now = get_ist_now_datetime()
+            new_pr = PR(
+                owner=user_id,
+                is_new=True,
+                remarks=f"Auto-generated from PL #{base_pl.id} (Market Purchase)",
+                location=base_pl.location.name if base_pl.location else "Ahmedabad",
+                type=base_pl.type_id,
+                department=base_pl.department_id,
+                reason=base_pl.reason_id,
+                pr_reviewed_date=now,
+                pr_reviewed_by=user_id,
+                pr_approved_date=now,
+                pr_approved_by=user_id,
+                created_by=user_id,
+                updated_by=user_id,
+            )
+            db.session.add(new_pr)
+            db.session.flush()
+
+            # 2. Create RFQ
+            new_rfq = RFQ(
+                due_date=now.date(),
+                vendor_code=str(vendor_id),
+                owner=user_id,
+                created_by=user_id,
+                created_at=now,
+                updated_by=user_id,
+                updated_at=now,
+            )
+            db.session.add(new_rfq)
+            db.session.flush()
+
+            # Dictionary to aggregate SKUs. Key: (product_id, base_rate)
+            sku_aggregation = {}
+
+            for txn in txns:
+                txn.status = PurchaseListTransactionStatusEnum.PR_RAISED
+                txn.pr_id = new_pr.id
+
+                for item in txn.details:
+                    product = item.purchase_list_item.product
+                    product_id = product.id
+                    uom = product.unit_of_measure or "units"
+
+                    b_qty = item.base_qty if item.base_qty is not None else item.qty
+                    # Use the stored per-unit base_rate from our previous turn's calculation
+                    b_rate = round(
+                        float(item.base_rate if item.base_rate is not None else 0), 4
+                    )
+
+                    # Group by SKU AND the specific price paid (Base Rate)
+                    key = (product_id, b_rate)
+                    if key not in sku_aggregation:
+                        sku_aggregation[key] = {
+                            "qty": 0.0,
+                            "uom": uom,
+                            "product_name": product.name,
+                            "total_paid": 0.0,
+                        }
+
+                    sku_aggregation[key]["qty"] += b_qty
+                    # Directly sum the market amount paid for this transaction item
+                    sku_aggregation[key]["total_paid"] += float(item.rate)
+
+            # Create aggregated Bifurcation rows
+            for (product_id, b_rate), agg_data in sku_aggregation.items():
+                total_amt = round(agg_data["total_paid"], 2)
+                agg_qty = round(agg_data["qty"], 2)
+
+                # Remarks format: Vendor, Qty, Per Unit Price (base), Total Paid
+                pr_remarks = f"{vendor_name}, Qty: {agg_qty} {agg_data['uom']}, Per Unit Price: {b_rate}, Total Paid: {total_amt}"
+
+                # SkuPRBifurcation
+                sku_pr_row = SkuPRBifurcation(
+                    prid=new_pr.id,
+                    skuid=product_id,
+                    qty=agg_qty,
+                    delivery_date=now.date(),
+                    remarks=pr_remarks,
+                    rfqid=new_rfq.id,
+                )
+                db.session.add(sku_pr_row)
+
+                # SkuRFQBifurcation (Suggested)
+                sku_rfq_row = SkuRFQBifurcation(
+                    rfqid=new_rfq.id,
+                    skuid=product_id,
+                    rate_suggested=b_rate,
+                    qty_suggested=agg_qty,
+                    delivery_date_suggested=now.date(),
+                    payment_terms_suggested="Cash (Market Purchase)",
+                )
+                db.session.add(sku_rfq_row)
+
+                # # SkuVendorRFQBifurcation (Actual Mapping)
+                # sku_vendor_row = SkuVendorRFQBifurcation(
+                #     rfqid=new_rfq.id,
+                #     skuid=product_id,
+                #     vendor_id=vendor_id,
+                #     rate=b_rate,
+                #     qty=agg_qty,
+                #     delivery_date=now.date(),
+                #     payment_terms="Cash (Market Purchase)",
+                #     created_by=user_id,
+                #     created_at=now,
+                #     updated_by=user_id,
+                #     updated_at=now
+                # )
+                # db.session.add(sku_vendor_row)
+
+        db.session.commit()
+        return APIResponse.respond({"message": "PRs generated successfully"}, 201)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@purchase_list_resources.route("/reviewed-items", methods=["GET"])
+@check_jwt
+def get_reviewed_items(user_id, user_role):
+    """Fetch all REVIEWED transaction items for a specific list and vendor."""
+    plist_id = request.args.get("purchase_list_id")
+    vendor_id = request.args.get("vendor_id")
+    is_provisional = request.args.get("is_provisional", "true") == "true"
+
+    if not plist_id or not vendor_id:
+        return APIResponse.respond({"message": "IDs are required"}, 400)
+
+    # Find the transactions that have been REVIEWED but not yet PR'd
+    from core.models.purchase_list.purchase_list import PurchaseListTransaction
+
+    txns = PurchaseListTransaction.query.filter_by(
+        purchase_list_id=plist_id,
+        vendor_id=vendor_id,
+        is_provisional_vendor=is_provisional,
+        status=PurchaseListTransactionStatusEnum.REVIEWED,
+    ).all()
+
+    result_items = []
+    for t in txns:
+        for item in t.details:
+            result_items.append(
+                {
+                    "txn_id": t.id,
+                    "sku": item.purchase_list_item.product.sku,
+                    "product_name": item.purchase_list_item.product.name,
+                    "image_url": item.purchase_list_item.product.image_url,
+                    "qty": item.base_qty,  # Converted internal Qty
+                    "uom": item.purchase_list_item.product.unit_of_measure or "PCS",
+                    "total_amount": item.rate,  # Total paid for this SKU
+                    "base_rate": item.base_rate,
+                }
+            )
+
+    return APIResponse.respond(result_items, 200)

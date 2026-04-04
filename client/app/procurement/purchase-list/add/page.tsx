@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/dialog";
 
 const purchaseListSchema = z.object({
+  title: z.string().min(1, "Title is required"),
   type: z.string().min(1, "Type is required"),
   reason: z.string().min(1, "Reason is required"),
   location: z.string().min(1, "Location is required"),
@@ -90,6 +91,7 @@ function AddPurchaseListPage() {
   const form = useForm<PurchaseListFormValues>({
     resolver: zodResolver(purchaseListSchema),
     defaultValues: {
+      title: "",
       items: [{ sku: "", qty: 1, uom: "" }],
     },
   });
@@ -198,7 +200,22 @@ function AddPurchaseListPage() {
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 bg-card text-card-foreground p-6 rounded-2xl shadow-sm border transition-colors">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 bg-card text-card-foreground p-6 rounded-2xl shadow-sm border transition-colors">
+            <FormField
+              control={form.control}
+              name="title"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="required">List Title</FormLabel>
+                  <Input
+                    {...field}
+                    placeholder="e.g. Weekly Raw Material Purchase"
+                    className="bg-background"
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name="type"
