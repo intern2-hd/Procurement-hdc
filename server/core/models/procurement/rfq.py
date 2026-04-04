@@ -15,12 +15,14 @@ class RFQ(db.Model):
     created_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=False, index=True
     )
-    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
+    created_at = db.Column(
+        db.DateTime(), default=helpers.get_ist_now_datetime, nullable=False
+    )
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     updated_at = db.Column(
         db.DateTime(),
-        default=helpers.get_ist_now,
-        onupdate=helpers.get_ist_now,
+        default=helpers.get_ist_now_datetime,
+        onupdate=helpers.get_ist_now_datetime,
         nullable=False,
     )
 

@@ -11,6 +11,7 @@ from core.models.product.product import Product
 from core.models.user.user import User
 from flask import Blueprint, request
 from sqlalchemy import update, text
+from core.libs.helpers import get_ist_now_datetime
 from core.libs.sms import send_whatsapp_message
 
 from .schemas import rfq_schema, rfqs_schema, sku_vendor_rfq_bifurcations_schema
@@ -124,12 +125,15 @@ def create(user_id, user_role):
         owner_email = User.get_by_id(user_id).email
         owner = owner_email.split("@")[0].split(".")[0]
 
+        now = get_ist_now_datetime()
         rfq = RFQ(
             due_date=due_date,
             vendor_code=vendor_code,
             owner=user_id,
             created_by=user_id,
+            created_at=now,
             updated_by=user_id,
+            updated_at=now,
         )
         db.session.add(rfq)
         db.session.flush()
@@ -177,7 +181,9 @@ def create(user_id, user_role):
                     skuid=skuid,
                     vendor_id=vid,
                     created_by=user_id,
+                    created_at=now,
                     updated_by=user_id,
+                    updated_at=now,
                 )
                 db.session.add(vendor_bif)
 

@@ -530,10 +530,11 @@ class PRSchema(ma.SQLAlchemyAutoSchema):
     owner = ma.auto_field()
     is_new = ma.auto_field()
     remarks = ma.auto_field()
-    pr_reviewed_date = ma.auto_field()
+    pr_reviewed_date = fields.DateTime(format="%Y-%m-%dT%H:%M:%S")
     pr_reviewed_by = ma.auto_field()
-    pr_approved_date = ma.auto_field()
+    pr_approved_date = fields.DateTime(format="%Y-%m-%dT%H:%M:%S")
     pr_approved_by = ma.auto_field()
+    created_at = fields.DateTime(format="%Y-%m-%dT%H:%M:%S")
 
     # Formatted fields
     pr_raised_date_formatted = fields.Method("get_pr_raised_date_formatted")

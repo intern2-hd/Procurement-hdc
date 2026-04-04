@@ -178,6 +178,7 @@ function PurchaseListPage() {
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-[100px]">Actions</TableHead>
               <TableHead>ID</TableHead>
+              <TableHead>Title</TableHead>
               <TableHead>Owner</TableHead>
               <TableHead>Location</TableHead>
               <TableHead>Status</TableHead>
@@ -188,7 +189,7 @@ function PurchaseListPage() {
             {filteredLists.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={7}
                   className="text-center py-10 text-muted-foreground"
                 >
                   No {activeTab} purchase lists found.
@@ -242,6 +243,9 @@ function PurchaseListPage() {
                   </TableCell>
                   <TableCell className="font-medium whitespace-nowrap">
                     {list.id}
+                  </TableCell>
+                  <TableCell className="font-semibold text-indigo-600 dark:text-indigo-400">
+                    {list.title || "N/A"}
                   </TableCell>
                   <TableCell className="whitespace-nowrap italic text-muted-foreground">
                     {list.creator_name}
