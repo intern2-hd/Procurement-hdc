@@ -44,7 +44,14 @@ type GateEntry = {
     qc: string;
     booking: string;
   };
-
+  is_qc_required?: boolean;
+  qc_completed?: boolean;
+  total_grn_qty?: number;
+  qc_stats?: {
+    total_batches: number;
+    total_passed: number;
+    total_failed: number;
+  };
 };
 
 export default function GateEntryList({
@@ -92,7 +99,6 @@ export default function GateEntryList({
   // 🔃 SORTING (asc / desc)
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
-
   // 2. Add New States for Remarks Modal
   const [isRemarksModalOpen, setIsRemarksModalOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<GateEntry | null>(null);
@@ -108,24 +114,27 @@ export default function GateEntryList({
   };
 
   // 4. Handler to save (You'll need to connect this to your API)
- const handleSaveRemarks = async () => {
-  if (!selectedEntry) return;
-  setIsSaving(true);
-  
-  try {
-    // Calling the service method you just created
-    await GateEntryPointService.updateGateEntryRemarks(selectedEntry.id, tempRemarks);
+  const handleSaveRemarks = async () => {
+    if (!selectedEntry) return;
+    setIsSaving(true);
 
-    // If successful:
-    setIsRemarksModalOpen(false);
-    reload(); // Refresh the list to show the new remarks
-  } catch (error: any) {
-    console.error("Failed to update remarks:", error);
-    // You could add a toast notification here
-  } finally {
-    setIsSaving(false);
-  }
-};
+    try {
+      // Calling the service method you just created
+      await GateEntryPointService.updateGateEntryRemarks(
+        selectedEntry.id,
+        tempRemarks,
+      );
+
+      // If successful:
+      setIsRemarksModalOpen(false);
+      reload(); // Refresh the list to show the new remarks
+    } catch (error: any) {
+      console.error("Failed to update remarks:", error);
+      // You could add a toast notification here
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   // ----------------------------------------------
   // 🔍 FILTER + SORT ENTRIES
@@ -182,7 +191,7 @@ export default function GateEntryList({
     pbNumber && String(pbNumber).trim() !== "" ? "✔" : "✖";
 
   // number of table columns (keep in sync)
-  const COLUMN_COUNT = 12;
+  const COLUMN_COUNT = 15;
 
   return (
     <div className="p-4 sm:p-6">
@@ -248,7 +257,7 @@ export default function GateEntryList({
             setPage(1);
           }}
         >
-           QC Pending ({activeTab === "QC Pending" ? total_count : ""})
+          QC Pending ({activeTab === "QC Pending" ? total_count : ""})
         </Button>
         <Button
           variant={activeTab === "challan-uploaded" ? "default" : "outline"}
@@ -315,22 +324,19 @@ export default function GateEntryList({
               <TableHead>Name on Parcel</TableHead>
               <TableHead>No. Of Cartons</TableHead>
               <TableHead>Bill No</TableHead>
-
               <TableHead>Invoice Status</TableHead>
               <TableHead>GRN Status</TableHead>
-              <TableHead>QC Status </TableHead>
+              <TableHead>QC Status</TableHead>
               <TableHead>PB Status</TableHead>
-              
               <TableHead>Remarks</TableHead>
-              <TableHead>GRN Qty</TableHead> {/* 🆕 New */}
-              <TableHead>QC Batches</TableHead> {/* 🆕 New */}
+              <TableHead>GRN Qty</TableHead>
+              <TableHead>QC Batches</TableHead>
               <TableHead>QC Result (P/F)</TableHead>
             </TableRow>
           </TableHeader>
 
           <TableBody>
             {isLoading ? (
-              // skeleton rows with correct column count
               [...Array(6)].map((_, i) => (
                 <TableRow key={i}>
                   {[...Array(COLUMN_COUNT)].map((_, j) => (
@@ -355,103 +361,122 @@ export default function GateEntryList({
                     <TableCell>{e.parcel_name || "—"}</TableCell>
                     <TableCell>{e.no_of_packets ?? "—"}</TableCell>
                     <TableCell>{e.bill_no || "—"}</TableCell>
-
-                    {/* 1. Invoice/PO Status */}
-<TableCell title={e.po_number ? "PO uploaded" : "PO not uploaded"}>
-  <div className="flex flex-col items-center gap-1">
-    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-      e.po_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
-    }`}>
-      {poUploadedIndicator(e.po_number)}
-    </span>
-    <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 rounded">
-      {e.timing?.identification}
-    </span>
-  </div>
-</TableCell>
-
-{/* 2. GRN Status */}
-<TableCell title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}>
-  <div className="flex flex-col items-center gap-1">
-    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-      e.grn_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
-    }`}>
-      {grnUploadedIndicator(e.grn_number)}
-    </span>
-    <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 rounded">
-      {e.timing?.grn}
-    </span>
-  </div>
-</TableCell>
-
-{/* 3. QC Status (New) */}
-<TableCell title={e.qc_completed ? "QC Completed" : "QC Pending"}>
-  <div className="flex flex-col items-center gap-1">
-    {!e.is_qc_required ? (
-      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Skipped</span>
-    ) : (
-      <>
-        <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-          e.qc_completed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-        }`}>
-          {e.qc_completed ? "✔" : "✖"}
-        </span>
-        <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 rounded">
-          {e.timing?.qc}
-        </span>
-      </>
-    )}
-  </div>
-</TableCell>
-
-{/* 4. PB Status */}
-<TableCell title={e.purchase_booking_number ? "PB uploaded" : "PB not uploaded"}>
-  <div className="flex flex-col items-center gap-1">
-    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-      e.purchase_booking_number ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
-    }`}>
-      {pbUploadedIndicator(e.purchase_booking_number)}
-    </span>
-    <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 rounded">
-      {e.timing?.booking}
-    </span>
-  </div>
-</TableCell>
-
-                    <TableCell 
-        className="max-w-[240px] truncate text-blue-600 hover:underline cursor-pointer"
-        onClick={(event) => handleOpenRemarks(event, e)}
-      >
-        {e.remarks || e.document_remarks || "Add Remarks +"}
-      </TableCell>
-       {/* 🆕 Total GRN Qty */}
-<TableCell className="font-bold text-blue-600">
-  {e.total_grn_qty || 0}
-</TableCell>
-
-{/* 🆕 Total QC Batches */}
-<TableCell>
-  {!e.is_qc_required ?(
-    <span className="text-gray-400 text-xs italic">N/A</span>
-  ): (
-     <span className="bg-slate-100 px-2 py-1 rounded text-xs font-semibold">
-    {e.qc_stats?.total_batches || 0} Batches
-  </span>
-  )}
- 
-</TableCell>
-
-{/* 🆕 Total Passed / Failed */}
-<TableCell>
-  {!e.is_qc_required ? (
-    <span className="text-gray-400 text-xs italic">N/A</span>
-  ) : (
-    <div className="flex flex-col text-[10px] font-bold">
-       <span className="text-emerald-600">P: {e.qc_stats?.total_passed}</span>
-       <span className="text-red-600">F: {e.qc_stats?.total_failed}</span>
-    </div>
-  )}
-</TableCell>
+                    <TableCell
+                      title={e.po_number ? "PO uploaded" : "PO not uploaded"}
+                    >
+                      <div className="flex flex-col items-center gap-1">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            e.po_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {poUploadedIndicator(e.po_number)}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 rounded">
+                          {e.timing?.identification}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell
+                      title={e.grn_number ? "GRN uploaded" : "GRN not uploaded"}
+                    >
+                      <div className="flex flex-col items-center gap-1">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            e.grn_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {grnUploadedIndicator(e.grn_number)}
+                        </span>
+                        <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 rounded">
+                          {e.timing?.grn}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell
+                      title={e.qc_completed ? "QC Completed" : "QC Pending"}
+                    >
+                      <div className="flex flex-col items-center gap-1">
+                        {!e.is_qc_required ? (
+                          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
+                            Skipped
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                                e.qc_completed
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {e.qc_completed ? "✔" : "✖"}
+                            </span>
+                            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 rounded">
+                              {e.timing?.qc}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell
+                      title={
+                        e.purchase_booking_number
+                          ? "PB uploaded"
+                          : "PB not uploaded"
+                      }
+                    >
+                      <div className="flex flex-col items-center gap-1">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            e.purchase_booking_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {pbUploadedIndicator(e.purchase_booking_number)}
+                        </span>
+                        <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 rounded">
+                          {e.timing?.booking}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell
+                      className="max-w-[240px] truncate text-blue-600 hover:underline cursor-pointer"
+                      onClick={(event) => handleOpenRemarks(event, e)}
+                    >
+                      {e.remarks || e.document_remarks || "Add Remarks +"}
+                    </TableCell>
+                    <TableCell className="font-bold text-blue-600">
+                      {e.total_grn_qty || 0}
+                    </TableCell>
+                    <TableCell>
+                      {!e.is_qc_required ? (
+                        <span className="text-gray-400 text-xs italic">N/A</span>
+                      ) : (
+                        <span className="bg-slate-100 px-2 py-1 rounded text-xs font-semibold">
+                          {e.qc_stats?.total_batches || 0} Batches
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {!e.is_qc_required ? (
+                        <span className="text-gray-400 text-xs italic">N/A</span>
+                      ) : (
+                        <div className="flex flex-col text-[10px] font-bold">
+                          <span className="text-emerald-600">
+                            P: {e.qc_stats?.total_passed}
+                          </span>
+                          <span className="text-red-600">
+                            F: {e.qc_stats?.total_failed}
+                          </span>
+                        </div>
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
 
@@ -463,8 +488,6 @@ export default function GateEntryList({
                     >
                       No entries found
                     </TableCell>
-
-                   
                   </TableRow>
                 )}
               </>
@@ -473,34 +496,35 @@ export default function GateEntryList({
         </Table>
 
         <Dialog open={isRemarksModalOpen} onOpenChange={setIsRemarksModalOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Update Remarks</DialogTitle>
-            <p className="text-sm text-muted-foreground">
-              Entry: {selectedEntry?.gate_entry_no}
-            </p>
-          </DialogHeader>
-          <div className="py-4">
-            <Textarea
-              placeholder="Enter remarks here..."
-              value={tempRemarks}
-              onChange={(e) => setTempRemarks(e.target.value)}
-              className="min-h-[120px]"
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsRemarksModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleSaveRemarks} disabled={isSaving}>
-              {isSaving ? "Saving..." : "Save Changes"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Update Remarks</DialogTitle>
+              <p className="text-sm text-muted-foreground">
+                Entry: {selectedEntry?.gate_entry_no}
+              </p>
+            </DialogHeader>
+            <div className="py-4">
+              <Textarea
+                placeholder="Enter remarks here..."
+                value={tempRemarks}
+                onChange={(e) => setTempRemarks(e.target.value)}
+                className="min-h-[120px]"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => setIsRemarksModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button onClick={handleSaveRemarks} disabled={isSaving}>
+                {isSaving ? "Saving..." : "Save Changes"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
-
-
 
       {/* MOBILE CARD VIEW */}
       <div className="sm:hidden space-y-4">
@@ -536,9 +560,9 @@ export default function GateEntryList({
                     {formatDateGlobal(e.created_at)}
                   </div>
                 </div>
-                <div>
+                <div className="mt-2">
                   <div className="text-sm text-muted-foreground">Inward-Type</div>
-                  <div className="font-semibold text-lg">{e.process_type}</div>
+                  <div className="font-semibold text-base">{e.process_type}</div>
                 </div>
 
                 <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
@@ -594,7 +618,7 @@ export default function GateEntryList({
                       <div>
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.grn_number
+                            e.purchase_booking_number
                               ? "bg-green-100 text-green-800"
                               : "bg-red-100 text-red-800"
                           }`}
