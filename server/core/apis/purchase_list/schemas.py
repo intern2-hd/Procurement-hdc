@@ -86,10 +86,14 @@ class PurchaseListTransactionItemSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = PurchaseListTransactionItem
         load_instance = True
+        include_fk = True
 
     sku = fields.String(attribute="purchase_list_item.product.sku", dump_only=True)
     product_name = fields.String(
         attribute="purchase_list_item.product.name", dump_only=True
+    )
+    image_url = fields.String(
+        attribute="purchase_list_item.product.image_url", dump_only=True
     )
 
 
@@ -100,6 +104,7 @@ class PurchaseListTransactionSchema(ma.SQLAlchemyAutoSchema):
 
     details = ma.Nested(PurchaseListTransactionItemSchema, many=True)
     vendor_name = fields.Method("get_vendor_name")
+    pr_id = fields.Integer(dump_only=True)
 
     def get_vendor_name(self, obj):
         if obj.is_provisional_vendor:

@@ -113,6 +113,7 @@ export default function MobileShopPage() {
         qty: 0,
         rate: 0,
         vendor_uom: listItem.uom || "pcs",
+        conversion_factor: 1,
       };
     });
 
@@ -155,6 +156,7 @@ export default function MobileShopPage() {
           qty: i.qty,
           rate: i.rate,
           vendor_uom: i.vendor_uom,
+          conversion_factor: i.conversion_factor || 1,
         })),
       });
       toast.success("Transaction recorded successfully!");
@@ -187,7 +189,7 @@ export default function MobileShopPage() {
       <div className="bg-indigo-700 dark:bg-indigo-900 text-white p-5 pb-10 sticky top-0 z-10 shadow-lg rounded-b-[2.5rem]">
         <div className="flex justify-between items-start mb-4">
           <div>
-            <h1 className="text-2xl font-bold">Shopping List</h1>
+            <h1 className="text-2xl font-bold">{list.title || "Shopping List"}</h1>
             <p className="text-indigo-100 text-sm opacity-90">
               ID: #{list.id} • {list.department_name}
             </p>
@@ -482,7 +484,7 @@ export default function MobileShopPage() {
                     : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                 }`}
               >
-                Provisional Vendor
+                Unregistered Vendor
               </button>
             </div>
 
@@ -494,7 +496,7 @@ export default function MobileShopPage() {
                 </div>
                 <h3 className="text-slate-800 dark:text-slate-100 font-bold">
                   {transactionForm.is_provisional
-                    ? "Provisional Shop Details"
+                    ? "Unregistered Vendor Details"
                     : "Select Registered Vendor"}
                 </h3>
               </div>
@@ -547,17 +549,29 @@ export default function MobileShopPage() {
                               (v) => v.is_provisional && v.name === val,
                             );
 
-                            setTransactionForm((prev) => ({
-                              ...prev,
-                              vendor_name: val,
-                              vendor_id: existing ? existing.id : null,
-                              shop_name: existing
-                                ? existing.shop_name || ""
-                                : prev.shop_name,
-                              phone_number: existing
-                                ? existing.phone_number || ""
-                                : prev.phone_number,
-                            }));
+                            setTransactionForm((prev) => {
+                              const shouldClear =
+                                val.trim() === "" ||
+                                (prev.vendor_id !== null && !existing);
+
+                              return {
+                                ...prev,
+                                vendor_name: val,
+                                vendor_id: existing ? existing.id : null,
+                                shop_name:
+                                  existing && existing.shop_name
+                                    ? existing.shop_name
+                                    : shouldClear
+                                      ? ""
+                                      : prev.shop_name,
+                                phone_number:
+                                  existing && existing.phone_number
+                                    ? existing.phone_number
+                                    : shouldClear
+                                      ? ""
+                                      : prev.phone_number,
+                              };
+                            });
                           }}
                           className="rounded-xl h-12 border-slate-200 focus:ring-indigo-500 pr-10"
                         />
@@ -709,11 +723,11 @@ export default function MobileShopPage() {
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
-                          Rate (₹)
+                          Total Amount (₹)
                         </Label>
                         <Input
                           type="number"
-                          placeholder="0.00"
+                          placeholder="Total amount of sku"
                           value={item.rate || ""}
                           onChange={(e) => {
                             const newItems = [...transactionForm.items];
@@ -751,6 +765,27 @@ export default function MobileShopPage() {
                               ?.uom
                           }
                         </p>
+                      </div>
+                      <div className="col-span-2 space-y-1.5">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
+                          Conversion (1 Vendor UOM = x Stock Units)
+                        </Label>
+                        <Input
+                          type="number"
+                          placeholder="e.g. 1"
+                          value={item.conversion_factor || ""}
+                          onChange={(e) => {
+                            const newItems = [...transactionForm.items];
+                            newItems[idx].conversion_factor = Number(
+                              e.target.value,
+                            );
+                            setTransactionForm((prev) => ({
+                              ...prev,
+                              items: newItems,
+                            }));
+                          }}
+                          className="bg-indigo-50/50 dark:bg-indigo-900/10 border-indigo-100 dark:border-indigo-800 shadow-sm rounded-xl h-11 dark:text-slate-200"
+                        />
                       </div>
                     </div>
                   </div>

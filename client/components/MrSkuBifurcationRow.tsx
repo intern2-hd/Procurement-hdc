@@ -46,6 +46,8 @@ interface MrSkuBifurcationRowProps {
   defaultSkuItem: any;
   handleRemoveSku: (index: number) => void;
   insertSku: (index: number, value: any) => void;
+  replaceSku: (value: any[]) => void;
+  handlePrSelected: (prid: number) => void;
   calculateAmountBeforeTax: (index: number) => void;
   calculateAmountAfterTax: (index: number) => void;
   openDialogIndex: number | null;
@@ -107,6 +109,8 @@ const MrSkuBifurcationRowComponent = ({
   defaultSkuItem,
   handleRemoveSku,
   insertSku,
+  replaceSku,
+  handlePrSelected,
   calculateAmountBeforeTax,
   calculateAmountAfterTax,
   openDialogIndex,
@@ -158,16 +162,101 @@ const MrSkuBifurcationRowComponent = ({
               <Select
                 value={field.value ? String(field.value) : ""}
                 onValueChange={(val) => {
-                  field.onChange(Number(val));
-                  // Reset dependent fields on PR ID change
-                  form.setValue(`sku_bifurcation.${index}.rfqid`, undefined);
-                  form.setValue(
-                    `sku_bifurcation.${index}.pr_line_item_id`,
-                    undefined,
-                  ); // CRITICAL RESET
-                  form.setValue(`sku_bifurcation.${index}.sku`, "");
-                  form.setValue(`sku_bifurcation.${index}.qty`, 0);
-                  form.setValue(`sku_bifurcation.${index}.uom`, "");
+                  const prId = Number(val);
+                  field.onChange(prId);
+
+                  const currentRows = form.getValues("sku_bifurcation");
+                  const selectedPr = pendingMRs.find((pr) => pr.prid === prId);
+
+                  // Always auto-fill header fields from this PR
+                  handlePrSelected(prId);
+
+                  if (!selectedPr || selectedPr.skus.length === 0) {
+                    const reset = currentRows.map((row, i) =>
+                      i === index
+                        ? {
+                            ...row,
+                            prid: prId,
+                            rfqid: undefined,
+                            pr_line_item_id: undefined,
+                            sku: "",
+                            qty: 0,
+                            uom: "",
+                            rate: 0,
+                          }
+                        : row,
+                    );
+                    form.setValue("sku_bifurcation", reset as any, {
+                      shouldValidate: false,
+                    });
+                    return;
+                  }
+
+                  // Find line item IDs already used in OTHER rows
+                  const usedLineItemIds = new Set(
+                    currentRows
+                      .filter((_, i) => i !== index)
+                      .map((r) => r.pr_line_item_id)
+                      .filter(Boolean),
+                  );
+
+                  const availableSkus = selectedPr.skus.filter(
+                    (item) => !usedLineItemIds.has(item.id),
+                  );
+
+                  if (availableSkus.length === 0) {
+                    const reset = currentRows.map((row, i) =>
+                      i === index
+                        ? {
+                            ...row,
+                            prid: prId,
+                            rfqid: undefined,
+                            pr_line_item_id: undefined,
+                            sku: "",
+                            qty: 0,
+                            uom: "",
+                            rate: 0,
+                          }
+                        : row,
+                    );
+                    form.setValue("sku_bifurcation", reset as any, {
+                      shouldValidate: false,
+                    });
+                    return;
+                  }
+
+                  // Build all new rows — one per available SKU
+                  const newRows = availableSkus.map((item) => {
+                    const skuData = skuLookup[item.sku];
+                    return {
+                      prid: prId,
+                      rfqid: item.rfqid,
+                      pr_line_item_id: item.id,
+                      sku: item.sku,
+                      uom: skuData?.unit_of_measure ?? "",
+                      rate: item.rate ?? 0,
+                      qty: item.qty,
+                      amount_before_tax: (item.rate ?? 0) * item.qty,
+                      tax: -1,
+                      amount_after_tax: (item.rate ?? 0) * item.qty,
+                      comparative_statement: "",
+                    };
+                  });
+
+                  // Atomically replace the entire array — deduplicate by id for safety
+                  const seenIds = new Set<number>();
+                  const deduped = newRows.filter((r) => {
+                    if (seenIds.has(r.pr_line_item_id)) return false;
+                    seenIds.add(r.pr_line_item_id);
+                    return true;
+                  });
+
+                  const updatedRows = [
+                    ...currentRows.slice(0, index),
+                    ...deduped,
+                    ...currentRows.slice(index + 1),
+                  ];
+                  replaceSku(updatedRows);
                 }}
               >
                 <SelectTrigger>

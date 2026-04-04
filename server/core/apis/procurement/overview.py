@@ -19,7 +19,7 @@ procurement_dashboard_bp = Blueprint("procurement_dashboard_bp", __name__)
 
 
 def format_delta(delta):
-    if not delta:
+    if delta is None:
         return "N/A"
     seconds = int(delta.total_seconds())
     if seconds < 0:
@@ -339,12 +339,20 @@ def get_procurement_overview(user_id, user_role):
                 stage_stats.append(
                     {
                         "stage": label,
-                        "avg_time": format_delta(datetime.timedelta(seconds=avg_s)),
-                        "min_time": format_delta(
-                            datetime.timedelta(seconds=min(deltas))
+                        "avg_time": (
+                            format_delta(datetime.timedelta(seconds=avg_s))
+                            if deltas
+                            else "N/A"
                         ),
-                        "max_time": format_delta(
-                            datetime.timedelta(seconds=max(deltas))
+                        "min_time": (
+                            format_delta(datetime.timedelta(seconds=min(deltas)))
+                            if deltas
+                            else "N/A"
+                        ),
+                        "max_time": (
+                            format_delta(datetime.timedelta(seconds=max(deltas)))
+                            if deltas
+                            else "N/A"
                         ),
                         "avg_seconds": avg_s,
                         "count": count_eligible,

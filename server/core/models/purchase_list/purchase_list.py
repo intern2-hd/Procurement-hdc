@@ -17,6 +17,13 @@ class PurchaseListStatusEnum(enum.Enum):
     COMPLETED = "Completed"
 
 
+class PurchaseListTransactionStatusEnum(enum.Enum):
+    PENDING_REVIEW = "PENDING_REVIEW"
+    REVIEWED = "REVIEWED"
+    INWARDED = "INWARDED"
+    PR_RAISED = "PR_RAISED"
+
+
 class ProvisionalVendor(db.Model):
     __tablename__ = "provisional_vendors"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
@@ -35,6 +42,7 @@ class PurchaseList(db.Model):
     department_id = db.Column(
         db.Integer, db.ForeignKey(MRDepartment.id), nullable=False
     )
+    title = db.Column(db.String(255), nullable=True)
     status = db.Column(
         db.Enum(PurchaseListStatusEnum),
         default=PurchaseListStatusEnum.PENDING,
@@ -113,6 +121,18 @@ class PurchaseListTransaction(db.Model):
     transaction_date = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
 
+    status = db.Column(
+        db.Enum(PurchaseListTransactionStatusEnum),
+        default=PurchaseListTransactionStatusEnum.PENDING_REVIEW,
+        nullable=False,
+    )
+    pr_id = db.Column(
+        db.Integer, db.ForeignKey("pr.id", ondelete="SET NULL"), nullable=True
+    )
+
+    purchase_list = db.relationship("PurchaseList", backref="transactions")
+    purchase_requisition = db.relationship("PR", backref="shopping_transactions")
+
     details = db.relationship(
         "PurchaseListTransactionItem",
         back_populates="transaction",
@@ -137,6 +157,10 @@ class PurchaseListTransactionItem(db.Model):
     qty = db.Column(db.Float, nullable=False)
     rate = db.Column(db.Float, nullable=False)
     vendor_uom = db.Column(db.String(100), nullable=True)  # e.g. "grams"
+
+    conversion_factor = db.Column(db.Float, default=1.0, nullable=True)
+    base_qty = db.Column(db.Float, nullable=True)
+    base_rate = db.Column(db.Float, nullable=True)
 
     transaction = db.relationship("PurchaseListTransaction", back_populates="details")
     purchase_list_item = db.relationship("PurchaseListItem")

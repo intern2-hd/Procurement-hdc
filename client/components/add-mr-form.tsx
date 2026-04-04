@@ -241,12 +241,24 @@ interface AddMRProps {
   allInventory: Array<Inventory>;
   pendingMRs: Array<{
     prid: number;
+    is_urgent: boolean;
+    location: string | null;
+    type: string | null;
+    department: string | null;
+    reason: string | null;
     skus: Array<{
       id: number;
       skuid: number;
       sku: string;
       qty: number;
       rfqid: number;
+      rate: number | null;
+      available_stock?: number;
+      drr?: number;
+      max_stock?: number;
+      lead_time?: number;
+      value_tag?: string;
+      utilization_tag?: string;
     }>;
   }>;
 }
@@ -289,13 +301,21 @@ export const getFilteredSkuOptions = (
 
   const currentRowId = formWatch(`sku_bifurcation.${currentIndex}.pr_line_item_id`);
 
-  return pr.skus
+  const rawOptions = pr.skus
     .filter((s) => s.rfqid === rfqid)
     .map((item) => ({
-      label: `${item.sku} (${item.qty} Qty)`, // Unique ID as value
-      value: String(item.id), // Unique ID as value
+      label: `${item.sku} (${item.qty} Qty)`,
+      value: String(item.id),
       disabled: usedIds.includes(item.id) && item.id !== currentRowId,
     }));
+
+  // Deduplicate by value — guards against multi-vendor join producing duplicate ids
+  const seen = new Set<string>();
+  return rawOptions.filter((opt) => {
+    if (seen.has(opt.value)) return false;
+    seen.add(opt.value);
+    return true;
+  });
 };
 
 export default function AddMRForm({
@@ -374,10 +394,26 @@ export default function AddMRForm({
   });
 
   // Field Array for SKU bifurcation
-  const { fields: fieldsSku, insert: insertSku } = useFieldArray({
+  const {
+    fields: fieldsSku,
+    insert: insertSku,
+    replace: replaceSku,
+  } = useFieldArray({
     control: form.control,
     name: "sku_bifurcation",
   });
+
+  // Auto-fill header fields from a selected PR
+  const handlePrSelected = (prid: number) => {
+    const pr = pendingMRs.find((p) => p.prid === prid);
+    if (!pr) return;
+    if (pr.type) form.setValue("type", pr.type, { shouldValidate: false });
+    if (pr.department)
+      form.setValue("department", pr.department, { shouldValidate: false });
+    if (pr.reason) form.setValue("reason", pr.reason, { shouldValidate: false });
+    if (pr.location)
+      form.setValue("location", pr.location, { shouldValidate: false });
+  };
 
   // Field Array for Extra Charges bifurcation
   const {
@@ -1116,6 +1152,8 @@ export default function AddMRForm({
               defaultSkuItem={defaultSkuItem}
               handleRemoveSku={handleRemoveSku}
               insertSku={insertSku}
+              replaceSku={replaceSku}
+              handlePrSelected={handlePrSelected}
               // Pass calculation functions needed in the row
               calculateAmountBeforeTax={calculateAmountBeforeTax}
               calculateAmountAfterTax={calculateAmountAfterTax}

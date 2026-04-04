@@ -72,9 +72,17 @@ def list_all(user_id, user_role):
 
             # Timestamps
             pr_ts = ts_map.get(row["id"], {})
-            row["rfq_date"] = pr_ts.get("rfq_date")
-            row["mr_date"] = pr_ts.get("mr_date")
-            row["po_released_date"] = pr_ts.get("po_released_date")
+            row["rfq_date"] = (
+                pr_ts.get("rfq_date").isoformat() if pr_ts.get("rfq_date") else None
+            )
+            row["mr_date"] = (
+                pr_ts.get("mr_date").isoformat() if pr_ts.get("mr_date") else None
+            )
+            row["po_released_date"] = (
+                pr_ts.get("po_released_date").isoformat()
+                if pr_ts.get("po_released_date")
+                else None
+            )
 
         total_pages = (total + limit - 1) // limit
 
@@ -140,9 +148,17 @@ def list_new(user_id, user_role):
 
             # Timestamps
             pr_ts = ts_map.get(row["id"], {})
-            row["rfq_date"] = pr_ts.get("rfq_date")
-            row["mr_date"] = pr_ts.get("mr_date")
-            row["po_released_date"] = pr_ts.get("po_released_date")
+            row["rfq_date"] = (
+                pr_ts.get("rfq_date").isoformat() if pr_ts.get("rfq_date") else None
+            )
+            row["mr_date"] = (
+                pr_ts.get("mr_date").isoformat() if pr_ts.get("mr_date") else None
+            )
+            row["po_released_date"] = (
+                pr_ts.get("po_released_date").isoformat()
+                if pr_ts.get("po_released_date")
+                else None
+            )
 
         total_pages = (total + limit - 1) // limit
 
@@ -573,6 +589,7 @@ def get_prs_pending_skus(user_id, user_role):
                 SkuPRBifurcation.skuid,
                 Product.sku.label("sku"),
                 SkuPRBifurcation.qty,
+                SkuPRBifurcation.delivery_date,
             )
             .join(SkuPRBifurcation, PR.id == SkuPRBifurcation.prid)
             .join(Product, Product.id == SkuPRBifurcation.skuid)
@@ -592,7 +609,15 @@ def get_prs_pending_skus(user_id, user_role):
             if row.prid not in result:
                 result[row.prid] = []
             result[row.prid].append(
-                {"id": row.row_id, "skuid": row.skuid, "sku": row.sku, "qty": row.qty}
+                {
+                    "id": row.row_id,
+                    "skuid": row.skuid,
+                    "sku": row.sku,
+                    "qty": row.qty,
+                    "delivery_date": (
+                        row.delivery_date.isoformat() if row.delivery_date else None
+                    ),
+                }
             )
 
         # Convert dict → list format
@@ -641,10 +666,16 @@ def get_prs_ready_for_mr(user_id, user_role):
             return APIResponse.respond({"message": "No PRs with fully raised RFQ"}, 204)
 
         # Step 3: Fetch SKUs for these PRs where mrid is NULL (pending MR)
+        from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
+
         rows = (
             db.session.query(
                 PR.id.label("prid"),
                 PR.is_priority.label("is_urgent"),
+                PR.location,
+                MRType.name.label("type_name"),
+                MRDepartment.name.label("department_name"),
+                MRReason.name.label("reason_name"),
                 SkuPRBifurcation.id.label("row_id"),
                 SkuPRBifurcation.skuid,
                 Product.sku.label("sku"),
@@ -656,9 +687,18 @@ def get_prs_ready_for_mr(user_id, user_role):
                 Product.utilization.label("utilization_tag"),
                 SkuPRBifurcation.qty,
                 SkuPRBifurcation.rfqid,
+                SkuRFQBifurcation.rate_suggested.label("rate"),
             )
             .join(SkuPRBifurcation, PR.id == SkuPRBifurcation.prid)
             .join(Product, Product.id == SkuPRBifurcation.skuid)
+            .outerjoin(MRType, MRType.id == PR.type)
+            .outerjoin(MRDepartment, MRDepartment.id == PR.department)
+            .outerjoin(MRReason, MRReason.id == PR.reason)
+            .outerjoin(
+                SkuRFQBifurcation,
+                (SkuRFQBifurcation.rfqid == SkuPRBifurcation.rfqid)
+                & (SkuRFQBifurcation.skuid == SkuPRBifurcation.skuid),
+            )
             .filter(PR.id.in_(completed_pr_ids))
             .filter(SkuPRBifurcation.mrid.is_(None))
             .order_by(PR.id.asc())
@@ -674,7 +714,14 @@ def get_prs_ready_for_mr(user_id, user_role):
         result = {}
         for row in rows:
             if row.prid not in result:
-                result[row.prid] = {"is_urgent": row.is_urgent, "skus": []}
+                result[row.prid] = {
+                    "is_urgent": row.is_urgent,
+                    "location": row.location,
+                    "type": row.type_name,
+                    "department": row.department_name,
+                    "reason": row.reason_name,
+                    "skus": [],
+                }
             result[row.prid]["skus"].append(
                 {
                     "id": row.row_id,
@@ -682,7 +729,7 @@ def get_prs_ready_for_mr(user_id, user_role):
                     "sku": row.sku,
                     "qty": row.qty,
                     "rfqid": row.rfqid,
-                    # Include stock info for the frontend tags
+                    "rate": row.rate,
                     "available_stock": row.available_stock,
                     "drr": float(row.drr or 0),
                     "max_stock": row.max_stock or 0,
@@ -693,7 +740,15 @@ def get_prs_ready_for_mr(user_id, user_role):
             )
 
         final = [
-            {"prid": prid, "is_urgent": val["is_urgent"], "skus": val["skus"]}
+            {
+                "prid": prid,
+                "is_urgent": val["is_urgent"],
+                "location": val["location"],
+                "type": val["type"],
+                "department": val["department"],
+                "reason": val["reason"],
+                "skus": val["skus"],
+            }
             for prid, val in result.items()
         ]
 

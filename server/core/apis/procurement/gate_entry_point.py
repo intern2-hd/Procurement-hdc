@@ -221,7 +221,6 @@ def serialize_gate_entry(g):
         if not qc_finish_time:
             qc_finish_time = g.updated_at
 
-
     total_passed = 0.0
     total_failed = 0.0
     qc_batches_count = 0
@@ -232,7 +231,7 @@ def serialize_gate_entry(g):
             # Sum up passed/failed qty from items in each batch
             if batch.items:
                 total_passed += sum(item.passed_qty or 0.0 for item in batch.items)
-                total_failed += sum(item.failed_qty or 0.0 for item in batch.items)        
+                total_failed += sum(item.failed_qty or 0.0 for item in batch.items)
 
     return {
         "id": g.id,
@@ -282,16 +281,16 @@ def serialize_gate_entry(g):
         "is_provisional_vendor": g.is_provisional_vendor,
         "provisional_vendor_id": g.provisional_vendor_id,
         "purchase_list_id": g.purchase_list_id,
-        "is_qc_required":g.is_qc_required,
-        "qc_completed":g.qc_completed,
+        "identified_items": g.identified_items,
+        "is_qc_required": g.is_qc_required,
+        "qc_completed": g.qc_completed,
         "total_grn_qty": g.total_grn_qty,
         "qc_stats": {
             "total_batches": qc_batches_count,
             "total_passed": total_passed,
             "total_failed": total_failed,
-            "total_checked": total_passed + total_failed
-        }
-    
+            "total_checked": total_passed + total_failed,
+        },
     }
 
 
@@ -752,9 +751,6 @@ def list_pb_uploaded_entries(user_id, user_role):
             GateEntry.is_qc_required.is_(False),
             GateEntry.is_qc_required.is_(None),
             GateEntry.qc_completed.is_(True),
-            
-            
-
         )
 
         # ---------------------------
@@ -941,9 +937,10 @@ def gate_entry_detail(user_id, user_role, id):
             "provisional_vendor_id": gate_entry.provisional_vendor_id,
             "purchase_list_id": gate_entry.purchase_list_id,
             "vendor_name": gate_entry.vendor_name,
-            "is_qc_required":gate_entry.is_qc_required,
-            "qc_completed":gate_entry.qc_completed,
-            "total_grn_qty": gate_entry.total_grn_qty
+            "identified_items": gate_entry.identified_items,
+            "is_qc_required": gate_entry.is_qc_required,
+            "qc_completed": gate_entry.qc_completed,
+            "total_grn_qty": gate_entry.total_grn_qty,
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -1036,8 +1033,6 @@ def update_gate_entry_status(user_id, user_role, id):
     try:
         gate_data = request.get_json() or {}
 
-
-
         print("Gate Data:", gate_data)
 
         process_type = gate_data.get("process_type")
@@ -1098,6 +1093,7 @@ def update_gate_entry_status(user_id, user_role, id):
             if process_type == "cash_purchase_unregistered":
                 provisional_vendor_id = gate_data.get("provisional_vendor_id")
                 purchase_list_id = gate_data.get("purchase_list_id")
+                identified_items = gate_data.get("identified_items")
 
                 if not provisional_vendor_id:
                     return {"message": "provisional_vendor_id is required"}, 400
@@ -1108,6 +1104,25 @@ def update_gate_entry_status(user_id, user_role, id):
                 entry.purchase_list_id = purchase_list_id
                 entry.is_provisional_vendor = True
                 entry.po_number = str(purchase_list_id)
+
+                # Store identified items (Verified receipt at gate)
+                entry.identified_items = gate_data.get("identified_items")
+
+                # 🆕 PREVENTION OF DUPLICATES
+                if purchase_list_id and provisional_vendor_id:
+                    from core.models.purchase_list.purchase_list import (
+                        PurchaseListTransaction,
+                        PurchaseListTransactionStatusEnum,
+                    )
+
+                    txns = PurchaseListTransaction.query.filter_by(
+                        purchase_list_id=purchase_list_id,
+                        vendor_id=provisional_vendor_id,
+                        is_provisional_vendor=True,
+                        status=PurchaseListTransactionStatusEnum.REVIEWED,
+                    ).all()
+                    for t in txns:
+                        t.status = PurchaseListTransactionStatusEnum.INWARDED
             else:
                 if not po_number:
                     return {"message": "po_number is required"}, 400
@@ -1149,8 +1164,6 @@ def update_gate_entry_status(user_id, user_role, id):
                     linked_invoice.grn_number = "Not Required"
                     linked_invoice.grn_date = helpers.get_ist_now()
                     linked_invoice.grn_uploaded_by = user_id
-
-        
 
         # -------------------------
         # Handle Physical Invoice Timestamp
@@ -1195,10 +1208,10 @@ def update_gate_entry_status(user_id, user_role, id):
 def update_gate_entry_extra(user_id, user_role, id):
     try:
         data = request.get_json() or {}
-        print("grn-pb data",data)
+        print("grn-pb data", data)
         grn_number = data.get("grn_number")
-        total_grn_qty = data.get("total_grn_qty") # 🆕 New
-        is_qc_required = data.get("is_qc_required") # 🆕 New
+        total_grn_qty = data.get("total_grn_qty")  # 🆕 New
+        is_qc_required = data.get("is_qc_required")  # 🆕 New
         purchase_booking_number = data.get("purchase_booking_number")
 
         entry = GateEntry.query.get(id)
@@ -1208,7 +1221,7 @@ def update_gate_entry_extra(user_id, user_role, id):
         # 1. Handle GRN Data
         if grn_number is not None:
             entry.grn_number = grn_number
-            entry.total_grn_qty = total_grn_qty # Store the qty
+            entry.total_grn_qty = total_grn_qty  # Store the qty
             entry.grn_done_at = helpers.get_ist_now()
 
         # 2. Handle QC Logic (Moved to this step)
@@ -1617,16 +1630,15 @@ def save_batch_items(user_id, user_role):
         for item in items:
             new_item = QCBatchItem(
                 batch_id=batch_id,
-
-                sku_id=int(item['sku_id']),
-                received_qty=int(item.get('qc_qty', 0)),
-                passed_qty=int(item.get('passed', 0)),
-                failed_qty=int(item.get('failed', 0)),
-                vinculum_qty_added = int(item.get('vinculum_qty')),
-                item_remarks=item.get('remarks', "")
+                sku_id=int(item["sku_id"]),
+                received_qty=int(item.get("qc_qty", 0)),
+                passed_qty=int(item.get("passed", 0)),
+                failed_qty=int(item.get("failed", 0)),
+                vinculum_qty_added=int(item.get("vinculum_qty")),
+                item_remarks=item.get("remarks", ""),
             )
             db.session.add(new_item)
-            print("new items",new_item)
+            print("new items", new_item)
 
         # 2. Logic: Handle Locking vs Drafting
         if finalize_batch:
@@ -1707,18 +1719,20 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
             items_list = []
             for i in b.items:
                 product = Product.query.get(i.sku_id)
-                items_list.append({
-                    "id": i.id,
-                    "sku_id": i.sku_id,
-                    "sku_code": product.sku if product else "N/A",
-                    "product_name": product.name if product else "Unknown",
-                    "image_url": product.image_url if product else None,
-                    "qc_qty": i.received_qty,
-                    "passed": i.passed_qty,
-                    "failed": i.failed_qty,
-                    "vinculum_qty":i.vinculum_qty_added,
-                    "remarks": i.item_remarks or ""
-                })
+                items_list.append(
+                    {
+                        "id": i.id,
+                        "sku_id": i.sku_id,
+                        "sku_code": product.sku if product else "N/A",
+                        "product_name": product.name if product else "Unknown",
+                        "image_url": product.image_url if product else None,
+                        "qc_qty": i.received_qty,
+                        "passed": i.passed_qty,
+                        "failed": i.failed_qty,
+                        "vinculum_qty": i.vinculum_qty_added,
+                        "remarks": i.item_remarks or "",
+                    }
+                )
 
             result.append(
                 {
@@ -1761,19 +1775,26 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         ).count()
 
         if incomplete_batches > 0:
-            return {"message": f"Please lock all {incomplete_batches} active batches first"}, 400
+            return {
+                "message": f"Please lock all {incomplete_batches} active batches first"
+            }, 400
 
         # 2. Calculate Total Allocated QC Quantity
         # Note: Changed from 'qc_qty' to 'received_qty' based on your SQL structure
-        total_qc_qty = db.session.query(
-            func.sum(func.coalesce(QCBatchItem.received_qty, 0))
-        ).join(QCBatch, QCBatchItem.batch_id == QCBatch.id)\
-         .filter(QCBatch.gate_entry_id == gate_entry_id).scalar() or 0.0
+        total_qc_qty = (
+            db.session.query(func.sum(func.coalesce(QCBatchItem.received_qty, 0)))
+            .join(QCBatch, QCBatchItem.batch_id == QCBatch.id)
+            .filter(QCBatch.gate_entry_id == gate_entry_id)
+            .scalar()
+            or 0.0
+        )
 
         total_grn_qty = float(entry.total_grn_qty or 0)
 
         # DEBUG log to your terminal
-        print(f"GATE ENTRY {gate_entry_id} -> GRN: {total_grn_qty} | QC Total: {total_qc_qty}")
+        print(
+            f"GATE ENTRY {gate_entry_id} -> GRN: {total_grn_qty} | QC Total: {total_qc_qty}"
+        )
 
         # 3. Validation Logic
         if total_qc_qty != total_grn_qty:
@@ -1782,19 +1803,22 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                 return {
                     "message": f"Quantity Mismatch! GRN expects {total_grn_qty}, but total QC across all batches is {total_qc_qty}.",
                     "grn_qty": total_grn_qty,
-                    "qc_qty": total_qc_qty
+                    "qc_qty": total_qc_qty,
                 }, 400
 
         # 4. Success Path
         entry.qc_completed = True
-        entry.status = "pending_pb" # Moves to Purchase Booking Pending
+        entry.status = "pending_pb"  # Moves to Purchase Booking Pending
         entry.updated_by = user_id
 
         db.session.commit()
-        return {"message": "QC Finalized successfully. Ready for Purchase Booking."}, 200
+        return {
+            "message": "QC Finalized successfully. Ready for Purchase Booking."
+        }, 200
 
     except Exception as e:
         db.session.rollback()
         import traceback
-        traceback.print_exc() # This will show the exact line of failure in your console
-        return {"message": "Server Error", "error": str(e)}, 500   
+
+        traceback.print_exc()  # This will show the exact line of failure in your console
+        return {"message": "Server Error", "error": str(e)}, 500
