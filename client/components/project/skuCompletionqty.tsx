@@ -213,6 +213,13 @@ export default function SKUCompletionQtyEditor({
     const s = allSkus.find((p) => p.id === id);
     return s ? `${s.sku} (${s.unit_of_measure})` : `Unknown SKU #${id}`;
   };
+
+
+  const getSkuImage = (id: number) => {
+  const s = allSkus.find((p) => p.id === id);
+  return s?.image_url || null;
+};
+
   const underProducedItems = useMemo(() => {
     return skuList.filter((item) => getDisplayQty(item) < (item.assigned_qty || 0));
   }, [skuList, receivedQtyMap]);
@@ -565,34 +572,68 @@ export default function SKUCompletionQtyEditor({
               </div>
 
               <ScrollArea className="h-[400px] pr-2">
-                {skuList.map((item, i) => (
-                  <div
-                    key={item.sku_id}
-                    className={cn(
-                      "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
-                      isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
-                    )}
-                  >
-                    <div className={cn(skuColSpan)}>
-                      <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
-                        {getSkuLabel(item.sku_id)}
-                      </p>
-                    </div>
-                    <div className="col-span-2 text-center">
-                      <div className="inline-block px-3 py-1 rounded-md bg-gray-200/60 dark:bg-gray-700 border border-gray-300/50 dark:border-gray-600">
-                        <span className="text-sm font-bold text-gray-700 dark:text-gray-300">
-                          {item.assigned_qty ?? 0}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="col-span-2">
-                      <Input
-                        disabled
-                        readOnly
-                        value={getDisplayQty(item)}
-                        className="text-center font-semibold bg-gray-100 cursor-not-allowed"
-                      />
-                    </div>
+                {skuList.map((item, i) => {
+    // 1. Find the product to get the image_url
+    const product = allSkus.find((p) => p.id === item.sku_id);
+
+    return (
+      <div
+        key={item.sku_id}
+        className={cn(
+          "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
+          isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
+        )}
+      >
+        {/* --- 2. UPDATED FIRST COLUMN ONLY --- */}
+        <div className={cn(skuColSpan, "flex items-center gap-3")}>
+  {product?.image_url && (
+    <div className="relative group shrink-0 cursor-pointer">
+      <img
+        src={product.image_url}
+        alt="sku"
+        className="h-10 w-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 shadow-sm"
+      />
+      
+      {/* 🚀 Change 'absolute' to 'fixed' and add 'pointer-events-none' */}
+      <div className="fixed z-[999] hidden group-hover:block pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+           style={{ 
+             /* This positions it relative to the viewport so it never gets clipped */
+             marginLeft: '45px', 
+             marginTop: '-20px' 
+           }}>
+        <div className="p-1 bg-white dark:bg-gray-900 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700">
+          <img
+            src={product.image_url}
+            alt="preview"
+            className="h-56 w-56 rounded-lg object-cover"
+          />
+        </div>
+      </div>
+    </div>
+  )}
+  <div className="truncate">
+    <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
+      {getSkuLabel(item.sku_id)}
+    </p>
+  </div>
+</div>
+
+        {/* --- 3. KEEP ALL YOUR ORIGINAL LOGIC BELOW AS IS --- */}
+        <div className="col-span-2 text-center">
+          <div className="inline-block px-3 py-1 rounded-md bg-gray-200/60 dark:bg-gray-700 border border-gray-300/50 dark:border-gray-600">
+            <span className="text-sm font-bold text-gray-700 dark:text-gray-300">
+              {item.assigned_qty ?? 0}
+            </span>
+          </div>
+        </div>
+        <div className="col-span-2">
+          <Input
+            disabled
+            readOnly
+            value={getDisplayQty(item)}
+            className="text-center font-semibold bg-gray-100 cursor-not-allowed"
+          />
+        </div>
                     {isEligibleForSentStage && (
                       <div className="col-span-2">
                         <Input
@@ -667,8 +708,9 @@ export default function SKUCompletionQtyEditor({
                       </div>
                     )}
                   </div>
-                ))}
-              </ScrollArea>
+              );
+  })}
+</ScrollArea>
 
               {error && (
                 <p
