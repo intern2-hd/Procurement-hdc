@@ -22,6 +22,7 @@ import { ProductCategory } from "@/middleware/models/product-master/ProductCateg
 import useStore from "@/stores/authStore";
 
 import { get } from "http";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@radix-ui/react-hover-card";
 
 interface SkuCompletionQty {
   assigned_qty?: number;
@@ -585,34 +586,41 @@ export default function SKUCompletionQtyEditor({
         )}
       >
         {/* --- 2. UPDATED FIRST COLUMN ONLY --- */}
-        <div className={cn(skuColSpan, "flex items-center gap-3")}>
+        {/* --- UPDATED IMAGE COLUMN WITH PORTALED PREVIEW --- */}
+<div className={cn(skuColSpan, "flex items-center gap-3")}>
   {product?.image_url && (
-    <div className="relative group shrink-0 cursor-pointer">
-      <img
-        src={product.image_url}
-        alt="sku"
-        className="h-10 w-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 shadow-sm"
-      />
-      
-      {/* 🚀 Change 'absolute' to 'fixed' and add 'pointer-events-none' */}
-      <div className="fixed z-[999] hidden group-hover:block pointer-events-none animate-in fade-in zoom-in-95 duration-200"
-           style={{ 
-             /* This positions it relative to the viewport so it never gets clipped */
-             marginLeft: '45px', 
-             marginTop: '-20px' 
-           }}>
-        <div className="p-1 bg-white dark:bg-gray-900 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700">
+    <HoverCard openDelay={100} closeDelay={0}>
+      <HoverCardTrigger asChild>
+        <div className="shrink-0 cursor-zoom-in">
           <img
             src={product.image_url}
-            alt="preview"
-            className="h-56 w-56 rounded-lg object-cover"
+            alt="sku"
+            className="h-10 w-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 shadow-sm hover:ring-2 hover:ring-primary/50 transition-all"
           />
         </div>
-      </div>
-    </div>
+      </HoverCardTrigger>
+      {/* HoverCardContent automatically uses a Portal, so it won't be hidden by ScrollArea */}
+      <HoverCardContent 
+        side="right" 
+        align="start" 
+        className="w-64 p-1 bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 shadow-2xl z-[9999]"
+      >
+        <img
+          src={product.image_url}
+          alt="preview"
+          className="h-60 w-60 rounded-lg object-cover animate-in fade-in zoom-in-95 duration-150"
+        />
+        {/* Optional: Add SKU Name inside the preview for clarity */}
+        <div className="px-2 py-2">
+          <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">SKU Preview</p>
+          <p className="text-sm font-medium">{product.sku}</p>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
   )}
-  <div className="truncate">
-    <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
+  
+  <div className="min-w-0 flex-1"> {/* Added min-w-0 flex-1 to fix truncation issues */}
+    <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 ">
       {getSkuLabel(item.sku_id)}
     </p>
   </div>

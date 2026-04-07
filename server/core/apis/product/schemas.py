@@ -54,6 +54,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     techpack_pdf_url = ma.auto_field()
     techpack_pdf_filename = ma.auto_field()
     techpack_pdf_onedrive_id = ma.auto_field()
+    description = ma.auto_field()
 
     fabrics = ma.auto_field()
     tags = ma.auto_field()
