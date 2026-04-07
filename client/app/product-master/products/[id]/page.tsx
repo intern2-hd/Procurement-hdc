@@ -150,6 +150,8 @@ const productSchema = z.object({
   available_stock: z.number().nullable().optional(),
   daily_run_rate: z.number().nullable().optional(),
   stock_updated_at: z.string().nullable().optional(),
+
+  min_batch_qty: z.number().min(1, "Batch size must be at least 1").nullable().optional(),
 });
 
 const bomingSchema = z.object({
@@ -233,6 +235,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     available_stock: 0,
     daily_run_rate: 0,
     stock_updated_at: null,
+    min_batch_qty: 1,
   };
 
   const bomingFormState: bomingForm = {
@@ -453,6 +456,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     { name: "max_stock", label: "Max Stock", type: "number" },
     { name: "available_stock", label: "Available Stock", type: "number" },
     { name: "daily_run_rate", label: "Daily Run Rate (DRR)", type: "number" },
+    { name: "min_batch_qty", label: "Min Batch Size (MFG)", type: "number" },
   ];
 
   // Status
@@ -1523,23 +1527,52 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
               </div>
 
               <div className="space-y-2">
-                <Label className="font-semibold">HSN:</Label>
-                {isEditing ? (
-                  <Combobox
-                    options={hsnCodes.map((hsn: any) => ({
-                      label: `${hsn.code} - ${hsn.tax}%`,
-                      value: String(hsn.id),
-                    }))}
-                    value={formState.hsn ? String(formState.hsn) : undefined}
-                    onChange={(value) => handleChange("hsn", Number(value))}
-                    placeholder="Select HSN code"
-                  />
-                ) : (
-                  <p className="text-muted-foreground">
-                    {selectedHsn?.code ?? "N/A"}
-                  </p>
-                )}
-              </div>
+  <Label className="font-semibold">HSN:</Label>
+  {isEditing ? (
+    <Combobox
+      options={hsnCodes.map((hsn: any) => ({
+        label: `${hsn.code} - ${hsn.tax}%`,
+        value: String(hsn.id),
+      }))}
+      value={formState.hsn ? String(formState.hsn) : undefined}
+      onChange={(value) => handleChange("hsn", Number(value))}
+      placeholder="Select HSN code"
+    />
+  ) : (
+    <p className="text-muted-foreground">
+      {selectedHsn 
+        ? `${selectedHsn.code} - ${selectedHsn.tax}%` 
+        : "N/A"}
+    </p>
+  )}
+</div>
+
+              {/* Batch Quantity Field */}
+<div className="space-y-2">
+  <Label className="font-semibold">Min Batch Size (MFG):</Label>
+  {isEditing ? (
+    <Input
+      type="number"
+      min="1"
+      placeholder="e.g. 7"
+      value={formState.min_batch_qty ?? ""}
+      onChange={(e) => {
+        const val = e.target.value === "" ? null : Number(e.target.value);
+        handleChange("min_batch_qty", val);
+      }}
+      className="w-full"
+    />
+  ) : (
+    <p className="text-muted-foreground">
+      {product?.min_batch_qty ? `${product.min_batch_qty} units` : "1 (Default)"}
+    </p>
+  )}
+  {isEditing && (
+    <p className="text-[0.7rem] text-muted-foreground italic">
+      The minimum quantity required to start a production run.
+    </p>
+  )}
+</div>
 
               {/* Classification field */}
               <div className="space-y-2">

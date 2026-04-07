@@ -172,6 +172,8 @@ const chartData = useMemo(() => {
               <TableRow className="hover:bg-transparent border-none">
                 <TableHead className="font-black text-[10px] uppercase tracking-widest text-slate-400 h-14 pl-8">Worker</TableHead>
                 <TableHead className="font-black text-[10px] uppercase tracking-widest text-slate-400">SKU Details</TableHead>
+                <TableHead className="font-black text-[10px] uppercase tracking-widest text-slate-400">priority</TableHead>
+                <TableHead className="font-black text-[10px] uppercase tracking-widest text-slate-400">Work-Type</TableHead>
                 <TableHead className="font-black text-[10px] uppercase tracking-widest text-slate-400 text-center">Batch Progress</TableHead>
                 <TableHead className="font-black text-[10px] uppercase tracking-widest text-slate-400">Worker Remarks</TableHead>
                 <TableHead className="font-black text-[10px] uppercase tracking-widest text-slate-400 pr-8 text-right">Effort & Status</TableHead>
@@ -204,6 +206,17 @@ const chartData = useMemo(() => {
                         <p className="font-black text-slate-900 leading-none uppercase">{task.sku_code}</p>
                         <p className="text-[11px] text-slate-500 font-medium truncate max-w-[150px]">{task.product_name}</p>
                       </div>
+                    </div>
+                  </TableCell>
+                   <TableCell className="text-center">
+                    <div className="inline-block bg-slate-100 px-4 py-2 rounded-2xl font-black text-slate-900">
+                       {task.priority}
+                    </div>
+                  </TableCell>
+
+                   <TableCell className="text-center">
+                    <div className="inline-block bg-slate-100 px-4 py-2 rounded-2xl font-black text-slate-900">
+                       {task.work_type}
                     </div>
                   </TableCell>
                   <TableCell className="text-center">

@@ -365,6 +365,8 @@ def get_admin_tasks(user_id, user_role):
                 "completed_qty": task.completed_qty or 0,
                 "status": task.status,
                 "total_time_formatted": helpers.format_seconds_to_hms(total_time),
+                "work_type": task.work_type if task.work_type else "production",
+                "priority":task.priority if task.priority else "medium",
                 "is_currently_active": is_active,
                 "latest_worker_remark": latest_remark or "", # ✅ Added this
                 "created_at": task.created_at.isoformat() if task.created_at else None
