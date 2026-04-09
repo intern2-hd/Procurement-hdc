@@ -22,6 +22,7 @@ import { ProductCategory } from "@/middleware/models/product-master/ProductCateg
 import useStore from "@/stores/authStore";
 
 import { get } from "http";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@radix-ui/react-hover-card";
 
 interface SkuCompletionQty {
   assigned_qty?: number;
@@ -213,6 +214,13 @@ export default function SKUCompletionQtyEditor({
     const s = allSkus.find((p) => p.id === id);
     return s ? `${s.sku} (${s.unit_of_measure})` : `Unknown SKU #${id}`;
   };
+
+
+  const getSkuImage = (id: number) => {
+  const s = allSkus.find((p) => p.id === id);
+  return s?.image_url || null;
+};
+
   const underProducedItems = useMemo(() => {
     return skuList.filter((item) => getDisplayQty(item) < (item.assigned_qty || 0));
   }, [skuList, receivedQtyMap]);
@@ -565,34 +573,75 @@ export default function SKUCompletionQtyEditor({
               </div>
 
               <ScrollArea className="h-[400px] pr-2">
-                {skuList.map((item, i) => (
-                  <div
-                    key={item.sku_id}
-                    className={cn(
-                      "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
-                      isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
-                    )}
-                  >
-                    <div className={cn(skuColSpan)}>
-                      <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
-                        {getSkuLabel(item.sku_id)}
-                      </p>
-                    </div>
-                    <div className="col-span-2 text-center">
-                      <div className="inline-block px-3 py-1 rounded-md bg-gray-200/60 dark:bg-gray-700 border border-gray-300/50 dark:border-gray-600">
-                        <span className="text-sm font-bold text-gray-700 dark:text-gray-300">
-                          {item.assigned_qty ?? 0}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="col-span-2">
-                      <Input
-                        disabled
-                        readOnly
-                        value={getDisplayQty(item)}
-                        className="text-center font-semibold bg-gray-100 cursor-not-allowed"
-                      />
-                    </div>
+                {skuList.map((item, i) => {
+    // 1. Find the product to get the image_url
+    const product = allSkus.find((p) => p.id === item.sku_id);
+
+    return (
+      <div
+        key={item.sku_id}
+        className={cn(
+          "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
+          isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
+        )}
+      >
+        {/* --- 2. UPDATED FIRST COLUMN ONLY --- */}
+        {/* --- UPDATED IMAGE COLUMN WITH PORTALED PREVIEW --- */}
+<div className={cn(skuColSpan, "flex items-center gap-3")}>
+  {product?.image_url && (
+    <HoverCard openDelay={100} closeDelay={0}>
+      <HoverCardTrigger asChild>
+        <div className="shrink-0 cursor-zoom-in">
+          <img
+            src={product.image_url}
+            alt="sku"
+            className="h-10 w-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 shadow-sm hover:ring-2 hover:ring-primary/50 transition-all"
+          />
+        </div>
+      </HoverCardTrigger>
+      {/* HoverCardContent automatically uses a Portal, so it won't be hidden by ScrollArea */}
+      <HoverCardContent 
+        side="right" 
+        align="start" 
+        className="w-64 p-1 bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 shadow-2xl z-[9999]"
+      >
+        <img
+          src={product.image_url}
+          alt="preview"
+          className="h-60 w-60 rounded-lg object-cover animate-in fade-in zoom-in-95 duration-150"
+        />
+        {/* Optional: Add SKU Name inside the preview for clarity */}
+        <div className="px-2 py-2">
+          <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">SKU Preview</p>
+          <p className="text-sm font-medium">{product.sku}</p>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
+  )}
+  
+  <div className="min-w-0 flex-1"> {/* Added min-w-0 flex-1 to fix truncation issues */}
+    <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 ">
+      {getSkuLabel(item.sku_id)}
+    </p>
+  </div>
+</div>
+
+        {/* --- 3. KEEP ALL YOUR ORIGINAL LOGIC BELOW AS IS --- */}
+        <div className="col-span-2 text-center">
+          <div className="inline-block px-3 py-1 rounded-md bg-gray-200/60 dark:bg-gray-700 border border-gray-300/50 dark:border-gray-600">
+            <span className="text-sm font-bold text-gray-700 dark:text-gray-300">
+              {item.assigned_qty ?? 0}
+            </span>
+          </div>
+        </div>
+        <div className="col-span-2">
+          <Input
+            disabled
+            readOnly
+            value={getDisplayQty(item)}
+            className="text-center font-semibold bg-gray-100 cursor-not-allowed"
+          />
+        </div>
                     {isEligibleForSentStage && (
                       <div className="col-span-2">
                         <Input
@@ -667,8 +716,9 @@ export default function SKUCompletionQtyEditor({
                       </div>
                     )}
                   </div>
-                ))}
-              </ScrollArea>
+              );
+  })}
+</ScrollArea>
 
               {error && (
                 <p

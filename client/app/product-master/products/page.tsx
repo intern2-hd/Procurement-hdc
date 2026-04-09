@@ -116,6 +116,8 @@ const ProductSchema = z.object({
   daily_run_rate: z.number().nullable().optional(),
   preferred_vendor_ids: z.array(z.number()).optional(),
   procurement_type_ids: z.array(z.number()).optional(),
+
+  min_batch_qty: z.number().min(1, "Batch size must be at least 1").nullable().optional(),
 });
 const ProductCreateSchema = ProductSchema.superRefine((data, ctx) => {
   // 1. Check if it's a Bundle AND we are performing a Create operation
@@ -356,6 +358,7 @@ function ProductsPage() {
       type: "text",
       initialValue: "LOW", // And here
     },
+    { name: "min_batch_qty", label: "Min Batch Size (MFG)", type: "number" },
   ];
 
   // Initialize formState based on the formFieldConfigs

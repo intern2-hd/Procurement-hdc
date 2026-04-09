@@ -359,7 +359,7 @@ export default function PreviewSubTicket({
 
     // ✅ MARKETING TAB
     else if (activeFilter === "marketing") {
-      const marketingTypes = ["NPD", "PMN", "Gate-Pass", "Customization", "Order"];
+      const marketingTypes = ["NPD", "PMN", "Gate-Pass(GP Returnable)", "Customization", "Order"];
 
       workingTickets = workingTickets.filter(
         (ticket) =>

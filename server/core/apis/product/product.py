@@ -76,12 +76,17 @@ def create(user_id, user_role):
             sku=sku,
             created_by=user_id,
             updated_by=user_id,
+            min_batch_qty=payload.get("min_batch_qty", 1)
         )
 
         # Dynamically set all other allowed fields from payload
         for key, value in payload.items():
             if key in model_fields and hasattr(product, key):
-                setattr(product, key, value)
+                # Ensure we don't save empty strings for numeric fields
+                if key == "min_batch_qty" and (value == "" or value is None):
+                    setattr(product, key, 1)
+                else:
+                    setattr(product, key, value)
 
         db.session.add(product)
         db.session.flush()  # Ensure `product.id` is available before M2M inserts
@@ -176,7 +181,11 @@ def edit(user_id, user_role):
             column_data[key] = None
         elif column_data[key] == "":
             column_data[key] = None
-
+    # --- NEW: Ensure min_batch_qty is never null/zero ---
+    if "min_batch_qty" in column_data:
+        val = column_data["min_batch_qty"]
+        if val is None or (isinstance(val, (int, float)) and val <= 0):
+            column_data["min_batch_qty"] = 1
     try:
         # --- Step 2: Update basic fields using ORM ---
         for key, value in column_data.items():
@@ -311,6 +320,7 @@ def get(user_id, user_role):
         if not product:
             return APIResponse.respond({"message": "Product does not exist"}, 403)
         product_data = product_schema.dump(product)
+        product_data["min_batch_qty"] = product.min_batch_qty if product.min_batch_qty is not None else 1
         product_data["preferred_vendor_ids"] = [v.id for v in product.preferred_vendors]
         product_data["procurement_type_ids"] = [
             pt.id for pt in product.procurement_types

@@ -68,6 +68,7 @@ interface ProductFormState {
   brand?: number;
   size?: number;
   hsn?: number;
+  min_batch_qty?:number;
   classification?: number;
   is_bundle?: boolean;
 }
@@ -805,6 +806,24 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                   placeholder="Select procurement types..."
                 />
               </div>
+
+              <div className="space-y-2">
+  <Label className="font-semibold flex items-center gap-1">
+    Min Batch Size (MFG) 
+    <span className="text-[0.7rem] text-muted-foreground font-normal">(Default: 1)</span>
+  </Label>
+  <Input
+    type="number"
+    min="1"
+    placeholder="e.g. 7"
+    value={formState.min_batch_qty || ""}
+    onChange={(e) => {
+      const val = e.target.value === "" ? 1 : Number(e.target.value);
+      handleFormChange("min_batch_qty", val);
+    }}
+    className="w-full"
+  />
+</div>
               {[
                 { label: "Category", name: "category", options: categories },
                 {

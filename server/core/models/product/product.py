@@ -281,6 +281,11 @@ class Product(db.Model):
 
     vendor_lead_time = db.Column(db.Integer, nullable=True)
     moq = db.Column(db.Integer, nullable=True)
+    min_batch_qty = db.Column(db.Integer, nullable=True, server_default=text("1"))
+    
+    # Optional: If production must always be in multiples of the batch (e.g., 7, 14, 21)
+    is_batch_multiple_only = db.Column(db.Boolean, default=False, server_default=text("false"))
+    
     status = db.Column(db.Enum(ProductStatusEnum), nullable=True)
     type = db.Column(db.Enum(TypeEnum), nullable=True, index=True)
     priority = db.Column(
@@ -366,6 +371,7 @@ class Product(db.Model):
             cls.name,
             cls.mrp,
             cls.bin,
+            cls.min_batch_qty
         ).where((cls.status != ProductStatusEnum.discontinued) | (cls.status.is_(None)))
 
         # Fixed typo: changed 'excute' to 'execute'
@@ -389,6 +395,7 @@ class Product(db.Model):
                 "bin": r.bin,
                 "mrp": float(r.mrp or 0),
                 "name": r.name,
+                "min_batch_qty":r.min_batch_qty
             }
             for r in rows
         ]

@@ -54,6 +54,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     techpack_pdf_url = ma.auto_field()
     techpack_pdf_filename = ma.auto_field()
     techpack_pdf_onedrive_id = ma.auto_field()
+    description = ma.auto_field()
 
     fabrics = ma.auto_field()
     tags = ma.auto_field()
@@ -92,6 +93,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     daily_run_rate = ma.auto_field()
     stock_updated_at = ma.auto_field()
     bin = ma.auto_field()
+    min_batch_qty = ma.auto_field()
 
     created_by = ma.auto_field()
     updated_by = ma.auto_field()
