@@ -1202,7 +1202,7 @@ function PurchaseListDetailPage() {
                                       variant="outline"
                                       className="text-[10px] bg-slate-100 text-slate-600 border-none uppercase"
                                     >
-                                      Provisional
+                                      Unregistered Vendor
                                     </Badge>
                                   )}
                                 </p>
@@ -1264,6 +1264,12 @@ function PurchaseListDetailPage() {
                                             conversion_factor: d.conversion_factor,
                                             vendor_uom: d.vendor_uom || "",
                                             internal_uom: internalUom,
+                                            conversion_type: "ratio",
+                                            total_converted_qty: parseFloat(
+                                              (
+                                                d.qty * (d.conversion_factor || 1)
+                                              ).toFixed(2),
+                                            ),
                                           };
                                         },
                                       );
@@ -1508,7 +1514,7 @@ function PurchaseListDetailPage() {
         open={!!editingTransaction}
         onOpenChange={(open) => !open && setEditingTransaction(null)}
       >
-        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit Transaction #{editingTransaction?.id}</DialogTitle>
           </DialogHeader>
@@ -1645,7 +1651,7 @@ function PurchaseListDetailPage() {
                       className="grid grid-cols-12 gap-x-3 gap-y-4 items-end bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800 transition-all hover:bg-slate-100 dark:hover:bg-slate-900 shadow-sm font-sans"
                     >
                       {/* Product Column */}
-                      <div className="col-span-12 sm:col-span-4 flex items-center gap-3">
+                      <div className="col-span-12 lg:col-span-3 flex items-center gap-3">
                         <div className="flex-shrink-0">
                           {item.image_url || skuToImage[item.sku] ? (
                             <Popover>
@@ -1695,7 +1701,7 @@ function PurchaseListDetailPage() {
                       </div>
 
                       {/* Buy Qty */}
-                      <div className="col-span-6 sm:col-span-2 space-y-1.5">
+                      <div className="col-span-6 lg:col-span-1 space-y-1.5">
                         <label className="text-[10px] uppercase font-bold text-slate-500 tracking-tight">
                           Buy Qty
                         </label>
@@ -1704,18 +1710,36 @@ function PurchaseListDetailPage() {
                           value={item.qty}
                           onChange={(e) => {
                             const newDetails = [...editingTransaction.details];
-                            newDetails[idx].qty = Number(e.target.value);
+                            const newQty = Number(e.target.value);
+                            newDetails[idx].qty = newQty;
+
+                            // Re-calculate based on type
+                            if (newDetails[idx].conversion_type === "total") {
+                              const total =
+                                newDetails[idx].total_converted_qty || 0;
+                              newDetails[idx].conversion_factor =
+                                newQty > 0
+                                  ? parseFloat((total / newQty).toFixed(4))
+                                  : 0;
+                            } else {
+                              newDetails[idx].total_converted_qty = parseFloat(
+                                (
+                                  newQty * (newDetails[idx].conversion_factor || 1)
+                                ).toFixed(2),
+                              );
+                            }
+
                             setEditingTransaction({
                               ...editingTransaction,
                               details: newDetails,
                             });
                           }}
-                          className="h-10 rounded-lg bg-white dark:bg-slate-950 border-slate-200 focus:ring-indigo-500"
+                          className="h-10 rounded-lg bg-white dark:bg-slate-950 border-slate-200 focus:ring-indigo-500 px-2"
                         />
                       </div>
 
                       {/* Total Amount */}
-                      <div className="col-span-6 sm:col-span-2 space-y-1.5">
+                      <div className="col-span-6 lg:col-span-2 space-y-1.5">
                         <label className="text-[10px] uppercase font-bold text-slate-500 tracking-tight">
                           Amount (₹)
                         </label>
@@ -1735,7 +1759,7 @@ function PurchaseListDetailPage() {
                       </div>
 
                       {/* Vendor UOM */}
-                      <div className="col-span-6 sm:col-span-2 space-y-1.5">
+                      <div className="col-span-6 lg:col-span-2 space-y-1.5">
                         <label className="text-[10px] uppercase font-bold text-slate-500 tracking-tight">
                           Vnd. UOM
                         </label>
@@ -1757,38 +1781,114 @@ function PurchaseListDetailPage() {
                           }`}
                         />
                       </div>
+                      <div className="col-span-12 lg:col-span-4 space-y-1.5">
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] uppercase font-bold text-slate-500 tracking-tight">
+                            Conversion Method
+                          </label>
+                          <div className="flex bg-slate-200 dark:bg-slate-800 p-0.5 rounded-md scale-90 origin-right">
+                            <button
+                              onClick={() => {
+                                const newDetails = [...editingTransaction.details];
+                                newDetails[idx].conversion_type = "ratio";
+                                setEditingTransaction({
+                                  ...editingTransaction,
+                                  details: newDetails,
+                                });
+                              }}
+                              className={`px-2 py-0.5 text-[9px] font-bold rounded transition-all ${
+                                item.conversion_type === "ratio"
+                                  ? "bg-white dark:bg-slate-700 text-indigo-600 shadow-sm"
+                                  : "text-slate-500 hover:text-slate-700"
+                              }`}
+                            >
+                              RATIO
+                            </button>
+                            <button
+                              onClick={() => {
+                                const newDetails = [...editingTransaction.details];
+                                newDetails[idx].conversion_type = "total";
+                                setEditingTransaction({
+                                  ...editingTransaction,
+                                  details: newDetails,
+                                });
+                              }}
+                              className={`px-2 py-0.5 text-[9px] font-bold rounded transition-all ${
+                                item.conversion_type === "total"
+                                  ? "bg-white dark:bg-slate-700 text-indigo-600 shadow-sm"
+                                  : "text-slate-500 hover:text-slate-700"
+                              }`}
+                            >
+                              TOTAL QTY
+                            </button>
+                          </div>
+                        </div>
 
-                      {/* Conversion */}
-                      <div className="col-span-6 sm:col-span-2 space-y-1.5">
-                        <label
-                          className={`text-[10px] uppercase font-bold tracking-tight ${
-                            item.vendor_uom && item.vendor_uom !== internalUom
-                              ? "text-indigo-600"
-                              : "text-slate-500"
-                          }`}
-                        >
-                          Conv. Ratio
-                        </label>
-                        <Input
-                          type="number"
-                          value={item.conversion_factor || ""}
-                          placeholder="1"
-                          onChange={(e) => {
-                            const newDetails = [...editingTransaction.details];
-                            newDetails[idx].conversion_factor = e.target.value
-                              ? Number(e.target.value)
-                              : undefined;
-                            setEditingTransaction({
-                              ...editingTransaction,
-                              details: newDetails,
-                            });
-                          }}
-                          className={`h-10 rounded-lg ${
-                            !item.conversion_factor
-                              ? "bg-amber-50 dark:bg-amber-900/10 border-amber-300"
-                              : "bg-white dark:bg-slate-950 border-slate-200 focus:ring-indigo-500"
-                          }`}
-                        />
+                        {item.conversion_type === "ratio" ? (
+                          <div className="space-y-1 animate-in fade-in slide-in-from-top-1 duration-200">
+                            <Input
+                              type="number"
+                              value={item.conversion_factor || ""}
+                              placeholder="Ratio (e.g. 1)"
+                              onChange={(e) => {
+                                const newDetails = [...editingTransaction.details];
+                                const val = e.target.value
+                                  ? Number(e.target.value)
+                                  : 1;
+                                newDetails[idx].conversion_factor = val;
+                                newDetails[idx].total_converted_qty = parseFloat(
+                                  (Number(item.qty || 0) * val).toFixed(2),
+                                );
+                                setEditingTransaction({
+                                  ...editingTransaction,
+                                  details: newDetails,
+                                });
+                              }}
+                              className={`h-10 rounded-lg ${
+                                !item.conversion_factor
+                                  ? "bg-amber-50 dark:bg-amber-900/10 border-amber-300"
+                                  : "bg-white dark:bg-slate-950 border-slate-200 focus:ring-indigo-500"
+                              }`}
+                            />
+                            <p className="text-[9px] text-muted-foreground italic px-1">
+                              1 {item.vendor_uom || "Unit"} ={" "}
+                              {item.conversion_factor || 1} {internalUom}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-1 animate-in fade-in slide-in-from-top-1 duration-200">
+                            <Input
+                              type="number"
+                              value={item.total_converted_qty || ""}
+                              placeholder={`Total ${internalUom}`}
+                              onChange={(e) => {
+                                const newDetails = [...editingTransaction.details];
+                                const total = e.target.value
+                                  ? Number(e.target.value)
+                                  : 0;
+                                newDetails[idx].total_converted_qty = total;
+                                const qty = Number(item.qty || 0);
+                                newDetails[idx].conversion_factor =
+                                  qty > 0
+                                    ? parseFloat((total / qty).toFixed(4))
+                                    : 0;
+                                setEditingTransaction({
+                                  ...editingTransaction,
+                                  details: newDetails,
+                                });
+                              }}
+                              className={`h-10 rounded-lg ${
+                                !item.total_converted_qty
+                                  ? "bg-amber-50 dark:bg-amber-900/10 border-amber-300"
+                                  : "bg-white dark:bg-slate-950 border-slate-200 focus:ring-indigo-500"
+                              }`}
+                            />
+                            <p className="text-[9px] text-muted-foreground italic px-1">
+                              Total converted qty of {item.qty}{" "}
+                              {item.vendor_uom || "units"} in {internalUom}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
