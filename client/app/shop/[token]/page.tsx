@@ -114,6 +114,8 @@ export default function MobileShopPage() {
         rate: 0,
         vendor_uom: listItem.uom || "pcs",
         conversion_factor: 1,
+        conversion_type: "ratio",
+        total_converted_qty: 0,
       };
     });
 
@@ -701,10 +703,10 @@ export default function MobileShopPage() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
                       <div className="space-y-1.5">
                         <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
-                          Buying Quantity
+                          Buying Qty
                         </Label>
                         <Input
                           type="number"
@@ -712,7 +714,24 @@ export default function MobileShopPage() {
                           value={item.qty || ""}
                           onChange={(e) => {
                             const newItems = [...transactionForm.items];
-                            newItems[idx].qty = Number(e.target.value);
+                            const newQty = Number(e.target.value);
+                            newItems[idx].qty = newQty;
+
+                            // Re-calculate based on type
+                            if (newItems[idx].conversion_type === "total") {
+                              const total = newItems[idx].total_converted_qty || 0;
+                              newItems[idx].conversion_factor =
+                                newQty > 0
+                                  ? parseFloat((total / newQty).toFixed(4))
+                                  : 0;
+                            } else {
+                              newItems[idx].total_converted_qty = parseFloat(
+                                (
+                                  newQty * (newItems[idx].conversion_factor || 1)
+                                ).toFixed(2),
+                              );
+                            }
+
                             setTransactionForm((prev) => ({
                               ...prev,
                               items: newItems,
@@ -723,11 +742,11 @@ export default function MobileShopPage() {
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
-                          Total Amount (₹)
+                          Amount (₹)
                         </Label>
                         <Input
                           type="number"
-                          placeholder="Total amount of sku"
+                          placeholder="0"
                           value={item.rate || ""}
                           onChange={(e) => {
                             const newItems = [...transactionForm.items];
@@ -740,12 +759,12 @@ export default function MobileShopPage() {
                           className="bg-white dark:bg-slate-900 border-none shadow-sm rounded-xl h-11 dark:text-slate-200"
                         />
                       </div>
-                      <div className="col-span-2 space-y-1.5">
+                      <div className="space-y-1.5">
                         <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
-                          Vendor UOM (Weight/PCS etc)
+                          Vnd. UOM
                         </Label>
                         <Input
-                          placeholder="e.g. Kilograms"
+                          placeholder="Initials"
                           value={item.vendor_uom || ""}
                           list="uom-suggestions"
                           onChange={(e) => {
@@ -758,34 +777,103 @@ export default function MobileShopPage() {
                           }}
                           className="bg-white dark:bg-slate-900 border-none shadow-sm rounded-xl h-11 dark:text-slate-200"
                         />
-                        <p className="text-[10px] text-slate-400 dark:text-slate-500 italic">
-                          Stock Unit:{" "}
-                          {
-                            list.items.find((i: any) => i.id === item.list_item_id)
-                              ?.uom
-                          }
-                        </p>
                       </div>
-                      <div className="col-span-2 space-y-1.5">
-                        <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
-                          Conversion (1 Vendor UOM = x Stock Units)
-                        </Label>
-                        <Input
-                          type="number"
-                          placeholder="e.g. 1"
-                          value={item.conversion_factor || ""}
-                          onChange={(e) => {
-                            const newItems = [...transactionForm.items];
-                            newItems[idx].conversion_factor = Number(
-                              e.target.value,
-                            );
-                            setTransactionForm((prev) => ({
-                              ...prev,
-                              items: newItems,
-                            }));
-                          }}
-                          className="bg-indigo-50/50 dark:bg-indigo-900/10 border-indigo-100 dark:border-indigo-800 shadow-sm rounded-xl h-11 dark:text-slate-200"
-                        />
+                      <div className="col-span-2 md:col-span-1 lg:col-span-2 space-y-2 lg:mt-0">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500">
+                            Conversion
+                          </Label>
+                          <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg scale-90 origin-right">
+                            <button
+                              onClick={() => {
+                                const newItems = [...transactionForm.items];
+                                newItems[idx].conversion_type = "ratio";
+                                setTransactionForm({
+                                  ...transactionForm,
+                                  items: newItems,
+                                });
+                              }}
+                              className={`px-3 py-1 text-[10px] font-bold rounded-md transition-all ${
+                                item.conversion_type === "ratio"
+                                  ? "bg-white dark:bg-slate-700 text-indigo-600 shadow-sm"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              RATIO
+                            </button>
+                            <button
+                              onClick={() => {
+                                const newItems = [...transactionForm.items];
+                                newItems[idx].conversion_type = "total";
+                                setTransactionForm({
+                                  ...transactionForm,
+                                  items: newItems,
+                                });
+                              }}
+                              className={`px-3 py-1 text-[10px] font-bold rounded-md transition-all ${
+                                item.conversion_type === "total"
+                                  ? "bg-white dark:bg-slate-700 text-indigo-600 shadow-sm"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              TOTAL
+                            </button>
+                          </div>
+                        </div>
+
+                        {item.conversion_type === "ratio" ? (
+                          <div className="space-y-1 animate-in fade-in slide-in-from-top-1 duration-200">
+                            <Input
+                              type="number"
+                              placeholder="Ratio"
+                              value={item.conversion_factor || ""}
+                              onChange={(e) => {
+                                const newItems = [...transactionForm.items];
+                                const val = Number(e.target.value);
+                                newItems[idx].conversion_factor = val;
+                                newItems[idx].total_converted_qty = parseFloat(
+                                  (Number(item.qty || 0) * val).toFixed(2),
+                                );
+                                setTransactionForm((prev) => ({
+                                  ...prev,
+                                  items: newItems,
+                                }));
+                              }}
+                              className="bg-indigo-50/50 dark:bg-indigo-900/10 border-indigo-100 dark:border-indigo-800 shadow-sm rounded-xl h-11 dark:text-slate-200"
+                            />
+                            <p className="text-[10px] text-slate-400 dark:text-slate-500 italic px-1">
+                              1 {item.vendor_uom || "Unit"} ={" "}
+                              {item.conversion_factor || 1} {item.uom}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-1 animate-in fade-in slide-in-from-top-1 duration-200">
+                            <Input
+                              type="number"
+                              placeholder={`Total ${item.uom}`}
+                              value={item.total_converted_qty || ""}
+                              onChange={(e) => {
+                                const newItems = [...transactionForm.items];
+                                const total = Number(e.target.value);
+                                newItems[idx].total_converted_qty = total;
+                                const qty = Number(item.qty || 0);
+                                newItems[idx].conversion_factor =
+                                  qty > 0
+                                    ? parseFloat((total / qty).toFixed(4))
+                                    : 0;
+                                setTransactionForm((prev) => ({
+                                  ...prev,
+                                  items: newItems,
+                                }));
+                              }}
+                              className="bg-indigo-50/50 dark:bg-indigo-900/10 border-indigo-100 dark:border-indigo-800 shadow-sm rounded-xl h-11 dark:text-slate-200"
+                            />
+                            <p className="text-[10px] text-slate-400 dark:text-slate-500 italic px-1">
+                              Total converted qty of {item.qty}{" "}
+                              {item.vendor_uom || "units"} in {item.uom}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
