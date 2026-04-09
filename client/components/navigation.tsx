@@ -119,7 +119,7 @@ export function Navigation() {
         className={
           isMobile
             ? "grid gap-6 px-2 py-9"
-            : "flex items-center space-x-6 text-sm font-medium"
+            : "flex items-center space-x-2 lg:space-x-4 text-sm font-medium"
         }
       >
         {links.map((link) => {
@@ -200,7 +200,7 @@ export function Navigation() {
                   <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
                     placeholder="Search..."
-                    className="pl-8 md:w-[300px] lg:w-[400px]"
+                    className="pl-8 md:w-[150px] lg:w-[200px] xl:w-[300px] transition-all"
                     value={inputValue}
                     onChange={handleInputChange}
                     onKeyDown={handleKeyDown}
@@ -219,13 +219,10 @@ export function Navigation() {
                     className="h-auto px-3 py-2 text-sm font-medium"
                   >
                     <span
-                      className="md:hidden relative w-8 h-8 inline-flex items-center justify-center rounded-full bg-secondary text-secondary-foreground mr-1"
+                      className="relative w-8 h-8 inline-flex items-center justify-center rounded-full bg-secondary text-secondary-foreground"
                       title={user?.email || "User"}
                     >
                       {user?.email?.charAt(0)?.toUpperCase() || "U"}
-                    </span>
-                    <span className="hidden md:inline">
-                      {user?.email || "User"}
                     </span>
                   </Button>
                 </DropdownMenuTrigger>
