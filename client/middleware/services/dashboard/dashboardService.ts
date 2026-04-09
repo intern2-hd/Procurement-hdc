@@ -154,6 +154,27 @@ interface ReliabilityItemsResponse {
   pagination: Pagination;
 }
 
+// --- NEW: Combined Types ---
+export interface CombinedDashboardData {
+  id: number;
+  sku: string;
+  name: string;
+  image_url: string | null;
+  collection_name: string;
+  procurement_types: string[] | null;
+  live_stock: number;
+  avg_drr: number;
+  highest_drr: number | null;
+  max_stock: number;
+  vendor_count: number;
+  x_factor: number | null;
+}
+
+interface CombinedItemsResponse {
+  data: CombinedDashboardData[];
+  pagination: Pagination;
+}
+
 // --- Filter Types ---
 interface BaseFilters {
   end_date?: string;
@@ -178,6 +199,19 @@ interface ProfitabilityFilters extends BaseFilters {
   x_factor?: number;
 }
 interface ProfitabilityPaginationFilters extends ProfitabilityFilters {
+  page?: number;
+  per_page?: number;
+}
+
+export interface CombinedFilters extends BaseFilters {
+  special_view?: string;
+  sort_by?: string;
+  sort_dir?: string;
+  vendor_counts?: number[];
+  x_factor_min?: number;
+  x_factor_max?: number;
+}
+export interface CombinedPaginationFilters extends CombinedFilters {
   page?: number;
   per_page?: number;
 }
@@ -349,6 +383,36 @@ export class DashboardService {
         collection_id: filters.collection_id || undefined,
         search_term: filters.search_term || undefined,
         procurement_type_ids: filters.procurement_type_ids || undefined,
+      },
+    });
+  }
+
+  // --- NEW: Combined Methods ---
+  public static getCombinedItems(
+    filters: CombinedPaginationFilters,
+  ): CancelablePromise<CombinedItemsResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/combined/items",
+      query: {
+        page: filters.page,
+        per_page: filters.per_page,
+        end_date: filters.end_date,
+        product_type: filters.product_type || undefined,
+        value: filters.value || undefined,
+        utilization: filters.utilization || undefined,
+        owner_name: filters.owner_name || undefined,
+        collection_id: filters.collection_id || undefined,
+        search_term: filters.search_term || undefined,
+        procurement_type_ids: filters.procurement_type_ids || undefined,
+        special_view: filters.special_view || undefined,
+        sort_by: filters.sort_by || undefined,
+        sort_dir: filters.sort_dir || undefined,
+        vendor_counts: filters.vendor_counts || undefined,
+        x_factor_min:
+          filters.x_factor_min !== undefined ? filters.x_factor_min : undefined,
+        x_factor_max:
+          filters.x_factor_max !== undefined ? filters.x_factor_max : undefined,
       },
     });
   }

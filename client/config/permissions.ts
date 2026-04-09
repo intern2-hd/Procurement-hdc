@@ -103,10 +103,12 @@ export const productNavLinks: NavLink[] = [
   },
   { name: "Categories", url: "/product-master/categories", roles: [1, 2, 4, 7] },
 
+  {
+    name: "Products-Type",
+    url: "/product-master/product-type",
+    roles: [1, 2, 4, 7],
+  },
 
-  {name: "Products-Type", url:"/product-master/product-type", roles:[1,2,4,7]},
-
-  
   {
     name: "Rm-Categories",
     url: "/product-master/rm-categories",
@@ -161,6 +163,7 @@ export const dashboardNavLinks: NavLink[] = [
     roles: [1, 2, 3, 7, 10],
   },
   { name: "Reliability", url: "/dashboard/reliability", roles: [1, 2, 3, 7, 10] },
+  { name: "Combined", url: "/dashboard/combined", roles: [1, 2, 3, 7, 10] },
   { name: "Sales", url: "/dashboard/sales", roles: [1, 2, 3, 7, 10] },
   {
     name: "Procurement",
@@ -214,11 +217,11 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/production-sku-summary",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
-  {name: "Manufacturing Plan", 
-  url: "/worker-task-master/Prodcution_mfg_plan",
-  roles: [1, 2, 3, 4, 5, 7, 10]
-
-  }
+  {
+    name: "Manufacturing Plan",
+    url: "/worker-task-master/Prodcution_mfg_plan",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
 ];
 
 export const warehouseNavLinks: NavLink[] = [

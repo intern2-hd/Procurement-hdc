@@ -1784,7 +1784,7 @@ function PurchaseListDetailPage() {
                       <div className="col-span-12 lg:col-span-4 space-y-1.5">
                         <div className="flex items-center justify-between mb-1">
                           <label className="text-[10px] uppercase font-bold text-slate-500 tracking-tight">
-                            Conversion Method
+                            Conversion
                           </label>
                           <div className="flex bg-slate-200 dark:bg-slate-800 p-0.5 rounded-md scale-90 origin-right">
                             <button
