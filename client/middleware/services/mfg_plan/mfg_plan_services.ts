@@ -104,5 +104,115 @@ public static updatePlanItems(
         },
     });
 }
+
+/**
+     * Upload MRA Excel file for a specific plan.
+     * Links file to OneDrive and parses rows into the database.
+     * @param planId The ID of the manufacturing plan
+     * @param file The Excel file object from the input
+     */
+    public static uploadMraExcel(planId: number, file: File): CancelablePromise<any> {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/worker/manufacturing-plan/upload-mra/${planId}`,
+            body: formData,
+            // request helper usually handles FormData headers automatically, 
+            // but we ensure it knows this isn't a standard JSON body
+            formData: true, 
+            errors: {
+                400: "Invalid File Format",
+                404: "Manufacturing Plan Not Found",
+                500: "Internal Server Error during Excel Parsing",
+            },
+        });
+    }
+
+    /**
+     * Fetch the imported MRA requirements for a specific plan.
+     * @param planId The ID of the manufacturing plan
+     */
+    public static getMraDetails(planId: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/worker/manufacturing-plan/get-mra-details/${planId}`,
+            errors: {
+                404: "MRA Data Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+
+    /**
+     * Create a Daily Production Batch from a Monthly Plan SKU.
+     * This triggers the Raw Material requirement snapshots for the Allocator.
+     */
+    public static createDailyBatch(data: {
+        plan_id: number;
+        items: Array<{ sku_id: number; batch_qty: number }>;
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/create-daily-production-batch",
+            body: data,
+            errors: {
+                400: "Invalid Quantity or Missing Data",
+                404: "Plan or SKU Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+
+     public static DailyBatchList(): CancelablePromise<Array<any>> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/list-daily-batches",
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    /**
+ * Fetches the hierarchical material requirements for a specific batch.
+ * Includes Parent FG info and Component MRA levels/groups.
+ */
+public static getBatchMaterialDetails(batchId: number): CancelablePromise<{
+    batch_info: {
+        id: number;
+        parent_sku: string;
+        parent_name: string;
+        parent_image: string;
+        target_qty: number;
+        status: string;
+    };
+    components: Array<{
+        note_id: number;
+        sku: string;
+        name: string;   
+        image: string;
+        level: string;
+        group: string;
+        required_qty: number;
+        issued_qty: number;
+        returned_qty: number;
+        uom: string;
+    }>;
+}> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/get-batch-issue-notes/${batchId}`,
+        errors: {
+            404: "Batch or material data not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+  
   
 }

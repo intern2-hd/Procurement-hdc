@@ -143,6 +143,7 @@ def list_rm_fast(user_id, user_role):
     try:
         # Call the fast model method
         data = Product.get_raw_materials_fast(category_id=int(category_id))
+        print("raw data..........",data)
 
         if not data["products"]:
             return APIResponse.respond({"products": [], "next_sequence": "001"}, 200)

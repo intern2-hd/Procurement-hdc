@@ -189,7 +189,7 @@ class Product(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     sku = db.Column(db.String(50), unique=True, nullable=False, index=True)
-    name = db.Column(db.String(300), nullable=True)
+    name = db.Column(db.String(1000), nullable=True)
     image_url = db.Column(db.String(5000), nullable=True)  # not null
 
     # ---------------- TECHPACK PDF ----------------
@@ -309,6 +309,9 @@ class Product(db.Model):
     daily_run_rate = db.Column(db.Float, nullable=True, server_default=text("0.0"))
     stock_updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
+    rawmaterial_type = db.Column(db.String(100), nullable=True)
+    rawmaterial_size = db.Column(db.String(100), nullable=True)
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
@@ -415,6 +418,8 @@ class Product(db.Model):
             cls.cop,
             cls.color,
             cls.available_stock,
+            cls.rawmaterial_size,
+            cls.rawmaterial_type
         ).where(
             and_(cls.type == TypeEnum.raw_material, cls.rm_category_id == category_id)
         )
@@ -435,6 +440,9 @@ class Product(db.Model):
                     "cop": r.cop or 0,
                     "color": r.color,
                     "available_stock": r.available_stock or 0,
+                    "rawmaterial_size": r.rawmaterial_size,
+                    "rawmaterial_type": r.rawmaterial_type
+                    
                 }
             )
 

@@ -20,6 +20,13 @@ class ManufacturingPlan(db.Model):
     created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
     updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
 
+    mra_excel_url = db.Column(db.String(500), nullable=True)
+    mra_excel_filename = db.Column(db.String(300), nullable=True)
+    mra_excel_onedrive_id = db.Column(db.String(200), nullable=True)
+    
+    # Track when the MRA was officially linked
+    mra_uploaded_at = db.Column(db.DateTime, default=helpers.get_ist_now,nullable=True)
+
     # Relationship to line items
     items = db.relationship("ManufacturingPlanItem", backref="plan", cascade="all, delete-orphan")
 
@@ -37,6 +44,9 @@ class ManufacturingPlanItem(db.Model):
     
     # The quantity after applying the min_batch_qty logic
     batch_adjusted_qty = db.Column(db.Float, nullable=True)
+
+    # Completed Qty 
+    completed_qty = db.Column(db.Float,nullable=True)
     
     # Metadata for the plan
     remark = db.Column(db.String(500), nullable=True)
