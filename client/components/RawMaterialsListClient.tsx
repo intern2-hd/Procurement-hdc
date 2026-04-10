@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { ProductsService, ProductsImageService } from "@/middleware";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table,
   TableBody,
@@ -29,13 +30,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { ImagePlus, Loader2, X } from "lucide-react";
+import { ImagePlus, Loader2, X, Printer } from "lucide-react";
+import { PrintLabelDialog } from "./printLabelRawMaterial";
 
 export default function RawMaterialsListPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [categoryCode, setCategoryCode] = useState<string | null>(null);
+
+  // States for Table Selection
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [isPrintDialogOpen, setIsPrintDialogOpen] = useState(false);
 
   useEffect(() => {
     setCategoryId(searchParams.get("category_id"));
@@ -48,42 +54,56 @@ export default function RawMaterialsListPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [open, setOpen] = useState(false);
 
-  // Form State
+  // 1. Full Form State with Shape and RM Bin
   const [form, setForm] = useState({
     sku: "",
     name: "",
+    
     color: "",
     unit_of_measure: "PCS",
     rawmaterial_type: "",
     rawmaterial_size: "",
+    shape_design: "", 
+    rm_bin: "",       
     cop: 0,
   });
 
   const [selectedImages, setSelectedImages] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
 
-  // AUTO-GENERATING NAME LOGIC 
-  // Runs whenever inputs change, but only if the user hasn't manually wiped the logic
+  // 2. Auto-Generating Name Logic (CATEGORY-COLOR-TYPE-SHAPE-SIZE-SEQ)
   useEffect(() => {
     const parts = [
-      form.sku,
-      form.unit_of_measure,
+      "RM",
       form.color,
       form.rawmaterial_type,
+      form.shape_design,
+      categoryCode,
       form.rawmaterial_size,
       
     ].filter(part => part !== "" && part !== null && part !== undefined); 
 
     setForm(prev => ({
       ...prev,
-      name: parts.join("-")
+      name: parts.join("-").toUpperCase() 
     }));
-  }, [form.sku, form.unit_of_measure, form.color, form.rawmaterial_type, form.rawmaterial_size,]);
+  }, [form.color, form.rawmaterial_type, form.shape_design, form.rawmaterial_size, suggestedSeq, categoryCode]);
+
+  // Selection Logic
+  const toggleSelectAll = () => {
+    if (selectedIds.length === products.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(products.map(p => p.id));
+    }
+  };
+
+  const toggleSelectOne = (id: number) => {
+    setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
+  };
 
   const loadData = async () => {
-    if (!categoryId || isNaN(Number(categoryId)) || Number(categoryId) <= 0) {
-      return;
-    }
+    if (!categoryId || isNaN(Number(categoryId)) || Number(categoryId) <= 0) return;
     setLoading(true);
     try {
       const res = await ProductsService.getRawMaterialsByCategory(Number(categoryId));
@@ -97,13 +117,9 @@ export default function RawMaterialsListPage() {
     }
   };
 
-  useEffect(() => {
-    loadData();
-  }, [categoryId]);
+  useEffect(() => { loadData(); }, [categoryId]);
 
-  const handleRowClick = (id: number) => {
-    router.push(`/product-master/products/${id}`);
-  };
+  const handleRowClick = (id: number) => router.push(`/product-master/products/${id}`);
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
@@ -125,17 +141,17 @@ export default function RawMaterialsListPage() {
     
     setIsSubmitting(true);
     try {
-      const newProduct = await ProductsService.postProductCreate({
+      const payload = {
         ...form,
         type: "raw_material",
         rm_category_id: categoryId ? Number(categoryId) : undefined,
-      });
+        barcode: form.barcode || form.sku, 
+      };
+
+      const newProduct = await ProductsService.postProductCreate(payload);
 
       if (selectedImages.length > 0) {
-        const imgRes = await ProductsImageService.postProductImageImages(
-          newProduct.id,
-          selectedImages,
-        );
+        const imgRes = await ProductsImageService.postProductImageImages(newProduct.id, selectedImages);
         await ProductsService.patchProductEdit({
           id: newProduct.id,
           image_url: imgRes.image_urls.join(","),
@@ -144,7 +160,7 @@ export default function RawMaterialsListPage() {
 
       toast.success("Created successfully");
       setOpen(false);
-      setForm({ sku: "", name: "", color: "", unit_of_measure: "PCS", rawmaterial_type: "", rawmaterial_size: "", cop: 0 });
+      setForm({ sku: "", name: "", barcode: "", color: "", unit_of_measure: "PCS", rawmaterial_type: "", rawmaterial_size: "", shape_design: "", rm_bin: "", cop: 0 });
       setSelectedImages([]);
       setPreviews([]);
       loadData();
@@ -155,27 +171,49 @@ export default function RawMaterialsListPage() {
     }
   };
 
-  return (
-    <div className="container py-8">
-      <div className="flex justify-between items-center mb-6">
+ return (
+    <div className="container py-8 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen transition-colors duration-300">
+      {/* Header Section */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
         <div>
-          <h1 className="text-2xl font-bold">Raw Materials: {categoryCode}</h1>
-          <p className="text-sm text-muted-foreground italic">System Sequence: {suggestedSeq}</p>
+          <h1 className="text-2xl font-bold tracking-tight">Raw Materials: {categoryCode}</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 italic font-medium">
+            Next Available Seq: <span className="text-primary font-mono">{suggestedSeq}</span>
+          </p>
         </div>
-        <Button onClick={() => setOpen(true)}>Create Raw Material</Button>
+        <div className="flex gap-2">
+  {selectedIds.length > 0 && (
+    <Button 
+      variant="outline" 
+      className="text-orange-600 border-orange-200 dark:border-orange-900/50 dark:bg-orange-950/20 hover:bg-orange-50 dark:hover:bg-orange-950/40" 
+      onClick={() => setIsPrintDialogOpen(true)} // Open the separate dialog
+    >
+      <Printer className="mr-2 h-4 w-4" /> Print Labels ({selectedIds.length})
+    </Button>
+  )}
+  <Button onClick={() => setOpen(true)}>Create Raw Material</Button>
+</div>
       </div>
 
-      <div className="rounded-md border shadow-sm overflow-hidden">
+      {/* Table Section */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden bg-white dark:bg-slate-900">
         <Table>
-          <TableHeader className="bg-muted/50">
-            <TableRow>
+          <TableHeader className="bg-slate-50 dark:bg-slate-800/50">
+            <TableRow className="hover:bg-transparent border-slate-200 dark:border-slate-800">
+              <TableHead className="w-[40px]">
+                <Checkbox 
+                  checked={selectedIds.length === products.length && products.length > 0} 
+                  onCheckedChange={toggleSelectAll} 
+                  className="dark:border-slate-700"
+                />
+              </TableHead>
               <TableHead className="w-[80px]">Image</TableHead>
-              <TableHead>SKU</TableHead>
-              <TableHead>Name</TableHead>
+              <TableHead className="min-w-[120px]">SKU / Barcode</TableHead>
+              <TableHead className="min-w-[180px]">Product Name</TableHead>
               <TableHead>Type</TableHead>
+              <TableHead>Shape</TableHead>
               <TableHead>Size</TableHead>
-              <TableHead>Color</TableHead>
-              <TableHead>UOM</TableHead>
+              <TableHead>Bin</TableHead>
               <TableHead className="text-right">Stock</TableHead>
               <TableHead className="text-right">COP</TableHead>
             </TableRow>
@@ -183,9 +221,17 @@ export default function RawMaterialsListPage() {
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">
-                  <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
-                  Loading materials...
+                <TableCell colSpan={10} className="text-center py-20">
+                  <div className="flex flex-col items-center gap-2">
+                    <Loader2 className="animate-spin h-8 w-8 text-primary" />
+                    <span className="text-slate-500 dark:text-slate-400 font-medium">Loading materials inventory...</span>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : products.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={10} className="text-center py-20 text-slate-500 dark:text-slate-400">
+                  No materials found in this category.
                 </TableCell>
               </TableRow>
             ) : products.length === 0 ? (
@@ -194,35 +240,53 @@ export default function RawMaterialsListPage() {
                 </TableRow>
             ) : (
               products.map((p) => (
-                <TableRow key={p.id} className="hover:bg-muted/50 cursor-pointer transition-colors">
-                  <TableCell className="relative group w-[80px]" onClick={(e) => e.stopPropagation()}>
-                    {p.image_url ? (
-                      <div className="relative">
-                        <img
-                          src={p.image_url.split(",")[0]}
-                          className="h-10 w-10 rounded-md object-cover border shadow-sm transition-transform duration-200 group-hover:scale-105"
-                        />
-                        <div className="fixed z-[100] hidden group-hover:block left-28 top-1/2 bg-white p-2 border shadow-2xl rounded-xl pointer-events-none -translate-y-1/2">
-                          <img src={p.image_url.split(",")[0]} className="max-w-[300px] max-h-[300px] rounded-lg object-contain" />
-                          <p className="mt-2 text-xs font-bold text-center text-muted-foreground">{p.sku}</p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="h-10 w-10 bg-muted rounded flex items-center justify-center text-[10px] text-muted-foreground border border-dashed">No Img</div>
-                    )}
+                <TableRow 
+                  key={p.id} 
+                  className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors border-slate-200 dark:border-slate-800"
+                >
+                  <TableCell onClick={(e) => e.stopPropagation()}>
+                    <Checkbox 
+                      checked={selectedIds.includes(p.id)} 
+                      onCheckedChange={() => toggleSelectOne(p.id)} 
+                      className="dark:border-slate-700"
+                    />
                   </TableCell>
-                  <TableCell className="font-medium" onClick={() => handleRowClick(p.id)}>{p.sku}</TableCell>
-                  <TableCell onClick={() => handleRowClick(p.id)}>{p.name}</TableCell>
-                  <TableCell onClick={() => handleRowClick(p.id)}>{p.rawmaterial_type || "—"}</TableCell>
-                  <TableCell onClick={() => handleRowClick(p.id)}>{p.rawmaterial_size || "—"}</TableCell>
-                  <TableCell onClick={() => handleRowClick(p.id)}>{p.color || "—"}</TableCell>
-                  <TableCell onClick={() => handleRowClick(p.id)}>{p.unit_of_measure}</TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)}>
+                    <img 
+                      src={p.image_url?.split(",")[0]} 
+                      alt={p.sku}
+                      className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800" 
+                    />
+                  </TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)}>
+                    <div className="font-bold text-sm tracking-tight">{p.sku}</div>
+                    <div className="text-[9px] text-slate-400 dark:text-slate-500 font-mono">{p.barcode}</div>
+                  </TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)} className="max-w-[200px] font-medium text-slate-700 dark:text-slate-300">
+                    {p.name}
+                  </TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)} className="text-xs uppercase text-slate-500 dark:text-slate-400 font-medium">
+                    {p.rawmaterial_type || "—"}
+                  </TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)} className="text-xs text-slate-500 dark:text-slate-400">
+                    {p.shape_design || "—"}
+                  </TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)} className="text-xs text-slate-500 dark:text-slate-400">
+                    {p.rawmaterial_size || "—"}
+                  </TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)}>
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50">
+                      {p.rm_bin || "—"}
+                    </span>
+                  </TableCell>
                   <TableCell className="text-right font-bold" onClick={() => handleRowClick(p.id)}>
-                    <span className={p.available_stock <= 5 ? "text-red-500" : "text-green-600"}>
+                    <span className={p.available_stock <= 5 ? "text-rose-500" : "text-emerald-600 dark:text-emerald-500"}>
                       {p.available_stock ?? 0}
                     </span>
                   </TableCell>
-                  <TableCell className="text-right" onClick={() => handleRowClick(p.id)}>₹{p.cop}</TableCell>
+                  <TableCell className="text-right font-semibold text-slate-700 dark:text-slate-200" onClick={() => handleRowClick(p.id)}>
+                    ₹{p.cop?.toLocaleString()}
+                  </TableCell>
                 </TableRow>
               ))
             )}
@@ -230,124 +294,119 @@ export default function RawMaterialsListPage() {
         </Table>
       </div>
 
+      {/* Creation Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-lg scrollbar-hide overflow-y-auto max-h-[90vh]">
-          <DialogHeader>
-            <DialogTitle>Create New Raw Material</DialogTitle>
+        <DialogContent className="max-w-xl dark:bg-slate-900 dark:border-slate-800 overflow-y-auto max-h-[90vh]">
+          <DialogHeader className="border-b dark:border-slate-800 pb-4">
+            <DialogTitle className="flex justify-between items-center dark:text-slate-100">
+              <span>New Raw Material</span>
+              <span className="text-[10px] bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded text-slate-500 dark:text-slate-400 font-mono uppercase tracking-widest">
+                Seq ID: {suggestedSeq}
+              </span>
+            </DialogTitle>
           </DialogHeader>
-          <div className="grid gap-6 py-4">
-            
+          
+          <div className="grid gap-5 py-6">
             <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold uppercase text-muted-foreground">SKU Prefix</Label>
-                <Input
-                  placeholder="e.g. FAB"
-                  value={form.sku}
-                  onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">SKU Prefix (Required)</Label>
+                <Input 
+                  value={form.sku} 
+                  onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })} 
+                  placeholder="e.g. RM-METAL" 
+                  className="dark:bg-slate-800 dark:border-slate-700"
                 />
               </div>
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold uppercase text-muted-foreground">UOM</Label>
-                <Select
-                  value={form.unit_of_measure}
-                  onValueChange={(v) => setForm({ ...form, unit_of_measure: v })}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {["Grms", "kg", "Mtr", "Nos", "PCS", "Set"].map((u) => (
-                      <SelectItem key={u} value={u}>{u}</SelectItem>
-                    ))}
+              
+            </div>
+
+            <div className="grid grid-cols-3 gap-4 border-t dark:border-slate-800 pt-5">
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Color</Label>
+                <Input placeholder="RED" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value.toUpperCase() })} className="dark:bg-slate-800 dark:border-slate-700" />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Type</Label>
+                <Input placeholder="METAL" value={form.rawmaterial_type} onChange={(e) => setForm({ ...form, rawmaterial_type: e.target.value.toUpperCase() })} className="dark:bg-slate-800 dark:border-slate-700" />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-blue-500 dark:text-blue-400">Shape / Design</Label>
+                <Input placeholder="BOW" value={form.shape_design} onChange={(e) => setForm({ ...form, shape_design: e.target.value.toUpperCase() })} className="dark:bg-slate-800 dark:border-slate-700" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Material Size</Label>
+                <Input placeholder="2mm" value={form.rawmaterial_size} onChange={(e) => setForm({ ...form, rawmaterial_size: e.target.value })} className="dark:bg-slate-800 dark:border-slate-700" />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Bin Location</Label>
+                <Input placeholder="BIN-05" value={form.rm_bin} onChange={(e) => setForm({ ...form, rm_bin: e.target.value.toUpperCase() })} className="dark:bg-slate-800 dark:border-slate-700" />
+              </div>
+            </div>
+
+            <div className="space-y-2 bg-blue-50 dark:bg-blue-900/10 p-4 rounded-xl border border-blue-100 dark:border-blue-900/30">
+              <Label className="text-[10px] font-bold uppercase text-blue-600 dark:text-blue-400">Generated Product Name</Label>
+              <Input 
+                value={form.name} 
+                onChange={(e) => setForm({ ...form, name: e.target.value })} 
+                className="bg-white dark:bg-slate-900 font-bold text-sm border-blue-200 dark:border-blue-800 focus-visible:ring-blue-400 shadow-sm" 
+              />
+              <p className="text-[9px] text-blue-400 dark:text-blue-500 font-semibold italic">Formula: CATEGORY-COLOR-TYPE-SHAPE-SIZE-SEQ</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 border-t dark:border-slate-800 pt-5">
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Unit of Measure</Label>
+                <Select value={form.unit_of_measure} onValueChange={(v) => setForm({ ...form, unit_of_measure: v })}>
+                  <SelectTrigger className="h-9 dark:bg-slate-800 dark:border-slate-700"><SelectValue /></SelectTrigger>
+                  <SelectContent className="dark:bg-slate-900 dark:border-slate-800">
+                    {["Grms", "kg", "Mtr", "Nos", "PCS", "Set"].map(u => <SelectItem key={u} value={u} className="dark:focus:bg-slate-800">{u}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold uppercase text-muted-foreground">Material Type</Label>
-                <Input
-                  placeholder="e.g. Cotton"
-                  value={form.rawmaterial_type}
-                  onChange={(e) => setForm({ ...form, rawmaterial_type: e.target.value.toUpperCase() })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold uppercase text-muted-foreground">Material Size</Label>
-                <Input
-                  placeholder="e.g. 40INCH"
-                  value={form.rawmaterial_size}
-                  onChange={(e) => setForm({ ...form, rawmaterial_size: e.target.value })}
-                />
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Cost (COP)</Label>
+                <Input type="number" value={form.cop} onChange={(e) => setForm({ ...form, cop: Number(e.target.value) })} className="h-9 dark:bg-slate-800 dark:border-slate-700" />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold uppercase text-muted-foreground">Color</Label>
-                <Input
-                  placeholder="e.g. RED"
-                  value={form.color}
-                  onChange={(e) => setForm({ ...form, color: e.target.value.toUpperCase() })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold uppercase text-muted-foreground">Cost Price (COP)</Label>
-                <Input
-                  type="number"
-                  value={form.cop}
-                  onChange={(e) => setForm({ ...form, cop: Number(e.target.value) })}
-                />
-              </div>
-            </div>
-
-            {/* Editable Name Field */}
-            <div className="space-y-2 bg-blue-50/30 p-3 rounded-md border border-blue-100">
-              <Label className="text-xs font-bold uppercase text-blue-600">Product Name (Editable)</Label>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="bg-white font-medium border-blue-200 focus-visible:ring-blue-400"
-                placeholder="Final Product Name"
-              />
-              <p className="text-[10px] text-blue-500">Note: You can manually modify the auto-generated name above.</p>
-            </div>
-
-            {/* Image Preview Grid */}
-            <div className="space-y-3">
-              <Label className="text-xs font-semibold uppercase text-muted-foreground">Images</Label>
-              <div className="grid grid-cols-4 gap-3">
+            <div className="space-y-3 pt-2">
+              <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Material Images</Label>
+              <div className="flex gap-3 flex-wrap">
                 {previews.map((s, i) => (
-                  <div key={i} className="group relative aspect-square rounded-md overflow-hidden border bg-muted shadow-sm">
-                    <img src={s} className="h-full w-full object-cover" />
-                    <button 
-                      onClick={() => removeImage(i)}
-                      className="absolute top-1 right-1 bg-red-500/90 text-white p-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
-                    >
-                      <X size={12} />
-                    </button>
+                  <div key={i} className="group relative h-20 w-20 border dark:border-slate-700 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shadow-sm">
+                    <img src={s} className="h-full w-full object-cover transition-transform group-hover:scale-110" />
+                    <button onClick={() => removeImage(i)} className="absolute top-1 right-1 bg-rose-500 text-white p-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity shadow-md"><X size={10} /></button>
                   </div>
                 ))}
-                <label className="aspect-square border-2 border-dashed rounded-md flex flex-col items-center justify-center cursor-pointer hover:bg-muted/50 transition-colors border-muted-foreground/20 text-muted-foreground">
+                <label className="h-20 w-20 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-400 dark:text-slate-500 transition-all hover:border-primary">
                   <ImagePlus size={20} />
-                  <span className="text-[10px] mt-1">Add Photo</span>
+                  <span className="text-[8px] mt-1 font-bold">UPLOAD</span>
                   <input type="file" multiple hidden onChange={handleImageChange} />
                 </label>
               </div>
             </div>
 
           </div>
-          <DialogFooter>
-            <Button onClick={handleSave} disabled={isSubmitting} className="w-full h-11">
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Creating...
-                </>
-              ) : "Create Raw Material"}
+
+          <DialogFooter className="border-t dark:border-slate-800 pt-5">
+            <Button onClick={handleSave} disabled={isSubmitting} className="w-full font-bold h-11">
+              {isSubmitting ? <Loader2 className="animate-spin mr-2 h-4 w-4" /> : "Finalize Material Creation"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <PrintLabelDialog 
+  isOpen={isPrintDialogOpen} 
+  onClose={() => setIsPrintDialogOpen(false)} 
+  selectedProducts={products.filter(p => selectedIds.includes(p.id))}
+/>
+
+      {/* Label Print Dialog Component Placeholder */}
+      
     </div>
-  );
+);
 }
