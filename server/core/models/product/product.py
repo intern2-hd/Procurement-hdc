@@ -312,6 +312,9 @@ class Product(db.Model):
     rawmaterial_type = db.Column(db.String(100), nullable=True)
     rawmaterial_size = db.Column(db.String(100), nullable=True)
 
+    shape_design = db.Column(db.String(100), nullable=True)
+    rm_bin = db.Column(db.String(100), nullable=True)
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
@@ -419,7 +422,9 @@ class Product(db.Model):
             cls.color,
             cls.available_stock,
             cls.rawmaterial_size,
-            cls.rawmaterial_type
+            cls.rawmaterial_type,
+            cls.shape_design,
+            cls.rm_bin
         ).where(
             and_(cls.type == TypeEnum.raw_material, cls.rm_category_id == category_id)
         )
@@ -441,7 +446,9 @@ class Product(db.Model):
                     "color": r.color,
                     "available_stock": r.available_stock or 0,
                     "rawmaterial_size": r.rawmaterial_size,
-                    "rawmaterial_type": r.rawmaterial_type
+                    "rawmaterial_type": r.rawmaterial_type,
+                    "shape_design": r.shape_design,
+                    "rm_bin": r.rm_bin
                     
                 }
             )
