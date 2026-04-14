@@ -2472,6 +2472,7 @@ def extract_export_order_data(download_url: str):
                     val = str(next_cell).strip()
                     if val and val.upper() not in [
                         "NAME",
+                        "COMPANY",
                         "DATE",
                         "PI.NO",
                         "PHONE",
@@ -2492,6 +2493,15 @@ def extract_export_order_data(download_url: str):
             val = get_value_after_keyword(row_list, "NAME")
             if val:
                 header_data["buyer_name"] = val
+
+
+        if "COMPANY" in row_text and i < 20 and "ship_name" not in header_data:
+            print(f"DEBUG ROW {i} CELLS: {row_list}")
+            val = get_value_after_keyword(row_list, "COMPANY")
+            print(f"DEBUG COMPANY extracted value: '{val}'")
+            if val and val.strip().lower() not in ("nat", "nan"):
+                header_data["ship_name"] = val   
+
 
         # Country & State Logic (State defaults to Country)
         if "COUNTRY" in row_text or "DESTINATION" in row_text:

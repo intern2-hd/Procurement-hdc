@@ -370,6 +370,7 @@ def list_po_pending_entries(user_id, user_role):
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
+        search = request.args.get("search", "").strip()
 
         # NEW LOGIC: Must have no PO AND NOT be a Document or Free Sample
         # list_po_pending_entries
@@ -405,6 +406,19 @@ def list_po_pending_entries(user_id, user_role):
                 ),
             ),
         )
+
+        # 🔍 Global search filter
+        if search:
+            like_pattern = f"%{search}%"
+            search_filter = or_(
+                GateEntry.gate_entry_no.ilike(like_pattern),
+                GateEntry.vendor_name.ilike(like_pattern),
+                GateEntry.parcel_name.ilike(like_pattern),
+                GateEntry.bill_no.ilike(like_pattern),
+                GateEntry.po_number.ilike(like_pattern),
+                func.cast(GateEntry.id, db.String).ilike(like_pattern),
+            )
+            base_filter = and_(base_filter, search_filter)
 
         total_count = (
             db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
@@ -446,6 +460,7 @@ def list_po_uploaded_entries(user_id, user_role):
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
+        search = request.args.get("search", "").strip()
 
         # 1️⃣ Get all IDs that are Challans to EXCLUDE them
         # 1. Identify Challans to handle routing
@@ -487,6 +502,19 @@ def list_po_uploaded_entries(user_id, user_role):
             ),
         )
 
+        # 🔍 Global search filter
+        if search:
+            like_pattern = f"%{search}%"
+            search_filter = or_(
+                GateEntry.gate_entry_no.ilike(like_pattern),
+                GateEntry.vendor_name.ilike(like_pattern),
+                GateEntry.parcel_name.ilike(like_pattern),
+                GateEntry.bill_no.ilike(like_pattern),
+                GateEntry.po_number.ilike(like_pattern),
+                func.cast(GateEntry.id, db.String).ilike(like_pattern),
+            )
+            base_filter = and_(base_filter, search_filter)
+
         total_count = (
             db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
         )
@@ -526,6 +554,7 @@ def list_qc_pending_entries(user_id, user_role):
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
+        search = request.args.get("search", "").strip()
 
         # ---------------------------------------------------------
         # HYBRID FILTER: QC Pending Tab
@@ -553,6 +582,19 @@ def list_qc_pending_entries(user_id, user_role):
                 GateEntry.purchase_booking_number == "",
             ),
         )
+
+        # 🔍 Global search filter
+        if search:
+            like_pattern = f"%{search}%"
+            search_filter = or_(
+                GateEntry.gate_entry_no.ilike(like_pattern),
+                GateEntry.vendor_name.ilike(like_pattern),
+                GateEntry.parcel_name.ilike(like_pattern),
+                GateEntry.bill_no.ilike(like_pattern),
+                GateEntry.po_number.ilike(like_pattern),
+                func.cast(GateEntry.id, db.String).ilike(like_pattern),
+            )
+            qc_filter = and_(qc_filter, search_filter)
 
         # Count total entries for pagination
         total_count = (
@@ -607,6 +649,7 @@ def list_challan_entries(user_id, user_role):
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
+        search = request.args.get("search", "").strip()
 
         # --- Subqueries remain the same ---
         challan_ids_subquery = (
@@ -657,6 +700,19 @@ def list_challan_entries(user_id, user_role):
                 GateEntry.status == "processed",
             ),
         )
+
+        # 🔍 Global search filter
+        if search:
+            like_pattern = f"%{search}%"
+            search_filter = or_(
+                GateEntry.gate_entry_no.ilike(like_pattern),
+                GateEntry.vendor_name.ilike(like_pattern),
+                GateEntry.parcel_name.ilike(like_pattern),
+                GateEntry.bill_no.ilike(like_pattern),
+                GateEntry.po_number.ilike(like_pattern),
+                func.cast(GateEntry.id, db.String).ilike(like_pattern),
+            )
+            base_filter = and_(base_filter, search_filter)
 
         total_count = (
             db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()
@@ -727,6 +783,7 @@ def list_pb_uploaded_entries(user_id, user_role):
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
+        search = request.args.get("search", "").strip()
 
         # 🔹 Subquery: Gate entries having invoice
         invoice_exists_subquery = (
@@ -805,6 +862,19 @@ def list_pb_uploaded_entries(user_id, user_role):
         # ---------------------------
         base_filter = or_(standard_pb, skipped_grn_pb, status_pb)
 
+        # 🔍 Global search filter
+        if search:
+            like_pattern = f"%{search}%"
+            search_filter = or_(
+                GateEntry.gate_entry_no.ilike(like_pattern),
+                GateEntry.vendor_name.ilike(like_pattern),
+                GateEntry.parcel_name.ilike(like_pattern),
+                GateEntry.bill_no.ilike(like_pattern),
+                GateEntry.po_number.ilike(like_pattern),
+                func.cast(GateEntry.id, db.String).ilike(like_pattern),
+            )
+            base_filter = and_(base_filter, search_filter)
+
         # ---------------------------
         # Pagination
         # ---------------------------
@@ -849,6 +919,7 @@ def list_process_closed_entries(user_id, user_role):
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
+        search = request.args.get("search", "").strip()
 
         # NEW LOGIC:
         # Standard workflow is finished (PO+GRN+PB)
@@ -867,6 +938,19 @@ def list_process_closed_entries(user_id, user_role):
         auto_closed = GateEntry.process_type.in_(["document", "free_sample"])
 
         base_filter = or_(standard_closed, auto_closed, staus_closed)
+
+        # 🔍 Global search filter
+        if search:
+            like_pattern = f"%{search}%"
+            search_filter = or_(
+                GateEntry.gate_entry_no.ilike(like_pattern),
+                GateEntry.vendor_name.ilike(like_pattern),
+                GateEntry.parcel_name.ilike(like_pattern),
+                GateEntry.bill_no.ilike(like_pattern),
+                GateEntry.po_number.ilike(like_pattern),
+                func.cast(GateEntry.id, db.String).ilike(like_pattern),
+            )
+            base_filter = and_(base_filter, search_filter)
 
         total_count = (
             db.session.query(func.count(GateEntry.id)).filter(base_filter).scalar()

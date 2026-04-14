@@ -64,6 +64,8 @@ export default function GateEntryList({
   setActiveTab = () => {},
   setPage = () => {},
   reload = () => {},
+  searchText = "",
+  setSearchText = () => {},
 }: {
   entries?: GateEntry[];
   isLoading?: boolean;
@@ -88,15 +90,14 @@ export default function GateEntryList({
   totalPages?: number;
   setPage?: (p: number) => void;
   reload?: () => void;
+  searchText?: string;
+  setSearchText?: (v: string) => void;
 }) {
   const router = useRouter();
 
   const [viewMode, setViewMode] = useState<"list" | "sla">("list");
 
-  // 🔎 SEARCH TEXT
-  const [searchText, setSearchText] = useState("");
-
-  // 🔃 SORTING (asc / desc)
+  // 🔃 SORTING (asc / desc) — search is now handled by the parent via API
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
   // 2. Add New States for Remarks Modal
@@ -137,37 +138,10 @@ export default function GateEntryList({
   };
 
   // ----------------------------------------------
-  // 🔍 FILTER + SORT ENTRIES
+  // 🔽 SORT ENTRIES (search is done server-side)
   // ----------------------------------------------
   const filteredEntries = useMemo(() => {
     let list: GateEntry[] = Array.isArray(entries) ? [...entries] : [];
-
-    // 🔍 SEARCH FILTER ONLY
-    if (searchText.trim() !== "") {
-      const t = searchText.toLowerCase();
-      list = list.filter((e) => {
-        return (
-          String(e.vendor_name || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.parcel_name || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.bill_no || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.po_number || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.gate_entry_no || "")
-            .toLowerCase()
-            .includes(t) ||
-          String(e.id || "")
-            .toLowerCase()
-            .includes(t)
-        );
-      });
-    }
 
     // 🔽 SORT
     list.sort((a, b) => {
@@ -178,7 +152,7 @@ export default function GateEntryList({
     });
 
     return list;
-  }, [entries, searchText, sortOrder]);
+  }, [entries, sortOrder]);
 
   // small helpers
   const poUploadedIndicator = (poNumber?: string | null) =>

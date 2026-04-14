@@ -345,7 +345,7 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
-@cache.cached(timeout=1800, key_prefix="all_products_v2")  # 🔥 Enable later
+#@cache.cached(timeout=1800, key_prefix="all_products_v2")  # 🔥 Enable later
 def list_all_products(user_id, user_role):
 
     try:
@@ -362,7 +362,7 @@ def list_all_products(user_id, user_role):
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
 @check_jwt
-# @cache.cached(timeout=900, key_prefix="products")
+@cache.cached(timeout=900, key_prefix="products")
 def list_products(user_id, user_role):
     """List all products with optional search and pagination."""
     try:
