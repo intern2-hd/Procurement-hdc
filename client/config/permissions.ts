@@ -217,11 +217,15 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/production-sku-summary",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
-  {
-    name: "Manufacturing Plan",
-    url: "/worker-task-master/Prodcution_mfg_plan",
-    roles: [1, 2, 3, 4, 5, 7, 10],
+  {name: "Manufacturing Plan", 
+  url: "/worker-task-master/Prodcution_mfg_plan",
+  roles: [1, 2, 3, 4, 5, 7, 10]
+
   },
+  
+  {name: "Raw Issue Allocator",
+  url: "/worker-task-master/RawIssueAllocator",
+  roles: [1, 2, 3, 4, 5, 7, 10]}
 ];
 
 export const warehouseNavLinks: NavLink[] = [

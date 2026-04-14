@@ -11,6 +11,9 @@ export class PrintLabelService {
     category: string[];
     barcodetype: string[];
     quantity: number[];
+    rm_types?: string[];
+    rm_sizes?: string[];
+    rm_bins?: string[];
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",

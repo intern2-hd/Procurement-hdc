@@ -41,7 +41,10 @@ from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 from core.models.Worker.ProductionRemarks import ProductionRemark
 from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
 from core.models.Worker.ManufacturingPlan import ManufacturingPlan,ManufacturingPlanItem
+from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
+from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
 
+from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
 
 
 # Register all routes

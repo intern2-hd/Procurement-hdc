@@ -36,6 +36,11 @@ def print_barcode(user, role):
         barcodetype = data["barcodetype"]
         quantity = data["quantity"]
 
+        # --- Extract New Fields ---
+        rm_types = data.get("rm_types", [])
+        rm_sizes = data.get("rm_sizes", [])
+        rm_bins = data.get("rm_bins", [])
+
         filename = "labels.pdf"
         width_mm, height_mm = 80, 30  # Label size in mm
         margin_mm = 5  # Margin in mm
@@ -51,6 +56,27 @@ def print_barcode(user, role):
 
         for i in range(len(sku)):
             btype = str(barcodetype[i]).lower().strip()
+
+            if btype == "raw_material":
+                # Helper function in core/libs/barcode.py
+                from core.libs.barcode import draw_raw_material_label
+                draw_raw_material_label(
+                    c,
+                    width,
+                    height,
+                    sku=sku[i],
+                    productName=productName[i],
+                    barcode_data=barcode[i],
+                    # Replaced bottom numbers with Bin Location
+                    rm_bin=rm_bins[i] if i < len(rm_bins) else "N/A",
+                    copies=quantity[i],
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
+
+
+
+
             if btype == "general":
                 draw_general_label(
                     c,
@@ -64,6 +90,7 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )
+
             elif btype == "demo":
                 draw_Demo_label(
                     c,

@@ -388,6 +388,43 @@ def draw_FBA_UAE_label(c, width, height, product_name, sku, barcode_data, copies
         c.showPage()
 
 
+def draw_raw_material_label(c, width, height, sku, productName, barcode_data, rm_bin, copies=1, x_offset=6, y_offset=4):
+    """
+    Optimized Layout:
+    - SKU: Very Top
+    - Name: Below SKU
+    - Barcode: Centered (Pushed Up)
+    - BIN: Absolute Bottom (Pushed Down)
+    """
+    for _ in range(copies):
+        # 1. SKU at Top
+        c.setFont("Helvetica-Bold", 12)
+        top_y = height - 12 
+        c.drawCentredString(width / 2, top_y, str(sku))
+
+        # 2. Product Name
+        c.setFont("Helvetica", 8)
+        name_y = top_y - 10
+        display_name = (productName[:45] + '..') if len(productName) > 45 else productName
+        c.drawCentredString(width / 2, name_y, display_name)
+
+        # 3. Barcode - Pushed UP away from BIN
+        # Height set to 22 points to keep it compact
+        bc = code128.Code128(barcode_data, barHeight=22, barWidth=1.1)
+        bc_x = (width - bc.width) / 2
+        
+        # INCREASED THIS VALUE: shifted from 12 to 16 to move barcode up
+        bc_y = 16 
+        bc.drawOn(c, bc_x, bc_y)
+
+        # 4. BIN at Bottom - Pushed DOWN
+        c.setFont("Helvetica-Bold", 10)
+        # DECREASED THIS VALUE: shifted from 4 to 3 to move text down to edge
+        c.drawCentredString(width / 2, 3, f"BIN: {rm_bin}")
+
+        c.showPage()
+
+
 
 
 
