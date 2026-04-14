@@ -4,6 +4,8 @@ from datetime import datetime, timedelta
 from flask import Blueprint, request
 from sqlalchemy.orm import joinedload, selectinload
 from core import db
+from core.libs.mr_email import setup_mail
+from flask_mail import Message
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs.response import APIResponse
@@ -62,6 +64,12 @@ def create_list(user_id, user_role):
             location_id=location_db.id,
             department_id=department_db.id,
             title=data.get("title"),
+            deadline=(
+                datetime.strptime(data["deadline"], "%Y-%m-%d").date()
+                if data.get("deadline")
+                else None
+            ),
+            remarks=data.get("remarks"),
             created_by_id=user_id,
             status=PurchaseListStatusEnum.PENDING,
         )
@@ -154,6 +162,52 @@ def approve_list(user_id, user_role, id):
     purchase_list.status = PurchaseListStatusEnum.APPROVED
     purchase_list.approved_by_id = user_id
     db.session.commit()
+
+    # Send Approval Email
+    try:
+        mail = setup_mail()
+        recipients = [
+            "pankaj.kumar@hairdramacompany.com",
+            "abhishek.chavda@hairdramacompany.com",
+            "bhavin.solanki@resolutecorp.in",
+        ]
+        # recipients = ["shiva@hairdramacompany.com"]
+
+        creator_email = (
+            purchase_list.created_by.email if purchase_list.created_by else None
+        )
+        approver_email = (
+            purchase_list.approved_by.email if purchase_list.approved_by else None
+        )
+
+        cc_list = []
+        if creator_email:
+            cc_list.append(creator_email)
+        if approver_email and approver_email not in cc_list:
+            cc_list.append(approver_email)
+
+        mail_body = f"""
+        <h2>Purchase List Approved</h2>
+        <p><b>List ID:</b> {purchase_list.id}</p>
+        <p><b>Title:</b> {purchase_list.title or 'N/A'}</p>
+        <p><b>Department:</b> {purchase_list.department.name}</p>
+        <p><b>Created By:</b> {creator_email or 'Unknown'} </p>
+        <p><b>Approved By:</b> {approver_email or 'Unknown'}</p>
+        <br>
+        <p>Please log in to the portal to view details and proceed with shopping/transactions.</p>
+        """
+
+        msg = Message(
+            subject=f"Purchase List #{purchase_list.id} Approved",
+            recipients=recipients,
+            cc=cc_list,
+            html=mail_body,
+        )
+        mail.send(msg)
+        logging.info(f"Approval email sent for Purchase List #{purchase_list.id}")
+    except Exception as e:
+        logging.error(f"Failed to send email for PL #{purchase_list.id}: {str(e)}")
+
     return APIResponse.respond(purchase_list_schema.dump(purchase_list), 200)
 
 
@@ -223,6 +277,12 @@ def update_list(user_id, user_role, id):
         purchase_list.location_id = location_db.id
         purchase_list.department_id = department_db.id
         purchase_list.title = data.get("title")
+        purchase_list.deadline = (
+            datetime.strptime(data["deadline"], "%Y-%m-%d").date()
+            if data.get("deadline")
+            else None
+        )
+        purchase_list.remarks = data.get("remarks")
 
         # Sync items: Delete old ones and add new ones (cleanest way for a relatively small list)
         PurchaseListItem.query.filter_by(purchase_list_id=id).delete()

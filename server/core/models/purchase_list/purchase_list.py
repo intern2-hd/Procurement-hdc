@@ -43,6 +43,8 @@ class PurchaseList(db.Model):
         db.Integer, db.ForeignKey(MRDepartment.id), nullable=False
     )
     title = db.Column(db.String(255), nullable=True)
+    deadline = db.Column(db.Date, nullable=True)
+    remarks = db.Column(db.Text, nullable=True)
     status = db.Column(
         db.Enum(PurchaseListStatusEnum),
         default=PurchaseListStatusEnum.PENDING,

@@ -17,6 +17,21 @@ export function formatCustomDate(dateString: string | Date) {
   }
 }
 
+export function formatDateOnly(dateString: string | Date | null) {
+  if (!dateString) return "N/A";
+  try {
+    const dStr =
+      typeof dateString === "string"
+        ? dateString.split("T")[0]
+        : dateString.toISOString().split("T")[0];
+    const [year, month, day] = dStr.split("-");
+    const localDate = new Date(Number(year), Number(month) - 1, Number(day));
+    return format(localDate, "do MMMM, yyyy");
+  } catch (error) {
+    return "Invalid Date";
+  }
+}
+
 export function getSLA(
   startDate?: string | Date | null,
   endDate?: string | Date | null,
