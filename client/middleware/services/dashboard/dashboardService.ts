@@ -168,6 +168,10 @@ export interface CombinedDashboardData {
   max_stock: number;
   vendor_count: number;
   x_factor: number | null;
+  vendor_names?: string | null;
+  asp?: number | null;
+  cop?: number | null;
+  is_bundle?: boolean;
 }
 
 interface CombinedItemsResponse {

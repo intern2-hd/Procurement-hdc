@@ -320,7 +320,7 @@ const CombinedDashboardPage = () => {
   const currentData = cachedPages[currentPage]?.data || [];
 
   return (
-    <div className="p-6">
+    <div className="p-3">
       <h1 className="text-2xl font-bold mb-4">Operations Dashboard Overview</h1>
       <form
         onSubmit={handleApplyFilters}

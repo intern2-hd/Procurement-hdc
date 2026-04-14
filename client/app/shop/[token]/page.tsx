@@ -30,6 +30,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Combobox } from "@/components/ui/combobox";
 import Image from "next/image";
+import { formatDateOnly } from "@/lib/utils";
 
 export default function MobileShopPage() {
   const { token } = useParams();
@@ -195,6 +196,18 @@ export default function MobileShopPage() {
             <p className="text-indigo-100 text-sm opacity-90">
               ID: #{list.id} • {list.department_name}
             </p>
+            {list.deadline && (
+              <p
+                className={`text-xs mt-1 font-bold ${
+                  new Date(list.deadline) < new Date() &&
+                  list.status !== "COMPLETED"
+                    ? "text-red-300"
+                    : "text-indigo-100"
+                }`}
+              >
+                Deadline: {formatDateOnly(list.deadline)}
+              </p>
+            )}
           </div>
           <Badge className="bg-white/20 hover:bg-white/30 text-white border-none backdrop-blur-md">
             {list.status}

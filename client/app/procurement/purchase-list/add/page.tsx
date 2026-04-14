@@ -47,6 +47,8 @@ const purchaseListSchema = z.object({
   reason: z.string().min(1, "Reason is required"),
   location: z.string().min(1, "Location is required"),
   department: z.string().min(1, "Department is required"),
+  deadline: z.string().min(1, "Deadline is required"),
+  remarks: z.string().optional(),
   items: z
     .array(
       z.object({
@@ -92,6 +94,8 @@ function AddPurchaseListPage() {
     resolver: zodResolver(purchaseListSchema),
     defaultValues: {
       title: "",
+      deadline: "",
+      remarks: "",
       items: [{ sku: "", qty: 1, uom: "" }],
     },
   });
@@ -318,6 +322,39 @@ function AddPurchaseListPage() {
                     }
                     disabled={isFetchingDropdowns}
                   />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-card text-card-foreground p-6 rounded-2xl shadow-sm border transition-colors mt-6">
+            <FormField
+              control={form.control}
+              name="deadline"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="required">Deadline</FormLabel>
+                  <FormControl>
+                    <Input type="date" {...field} className="bg-background" />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="remarks"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Remarks (Optional)</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      placeholder="Any additional instructions..."
+                      className="bg-background"
+                    />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
