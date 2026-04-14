@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { formatCustomDate } from "@/lib/utils";
+import { formatCustomDate, formatDateOnly } from "@/lib/utils";
 import { Loader2, Share2, CheckCircle, Eye, ShoppingBasket } from "lucide-react";
 
 function PurchaseListPage() {
@@ -181,6 +181,7 @@ function PurchaseListPage() {
               <TableHead>Title</TableHead>
               <TableHead>Owner</TableHead>
               <TableHead>Location</TableHead>
+              <TableHead>Deadline</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Created At</TableHead>
             </TableRow>
@@ -189,7 +190,7 @@ function PurchaseListPage() {
             {filteredLists.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={7}
+                  colSpan={8}
                   className="text-center py-10 text-muted-foreground"
                 >
                   No {activeTab} purchase lists found.
@@ -251,6 +252,22 @@ function PurchaseListPage() {
                     {list.creator_name}
                   </TableCell>
                   <TableCell>{list.location_name}</TableCell>
+                  <TableCell>
+                    {list.deadline ? (
+                      <span
+                        className={
+                          new Date(list.deadline) < new Date() &&
+                          list.status !== "COMPLETED"
+                            ? "text-red-500 font-bold"
+                            : ""
+                        }
+                      >
+                        {formatDateOnly(list.deadline)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground italic">N/A</span>
+                    )}
+                  </TableCell>
                   <TableCell>{getStatusBadge(list.status)}</TableCell>
                   <TableCell className="whitespace-nowrap">
                     {formatCustomDate(list.created_at)}

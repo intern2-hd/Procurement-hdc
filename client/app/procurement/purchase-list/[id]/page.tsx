@@ -51,7 +51,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { formatCustomDate } from "@/lib/utils";
+import { formatCustomDate, formatDateOnly } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -107,6 +107,8 @@ function PurchaseListDetailPage() {
     reason: "",
     location: "",
     title: "",
+    deadline: "",
+    remarks: "",
   });
   const [searchQuery, setSearchQuery] = useState("");
   const userId = useStore((state) => state.user?.id);
@@ -257,6 +259,8 @@ function PurchaseListDetailPage() {
       reason: list.reason_name,
       location: list.location_name,
       title: list.title || "",
+      deadline: list.deadline || "",
+      remarks: list.remarks || "",
     });
     setEditItems(
       list.items.map((item: any) => ({
@@ -656,7 +660,7 @@ function PurchaseListDetailPage() {
         </div>
 
         {/* Info Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
           <div className="p-4 rounded-xl border bg-card shadow-sm flex items-start gap-3">
             <div className="p-2 rounded-lg bg-slate-500/10 text-slate-600">
               <Pencil className="h-5 w-5" />
@@ -787,6 +791,38 @@ function PurchaseListDetailPage() {
               <p className="font-medium">{formatCustomDate(list.created_at)}</p>
             </div>
           </div>
+          <div className="p-4 rounded-xl border bg-card shadow-sm flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-red-500/10 text-red-600">
+              <Calendar className="h-5 w-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-muted-foreground uppercase">
+                Deadline
+              </p>
+              {isEditing ? (
+                <Input
+                  type="date"
+                  value={editMetadata.deadline}
+                  onChange={(e) =>
+                    setEditMetadata({ ...editMetadata, deadline: e.target.value })
+                  }
+                  className="bg-background mt-1"
+                />
+              ) : (
+                <p
+                  className={`font-medium truncate ${
+                    list.deadline &&
+                    new Date(list.deadline) < new Date() &&
+                    list.status !== "COMPLETED"
+                      ? "text-red-500 font-bold"
+                      : ""
+                  }`}
+                >
+                  {list.deadline ? formatDateOnly(list.deadline) : "N/A"}
+                </p>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="p-4 rounded-xl border bg-card shadow-sm flex items-start gap-3 w-full max-w-2xl">
@@ -817,6 +853,29 @@ function PurchaseListDetailPage() {
               />
             ) : (
               <p className="font-medium italic">"{list.reason_name}"</p>
+            )}
+          </div>
+        </div>
+
+        <div className="p-4 rounded-xl border bg-card shadow-sm flex items-start gap-3 w-full max-w-2xl mt-4">
+          <div className="p-2 rounded-lg bg-slate-500/10 text-slate-600">
+            <Tag className="h-5 w-5" />
+          </div>
+          <div className="flex-1">
+            <p className="text-xs font-semibold text-muted-foreground uppercase">
+              Remarks
+            </p>
+            {isEditing ? (
+              <Input
+                value={editMetadata.remarks}
+                onChange={(e) =>
+                  setEditMetadata({ ...editMetadata, remarks: e.target.value })
+                }
+                placeholder="Remarks..."
+                className="bg-background mt-1"
+              />
+            ) : (
+              <p className="font-medium italic">{list.remarks || "No remarks"}</p>
             )}
           </div>
         </div>

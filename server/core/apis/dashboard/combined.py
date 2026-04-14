@@ -37,6 +37,10 @@ class CombinedDashboardSchema(ma.Schema):
     max_stock = fields.Int()
     vendor_count = fields.Int()
     x_factor = fields.Float(allow_none=True)
+    vendor_names = fields.Str(allow_none=True)
+    asp = fields.Float(allow_none=True)
+    cop = fields.Float(allow_none=True)
+    is_bundle = fields.Boolean(dump_default=False)
 
 
 combined_dashboard_list_schema = CombinedDashboardSchema(many=True)
@@ -180,7 +184,9 @@ def get_combined_items(user_id, user_role):
         db.session.query(
             ProductPreferredVendor.product_id,
             func.count(ProductPreferredVendor.vendor_id).label("vendor_count"),
+            func.string_agg(User.name, ", ").label("vendor_names"),
         )
+        .join(User, ProductPreferredVendor.vendor_id == User.id)
         .group_by(ProductPreferredVendor.product_id)
         .subquery()
     )
@@ -245,6 +251,10 @@ def get_combined_items(user_id, user_role):
                 ),
                 else_=None,
             ).label("x_factor"),
+            vendor_info_subquery.c.vendor_names,
+            Product.asp,
+            Product.cop,
+            Product.is_bundle,
         )
     )
 
@@ -332,6 +342,10 @@ def get_combined_items(user_id, user_role):
             max_stock,
             v_count,
             x_fact,
+            v_names,
+            asp_val,
+            cop_val,
+            is_bundle_val,
         ) = row
 
         proc_list = proc_types_list.split(", ") if proc_types_list else []
@@ -350,6 +364,10 @@ def get_combined_items(user_id, user_role):
                 "max_stock": max_stock if max_stock is not None else 0,
                 "vendor_count": v_count,
                 "x_factor": float(x_fact) if x_fact is not None else None,
+                "vendor_names": v_names,
+                "asp": float(asp_val) if asp_val is not None else None,
+                "cop": float(cop_val) if cop_val is not None else None,
+                "is_bundle": is_bundle_val if is_bundle_val is not None else False,
             }
         )
 
