@@ -278,9 +278,9 @@ def generate_export_excel(user_id, user_role, file_id):
         items = ExportOrderFileItem.query.filter_by(export_file_id=file_id).all()
         
 
-        # Symbol Logic
-        currency_symbols = {"Eur": "€", "USD": "$", "INR": "₹", "GBP": "£"}
-        symbol = currency_symbols.get(file_record.currency, "€")
+        # Currency normalization: frontend stores "Eur" but Vinculum expects "EUR"
+        currency_map = {"Eur": "EUR", "USD": "USD", "INR": "INR", "GBP": "GBP"}
+        normalized_currency = currency_map.get(file_record.currency, file_record.currency or "EUR")
 
         # 3. Excel Setup
         wb = Workbook()
@@ -288,27 +288,41 @@ def generate_export_excel(user_id, user_role, file_id):
         ws.title = "Export Order Data"
 
         columns = [
-            "External Order Number", "Order Type", "Order Owner", "Order Currency",
-            "Customer Code", "Site Location", "Customer_TinNo", "Discount Code",
-            "Discount Amt", "Address Type", "Ship To Name", "Ship Address 1",
-            "Ship Address 2", "Ship Phone1", "Ship Email1",
-            "Ship Country", "Ship State", "Ship City", "Ship Pincode",
-            "Bill Address Same as Ship Address Flag", "Bill To Name",
-            "Bill To Address 1", "Bill To Address 2", "Bill To Phone1",
-            "Bill To Email1", "Bill To Country", "Bill To State",
-            "Bill To City", "Bill To Pincode", "Disc Credit Coupan",
-            "Shipping Charges", "Other Charge1", "Other Charge2",
-            "Email Notification Flag", "Source Wh Location", "Is Hold",
-            "Payment Fees", "Commissions", "Shipping Fees", "Status",
-            "Order Date", "SKU", "Alternate SKU Code", "Order Qty", "UOM",
-            "Unit Cost", "Tax Percent", "Discount Amount", "MRP",
-            "MFG Date", "lineLevelUdf3", "lineLevelUdf4", "lineLevelUdf5",
-            "Priority"
+            "Field Name", "Master Order Number", "External Order No", "Order Date",
+            "Status", "Order Type", "Order Owner", "Order Currency",
+            "Customer Code", "Site Location", "Excpected Ship Date", "Expected Delivery Date",
+            "Priority", "Delivery Slot", "Ship Together", "Source Wh Location",
+            "Process After Date", "Is Replacement", "Order Processing", "Original Order No",
+            "Ext Original Order No", "Shipping Charges", "Other Charge1", "Other Charge",
+            "Store Credit", "Gift Voucher", "Discount Code", "Discount Amt",
+            "Is Hold", "Pickup Location", "Remarks", "Email Notification Flag",
+            "Transporter", "AWB No.", "UDF 1", "UDF 2",
+            "UDF 3", "UDF 4", "UDF 5", "UDF 6",
+            "UDF 7", "UDF 8", "UDF 9", "UDF 10",
+            "UDF11", "UDF12", "UDF13", "UDF14",
+            "UDF15", "Is Gift Wrap", "Gift Wrap Message", "Address Type",
+            "Ship To Name", "Ship Address 1", "Ship Address 2", "Ship Address 3",
+            "Ship Address 4", "Ship Phone1", "Ship Phone2", "Ship Email1",
+            "Ship Email2", "Ship Country", "Ship State", "Ship City",
+            "Ship Pincode", "Landmark", "Latitude", "Longitude",
+            "Geo Type", "Geo Address", "Geo Latitude", "Geo Longitude",
+            "Bill Address Same as Ship Address Flag", "Bill To Name", "Bill To Address 1", "Bill To Address 2",
+            "Bill Address 3", "Bill Address 4", "Bill To Phone1", "Bill To Phone2",
+            "Bill To Email1", "Bill To Email2", "Bill To Country", "Bill To State",
+            "Bill To City", "Bill To Pincode", "Customer_TinNo", "Identification ID",
+            "Identification Code", "SKU", "channelSkuCode", "ChannelProductId",
+            "Alternate SKU Code", "Order Qty is mandatory", "UOM", "Unit Cost",
+            "Tax Percentage", "Discount Amount", "Discount Percent", "LotNo",
+            "UDF1", "UDF2", "UDF3", "UDF4",
+            "UDF5", "UDF6", "UDF7", "UDF8",
+            "UDF9", "UDF10", "IsPhysicalGiftcard", "isGiftcard",
+            "Gift Card No", "Gift Wrap Type", "Gift Message", "Bag Id",
+            "Distribution Type", "SKU MRP", "Order Line Tags", "Order Tags",
         ]
-        ws.append([])
         ws.append(columns)
+        ws.append(["Datatype & Length"])
 
-        order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        order_date = datetime.now().strftime("%m/%d/%Y")
 
         # 4. Process Rows using extracted data where available
         for item in items:
@@ -317,42 +331,126 @@ def generate_export_excel(user_id, user_role, file_id):
             formatted_rate = f"{numeric_rate}"
 
             ws.append([
-                file_record.external_order_number,
-                "Prepaid",
-                "HAIR",
-                file_record.currency,
-                "999999", # Default Customer Code
-                "Export-GJ",
-                "", "", "", "", # Tin, Disc Code, Disc Amt, Address Type
-                file_record.buyer_name or "",
-                file_record.bill_address[:45] if file_record.ship_address else "", # Ship Address 1
-                file_record.bill_address[45:90] if file_record.ship_address and len(file_record.ship_address) > 45 else "", # Ship Address 2
-                "9873776819",
-                "divya.wattal@hairdramacompany.com",
-                file_record.ship_country if file_record.ship_country else "",
-                file_record.ship_state if file_record.ship_state else "",
-                file_record.bill_city if file_record.bill_city else "",
-                file_record.bill_pincode if file_record.bill_pincode else "",
-                "", # Bill same as ship
-                file_record.ship_name or "",
-                file_record.ship_address[:45] if file_record.bill_address else "", # Bill Address 1
-                file_record.ship_address[45:90] if file_record.bill_address and len(file_record.bill_address) > 45 else "", # Bill Address 2
-                file_record.bill_phone if file_record.bill_phone else "7299032443",
-                file_record.bill_email if file_record.bill_email else "mitva.shah@hairdramacompany.com",
-                file_record.bill_country if file_record.bill_country else "India",
-                file_record.bill_state if file_record.bill_state else "",
-                file_record.ship_city if file_record.ship_city else "",
-                file_record.ship_pincode if file_record.ship_pincode else "",
-                "", item.courier_charges if item.courier_charges is not None else 0, "", "", "", "Gujarat-Bulk", "", "", "", "",
-                "Confirmed",
-                order_date,
-                item.item_code if item.item_code else "",
-                "", # Alternate SKU Code used for HSN in some systems
-                item.qty or 0,
-                "01",
-                formatted_rate ,
-                "", "", "", # Tax, Disc, MRP
-                "", "", "", "", "Normal"
+                "",  # Field Name
+                "",  # Master Order Number
+                file_record.external_order_number,  # External Order No
+                order_date,  # Order Date
+                "Confirmed",  # Status
+                "Prepaid",  # Order Type
+                "HAIR",  # Order Owner
+                normalized_currency,  # Order Currency
+                "999999",  # Customer Code
+                "Export-GJ",  # Site Location
+                "",  # Excpected Ship Date
+                "",  # Expected Delivery Date
+                "",  # Priority
+                "",  # Delivery Slot
+                "",  # Ship Together
+                "Gujarat-Bulk",  # Source Wh Location
+                "",  # Process After Date
+                "",  # Is Replacement
+                "",  # Order Processing
+                "",  # Original Order No
+                "",  # Ext Original Order No
+                item.courier_charges if item.courier_charges is not None else 0,  # Shipping Charges
+                "",  # Other Charge1
+                "",  # Other Charge
+                "",  # Store Credit
+                "",  # Gift Voucher
+                "",  # Discount Code
+                "",  # Discount Amt
+                "",  # Is Hold
+                "",  # Pickup Location
+                "",  # Remarks
+                "",  # Email Notification Flag
+                "",  # Transporter
+                "",  # AWB No.
+                "",  # UDF 1
+                "",  # UDF 2
+                "",  # UDF 3
+                "",  # UDF 4
+                "",  # UDF 5
+                "",  # UDF 6
+                "",  # UDF 7
+                "",  # UDF 8
+                "",  # UDF 9
+                "",  # UDF 10
+                "",  # UDF11
+                "",  # UDF12
+                "",  # UDF13
+                "",  # UDF14
+                "",  # UDF15
+                "",  # Is Gift Wrap
+                "",  # Gift Wrap Message
+                "",  # Address Type
+                file_record.buyer_name or "",  # Ship To Name
+                file_record.bill_address[:45] if file_record.ship_address else "",  # Ship Address 1
+                file_record.bill_address[45:90] if file_record.ship_address and len(file_record.ship_address) > 45 else "",  # Ship Address 2
+                "",  # Ship Address 3
+                "",  # Ship Address 4
+                "9873776819",  # Ship Phone1
+                "",  # Ship Phone2
+                "divya.wattal@hairdramacompany.com",  # Ship Email1
+                "",  # Ship Email2
+                file_record.ship_country if file_record.ship_country else "",  # Ship Country
+                file_record.ship_state if file_record.ship_state else "",  # Ship State
+                file_record.bill_city if file_record.bill_city else "",  # Ship City
+                file_record.bill_pincode if file_record.bill_pincode else "",  # Ship Pincode
+                "",  # Landmark
+                "",  # Latitude
+                "",  # Longitude
+                "",  # Geo Type
+                "",  # Geo Address
+                "",  # Geo Latitude
+                "",  # Geo Longitude
+                "",  # Bill Address Same as Ship Address Flag
+                file_record.ship_name or "",  # Bill To Name
+                file_record.ship_address[:45] if file_record.bill_address else "",  # Bill To Address 1
+                file_record.ship_address[45:90] if file_record.bill_address and len(file_record.bill_address) > 45 else "",  # Bill To Address 2
+                "",  # Bill Address 3
+                "",  # Bill Address 4
+                file_record.bill_phone if file_record.bill_phone else "7299032443",  # Bill To Phone1
+                file_record.bill_phone if file_record.bill_phone else "",  # Bill To Phone2
+                file_record.bill_email if file_record.bill_email else "mitva.shah@hairdramacompany.com",  # Bill To Email1
+                "",  # Bill To Email2
+                file_record.bill_country if file_record.bill_country else "India",  # Bill To Country
+                file_record.bill_state if file_record.bill_state else "",  # Bill To State
+                file_record.ship_city if file_record.ship_city else "",  # Bill To City
+                file_record.bill_pincode if file_record.bill_pincode else "",  # Bill To Pincode
+                "",  # Customer_TinNo
+                "",  # Identification ID
+                "",  # Identification Code
+                item.item_code if item.item_code else "",  # SKU
+                "",  # channelSkuCode
+                "",  # ChannelProductId
+                "",  # Alternate SKU Code
+                item.qty or 0,  # Order Qty is mandatory
+                "01",  # UOM
+                formatted_rate,  # Unit Cost
+                "",  # Tax Percentage
+                "",  # Discount Amount
+                "",  # Discount Percent
+                "",  # LotNo
+                "",  # UDF1
+                "",  # UDF2
+                "",  # UDF3
+                "",  # UDF4
+                "",  # UDF5
+                "",  # UDF6
+                "",  # UDF7
+                "",  # UDF8
+                "",  # UDF9
+                "",  # UDF10
+                "",  # IsPhysicalGiftcard
+                "",  # isGiftcard
+                "",  # Gift Card No
+                "",  # Gift Wrap Type
+                "",  # Gift Message
+                "",  # Bag Id
+                "",  # Distribution Type
+                "",  # SKU MRP
+                "",  # Order Line Tags
+                "",  # Order Tags
             ])
 
         # 5. Save and Upload

@@ -17,13 +17,14 @@ export class GateEntryPointService{
 
     }
 
-    public static getGateEntryPoPending(page: number, limit: number): CancelablePromise<any> {
+    public static getGateEntryPoPending(page: number, limit: number, search?: string): CancelablePromise<any> {
   return __request(OpenAPI, {
     method: "GET",
     url: "/procurement/gate-entry/list",
     query: {
       page,
       limit,
+      ...(search ? { search } : {}),
     },
     errors: {
       500: "Internal Server Error",
@@ -31,13 +32,14 @@ export class GateEntryPointService{
   });
 }
 
-public static getGateEntryByInvoiceUpload(page: number, limit: number): CancelablePromise<any> {
+public static getGateEntryByInvoiceUpload(page: number, limit: number, search?: string): CancelablePromise<any> {
   return __request(OpenAPI, {
     method: "GET",
     url: "/procurement/gate-entry/list/po-uploaded",
     query: {
       page,
       limit,
+      ...(search ? { search } : {}),
     },
     errors: {
       500: "Internal Server Error",
@@ -45,42 +47,43 @@ public static getGateEntryByInvoiceUpload(page: number, limit: number): Cancelab
   });
 }
 
-public static getGateEntryByQCPending(page: number, limit: number): CancelablePromise<any> {
+public static getGateEntryByQCPending(page: number, limit: number, search?: string): CancelablePromise<any> {
   return __request(OpenAPI, {
     method: "GET",
     url: "/procurement/gate-entry/list/qc-pending",
     query: {
       page,
       limit,
+      ...(search ? { search } : {}),
     },
     errors: {
       500: "Internal Server Error",
     },
   });
 }
-public static getGateEntryByChallanUpload(page:number,limit:number):CancelablePromise<any>{
-    return __request(OpenAPI,{
-      method:"GET",
-      url:"/procurement/gate-entry/list/challan-list",
-      query:{
+public static getGateEntryByChallanUpload(page: number, limit: number, search?: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/list/challan-list",
+      query: {
         page,
         limit,
-
+        ...(search ? { search } : {}),
       },
-      errors:{
-        500:"Internal Server Error",
-      }
-
-    })
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
 }
 
-public static getGateEntryByGrnUpload(page: number, limit: number): CancelablePromise<any> {
+public static getGateEntryByGrnUpload(page: number, limit: number, search?: string): CancelablePromise<any> {
   return __request(OpenAPI, {
     method: "GET",
     url: "/procurement/gate-entry/list/pb-uploaded",
     query: {
       page,
       limit,
+      ...(search ? { search } : {}),
     },
     errors: {
       500: "Internal Server Error",
@@ -88,13 +91,14 @@ public static getGateEntryByGrnUpload(page: number, limit: number): CancelablePr
   });
 }
 
-public static getGateEntryByClosed(page: number, limit: number): CancelablePromise<any> {
+public static getGateEntryByClosed(page: number, limit: number, search?: string): CancelablePromise<any> {
   return __request(OpenAPI, {
     method: "GET",
     url: "/procurement/gate-entry/list/process-closed",
     query: {
       page,
       limit,
+      ...(search ? { search } : {}),
     },
     errors: {
       500: "Internal Server Error",

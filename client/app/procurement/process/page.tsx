@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react"; // 🚀 Added Suspense
+import { useEffect, useState, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
@@ -28,6 +28,9 @@ function GateEntryProcessContent() {
   const [totalCount, setTotalCount] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
 
+  // 🔍 Global search state — lifted up so it drives API calls, not client-side filtering
+  const [searchText, setSearchText] = useState("");
+
   useEffect(() => {
     const tabFromUrl = searchParams.get("tab") as TabType;
     if (tabFromUrl && tabFromUrl !== activeTab) {
@@ -35,28 +38,29 @@ function GateEntryProcessContent() {
     }
   }, [searchParams]);
 
-  const loadGateEntries = async () => {
+  const loadGateEntries = useCallback(async () => {
     try {
       setIsLoading(true);
+      const search = searchText.trim() || undefined;
       let data;
       switch (activeTab) {
         case "pending":
-          data = await GateEntryPointService.getGateEntryPoPending(page, limit);
+          data = await GateEntryPointService.getGateEntryPoPending(page, limit, search);
           break;
         case "invoice-uploaded":
-          data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit);
+          data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit, search);
           break;
         case "QC Pending":
-          data = await GateEntryPointService.getGateEntryByQCPending(page, limit);
-          break;  
+          data = await GateEntryPointService.getGateEntryByQCPending(page, limit, search);
+          break;
         case "challan-uploaded":
-          data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit);
+          data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit, search);
           break;
         case "grn-uploaded":
-          data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit);
+          data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit, search);
           break;
         case "closed":
-          data = await GateEntryPointService.getGateEntryByClosed(page, limit);
+          data = await GateEntryPointService.getGateEntryByClosed(page, limit, search);
           break;
         default:
           data = { entries: [], total_pages: 1, total_count: 0 };
@@ -70,15 +74,22 @@ function GateEntryProcessContent() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [page, activeTab, searchText]);
 
+  // Re-fetch whenever page, tab, or search changes
   useEffect(() => {
     loadGateEntries();
-  }, [page, activeTab]);
+  }, [loadGateEntries]);
 
+  // Reset to page 1 when tab changes
   useEffect(() => {
     setPage(1);
   }, [activeTab]);
+
+  // Reset to page 1 when search text changes
+  useEffect(() => {
+    setPage(1);
+  }, [searchText]);
 
   return (
     <GateEntryList
@@ -91,6 +102,8 @@ function GateEntryProcessContent() {
       total_count={totalCount}
       activeTab={activeTab}
       setActiveTab={setActiveTab}
+      searchText={searchText}
+      setSearchText={setSearchText}
     />
   );
 }
