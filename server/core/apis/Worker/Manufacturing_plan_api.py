@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from flask import Blueprint, request
 from core import db
 from core.models.product.product import Product
@@ -22,9 +24,12 @@ from core.libs.one_drive import (
 )
 import re
 from uuid import uuid4
+import uuid
 from flask import make_response
 from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
 from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
+from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
+from core.models.Worker.ProductionTask import ProductionTask
 
 Manufacturing_Plan_Routes = Blueprint("ManufacturingPlanRoutes", __name__)
 
@@ -125,7 +130,6 @@ def list_plans(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 7, 4, 3])
 def get_plan_details(user_id, user_role):
-    """Retrieve details of a specific plan with daily batch tracking."""
     plan_id = request.args.get("id")
     if not plan_id:
         return APIResponse.respond({"error": "Plan ID is required"}, 400)
@@ -137,17 +141,20 @@ def get_plan_details(user_id, user_role):
 
         items_data = []
         for item in plan.items:
-            # 🚀 Calculate the sum of all Daily Batches created for this SKU in this Plan
-            # Using db.func.sum for efficiency
+            # 🚀 SUM of quantities already assigned to Daily Batches/Dispatches
+            # Replace 'DispatchManifest' with your daily batch table name if different
             already_batched = db.session.query(
-                db.func.sum(DailyProductionPlan.adjusted_batch_qty)
-            ).filter(
-                DailyProductionPlan.plan_id == plan.id,
-                DailyProductionPlan.product_id == item.sku_id
+                db.func.sum(DispatchManifest.planned_qty)
+            ).join(ProductionDispatch).filter(
+                ProductionDispatch.plan_id == plan.id,
+                DispatchManifest.product_id == item.sku_id
             ).scalar() or 0.0
 
-            # Calculate the remaining quantity available to be batched
+            # Calculate remaining
             remaining_to_batch = max(0, item.batch_adjusted_qty - already_batched)
+            
+            # 🚩 FLAG: Is it currently active in a daily batch?
+            is_active_daily = already_batched > 0
 
             items_data.append({
                 "id": item.id,
@@ -156,10 +163,11 @@ def get_plan_details(user_id, user_role):
                 "image_url": item.product.image_url,
                 "product_name": item.product.name,
                 "raw_qty": item.raw_qty_requested,
-                "adjusted_qty": item.batch_adjusted_qty, # Total Monthly Target
-                "already_batched": already_batched,      # Progress so far
-                "remaining_qty": remaining_to_batch,     # What's left to assign
+                "adjusted_qty": item.batch_adjusted_qty, 
+                "already_batched": already_batched,      
+                "remaining_qty": remaining_to_batch,     
                 "is_fully_assigned": remaining_to_batch <= 0,
+                "is_active_daily": is_active_daily, # New flag for UI indicator
                 "min_batch": item.product.min_batch_qty,
                 "remark": item.remark
             })
@@ -170,12 +178,11 @@ def get_plan_details(user_id, user_role):
             "month": plan.plan_month,
             "year": plan.plan_year,
             "status": plan.status,
-            "tally_plan_number": plan.tally_plan_number,
             "items": items_data
         }, 200)
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=e)
+        return HDCoError.server_error(rollback_db=False, error=str(e))
 
 
 
@@ -442,195 +449,371 @@ def get_mra_details(user_id, user_role, plan_id):
 
 
 # daily production batch APIs will go here, but I will implement them in the next phase after we finalize the MRA and plan details views.
+
+
 @Manufacturing_Plan_Routes.route("/create-daily-production-batch", methods=["POST"])
 @check_jwt
 @role_required([1, 2, 3, 4, 7])
-def create_daily_production_batch(user_id, user_role):
+def create_production_dispatch(user_id, user_role):
     try:
         data = request.get_json()
         plan_id = data.get("plan_id")
-        items_to_process = data.get("items", [])
+        # 🚀 NEW: Get the custom name from the user
+        custom_plan_name = data.get("daily_plan_name") 
+        items_to_process = data.get("items", []) # List of {sku_id, batch_qty}
 
         if not plan_id or not items_to_process:
             return APIResponse.respond({"error": "Missing Plan ID or Items list"}, 400)
 
-        created_batches = []
-        skipped_items = []
+        # Generate Dispatch Number
+        current_time = helpers.get_ist_now()
+        date_str = datetime.now().strftime('%Y%m%d') if isinstance(current_time, str) else current_time.strftime('%Y%m%d')
+        dispatch_no = f"DISP-{date_str}-{str(uuid.uuid4())[:4].upper()}"
+        
+        # 1. Create the Main Dispatch Folder (Level 1)
+        new_dispatch = ProductionDispatch(
+            plan_id=plan_id,
+            dispatch_no=dispatch_no,
+            # 🚀 SAVE: The custom name provided by the user
+            daily_plan_name=custom_plan_name, 
+            status='draft',
+            created_by=user_id
+        )
+        db.session.add(new_dispatch)
+        db.session.flush() 
 
+        processed_count = 0
+
+        # 2. Loop through selected SKUs (Level 2)
         for item in items_to_process:
             sku_id = item.get("sku_id")
-            batch_qty = item.get("batch_qty")
+            # 🚀 USER INPUT: This is the manual qty the user entered in the UI
+            batch_qty = float(item.get("batch_qty", 0))
 
-            if not sku_id or not batch_qty:
+            if not sku_id or batch_qty <= 0:
                 continue
 
-            # 1. Fetch Monthly Item
+            # Fetch the Monthly Plan Item to verify target and get recipe divisor
             monthly_item = ManufacturingPlanItem.query.filter_by(
                 plan_id=plan_id, sku_id=sku_id
             ).first()
 
             if not monthly_item:
-                skipped_items.append(f"SKU {sku_id} not in monthly plan")
                 continue
 
-            # 2. Check already batched qty
-            already_batched = db.session.query(
-                db.func.sum(DailyProductionPlan.adjusted_batch_qty)
-            ).filter_by(plan_id=plan_id, product_id=sku_id).scalar() or 0.0
+            # Create the Manifest Item
+            manifest_item = DispatchManifest(
+                dispatch_id=new_dispatch.id,
+                product_id=sku_id,
+                planned_qty=batch_qty, # Saving the manual user qty
+                status='pending'
+              )
+            db.session.add(manifest_item)
+            db.session.flush() 
 
-            remaining_qty = monthly_item.batch_adjusted_qty - already_batched
-
-            if remaining_qty <= 0 or batch_qty > remaining_qty:
-                skipped_items.append(f"SKU {sku_id} exceeds plan (Rem: {remaining_qty})")
-                continue
-
-            # 3. Pull the 'Recipe' from MRA table
-            # 🚀 CRITICAL: Check if this returns data in your console
+            # 3. Create Material Issue Lines from MRA (Level 3)
             mra_requirements = ManufacturingPlanMRA.query.filter_by(
                 plan_id=plan_id, parent_product_id=sku_id
             ).all()
 
-            if not mra_requirements:
-                print(f"FAILED: No MRA lines found for SKU {sku_id} in Plan {plan_id}")
-                skipped_items.append(f"SKU {sku_id} has no MRA data")
-                continue # If no recipe exists, we cannot issue materials!
-
-            # 4. Create the Daily Production Plan
-            new_daily_batch = DailyProductionPlan(
-                plan_id=plan_id,
-                product_id=sku_id,
-                adjusted_batch_qty=batch_qty,
-                status='pending',
-                created_by=user_id
-            )
-            db.session.add(new_daily_batch)
-            db.session.flush() 
-
-            # 5. Create Issue Notes
             for mra in mra_requirements:
-                # Calculate ratio based on monthly target
-                # (MRA Req / Monthly Target) * Daily Batch
+                # 📐 MATH: (Total MRA Qty / Total Monthly Plan Qty) * Manual Batch Qty
                 divisor = monthly_item.batch_adjusted_qty if monthly_item.batch_adjusted_qty > 0 else 1
-                unit_requirement = mra.required_qty / divisor
-                daily_requirement = unit_requirement * batch_qty
+                theoretical_qty = (mra.required_qty / divisor) * batch_qty
 
-                issue_note = RawMaterialIssueNote(
-                    batch_id=new_daily_batch.id,
-                    plan_id=plan_id,
+                issue_line = MaterialIssueLine(
+                    manifest_id=manifest_item.id,
                     parent_id=sku_id,
                     component_id=mra.component_id,
-                    required_qty=daily_requirement,
+                    theoretical_req_qty=theoretical_qty,
                     issued_qty=0.0,
-                    added_by=None # Set later by Allocator
+                    returned_qty=0.0,
+                    line_status='allocated'
                 )
-                db.session.add(issue_note)
+                db.session.add(issue_line)
             
-            created_batches.append(new_daily_batch.id)
+            processed_count += 1
 
-        if not created_batches:
-            return APIResponse.respond({
-                "error": "No batches created. Check MRA data availability.",
-                "details": skipped_items
-            }, 400)
+        if processed_count == 0:
+            db.session.rollback()
+            return APIResponse.respond({"error": "No valid items with quantities were processed"}, 400)
 
         db.session.commit()
         return APIResponse.respond({
-            "message": f"Created {len(created_batches)} batches",
-            "batch_ids": created_batches,
-            "skipped": skipped_items
+            "message": f"Dispatch {dispatch_no} created successfully.",
+            "dispatch_id": new_dispatch.id
         }, 201)
 
     except Exception as e:
         db.session.rollback()
-        print(f"ERROR: {str(e)}")
-        return HDCoError.server_error(rollback_db=True, error=e)
+        return HDCoError.server_error(error=str(e))
 
 
-
-@Manufacturing_Plan_Routes.route("/list-daily-batches", methods=["GET"])
+@Manufacturing_Plan_Routes.route("/list-production-dispatches", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 4, 7])
-def list_daily_batches(user_id, user_role):
+def list_production_dispatches(user_id, user_role):
     try:
-        # We fetch batches that are not yet 'completed'
-        batches = DailyProductionPlan.query.filter(
-            DailyProductionPlan.status != 'completed'
-        ).order_by(DailyProductionPlan.created_at.desc()).all()
+        # Fetching all dispatch folders that aren't closed yet
+        dispatches = ProductionDispatch.query.filter(
+            ProductionDispatch.status != 'closed'
+        ).order_by(ProductionDispatch.created_at.desc()).all()
 
+        results = []
+        for d in dispatches:
+            # We calculate a quick summary for the UI card
+            sku_count = len(d.manifest_items)
+            
+            # Extracting a few images for the "Avatar Pile" in your UI
+            preview_images = [m.product.image_url for m in d.manifest_items[:3]]
+
+            results.append({
+                "id": d.id,
+                "dispatch_no": d.dispatch_no,
+                "plan_id": d.plan_id,
+                "plan_name": d.plan.plan_name if d.plan else "N/A",
+                "status": d.status,
+                "sku_count": sku_count,
+                "preview_images": preview_images,
+                "created_at": d.created_at.strftime("%Y-%m-%d %H:%M") if hasattr(d.created_at, 'strftime') else d.created_at
+            })
+            
+        return APIResponse.respond(results, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=str(e))
+    
+
+@Manufacturing_Plan_Routes.route("/get-dispatch-details/<int:dispatch_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_dispatch_details(user_id, user_role, dispatch_id):
+    try:
+        # 1. Fetch the Top-Level Dispatch (The Folder)
+        dispatch = db.session.get(ProductionDispatch, dispatch_id)
+        if not dispatch:
+            return APIResponse.respond({"error": "Dispatch folder not found"}, 404)
+
+        # 2. Fetch all SKUs (Manifest Items) in this dispatch
+        manifests = DispatchManifest.query.filter_by(dispatch_id=dispatch_id).all()
+        print(f"Found {len(manifests)} manifest items for Dispatch ID {dispatch_id}")
+        
+        sku_list = []
+        for sku in manifests:
+            # --- Safety Check for Product ---
+            if not sku.product:
+                print(f"CRITICAL: Manifest ID {sku.id} points to missing Product ID {sku.product_id}")
+                continue # Skip or handle orphaned manifest records
+
+            # 3. Fetch Material Lines for each SKU (Level 3)
+            material_lines = []
+            for line in sku.material_lines:
+                # 🚀 SAFETY CHECK: Prevent 'NoneType' has no attribute 'sku'
+                if line.component:
+                    c_sku = line.component.sku
+                    c_name = line.component.name
+                    c_img = line.component.image_url
+                    c_uom = line.component.unit_of_measure or "Nos"
+                else:
+                    # Fallback data so the UI doesn't break
+                    c_sku = "MISSING"
+                    c_name = f"Unknown Component (ID: {line.component_id})"
+                    c_img = None
+                    c_uom = "Nos"
+
+                required = line.theoretical_req_qty or 0
+                issued = line.issued_qty or 0
+                returned = line.returned_qty or 0
+                
+                # 🧮 Calculations
+                actual_consumption = issued - returned
+                variance = actual_consumption - required    
+
+                material_lines.append({
+                    "line_id": line.id,
+                    "component_sku": c_sku,
+                    "component_name": c_name,
+                    "component_image": c_img,
+                    "required": required,
+                    "issued": issued,
+                    "returned": returned,
+                    "actual_consumption": actual_consumption,
+                    "variance": variance,
+                    "uom": c_uom,
+                    "status": line.line_status
+                })
+
+            sku_list.append({
+                "manifest_id": sku.id,
+                "dispatch_id": dispatch_id,
+                "product_name": sku.product.name,
+                "product_sku": sku.product.sku,
+                "product_image": sku.product.image_url,
+                "planned_qty": sku.planned_qty,
+                "status": sku.status,
+                "materials": material_lines 
+            })
+
+        return APIResponse.respond({
+            "dispatch_info": {
+                "id": dispatch.id,
+                "dispatch_no": dispatch.dispatch_no,
+                "status": dispatch.status,
+                "plan_name": dispatch.plan.plan_name if dispatch.plan else "N/A",
+                "created_at": dispatch.created_at.strftime("%Y-%m-%d %H:%M") if dispatch.created_at else None
+            },
+            "manifest_items": sku_list
+        }, 200)
+
+    except Exception as e:
+        # Logging the exact line and error for faster debugging
+        import traceback
+        print(f"DATABASE ERROR at get_dispatch_details: {str(e)}")
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+    
+
+
+@Manufacturing_Plan_Routes.route("/update-material-allocation", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def update_material_allocation(user_id, user_role):
+    data = request.get_json()
+    manifest_id = data.get("manifest_id")
+    allocations = data.get("allocations", [])
+
+    if not manifest_id or not allocations:
+        return APIResponse.respond({"error": "Manifest ID and allocations are required"}, 400)
+
+    try:
+        # 1. Update each material line
+        for entry in allocations:
+            line_id = entry.get("line_id")
+            issued_val = entry.get("issued_qty")
+            returned_val = entry.get("returned_qty")
+
+            line = db.session.get(MaterialIssueLine, line_id)
+            if line:
+                # Update Issued Qty if provided in the payload
+                if issued_val is not None:
+                    line.issued_qty = issued_val
+                
+                # Update Returned Qty if provided in the payload
+                if returned_val is not None:
+                    line.returned_qty = returned_val
+                
+                # Logic: If any material is issued, mark line as 'active' or 'partial'
+                line.line_status = 'issued' if line.issued_qty > 0 else 'pending'
+
+        # 2. Check if the entire Manifest should change status
+        manifest = db.session.get(DispatchManifest, manifest_id)
+        if manifest:
+            # If all materials are handled, you might mark it as 'in_production'
+            manifest.status = 'in_production'
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Inventory allocation updated successfully"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e))
+
+
+
+@Manufacturing_Plan_Routes.route("/get-plan-batches/<int:plan_id>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_plan_batches(user_id, user_role, plan_id):
+    try:
+        # Fetch dispatches linked to this plan
+        batches = ProductionDispatch.query.filter_by(plan_id=plan_id).order_by(ProductionDispatch.created_at.desc()).all()
+        
         results = []
         for b in batches:
             results.append({
                 "id": b.id,
-                "plan_id": b.plan_id,
-                "plan_name": b.plan.plan_name if b.plan else "N/A",
-                "sku_code": b.product.sku,
-                "product_name": b.product.name,
-                "image_url": b.product.image_url,
-                "batch_qty": b.adjusted_batch_qty,
+                "dispatch_no": b.dispatch_no,
+                "daily_plan_name": b.daily_plan_name or "Unnamed Batch",
                 "status": b.status,
+                "sku_count": len(b.manifest_items),
                 "created_at": b.created_at.strftime("%Y-%m-%d %H:%M")
             })
+            
         return APIResponse.respond(results, 200)
     except Exception as e:
-        return HDCoError.server_error(error=e)
-    
+        return HDCoError.server_error(error=str(e))
 
 
-@Manufacturing_Plan_Routes.route("/get-batch-issue-notes/<int:batch_id>", methods=["GET"], strict_slashes=False)
+
+@Manufacturing_Plan_Routes.route("/get-batch-skus-for-allocation", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 3, 4, 7])
-def get_batch_issue_notes(user_id, user_role, batch_id):
+@role_required([1, 2, 7])
+def get_batch_skus_for_allocation(user_id, user_role):
     try:
-        batch = db.session.get(DailyProductionPlan, batch_id)
-        if not batch:
-            return APIResponse.respond({"error": "Batch not found"}, 404)
+        # 1. Fetch active manifest items (Daily Batches)
+        # We join with Product to get the stock details
+        active_manifests = DispatchManifest.query.join(ProductionDispatch).filter(
+            ProductionDispatch.status != 'closed'
+        ).order_by(ProductionDispatch.created_at.desc()).all()
 
-        # 🚀 CHANGE: Use LEFT OUTER JOIN (.outerjoin) 
-        # This ensures that even if MRA data is missing, we still see the material notes
-        query = db.session.query(
-            RawMaterialIssueNote,
-            ManufacturingPlanMRA.explode_level,
-            ManufacturingPlanMRA.group_name
-        ).outerjoin(
-            ManufacturingPlanMRA,
-            db.and_(
-                RawMaterialIssueNote.plan_id == ManufacturingPlanMRA.plan_id,
-                RawMaterialIssueNote.parent_id == ManufacturingPlanMRA.parent_product_id,
-                RawMaterialIssueNote.component_id == ManufacturingPlanMRA.component_id
-            )
-        ).filter(RawMaterialIssueNote.batch_id == batch_id).all()
+        grouped_data = {}
 
-        if not query:
-            # If this still fails, it means RawMaterialIssueNote table itself is empty for this batch_id
-            return APIResponse.respond({"message": "No issue notes found in DB for this batch"}, 404)
+        for m in active_manifests:
+            sku_code = m.product.sku
+            sku_id = m.product_id
 
-        component_list = []
-        for note, level, group in query:
-            component_list.append({
-                "note_id": note.id,
-                "sku": note.component.sku,
-                "name": note.component.name,
-                "image": note.component.image_url,
-                "level": level or "N/A", # Handle nulls from outer join
-                "group": group or "Raw Material", 
-                "required_qty": note.required_qty,
-                "issued_qty": note.issued_qty,
-                "returned_qty": note.returned_qty,
-                "uom": note.component.unit_of_measure or "Nos"
+            # Initialize SKU group if not present
+            if sku_code not in grouped_data:
+                # Calculate TOTAL actually assigned to karigars for this SKU (Production only)
+                total_assigned_to_karigars = db.session.query(
+                    db.func.sum(ProductionTask.assigned_qty)
+                ).filter(
+                    ProductionTask.sku_id == sku_id,
+                    ProductionTask.work_type == 'production',
+                    ProductionTask.ticket_id == None
+                ).scalar() or 0
+
+                grouped_data[sku_code] = {
+                    "sku_id": sku_id,
+                    "sku_code": sku_code,
+                    "product_name": m.product.name,
+                    "image_url": m.product.image_url,
+                    "total_planned": 0,
+                    "total_completed": 0, # Total produced across all batches
+                    "total_assigned": total_assigned_to_karigars,
+                    "current_stock": m.product.available_stock or 0, # Real-time stock from Product table
+                    "batches": []
+                }
+            
+            # Batch-specific progress
+            # 'produced_qty' is what's actually finished in this batch
+            grouped_data[sku_code]["total_planned"] += m.planned_qty
+            grouped_data[sku_code]["total_completed"] += m.produced_qty or 0
+            
+            grouped_data[sku_code]["batches"].append({
+                "manifest_id": m.id,
+                "dispatch_no": m.dispatch_header.dispatch_no,
+                "daily_plan_name": m.dispatch_header.daily_plan_name,
+                "created_at": m.dispatch_header.created_at.strftime("%d-%m-%Y") if m.dispatch_header.created_at else "N/A",
+                "planned_qty": m.planned_qty,
+                "completed_qty": m.produced_qty or 0,
+                "remaining_to_assign": max(0, m.planned_qty - (m.produced_qty or 0)) # Logic for the cell badge
             })
 
-        return APIResponse.respond({
-            "batch_info": {
-                "id": batch.id,
-                "parent_sku": batch.product.sku,
-                "parent_name": batch.product.name,
-                "parent_image": batch.product.image_url,
-                "target_qty": batch.adjusted_batch_qty,
-                "status": batch.status
-            },
-            "components": component_list
-        }, 200)
+        # 3. Filter out SKUs where all work is done
+        final_results = []
+        for sku_code, data in grouped_data.items():
+            # Total remaining across all active batches for this SKU
+            data["total_remaining"] = max(0, data["total_planned"] - data["total_completed"])
+            
+            if data["total_remaining"] > 0:
+                final_results.append(data)
+
+        return APIResponse.respond(final_results, 200)
+
     except Exception as e:
-        print(f"DB Error: {str(e)}") # Check your terminal for this!
-        return HDCoError.server_error(error=e)
+        import traceback
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
 

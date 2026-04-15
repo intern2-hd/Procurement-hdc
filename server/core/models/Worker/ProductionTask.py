@@ -16,6 +16,8 @@ class ProductionTask(db.Model):
     assigned_qty = db.Column(db.Integer, nullable=False)
     completed_qty = db.Column(db.Integer, default=0)
 
+    test_column = db.Column(db.String(100), nullable=True) # For testing purposes, can be removed later
+
     status = db.Column(db.String(50), default="assigned")
     # assigned / in_progress / completed
 
