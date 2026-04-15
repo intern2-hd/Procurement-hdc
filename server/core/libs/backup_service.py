@@ -137,6 +137,7 @@ def run_backup():
         "supabase_auth_admin",
         "supabase_etl_admin",
         "supabase_functions_admin",
+        "supabase_privileged_role",
         "supabase_read_only_user",
         "supabase_realtime_admin",
         "supabase_replication_admin",
@@ -472,15 +473,30 @@ def restore_from_onedrive():
                 db_url,
                 "--file",
                 local_path,
-                "--single-transaction",
-                "-v",
-                "ON_ERROR_STOP=1",
                 "-a",
             ]
 
-            result = subprocess.run(command, check=True, capture_output=True, text=True)
-            logging.info(f"Successfully restored {filename}.")
-            logging.debug(f"psql stdout: {result.stdout}")
+            if filename == "roles.sql":
+                # For roles, we don't use single-transaction and don't stop on error
+                # because some roles might already exist in the target environment.
+                command.extend(["-v", "ON_ERROR_STOP=0"])
+                result = subprocess.run(
+                    command, check=False, capture_output=True, text=True
+                )
+                logging.info(
+                    f"Executed restore for: {filename}. Exit code: {result.returncode}"
+                )
+                if result.returncode != 0:
+                    logging.warning(
+                        f"Some errors occurred during roles restore (expected if roles already exist): {result.stderr}"
+                    )
+            else:
+                command.extend(["--single-transaction", "-v", "ON_ERROR_STOP=1"])
+                result = subprocess.run(
+                    command, check=True, capture_output=True, text=True
+                )
+                logging.info(f"Successfully restored {filename}.")
+                logging.debug(f"psql stdout: {result.stdout}")
 
     except subprocess.CalledProcessError as e:
         error_message = f"Error during restore of {filename}: {e.stderr}"
