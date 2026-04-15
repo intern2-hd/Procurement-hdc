@@ -34,6 +34,9 @@ from core.libs.helpers import safe_filename
 import os
 
 from uuid import uuid4
+import os
+import io
+import pandas as pd
 
 product_resources = Blueprint("product_resources", __name__)
 
@@ -459,6 +462,95 @@ def list_products(user_id, user_role):
         HDCoError.server_error(rollback_db=False, error=e)
         return APIResponse.respond({"message": "Internal Server Error"}, 500)
 
+
+@product_resources.route("/bulk-update-bins", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7])
+def bulk_update_bins(user_id, user_role):
+    file = request.files.get("file")
+    if not file:
+        return APIResponse.respond({"message": "File not found"}, 400)
+
+    # Validating file type
+    if not (file.filename.endswith('.xlsx') or file.filename.endswith('.xls') or file.filename.endswith('.csv')):
+        return APIResponse.respond({"message": "Only Excel or CSV files allowed"}, 400)
+
+    try:
+        # --- 1. PROCESSING THE EXCEL DATA ---
+        # We read it into a buffer first so we don't interfere with the file save
+        file_content = file.read()
+        in_memory_file = io.BytesIO(file_content)
+        
+        if file.filename.endswith('.csv'):
+            df = pd.read_csv(in_memory_file)
+        else:
+            df = pd.read_excel(in_memory_file, engine='openpyxl')
+
+        # Clean column names
+        df.columns = [str(c).lower().strip() for c in df.columns]
+        
+        sku_col = next((c for c in df.columns if c in ['rm_sku', 'sku_code', 'sku']), None)
+        bin_col = next((c for c in df.columns if c in ['bin', 'rm_bin']), None)
+
+        if not sku_col or not bin_col:
+            return APIResponse.respond({"message": "Required columns missing: [sku] and [bin]"}, 400)
+
+        updated_count = 0
+        skipped_skus = []
+
+        for _, row in df.iterrows():
+            sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
+            bin_val = str(row[bin_col]).strip() if pd.notna(row[bin_col]) else None
+
+            if not sku_val or sku_val.lower() == 'nan':
+                continue
+
+            product = Product.query.filter_by(sku=sku_val).first()
+            if product:
+                product.rm_bin = bin_val
+                product.updated_by = user_id
+                updated_count += 1
+            else:
+                skipped_skus.append(sku_val)
+
+        # Commit DB changes
+        db.session.commit()
+
+        # --- 2. UPLOADING TO ONEDRIVE (Optional, for History) ---
+        # Reset file pointer to beginning for saving
+        # file.stream.seek(0) 
+        # (Since we used file.read(), we use file_content to save)
+        
+        token = get_token()
+        folder_id = ensure_multi_folder(token, "bulk_updates", "bin_locations")
+
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        
+        unique_name = f"bin-update-{uuid4().hex}-{file.filename}"
+        temp_path = os.path.join(temp_dir, unique_name)
+        
+        with open(temp_path, "wb") as f:
+            f.write(file_content)
+
+        upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=unique_name,
+        )
+        os.remove(temp_path)
+
+        return APIResponse.respond({
+            "message": f"Successfully updated {updated_count} bins.",
+            "updated_count": updated_count,
+            "skipped_skus": skipped_skus
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+        
 
 @product_resources.route("/import", methods=["POST"], strict_slashes=False)
 @check_jwt

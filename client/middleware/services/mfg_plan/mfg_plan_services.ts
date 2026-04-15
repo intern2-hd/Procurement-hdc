@@ -170,7 +170,7 @@ public static updatePlanItems(
      public static DailyBatchList(): CancelablePromise<Array<any>> {
         return __request(OpenAPI, {
             method: "GET",
-            url: "/worker/manufacturing-plan/list-daily-batches",
+            url: "/worker/manufacturing-plan/list-production-dispatches",
             errors: {
                 500: "Internal Server Error",
             },
@@ -213,6 +213,62 @@ public static getBatchMaterialDetails(batchId: number): CancelablePromise<{
     });
 }
 
+
+// --- LEVEL 2 & 3: DRILL DOWN ---
+/**
+ * Fetches the specific SKUs and their nested Raw Material requirements 
+ * for a given Dispatch ID.
+ */
+public static getDispatchDetails(dispatchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/get-dispatch-details/${dispatchId}`,
+        errors: {
+            404: "Dispatch folder or manifest data not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static updateMaterialAllocation(payload: {
+    manifest_id: number;
+    allocations: Array<{
+        line_id: number;
+        issued_qty?: number;
+        returned_qty?: number;
+    }>;
+}): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: "/worker/manufacturing-plan/update-material-allocation",
+        body: payload,
+    });
+}
+
+public static getPlanBatches(planId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/get-plan-batches/${planId}`,
+        errors: {
+            404: "Manufacturing Plan or batches not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static getBatchSkusForAllocation(): CancelablePromise<any> {
+    return __request(OpenAPI,{
+        method: "GET",
+        url: "/worker/manufacturing-plan/get-batch-skus-for-allocation",
+        errors: {
+            500: "Internal Server Error",
+            404: "No batch SKUs found for allocation",
+            
+        },
+
+
+    })
+}
   
   
 }

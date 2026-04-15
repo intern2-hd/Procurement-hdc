@@ -1,68 +1,76 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { FolderKanban, ChevronRight, Layers, ArrowLeft } from "lucide-react";
+import { 
+  FolderKanban, 
+  ChevronRight, 
+  Layers, 
+  ArrowLeft, 
+  Clock, 
+  RefreshCcw,
+  Search,
+  LayoutGrid
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-// 🚀 Verify this path is correct - you might be importing the Detail Panel instead of the List!
-import RawIssueAllocatorList from "../MFG_components/RawMaterialDetailPanel"; 
+import { Input } from "@/components/ui/input";
+import DispatchManifestManager from "../MFG_components/DispatchManifestManager"; 
 
 export default function RmAllocatorPage() {
-  const [selectedPlan, setSelectedPlan] = useState<any>(null);
+  const [selectedDispatch, setSelectedDispatch] = useState<any>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const { data: batchRes, isLoading, refetch } = useQuery({
-    queryKey: ["daily-batch-allocation"],
+  // 🛰️ LEVEL 1: Fetching the high-level Dispatch Folders
+  const { data: dispatchRes, isLoading, isRefetching, refetch } = useQuery({
+    queryKey: ["production-dispatches"],
     queryFn: () => ManufacturingPlanService.DailyBatchList(),
   });
 
-  // 🛠️ DEBUG 1: Check the raw API response
-  console.log("DEBUG 1: Raw API Response:", batchRes);
+  // Extract data correctly from API wrapper
+  const dispatches = Array.isArray(dispatchRes) ? dispatchRes : dispatchRes?.data || [];
 
-  const allBatches = useMemo(() => {
-    const data = Array.isArray(batchRes) ? batchRes : batchRes?.data || [];
-    console.log("DEBUG 2: Extracted Batches Array:", data);
-    return data;
-  }, [batchRes]);
+  // Local filtering for search
+  const filteredDispatches = dispatches.filter((d: any) => 
+    d.dispatch_no.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    d.plan_name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
 
-  // 📂 Logic: Grouping data into Plan Cards
-  const plans = useMemo(() => {
-    const planGroups = allBatches.reduce((acc: any, batch: any) => {
-      const key = batch.plan_id;
-      if (!acc[key]) {
-        acc[key] = {
-          id: batch.plan_id,
-          name: batch.plan_name || `Plan #${batch.plan_id}`,
-          batchCount: 0,
-          items: []
-        };
-      }
-      acc[key].batchCount += 1;
-      acc[key].items.push(batch);
-      return acc;
-    }, {});
-    
-    const result = Object.values(planGroups);
-    console.log("DEBUG 3: Final Grouped Plans:", result);
-    return result;
-  }, [allBatches]);
+  if (isLoading) return (
+    <div className="h-screen flex flex-col items-center justify-center space-y-4 bg-slate-50">
+      <div className="h-12 w-12 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+      <p className="font-black text-slate-400 uppercase tracking-widest animate-pulse">Initializing Repository...</p>
+    </div>
+  );
 
-  if (isLoading) return <div className="p-20 text-center font-bold">Loading Material Room...</div>;
-
-  // 🛠️ DEBUG 4: Check what happens when a plan is selected
-  if (selectedPlan) {
-    console.log("DEBUG 4: Rendering List for Plan:", selectedPlan.name, "with items:", selectedPlan.items);
+  // 📂 VIEW 2 & 3: Swap UI when a folder is selected
+  if (selectedDispatch) {
     return (
-      <div className="p-8 space-y-6">
-        <Button variant="ghost" onClick={() => setSelectedPlan(null)} className="gap-2 text-slate-500">
-           <ArrowLeft size={16} /> Back to Plan Folders
-        </Button>
-        {/* Pass the items belonging ONLY to this plan */}
-        <RawIssueAllocatorList 
-            planName={selectedPlan.name} 
-            batches={selectedPlan.items} 
+      <div className="min-h-screen bg-[#F8FAFC] p-10 space-y-10 animate-in fade-in zoom-in-95 duration-300">
+        <header className="flex items-center justify-between bg-white p-5 rounded-[2.5rem] border shadow-sm">
+           <Button 
+              variant="ghost" 
+              onClick={() => setSelectedDispatch(null)} 
+              className="gap-2 text-slate-500 hover:bg-slate-100 rounded-2xl px-6 font-bold"
+            >
+               <ArrowLeft size={18} /> Exit Folder
+            </Button>
+            <div className="flex items-center gap-4">
+               <Badge className="bg-indigo-600 uppercase font-mono tracking-tighter px-4 py-1.5 rounded-full text-[10px]">
+                  {selectedDispatch.id}
+               </Badge>
+               <h2 className="font-black text-slate-800 uppercase italic tracking-tight text-lg">
+                  {selectedDispatch.plan_name}
+               </h2>
+            </div>
+            <div className="w-[120px]" />
+        </header>
+        
+        <DispatchManifestManager 
+            dispatchId={selectedDispatch.id} 
+            dispatchNo={selectedDispatch.dispatch_no}
             onRefresh={refetch} 
         />
       </div>
@@ -70,59 +78,97 @@ export default function RmAllocatorPage() {
   }
 
   return (
-    <div className="p-8 max-w-[1400px] mx-auto space-y-8">
-      <div className="space-y-1">
-        <h1 className="text-3xl font-black tracking-tighter text-slate-900 uppercase italic">
-          Material Room
-        </h1>
-        <p className="text-slate-500 font-medium">Select a production plan folder to view daily batches.</p>
+    <div className="p-8 max-w-[1600px] mx-auto space-y-10 min-h-screen bg-slate-50/30">
+      {/* 🏙️ HEADER SECTION */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 border-b pb-10">
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-indigo-600 font-bold text-xs uppercase tracking-[0.3em]">
+            <Clock size={14} />
+            <span>Inventory Command Center</span>
+          </div>
+          <h1 className="text-6xl font-black tracking-tighter text-slate-900 uppercase italic leading-none">
+            Material Room
+          </h1>
+        </div>
+        
+        <div className="flex flex-col sm:flex-row items-center gap-4">
+            <div className="relative w-full sm:w-80">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                <Input 
+                    placeholder="Search Manifests..." 
+                    className="pl-12 h-14 rounded-2xl border-none shadow-sm bg-white font-bold"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                />
+            </div>
+            <Button 
+                onClick={() => refetch()} 
+                disabled={isRefetching}
+                className="rounded-2xl h-14 px-8 bg-slate-900 hover:bg-indigo-600 text-white font-black transition-all shadow-lg active:scale-95"
+            >
+                <RefreshCcw className={`mr-2 h-4 w-4 ${isRefetching ? 'animate-spin' : ''}`} />
+                {isRefetching ? "Syncing..." : "Sync DB"}
+            </Button>
+        </div>
       </div>
 
-      {plans.length === 0 ? (
-        <div className="p-20 border-2 border-dashed rounded-[2.5rem] text-center text-slate-400 font-bold">
-            No daily batches found in the system.
+      {/* 🗄️ DISPATCH REPOSITORY GRID */}
+      {filteredDispatches.length === 0 ? (
+        <div className="p-40 border-4 border-dashed rounded-[4rem] text-center space-y-6 bg-white/40">
+            <LayoutGrid className="mx-auto h-20 w-20 text-slate-200" />
+            <p className="text-slate-400 font-black uppercase tracking-widest text-lg">No Manifests Found</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {plans.map((plan: any) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-8">
+          {filteredDispatches.map((dispatch: any) => (
             <Card 
-              key={plan.id}
-              onClick={() => setSelectedPlan(plan)}
-              className="group relative cursor-pointer overflow-hidden border-2 border-slate-100 rounded-[2.5rem] bg-white transition-all hover:border-indigo-500 hover:shadow-2xl"
+              key={dispatch.id}
+              onClick={() => setSelectedDispatch(dispatch)}
+              className="group relative cursor-pointer overflow-hidden border-2 border-slate-100 rounded-[3.5rem] bg-white transition-all duration-500 hover:border-indigo-500 hover:shadow-2xl hover:-translate-y-3"
             >
               <CardContent className="p-8">
-                <div className="flex justify-between items-start mb-10">
-                  <div className="h-14 w-14 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 transition-colors group-hover:bg-indigo-600 group-hover:text-white">
-                    <FolderKanban size={28} />
+                <div className="flex justify-between items-start mb-14">
+                  <div className={`h-16 w-16 rounded-[1.8rem] flex items-center justify-center transition-all duration-500 
+                    ${dispatch.status === 'draft' ? 'bg-amber-50 text-amber-600' : 'bg-indigo-50 text-indigo-600'} 
+                    group-hover:bg-indigo-600 group-hover:text-white group-hover:rotate-12 shadow-sm`}>
+                    <FolderKanban size={32} />
                   </div>
-                  <Badge className="bg-slate-100 text-slate-500 border-none font-bold">
-                    ID: {plan.id}
+                  <Badge className={`uppercase text-[9px] font-black px-4 py-1.5 rounded-full border-none shadow-sm
+                    ${dispatch.status === 'draft' ? 'bg-amber-500 text-white' : 'bg-blue-600 text-white'}`}>
+                    {dispatch.status}
                   </Badge>
                 </div>
 
-                <div className="space-y-1">
-                  <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight truncate">
-                    {plan.name}
+                <div className="space-y-3">
+                  <span className="text-[15px] font-black text-indigo-500 uppercase tracking-[0.25em] font-mono">
+                    {dispatch.id}
+                  </span>
+                  <h3 className="text-2xl font-black text-slate-800 uppercase tracking-tighter  leading-tight group-hover:text-indigo-600 transition-colors">
+                    {dispatch.plan_name}
                   </h3>
-                  <div className="flex items-center gap-2 text-slate-400 font-bold text-[10px] uppercase tracking-widest">
-                    <Layers size={12} />
-                    <span>{plan.batchCount} Production Batches</span>
+                  <div className="flex items-center gap-2 text-slate-400 font-bold text-[10px] uppercase tracking-widest mt-4">
+                    <Layers size={14} className="text-indigo-400" />
+                    <span>{dispatch.sku_count} SKUs Manifested</span>
                   </div>
                 </div>
 
-                <div className="mt-8 pt-6 border-t border-slate-50 flex items-center justify-between">
+                <div className="mt-10 pt-8 border-t border-slate-50 flex items-center justify-between">
                    <div className="flex -space-x-3">
-                      {plan.items.slice(0, 3).map((item: any, idx: number) => (
-                          <div key={idx} className="h-8 w-8 rounded-full border-2 border-white bg-slate-100 overflow-hidden shadow-sm">
-                              <img src={item.image_url} alt="" className="object-cover h-full w-full" />
+                      {dispatch.preview_images?.map((img: string, idx: number) => (
+                          <div key={idx} className="h-11 w-11 rounded-full border-4 border-white bg-slate-100 overflow-hidden shadow-md transition-transform group-hover:scale-110" style={{ zIndex: 10 - idx }}>
+                              <img src={img} alt="" className="object-cover h-full w-full" />
                           </div>
                       ))}
                    </div>
-                   <div className="h-10 w-10 rounded-full bg-slate-50 flex items-center justify-center group-hover:bg-indigo-600 group-hover:text-white transition-all">
-                      <ChevronRight size={18} />
+                   <div className="h-14 w-14 rounded-[1.8rem] bg-slate-50 flex items-center justify-center group-hover:bg-slate-900 group-hover:text-white transition-all shadow-sm">
+                      <ChevronRight size={24} />
                    </div>
                 </div>
               </CardContent>
+              
+              <div className="absolute bottom-6 left-8 text-[8px] font-black text-slate-300 uppercase tracking-widest">
+                Added: {dispatch.created_at}
+              </div>
             </Card>
           ))}
         </div>
