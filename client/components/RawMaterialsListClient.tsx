@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { ImagePlus, Loader2, X, Printer } from "lucide-react";
+import { ImagePlus, Loader2, X, Printer, Download, FileUp } from "lucide-react";
 import { PrintLabelDialog } from "./printLabelRawMaterial";
 
 export default function RawMaterialsListPage() {
@@ -38,10 +38,14 @@ export default function RawMaterialsListPage() {
   const searchParams = useSearchParams();
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [categoryCode, setCategoryCode] = useState<string | null>(null);
+  
+  const [searchTerm, setSearchTerm] = useState("");
 
   // States for Table Selection
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [isPrintDialogOpen, setIsPrintDialogOpen] = useState(false);
+
+  
 
   useEffect(() => {
     setCategoryId(searchParams.get("category_id"));
@@ -51,6 +55,10 @@ export default function RawMaterialsListPage() {
   const [products, setProducts] = useState<any[]>([]);
   const [suggestedSeq, setSuggestedSeq] = useState(""); 
   const [loading, setLoading] = useState(true);
+
+  const [isBulkUpdateOpen, setIsBulkUpdateOpen] = useState(false);
+  const [uploadLoading, setUploadLoading] = useState(false);
+  const [bulkFile, setBulkFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [open, setOpen] = useState(false);
 
@@ -91,10 +99,10 @@ export default function RawMaterialsListPage() {
 
   // Selection Logic
   const toggleSelectAll = () => {
-    if (selectedIds.length === products.length) {
+    if (selectedIds.length === filteredProducts.length) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(products.map(p => p.id));
+      setSelectedIds(filteredProducts.map(p => p.id));
     }
   };
 
@@ -118,6 +126,28 @@ export default function RawMaterialsListPage() {
   };
 
   useEffect(() => { loadData(); }, [categoryId]);
+
+
+  const handleBulkUpdate = async () => {
+    if (!bulkFile) return toast.error("Please select an Excel file");
+    setUploadLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", bulkFile);
+      
+      // Note: You will need to define this endpoint in your ProductsService
+      await ProductsService.postBulkUpdateBins(formData);
+      
+      toast.success("Bulk bins updated successfully");
+      setIsBulkUpdateOpen(false);
+      setBulkFile(null);
+      loadData();
+    } catch (err: any) {
+      toast.error(err.message || "Bulk update failed");
+    } finally {
+      setUploadLoading(false);
+    }
+  };
 
   const handleRowClick = (id: number) => router.push(`/product-master/products/${id}`);
 
@@ -171,6 +201,16 @@ export default function RawMaterialsListPage() {
     }
   };
 
+  // Place this right before your return statement
+const filteredProducts = products.filter((p) => {
+  const searchLower = searchTerm.toLowerCase();
+  return (
+    p.sku?.toLowerCase().includes(searchLower) ||
+    p.rm_bin?.toLowerCase().includes(searchLower) ||
+    p.name?.toLowerCase().includes(searchLower)
+  );
+});
+
  return (
     <div className="container py-8 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen transition-colors duration-300">
       {/* Header Section */}
@@ -181,7 +221,24 @@ export default function RawMaterialsListPage() {
             Next Available Seq: <span className="text-primary font-mono">{suggestedSeq}</span>
           </p>
         </div>
-        <div className="flex gap-2">
+        {/* SEARCH INPUT */}
+  <div className="flex-1 max-w-sm mx-4">
+    <Input 
+      placeholder="Search SKU or Bin (e.g. BIN005)..." 
+      value={searchTerm}
+      onChange={(e) => setSearchTerm(e.target.value)}
+      className="dark:bg-slate-900 border-slate-200 dark:border-slate-800"
+    />
+  </div>
+        <div className="flex gap-2 flex-wrap">
+          <Button 
+            variant="outline" 
+            className="border-slate-200 dark:border-slate-800"
+            onClick={() => setIsBulkUpdateOpen(true)}
+          >
+            <FileUp className="mr-2 h-4 w-4" /> Bulk Bin Update
+          </Button>
+
   {selectedIds.length > 0 && (
     <Button 
       variant="outline" 
@@ -228,7 +285,7 @@ export default function RawMaterialsListPage() {
                   </div>
                 </TableCell>
               </TableRow>
-            ) : products.length === 0 ? (
+            ) : filteredProducts.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={10} className="text-center py-20 text-slate-500 dark:text-slate-400">
                   No materials found in this category.
@@ -239,7 +296,7 @@ export default function RawMaterialsListPage() {
                     <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">No products found for this category.</TableCell>
                 </TableRow>
             ) : (
-              products.map((p) => (
+              filteredProducts.map((p) => (
                 <TableRow 
                   key={p.id} 
                   className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors border-slate-200 dark:border-slate-800"
@@ -293,6 +350,39 @@ export default function RawMaterialsListPage() {
           </TableBody>
         </Table>
       </div>
+      
+
+      <Dialog open={isBulkUpdateOpen} onOpenChange={setIsBulkUpdateOpen}>
+        <DialogContent className="max-w-md dark:bg-slate-900 dark:border-slate-800">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileUp className="h-5 w-5 text-primary" /> Bulk Bin Update
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-6 space-y-4">
+            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800 border-2 border-dashed border-slate-200 dark:border-slate-700 flex flex-col items-center justify-center gap-3">
+              <Input 
+                type="file" 
+                accept=".xlsx, .xls, .csv" 
+                className="cursor-pointer"
+                onChange={(e) => setBulkFile(e.target.files?.[0] || null)}
+              />
+              <p className="text-[10px] text-slate-400 text-center uppercase font-bold tracking-widest">
+                Upload excel with columns: [sku, rm_bin]
+              </p>
+            </div>
+            <Button variant="link" className="text-xs w-full" onClick={() => toast.info("Downloading template...")}>
+              <Download className="mr-2 h-3 w-3" /> Download Sample Template
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setIsBulkUpdateOpen(false)}>Cancel</Button>
+            <Button onClick={handleBulkUpdate} disabled={uploadLoading || !bulkFile}>
+              {uploadLoading ? <Loader2 className="animate-spin h-4 w-4 mr-2" /> : "Update All Bins"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Creation Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
@@ -402,7 +492,7 @@ export default function RawMaterialsListPage() {
       <PrintLabelDialog 
   isOpen={isPrintDialogOpen} 
   onClose={() => setIsPrintDialogOpen(false)} 
-  selectedProducts={products.filter(p => selectedIds.includes(p.id))}
+  selectedProducts={filteredProducts.filter(p => selectedIds.includes(p.id))}
 />
 
       {/* Label Print Dialog Component Placeholder */}

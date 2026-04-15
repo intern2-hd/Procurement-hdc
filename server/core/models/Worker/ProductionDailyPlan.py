@@ -8,6 +8,8 @@ class ProductionDispatch(db.Model):
     plan_id = db.Column(db.Integer, db.ForeignKey('manufacturing_plans.id'), nullable=False)
     
     dispatch_no = db.Column(db.String(50), unique=True) # e.g., DISP-2026-001
+
+    daily_plan_name = db.Column(db.String(100), nullable=True) # e.g., "Headband Batch - 2026-09-15"
     
     # Status: draft -> ready_for_issue -> out_for_production -> partially_returned -> closed
     status = db.Column(db.String(30), default='draft') 
@@ -21,6 +23,7 @@ class ProductionDispatch(db.Model):
     issued_by = db.Column(db.Integer, db.ForeignKey('users.id')) # The Allocator
 
     # Relationships
+    plan = db.relationship("ManufacturingPlan", foreign_keys=[plan_id])
     manifest_items = db.relationship("DispatchManifest", backref="dispatch_header", cascade="all, delete-orphan")
 
 
@@ -33,6 +36,9 @@ class DispatchManifest(db.Model):
     
     planned_qty = db.Column(db.Float, nullable=False)
     produced_qty = db.Column(db.Float, default=0.0)
+
+
+    product = db.relationship("Product", foreign_keys=[product_id])
     
     # status: pending -> in_production -> completed
     status = db.Column(db.String(20), default='pending')
@@ -66,4 +72,6 @@ class MaterialIssueLine(db.Model):
     added_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     
     # --- Timing ---
+    component = db.relationship("Product", foreign_keys=[component_id])
+    parent_fg = db.relationship("Product", foreign_keys=[parent_id])
     last_updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)

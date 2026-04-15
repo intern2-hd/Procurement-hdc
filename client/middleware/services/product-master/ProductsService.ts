@@ -446,4 +446,22 @@ export class ProductsService {
       query: { category_id: categoryId },
     });
   }
+
+  /**
+     * Bulk update bin locations using an Excel file
+     * @param formData Should contain the 'file' key with the Excel blob
+     */
+    public static putBulkBinUpdate(file: File): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    return __request(OpenAPI, {
+        method: "PUT",
+        url: "/products/bulk-update-bins",
+        body: formData,
+        formData: formData,
+    });
+}
+
+
 }

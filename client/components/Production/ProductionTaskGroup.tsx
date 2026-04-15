@@ -15,7 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import { 
   ImageIcon, UserPlus, ClipboardList, MessageSquare, Maximize2, Search, 
-  Download
+  Download,
+  Factory
 } from "lucide-react";
 
 import WorkerTaskDialog from "./worker-task-dialog";
@@ -29,6 +30,7 @@ import {
 } from "@/components/ui/hover-card";
 import { Loader2, User, Calendar, CheckSquare } from "lucide-react";
 
+
 export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
   const router = useRouter();
 
@@ -40,6 +42,7 @@ export default function ProductionTaskGroup({ tickets, allUsers = [] }: any) {
   });
   
   // States
+  const [activeTab, setActiveTab] = useState("tickets"); // "tickets" or "daily_batches"
   const [activeImage, setActiveImage] = useState<string | null>(null);
   const [selectedSkus, setSelectedSkus] = useState<any[]>([]);
   const [isWorkerDialogOpen, setIsWorkerDialogOpen] = useState(false);
@@ -221,59 +224,76 @@ const handleDownloadExcel = async () => {
           <h1 className="text-2xl font-bold">Production Allocation Board</h1>
           <p className="text-sm text-muted-foreground tracking-tight">Assign multi-ticket SKUs to workers</p>
         </div>
-        
+    
         {/* RIGHT SIDE ACTIONS: Date Picker + Search */}
         <div className="flex flex-wrap items-center gap-4 w-full xl:w-auto">
           
           {/* 📅 DATE SELECTOR: Clean IST-focused design */}
-          <div className="flex items-center gap-1 bg-slate-50 p-1.5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex flex-col px-2">
-               <label className="text-[9px] font-black text-slate-400 uppercase leading-none mb-1">From</label>
-               <input 
-                type="date" 
-                value={exportDates.start}
-                onChange={(e) => setExportDates(prev => ({...prev, start: e.target.value}))}
-                className="bg-transparent text-xs font-bold outline-none cursor-pointer h-5"
-               />
-            </div>
-            <div className="h-8 w-px bg-slate-200 mx-1" />
-            <div className="flex flex-col px-2">
-               <label className="text-[9px] font-black text-slate-400 uppercase leading-none mb-1">To</label>
-               <input 
-                type="date" 
-                value={exportDates.end}
-                onChange={(e) => setExportDates(prev => ({...prev, end: e.target.value}))}
-                className="bg-transparent text-xs font-bold outline-none cursor-pointer h-5"
-               />
-            </div>
-            <Button 
-              size="sm" 
-              onClick={handleDownloadExcel}
-              disabled={isExporting}
-              className="bg-green-600 hover:bg-green-700 text-white rounded-lg h-9 px-3 ml-2 transition-all active:scale-95"
-            >
-              {isExporting ? <Loader2 className="animate-spin" size={16} /> : <><Download size={14} className="mr-1.5" /> Excel</>}
-            </Button>
-          </div>
-          </div>
-        
-        
-        <div className="flex items-center gap-4 w-full md:w-auto">
-           {/* 🔍 SKU Search Input */}
-           <div className="relative w-full md:w-72">
-             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-             <Input 
-  placeholder="Search SKU, Product, or Ticket ID..." 
-  className="pl-10 h-10 rounded-xl bg-slate-50 border-slate-200 focus:ring-blue-500"
-  value={searchQuery}
-  onChange={(e) => setSearchQuery(e.target.value)}
-/>
-           </div>
-           <Badge variant="secondary" className="bg-blue-50 text-blue-700 h-10 px-4 rounded-xl shrink-0">
-             {tickets.length} Active Tickets
-           </Badge>
-        </div>
+          <div className="flex items-center gap-1 bg-slate-50 p-1.5 rounded-xl border border-slate-200 shadow-sm shrink-0">
+    <div className="flex flex-col px-2">
+      <label className="text-[9px] font-black text-slate-400 uppercase leading-none mb-1">From</label>
+      <input 
+        type="date" 
+        value={exportDates.start}
+        onChange={(e) => setExportDates(prev => ({...prev, start: e.target.value}))}
+        className="bg-transparent text-xs font-bold outline-none cursor-pointer h-5"
+      />
+    </div>
+    <div className="h-8 w-px bg-slate-200 mx-1" />
+    <div className="flex flex-col px-2">
+      <label className="text-[9px] font-black text-slate-400 uppercase leading-none mb-1">To</label>
+      <input 
+        type="date" 
+        value={exportDates.end}
+        onChange={(e) => setExportDates(prev => ({...prev, end: e.target.value}))}
+        className="bg-transparent text-xs font-bold outline-none cursor-pointer h-5"
+      />
+    </div>
+    <Button 
+      size="sm" 
+      onClick={handleDownloadExcel}
+      disabled={isExporting}
+      className="bg-green-600 hover:bg-green-700 text-white rounded-lg h-9 px-3 ml-2 transition-all active:scale-95"
+    >
+      {isExporting ? <Loader2 className="animate-spin" size={16} /> : <><Download size={14} className="mr-1.5" /> Excel</>}
+    </Button>
+  </div>
+
+  {/* 🛠️ TOOLS & NAVIGATION CONTAINER */}
+  <div className="flex items-center flex-wrap gap-3 flex-1 lg:flex-none justify-end">
+    
+    {/* 🔍 Search bar with flexible width */}
+    <div className="relative min-w-[240px] flex-1 md:flex-none">
+      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+      <Input 
+        placeholder="Search SKU, Product..." 
+        className="pl-10 h-10 rounded-xl bg-slate-50 border-slate-200 focus:ring-blue-500 w-full"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+      />
+    </div>
+
+    {/* 🚀 ACTION BUTTONS GROUP */}
+    <div className="flex items-center gap-2 shrink-0">
+      <Button 
+        onClick={() => router.push("/worker-task-master/daily-batch-allocation")}
+        className="bg-indigo-600 hover:bg-indigo-700 text-white h-10 px-4 rounded-xl font-black uppercase text-[10px] tracking-widest gap-2 shadow-sm transition-all active:scale-95 border-b-2 border-indigo-800"
+      >
+        <Factory size={14} /> 
+        Daily Allocation
+      </Button>
+
+      <div className="h-10 w-px bg-slate-200 mx-1 hidden md:block" />
+
+      <Badge variant="secondary" className="bg-blue-50 text-blue-700 h-10 px-4 rounded-xl border border-blue-100 flex flex-col items-center justify-center gap-0 leading-none shrink-0">
+        <span className="text-[14px] font-black">{tickets.length}</span>
+        <span className="text-[8px] uppercase tracking-tighter opacity-70 font-bold">Tickets</span>
+      </Badge>
+    </div>
+  </div>
+  </div>
       </div>
+      
 
       {/* ❄️ Table Container with Vertical & Horizontal Freeze */}
       <div className="relative rounded-xl border max-h-[650px] overflow-auto shadow-inner bg-slate-50/20">

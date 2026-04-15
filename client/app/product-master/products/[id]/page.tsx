@@ -355,7 +355,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   }, [productBombingData]);
 
   const handleSkuBombingChange = (selectedValues: any) => {
-    const options = selectedValues.map((item: any) => item.value);
+    const options = selectedValues?.map((item: any) => item.value);
     handleBombingFormChange("selectedSkus", options);
 
     if (options.length > 0) {
@@ -578,7 +578,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
       if (response && Array.isArray(response.fabrics)) {
         setProductFabrics(response.fabrics);
-        const fabricIds = response.fabrics.map((fabric: any) => fabric.id);
+        const fabricIds = response.fabrics?.map((fabric: any) => fabric.id);
         setSelectedFabrics(fabricIds);
         setFormState((prev: any) => ({
           ...prev,
@@ -597,7 +597,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const handleOpenCarousel = (imageUrlsString: string) => {
     // 1. Split the string by the comma to get an array of URL strings.
     // 2. Use .map() to trim any whitespace from each URL.
-    const urls = imageUrlsString.split(",").map((url) => url.trim());
+    const urls = imageUrlsString.split(",")?.map((url) => url.trim());
 
     // Pass the entire array to the state.
     setCarouselImages(urls);
@@ -735,7 +735,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       // We should process and upload right away, or just set as preview?
       // Your original code sets them as previews, so we'll stick to that.
       try {
-        const processedFiles = await Promise.all(imageFiles.map(processImage));
+        const processedFiles = await Promise.all(imageFiles?.map(processImage));
 
         // Append to existing selected files and previews
         setSelectedFiles((prevFiles) => [...prevFiles, ...processedFiles]);
@@ -767,7 +767,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       return;
     }
 
-    const processedFiles = await Promise.all(files.map(processImage));
+    const processedFiles = await Promise.all(files?.map(processImage));
 
     setSelectedFiles(processedFiles);
     setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
@@ -779,7 +779,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     setIsUploadingImages(true);
     try {
       // Convert File[] to Blob[] as required by your service
-      const blobs: Blob[] = selectedFiles.map((file) => file as Blob);
+      const blobs: Blob[] = selectedFiles?.map((file) => file as Blob);
 
       // Use your existing ProductsImageService
       const response = await ProductsImageService.postProductImageImages(id, blobs);
@@ -909,7 +909,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
       if (response && Array.isArray(response.tags)) {
         setProductTags(response.tags);
-        const tagIds = response.tags.map((tag: any) => tag.id);
+        const tagIds = response.tags?.map((tag: any) => tag.id);
         setSelectedTags(tagIds);
         const initialOwners = response.tags
           .map((tag) => tag.owners)
@@ -1273,7 +1273,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
             <Skeleton className="h-6 w-48" />
           </CardHeader>
           <CardContent className="space-y-4">
-            {[...Array(6)].map((_, i) => (
+            {[...Array(6)]?.map((_, i) => (
               <div key={i} className="grid grid-cols-2 gap-4">
                 <Skeleton className="h-5 w-24" />
                 <Skeleton className="h-10 w-full" />
@@ -1292,7 +1292,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   if (!product || !formState) return null;
 
   // Prepare fabric options for MultiSelect
-  const fabricOptions = fabrics.map((fabric: any) => ({
+  const fabricOptions = fabrics?.map((fabric: any) => ({
     label: `${fabric.code} - ${fabric.name}`,
     value: String(fabric.id),
   }));
@@ -1362,7 +1362,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         <div className="flex flex-col lg:flex-row gap-6 px-6 pb-6">
           {/* Left Side: Product Details */}
           <div className="flex-1 space-y-4">
-            {formFieldConfigs.map((field) => (
+            {formFieldConfigs?.map((field) => (
               <div key={field.name} className="space-y-2">
                 <Label className="font-semibold">{field.label}:</Label>
                 {isEditing ? (
@@ -1441,7 +1441,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">RM Category:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={rawMaterialCategories.map((rm: any) => ({
+                    options={rawMaterialCategories?.map((rm: any) => ({
                       label: rm.code,
                       value: String(rm.id),
                     }))}
@@ -1466,7 +1466,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Subcategory:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={subCategories.map((sub: any) => ({
+                    options={subCategories?.map((sub: any) => ({
                       label: sub.code,
                       value: String(sub.id),
                     }))}
@@ -1492,7 +1492,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Brand:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={brands.map((brand: any) => ({
+                    options={brands?.map((brand: any) => ({
                       label: brand.name,
                       value: String(brand.id),
                     }))}
@@ -1511,7 +1511,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Size:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={sizes.map((size: any) => ({
+                    options={sizes?.map((size: any) => ({
                       label: size.name,
                       value: String(size.id),
                     }))}
@@ -1530,7 +1530,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   <Label className="font-semibold">HSN:</Label>
   {isEditing ? (
     <Combobox
-      options={hsnCodes.map((hsn: any) => ({
+      options={hsnCodes?.map((hsn: any) => ({
         label: `${hsn.code} - ${hsn.tax}%`,
         value: String(hsn.id),
       }))}
@@ -1579,7 +1579,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Classification:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={classifications.map((cls: any) => ({
+                    options={classifications?.map((cls: any) => ({
                       label: cls.name, // or cls.code if you prefer
                       value: String(cls.id),
                     }))}
@@ -1610,7 +1610,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                       selectedFabrics.includes(Number(opt.value)),
                     )}
                     onChange={(selected) => {
-                      const fabricIds = selected.map((item) => Number(item.value));
+                      const fabricIds = selected?.map((item) => Number(item.value));
                       setSelectedFabrics(fabricIds);
                       handleChange("fabricIds", fabricIds);
                     }}
@@ -1619,7 +1619,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 ) : (
                   <p className="text-muted-foreground">
                     {productFabrics && productFabrics.length > 0
-                      ? productFabrics.map((f: any) => f.name).join(", ")
+                      ? productFabrics?.map((f: any) => f.name).join(", ")
                       : "No fabrics selected"}
                   </p>
                 )}
@@ -1628,13 +1628,13 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Preferred Vendors:</Label>
                 {isEditing ? (
                   <MultiSelect
-                    options={allVendors.map((vendor) => ({
+                    options={allVendors?.map((vendor) => ({
                       value: String(vendor.id),
                       label: vendor.name,
                     }))}
                     selected={
                       formState.preferred_vendor_ids?.map((id: number) => {
-                        const vendor = allVendors.find((v) => v.id === id);
+                        const vendor = allVendors?.find((v) => v.id === id);
                         return {
                           value: String(id),
                           label: vendor ? vendor.name : "",
@@ -1644,7 +1644,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     onChange={(selected) =>
                       handleChange(
                         "preferred_vendor_ids",
-                        selected.map((s) => Number(s.value)),
+                        selected?.map((s) => Number(s.value)),
                       )
                     }
                     placeholder="Select preferred vendors..."
@@ -1671,7 +1671,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     return (
                       <div className="flex items-center gap-2 flex-wrap">
                         {/* 1. Map over and display the visible vendors as badges */}
-                        {displayedVendors.map((vendor: any) => (
+                        {displayedVendors?.map((vendor: any) => (
                           <Badge key={vendor.id} variant="secondary">
                             {vendor.name}
                           </Badge>
@@ -1688,7 +1688,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                               </TooltipTrigger>
                               <TooltipContent>
                                 {/* List the remaining vendors inside the tooltip */}
-                                {hiddenVendors.map((vendor: any) => (
+                                {hiddenVendors?.map((vendor: any) => (
                                   <p key={vendor.id}>{vendor.name}</p>
                                 ))}
                               </TooltipContent>
@@ -1705,7 +1705,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Procurement Types:</Label>
                 {isEditing ? (
                   <MultiSelect
-                    options={procurementTypes.map((type) => ({
+                    options={procurementTypes?.map((type) => ({
                       value: String(type.id),
                       label: type.name,
                     }))}
@@ -1721,7 +1721,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     onChange={(selected) =>
                       handleChange(
                         "procurement_type_ids",
-                        selected.map((s) => Number(s.value)),
+                        selected?.map((s) => Number(s.value)),
                       )
                     }
                     placeholder="Select procurement types..."
@@ -1729,7 +1729,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 ) : (
                   <div className="flex items-center gap-2 flex-wrap">
                     {(product?.procurement_types || []).length > 0 ? (
-                      product.procurement_types.map((type: any) => (
+                      product.procurement_types?.map((type: any) => (
                         <Badge key={type.id} variant="secondary">
                           {type.name}
                         </Badge>
@@ -1749,7 +1749,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                       setSelectedTags(newIds);
                       handleChange("tagIds", newIds);
                       const owners = selectedOptions
-                        .map((opt) => opt.owner)
+                        ?.map((opt) => opt.owner)
                         .filter(Boolean)
                         .join(", ");
                       setSelectedOwner(owners);
@@ -1787,7 +1787,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Status:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={statusOptions.map((status: any) => ({
+                    options={statusOptions?.map((status: any) => ({
                       label: status.name,
                       value: String(status.id),
                     }))}
@@ -1807,7 +1807,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Type:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={typeOptions.map((type: any) => ({
+                    options={typeOptions?.map((type: any) => ({
                       label: type.name,
                       value: String(type.id),
                     }))}
@@ -1827,7 +1827,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Class (Priority):</Label>
                 {isEditing ? (
                   <Combobox
-                    options={priorityOptions.map((priority: any) => ({
+                    options={priorityOptions?.map((priority: any) => ({
                       label: priority.name,
                       value: String(priority.id),
                     }))}
@@ -1848,7 +1848,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Value:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={valueOptions.map((v) => ({
+                    options={valueOptions?.map((v) => ({
                       label: v.name,
                       value: v.id,
                     }))}
@@ -1866,7 +1866,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Utilization:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={utilizationOptions.map((u) => ({
+                    options={utilizationOptions?.map((u) => ({
                       label: u.name,
                       value: u.id,
                     }))}
@@ -2018,7 +2018,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                           Selected Images:
                         </Label>
                         <div className="grid grid-cols-2 gap-2">
-                          {imagePreviewUrls.map((url, index) => (
+                          {imagePreviewUrls?.map((url, index) => (
                             <div key={index} className="relative">
                               <img
                                 src={url}
@@ -2132,7 +2132,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <div className="relative w-full">
                   <Carousel>
                     <CarouselContent>
-                      {imageUrls.map((url: string, index: number) => (
+                      {imageUrls?.map((url: string, index: number) => (
                         <CarouselItem key={`${url}-${index}`} className="relative">
                           <div className="aspect-square">
                             <img
@@ -2267,7 +2267,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         {/* Uploaded Files */}
         {productFiles.length > 0 && (
           <div className="space-y-2">
-            {productFiles.map((file, index) => (
+            {productFiles?.map((file, index) => (
               <div
                 key={index}
                 className="flex items-center justify-between
@@ -2336,7 +2336,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {productBombingData.map((item) => (
+                {productBombingData?.map((item) => (
                   <TableRow key={item.sku}>
                     <TableCell>{item.sku}</TableCell>
                     <TableCell>{item.unit_of_measure}</TableCell>
