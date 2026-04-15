@@ -410,15 +410,15 @@ function ProductsPage() {
         ProcurementTypesService.getProcurementTypes(),
       ]);
 
-      setCategories(cats);
+      setCategories(cats || []);
       setRawMaterialCategories(rmCats || []);
-      setBrands(brs);
-      setSizes(szs);
-      setHsnCodes(hsn);
-      setClassification(cls);
-      setFabrics(fabs);
-      setAllVendors(vendors);
-      setProcurementTypes(procurementTypes);
+      setBrands(brs || []);
+      setSizes(szs || []);
+      setHsnCodes(hsn || []);
+      setClassification(cls || []);
+      setFabrics(fabs || []);
+      setAllVendors(vendors || []);
+      setProcurementTypes(procurementTypes || []);
       if (productTagsResponse && Array.isArray(productTagsResponse.tags)) {
         setTags(productTagsResponse.tags);
       } else {
@@ -453,7 +453,7 @@ function ProductsPage() {
 
       const res = await ProductsService.getProducts(1, PER_PAGE, term);
 
-      if (res.products && res.products.length > 0) {
+      if (res && res.products && res.products.length > 0) {
         setProducts(res.products);
         setNoProducts(false);
         if (res.pagination) {
@@ -466,7 +466,7 @@ function ProductsPage() {
         setHasMore(false);
       }
     } catch (error: any) {
-      if (error.status === 204) {
+      if (error?.status === 204) {
         setNoProducts(true);
         setHasMore(false);
       } else {
@@ -513,7 +513,7 @@ function ProductsPage() {
     try {
       const res = await ProductsService.getProducts(nextPage, PER_PAGE, searchTerm);
 
-      if (res.products && res.products.length > 0) {
+      if (res && res.products && res.products.length > 0) {
         setProducts((prev) => [...prev, ...res.products!]);
         setPage(nextPage);
         if (res.pagination) {
@@ -591,7 +591,7 @@ function ProductsPage() {
         // Use Promise.all to save all bombing data entries concurrently
         // This maps each item in bombingData to an async API call
         await Promise.all(
-          bombingFormState.bombingData.map((bomItem: any) =>
+          bombingFormState.bombingData?.map((bomItem: any) =>
             ProductBomingService.postProductionBoming({
               product_id: productIdRef.current as number, // Pass the correct product ID
               skus: bomItem.sku, // Pass the SKU directly as a string
@@ -749,7 +749,7 @@ function ProductsPage() {
 
     // Process each file
     const compressedFiles = await Promise.all(
-      newImages.map(async (file) => {
+      newImages?.map(async (file) => {
         try {
           const compressed = await imageCompression(file, options);
           return new File([compressed], file.name.replace(/\.\w+$/, ".jpg"), {
@@ -766,7 +766,7 @@ function ProductsPage() {
     selectedImages.current = compressedFiles;
 
     // Generate previews
-    const previews = compressedFiles.map((file) => URL.createObjectURL(file));
+    const previews = compressedFiles?.map((file) => URL.createObjectURL(file));
     setImagePreviews(previews);
   };
 
@@ -925,7 +925,7 @@ function ProductsPage() {
 
         {isLoading && products.length === 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
-            {[...Array(6)].map((_, i) => (
+            {[...Array(6)]?.map((_, i) => (
               <Card
                 key={i}
                 className="flex flex-col overflow-hidden rounded-lg md:rounded-2xl shadow-sm"
