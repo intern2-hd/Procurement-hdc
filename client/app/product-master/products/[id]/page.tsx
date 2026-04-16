@@ -564,6 +564,17 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       setFabrics(fabs);
       setAllVendors(vendors); // Set vendors
       setProcurementTypes(procurementTypes);
+      console.log("Dropdowns loaded successfully", {
+        categories: cats,
+        rawMaterialCategories: rmCats,
+        brands: globalbrands,
+        sizes: szs,
+        hsnCodes: globalhsnCodes,
+        classifications: globalclassifications,
+        fabrics: fabs,
+        vendors: vendors,
+        procurementTypes: procurementTypes,
+      });
     } catch (error) {
       console.error("Failed to load dropdowns", error);
       toast.error("Failed to load form options.");

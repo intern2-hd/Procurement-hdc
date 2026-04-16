@@ -268,7 +268,29 @@ public static getBatchSkusForAllocation(): CancelablePromise<any> {
 
 
     })
+
+
 }
-  
-  
+
+/**
+ * 🚀 SCAN & ISSUE SERVICE
+ * Triggers when Prahlad scans a barcode to link a raw material 
+ * to a specific SKU in a Daily Batch.
+ */
+public static scanAndIssueMaterial(barcode: string, manifestId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: "/worker/manufacturing-plan/scan-and-issue-material",
+        body: {
+            barcode: barcode,
+            manifest_id: manifestId
+        },
+        errors: {
+            400: "Barcode and Manifest ID are required",
+            404: "Material or SKU Batch not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }
