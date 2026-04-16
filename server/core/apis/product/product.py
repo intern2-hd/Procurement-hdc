@@ -365,7 +365,7 @@ def list_all_products(user_id, user_role):
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
 @check_jwt
-@cache.cached(timeout=900, key_prefix="products")
+@cache.cached(timeout=900, key_prefix="products", query_string=True)
 def list_products(user_id, user_role):
     """List all products with optional search and pagination."""
     try:
@@ -378,6 +378,7 @@ def list_products(user_id, user_role):
             return APIResponse.respond(
                 {"message": "Page must be a positive integer."}, 400
             )
+
         if per_page < 1 or per_page > 100:
             return APIResponse.respond(
                 {"message": "Per page must be between 1 and 100."}, 400

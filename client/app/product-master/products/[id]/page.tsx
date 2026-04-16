@@ -251,9 +251,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [isLoadingSkus, setIsLoadingSkus] = useState(false);
   const [bombingMessage, setBombingMessage] = useState<
     | {
-        type: string;
-        text: string;
-      }
+      type: string;
+      text: string;
+    }
     | undefined
   >(undefined);
 
@@ -529,9 +529,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const getFullImageUrl = (path: string) => `${path}`;
   const imageUrls = product?.image_url
     ? product.image_url
-        .split(",")
-        .filter((path: string) => path.trim() !== "")
-        .map((path: string) => getFullImageUrl(path.trim()))
+      .split(",")
+      .filter((path: string) => path.trim() !== "")
+      .map((path: string) => getFullImageUrl(path.trim()))
     : [];
 
   // Load dropdowns of the product
@@ -686,8 +686,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       const fallbackUrls =
         product?.image_url && product.image_url.trim() !== ""
           ? product.image_url
-              .split(",")
-              .filter((path: string) => path && path.trim() !== "")
+            .split(",")
+            .filter((path: string) => path && path.trim() !== "")
           : [];
       setProductImages(fallbackUrls);
     } finally {
@@ -1479,7 +1479,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                       handleChange("sub_category", Number(value))
                     }
                     placeholder="Select sub category"
-                    // disabled={!formState.category || subCategories.length === 0}
+                  // disabled={!formState.category || subCategories.length === 0}
                   />
                 ) : (
                   <p className="text-muted-foreground">
@@ -1548,31 +1548,31 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 </div>
 
               {/* Batch Quantity Field */}
-<div className="space-y-2">
-  <Label className="font-semibold">Min Batch Size (MFG):</Label>
-  {isEditing ? (
-    <Input
-      type="number"
-      min="1"
-      placeholder="e.g. 7"
-      value={formState.min_batch_qty ?? ""}
-      onChange={(e) => {
-        const val = e.target.value === "" ? null : Number(e.target.value);
-        handleChange("min_batch_qty", val);
-      }}
-      className="w-full"
-    />
-  ) : (
-    <p className="text-muted-foreground">
-      {product?.min_batch_qty ? `${product.min_batch_qty} units` : "1 (Default)"}
-    </p>
-  )}
-  {isEditing && (
-    <p className="text-[0.7rem] text-muted-foreground italic">
-      The minimum quantity required to start a production run.
-    </p>
-  )}
-</div>
+              <div className="space-y-2">
+                <Label className="font-semibold">Min Batch Size (MFG):</Label>
+                {isEditing ? (
+                  <Input
+                    type="number"
+                    min="1"
+                    placeholder="e.g. 7"
+                    value={formState.min_batch_qty ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value === "" ? null : Number(e.target.value);
+                      handleChange("min_batch_qty", val);
+                    }}
+                    className="w-full"
+                  />
+                ) : (
+                  <p className="text-muted-foreground">
+                    {product?.min_batch_qty ? `${product.min_batch_qty} units` : "1 (Default)"}
+                  </p>
+                )}
+                {isEditing && (
+                  <p className="text-[0.7rem] text-muted-foreground italic">
+                    The minimum quantity required to start a production run.
+                  </p>
+                )}
+              </div>
 
               {/* Classification field */}
               <div className="space-y-2">
@@ -1605,17 +1605,18 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Fabrics:</Label>
                 {isEditing ? (
                   <MultiSelect
-                    options={fabricOptions}
-                    selected={fabricOptions.filter((opt) =>
-                      selectedFabrics.includes(Number(opt.value)),
-                    )}
-                    onChange={(selected) => {
-                      const fabricIds = selected?.map((item) => Number(item.value));
-                      setSelectedFabrics(fabricIds);
-                      handleChange("fabricIds", fabricIds);
-                    }}
-                    placeholder="Select fabrics"
-                  />
+  // Use optional chaining or fallback to empty array
+  options={fabricOptions || []} 
+  selected={(fabricOptions || []).filter((opt) =>
+    selectedFabrics?.includes(Number(opt.value))
+  )}
+  onChange={(selected) => {
+    const fabricIds = selected?.map((item) => Number(item.value));
+    setSelectedFabrics(fabricIds);
+    handleChange("fabricIds", fabricIds);
+  }}
+  placeholder="Select fabrics"
+/>
                 ) : (
                   <p className="text-muted-foreground">
                     {productFabrics && productFabrics.length > 0
@@ -1933,9 +1934,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                       disabled={isLoadingImages}
                     >
                       <RefreshCw
-                        className={`w-4 h-4 ${
-                          isLoadingImages ? "animate-spin" : ""
-                        }`}
+                        className={`w-4 h-4 ${isLoadingImages ? "animate-spin" : ""
+                          }`}
                       />
                     </Button>
                   </div>
@@ -1948,9 +1948,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                   ref={imagePreviewRef} // <-- 1. Add the ref
                   tabIndex={0} // <-- 2. Make it focusable
                   onClick={handleImageAreaClick} // <-- 3. Add click handler
-                  className={`relative p-4 border-dashed border-2 ${
-                    isDragging ? "border-primary bg-primary/10" : "border-border"
-                  } focus:outline-none focus:ring-2 focus:ring-primary`}
+                  className={`relative p-4 border-dashed border-2 ${isDragging ? "border-primary bg-primary/10" : "border-border"
+                    } focus:outline-none focus:ring-2 focus:ring-primary`}
                   onDragEnter={handleDragEnter}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
