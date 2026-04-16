@@ -45,6 +45,12 @@ import { FaSpinner } from "react-icons/fa";
 import { Product } from "@/middleware";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
 import { cn } from "@/lib/utils";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "./ui/tooltip";
 
 const mrFormSchema = z
   .object({
@@ -639,1409 +645,1432 @@ export default function EditMRForm({
   };
 
   return (
-    <Form {...form}>
-      <form
-        onSubmit={form.handleSubmit(onSubmit, onError)}
-        className="space-y-8 m-4"
-      >
-        {/* Basic Action Buttons */}
-        {(userRole == 1 || userRole == 7) && !mrData.po_approved_date ? (
-          <div className="flex justify-end gap-4 m-6 mb-8">
-            {/* Delete Button and Confirm Dialog */}
-            <DeleteConfirmationDialog
-              open={deleteDialogOpen}
-              onOpenChange={setDeleteDialogOpen}
-              onConfirm={onDelete}
-              itemName={`RFQ-${mrData.id}`}
-              strict={true}
-              confirmPhrase={`delete MR ${mrData.id} permanently`}
-              className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
-              variant="outline"
-              size={undefined}
-            />
-          </div>
-        ) : (
-          <></>
-        )}
+    <TooltipProvider>
+      <Form {...form}>
+        <form
+          onSubmit={form.handleSubmit(onSubmit, onError)}
+          className="space-y-8 m-4"
+        >
+          {/* Basic Action Buttons */}
+          {(userRole == 1 || userRole == 7) && !mrData.po_approved_date ? (
+            <div className="flex justify-end gap-4 m-6 mb-8">
+              {/* Delete Button and Confirm Dialog */}
+              <DeleteConfirmationDialog
+                open={deleteDialogOpen}
+                onOpenChange={setDeleteDialogOpen}
+                onConfirm={onDelete}
+                itemName={`RFQ-${mrData.id}`}
+                strict={true}
+                confirmPhrase={`delete MR ${mrData.id} permanently`}
+                className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
+                variant="outline"
+                size={undefined}
+              />
+            </div>
+          ) : (
+            <></>
+          )}
 
-        {/* MR Owner Information */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">
-          {/* MR Owner */}
-          <div className="w-full">PO Owner: {mrData.owner}</div>
+          {/* MR Owner Information */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">
+            {/* MR Owner */}
+            <div className="w-full">PO Owner: {mrData.owner}</div>
 
-          {/* MR Date */}
-          <div className="w-full">PO Date: {mrData.date}</div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-bold">Priority:</span>
-            {mrData.is_priority ? (
-              <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full font-black uppercase animate-pulse">
-                High Priority
-              </span>
-            ) : (
-              <span className="bg-slate-200 text-slate-600 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase">
-                Normal
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* MR Basic Information Section */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
-          {/* MR Details */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="details"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Details</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="Enter PO Details"
-                      {...field}
-                      disabled={!isEditable}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
+            {/* MR Date */}
+            <div className="w-full">PO Date: {mrData.date}</div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold">Priority:</span>
+              {mrData.is_priority ? (
+                <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full font-black uppercase animate-pulse">
+                  High Priority
+                </span>
+              ) : (
+                <span className="bg-slate-200 text-slate-600 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase">
+                  Normal
+                </span>
               )}
-            />
+            </div>
           </div>
 
-          {/* Vendor Code */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="vendor_code"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Vendor Code</FormLabel>
-                  <Combobox
-                    options={allVendors.map((vendor: any) => ({
-                      label: vendor.name,
-                      value: vendor.name,
-                    }))}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select Vendor Code in Tally"
-                    disabled={!isEditable}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* PO Due Date */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="po_due_date"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Due Date</FormLabel>
-                  <DatePicker
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select PO Due Date"
-                    disabled={!isEditable}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* Purchase State */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="purchase_state"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Purchase State</FormLabel>
-                  <Combobox
-                    options={[
-                      { label: "Same", value: "same" },
-                      { label: "Different", value: "different" },
-                    ]}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select Purchase State"
-                    disabled={!isEditable}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* Payment Terms */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="payment_terms"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Payment Terms</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="Enter Payment Terms"
-                      {...field}
-                      disabled={!isEditable}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-        </div>
-
-        {/* SKU Bifurcation Section */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-medium">SKU Bifurcation</h3>
-
-          {fieldsSku.map((field, index) => (
-            <div
-              key={field.id}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-            >
-              {/* PR ID */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.prid`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>PR ID</FormLabel>
-                      <FormControl>
-                        {field.value ? (
-                          <Link
-                            href={`/procurement/prs/${field.value}`}
-                            target="_blank"
-                            className="block"
-                          >
-                            <Input
-                              {...field}
-                              readOnly
-                              disabled
-                              className="cursor-pointer text-blue-600 font-bold hover:bg-blue-50 border-blue-200 transition-colors"
-                            />
-                          </Link>
-                        ) : (
-                          <Input {...field} readOnly disabled />
-                        )}
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* RFQ ID */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.rfqid`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>RFQ ID</FormLabel>
-                      <FormControl>
-                        {field.value ? (
-                          <Link
-                            href={`/procurement/rfqs/${field.value}`}
-                            target="_blank"
-                            className="block"
-                          >
-                            <Input
-                              {...field}
-                              readOnly
-                              disabled
-                              className="cursor-pointer text-blue-600 font-bold hover:bg-blue-50 border-blue-200 transition-colors"
-                            />
-                          </Link>
-                        ) : (
-                          <Input {...field} readOnly disabled />
-                        )}
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </div>
-              {/* SKU */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.sku`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">SKU</FormLabel>
-                      <Combobox
-                        options={allSkus.map((sku: any) => ({
-                          label: sku.sku,
-                          value: sku.sku,
-                        }))}
-                        value={field.value}
-                        placeholder="Select SKU"
+          {/* MR Basic Information Section */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
+            {/* MR Details */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="details"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Details</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="Enter PO Details"
+                        {...field}
                         disabled={!isEditable}
-                        // Update UOM when SKU is selected
-                        onChange={(selectedValue: string) => {
-                          field.onChange(selectedValue);
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
-                          // Find the selected SKU to get its UOM
-                          const selectedSku = allSkus.find(
-                            (sku: any) => sku.sku === selectedValue,
-                          );
+            {/* Vendor Code */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="vendor_code"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Vendor Code</FormLabel>
+                    <Combobox
+                      options={allVendors.map((vendor: any) => ({
+                        label: vendor.name,
+                        value: vendor.name,
+                      }))}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select Vendor Code in Tally"
+                      disabled={!isEditable}
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
-                          // Update UOM
-                          if (selectedSku) {
-                            form.setValue(
-                              `sku_bifurcation.${index}.uom`,
-                              selectedSku.unit_of_measure || "",
+            {/* PO Due Date */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="po_due_date"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Due Date</FormLabel>
+                    <DatePicker
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select PO Due Date"
+                      disabled={!isEditable}
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* Purchase State */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="purchase_state"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Purchase State</FormLabel>
+                    <Combobox
+                      options={[
+                        { label: "Same", value: "same" },
+                        { label: "Different", value: "different" },
+                      ]}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select Purchase State"
+                      disabled={!isEditable}
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* Payment Terms */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="payment_terms"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Payment Terms</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="Enter Payment Terms"
+                        {...field}
+                        disabled={!isEditable}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </div>
+
+          {/* SKU Bifurcation Section */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium">SKU Bifurcation</h3>
+
+            {fieldsSku.map((field, index) => (
+              <div
+                key={field.id}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+              >
+                {/* PR ID */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.prid`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>PR ID</FormLabel>
+                        <FormControl>
+                          {field.value ? (
+                            <Link
+                              href={`/procurement/prs/${field.value}`}
+                              target="_blank"
+                              className="block"
+                            >
+                              <Input
+                                {...field}
+                                readOnly
+                                disabled
+                                className="cursor-pointer text-blue-600 font-bold hover:bg-blue-50 border-blue-200 transition-colors"
+                              />
+                            </Link>
+                          ) : (
+                            <Input {...field} readOnly disabled />
+                          )}
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* RFQ ID */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.rfqid`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>RFQ ID</FormLabel>
+                        <FormControl>
+                          {field.value ? (
+                            <Link
+                              href={`/procurement/rfqs/${field.value}`}
+                              target="_blank"
+                              className="block"
+                            >
+                              <Input
+                                {...field}
+                                readOnly
+                                disabled
+                                className="cursor-pointer text-blue-600 font-bold hover:bg-blue-50 border-blue-200 transition-colors"
+                              />
+                            </Link>
+                          ) : (
+                            <Input {...field} readOnly disabled />
+                          )}
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                {/* SKU */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.sku`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">SKU</FormLabel>
+                        <Combobox
+                          options={allSkus.map((sku: any) => ({
+                            label: sku.sku,
+                            value: sku.sku,
+                          }))}
+                          value={field.value}
+                          placeholder="Select SKU"
+                          disabled={!isEditable}
+                          // Update UOM when SKU is selected
+                          onChange={(selectedValue: string) => {
+                            field.onChange(selectedValue);
+
+                            // Find the selected SKU to get its UOM
+                            const selectedSku = allSkus.find(
+                              (sku: any) => sku.sku === selectedValue,
                             );
-                          } else {
-                            form.setValue(`sku_bifurcation.${index}.uom`, "");
-                          }
-                        }}
-                      />
-                      {(() => {
-                        const currentSkuValue = form.watch(
-                          `sku_bifurcation.${index}.sku`,
-                        );
-                        const selectedSku = skuLookup[currentSkuValue];
 
-                        if (selectedSku && selectedSku.id) {
-                          const status = getStockStatus(selectedSku);
-                          return (
-                            <div className="flex flex-col gap-y-1 mt-1.5 ml-1">
-                              <div className="flex flex-wrap gap-x-1.5 gap-y-1 items-center">
-                                {/* 1. Stock Status Tag */}
-                                {status && (
-                                  <span
-                                    className={cn(
-                                      "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
-                                      status.color,
-                                    )}
-                                  >
-                                    {status.label}
-                                  </span>
-                                )}
-
-                                {/* 2. Utilization Tag */}
-                                {selectedSku.utilization_tag && (
-                                  <span
-                                    className={cn(
-                                      "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
-                                      selectedSku.utilization_tag === "HIGH"
-                                        ? "bg-green-600 border-green-400"
-                                        : "bg-orange-500 border-orange-400",
-                                    )}
-                                  >
-                                    U: {selectedSku.utilization_tag}
-                                  </span>
-                                )}
-
-                                {/* 3. Value Tag */}
-                                {selectedSku.value_tag && (
-                                  <span
-                                    className={cn(
-                                      "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
-                                      selectedSku.value_tag === "HIGH"
-                                        ? "bg-green-600 border-green-500"
-                                        : "bg-orange-500 border-orange-400",
-                                    )}
-                                  >
-                                    V: {selectedSku.value_tag}
-                                  </span>
-                                )}
-                              </div>
-
-                              <Link
-                                href={`/product-master/products/${selectedSku.id}`}
-                                target="_blank"
-                                className="text-[10px] text-blue-500 hover:text-blue-700 hover:underline inline-block w-fit font-medium"
-                              >
-                                View Product Details
-                              </Link>
-                            </div>
+                            // Update UOM
+                            if (selectedSku) {
+                              form.setValue(
+                                `sku_bifurcation.${index}.uom`,
+                                selectedSku.unit_of_measure || "",
+                              );
+                            } else {
+                              form.setValue(`sku_bifurcation.${index}.uom`, "");
+                            }
+                          }}
+                        />
+                        {(() => {
+                          const currentSkuValue = form.watch(
+                            `sku_bifurcation.${index}.sku`,
                           );
-                        }
-                        return null;
-                      })()}
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+                          const selectedSku = skuLookup[currentSkuValue];
 
-              {/* UOM */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.uom`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">UOM</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter UOM"
-                          {...field}
-                          readOnly
-                          disabled={!isEditable}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+                          if (selectedSku && selectedSku.id) {
+                            const status = getStockStatus(selectedSku);
+                            return (
+                              <div className="flex flex-col gap-y-1 mt-1.5 ml-1">
+                                {selectedSku.name && (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200 line-clamp-1 cursor-help">
+                                        {selectedSku.name}
+                                      </p>
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      side="bottom"
+                                      className="max-w-[300px] break-words"
+                                    >
+                                      <p>{selectedSku.name}</p>
+                                    </TooltipContent>
+                                  </Tooltip>
+                                )}
+                                <div className="flex flex-wrap gap-x-1.5 gap-y-1 items-center">
+                                  {/* 1. Stock Status Tag */}
+                                  {status && (
+                                    <span
+                                      className={cn(
+                                        "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                        status.color,
+                                      )}
+                                    >
+                                      {status.label}
+                                    </span>
+                                  )}
 
-              {/* Rate */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.rate`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Rate</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Rate"
-                          type="number"
-                          step="any"
-                          {...field}
+                                  {/* 2. Utilization Tag */}
+                                  {selectedSku.utilization_tag && (
+                                    <span
+                                      className={cn(
+                                        "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                        selectedSku.utilization_tag === "HIGH"
+                                          ? "bg-green-600 border-green-400"
+                                          : "bg-orange-500 border-orange-400",
+                                      )}
+                                    >
+                                      U: {selectedSku.utilization_tag}
+                                    </span>
+                                  )}
+
+                                  {/* 3. Value Tag */}
+                                  {selectedSku.value_tag && (
+                                    <span
+                                      className={cn(
+                                        "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                                        selectedSku.value_tag === "HIGH"
+                                          ? "bg-green-600 border-green-500"
+                                          : "bg-orange-500 border-orange-400",
+                                      )}
+                                    >
+                                      V: {selectedSku.value_tag}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <Link
+                                  href={`/product-master/products/${selectedSku.id}`}
+                                  target="_blank"
+                                  className="text-[10px] text-blue-500 hover:text-blue-700 hover:underline inline-block w-fit font-medium"
+                                >
+                                  View Product Details
+                                </Link>
+                              </div>
+                            );
+                          }
+                          return null;
+                        })()}
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* UOM */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.uom`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">UOM</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter UOM"
+                            {...field}
+                            readOnly
+                            disabled={!isEditable}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Rate */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.rate`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Rate</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Rate"
+                            type="number"
+                            step="any"
+                            {...field}
+                            disabled={!isEditable}
+                            // Calculate Amount Before Tax
+                            onChange={(e) => {
+                              field.onChange(e);
+                              calculateAmountBeforeTax(index);
+                            }}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Qty */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.qty`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Qty</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Qty"
+                            type="number"
+                            step="any"
+                            {...field}
+                            disabled={!isEditable}
+                            // Calculate Amount Before Tax
+                            onChange={(e) => {
+                              field.onChange(e);
+                              calculateAmountBeforeTax(index);
+                            }}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Amount Before Tax */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.amount_before_tax`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">
+                          Amount Before Tax
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Amoount Before Tax"
+                            type="number"
+                            step="any"
+                            readOnly
+                            disabled={!isEditable}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Tax on SKU */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.tax`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Tax</FormLabel>
+                        <Combobox
+                          options={[
+                            { label: "0%", value: "0" },
+                            { label: "3%", value: "3" },
+                            { label: "5%", value: "5" },
+                            { label: "12%", value: "12" },
+                            { label: "18%", value: "18" },
+                            { label: "28%", value: "28" },
+                          ]}
+                          value={String(field.value)}
                           disabled={!isEditable}
-                          // Calculate Amount Before Tax
+                          // Calculate Amount After Tax
                           onChange={(e) => {
                             field.onChange(e);
-                            calculateAmountBeforeTax(index);
+                            calculateAmountAfterTax(index);
                           }}
+                          placeholder="Select Tax on SKU"
                         />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
 
-              {/* Qty */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.qty`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Qty</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Qty"
-                          type="number"
-                          step="any"
-                          {...field}
-                          disabled={!isEditable}
-                          // Calculate Amount Before Tax
-                          onChange={(e) => {
-                            field.onChange(e);
-                            calculateAmountBeforeTax(index);
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+                {/* Amount After Tax */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.amount_after_tax`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Amount After Tax</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Amoount After Tax"
+                            type="number"
+                            step="any"
+                            readOnly
+                            disabled={!isEditable}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
 
-              {/* Amount Before Tax */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.amount_before_tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Amount Before Tax</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Amoount Before Tax"
-                          type="number"
-                          step="any"
-                          readOnly
-                          disabled={!isEditable}
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+                {/* Comparative Statement */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.comparative_statement`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">
+                          Comparision Study
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Comparision Study"
+                            disabled={!isEditable}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
 
-              {/* Tax on SKU */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Tax</FormLabel>
-                      <Combobox
-                        options={[
-                          { label: "0%", value: "0" },
-                          { label: "3%", value: "3" },
-                          { label: "5%", value: "5" },
-                          { label: "12%", value: "12" },
-                          { label: "18%", value: "18" },
-                          { label: "28%", value: "28" },
-                        ]}
-                        value={String(field.value)}
-                        disabled={!isEditable}
-                        // Calculate Amount After Tax
-                        onChange={(e) => {
-                          field.onChange(e);
-                          calculateAmountAfterTax(index);
-                        }}
-                        placeholder="Select Tax on SKU"
-                      />
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Amount After Tax */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.amount_after_tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Amount After Tax</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Amoount After Tax"
-                          type="number"
-                          step="any"
-                          readOnly
-                          disabled={!isEditable}
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Comparative Statement */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`sku_bifurcation.${index}.comparative_statement`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Comparision Study</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Comparision Study"
-                          disabled={!isEditable}
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => insertSku(index + 1, defaultSkuItem)}
-                  className="flex items-center justify-center p-2"
-                  disabled={!isEditable}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-                {fieldsSku.length > 1 && (
+                {/* Action Buttons */}
+                <div className="flex gap-2">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => {
-                      handleRemoveSku(index);
-                    }}
-                    disabled={isRemoving || !isEditable}
+                    onClick={() => insertSku(index + 1, defaultSkuItem)}
                     className="flex items-center justify-center p-2"
+                    disabled={!isEditable}
                   >
-                    {isRemoving ? (
-                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-900" />
-                    ) : (
-                      <Minus className="h-4 w-4" />
-                    )}
+                    <Plus className="h-4 w-4" />
                   </Button>
-                )}
-              </div>
+                  {fieldsSku.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        handleRemoveSku(index);
+                      }}
+                      disabled={isRemoving || !isEditable}
+                      className="flex items-center justify-center p-2"
+                    >
+                      {isRemoving ? (
+                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-900" />
+                      ) : (
+                        <Minus className="h-4 w-4" />
+                      )}
+                    </Button>
+                  )}
+                </div>
 
-              {/* Display Sku Image and Inventory Data */}
-              {form.watch(`sku_bifurcation.${index}.sku`) &&
-                (() => {
-                  const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
-                  const inventoryData = inventoryLookup[currentSku];
-                  const imageData = skuLookup[currentSku]?.image_url ?? "";
-                  const imageUrls = imageData.split(",").filter(Boolean);
+                {/* Display Sku Image and Inventory Data */}
+                {form.watch(`sku_bifurcation.${index}.sku`) &&
+                  (() => {
+                    const currentSku = form.watch(`sku_bifurcation.${index}.sku`);
+                    const inventoryData = inventoryLookup[currentSku];
+                    const imageData = skuLookup[currentSku]?.image_url ?? "";
+                    const imageUrls = imageData.split(",").filter(Boolean);
 
-                  return (
-                    <>
-                      {/* Inventory Section */}
-                      {inventoryData ? (
-                        <>
-                          <div
-                            className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium
+                    return (
+                      <>
+                        {/* Inventory Section */}
+                        {inventoryData ? (
+                          <>
+                            <div
+                              className="flex flex-col gap-1 rounded-md px-3 py-2 font-medium
                 bg-yellow-200 text-yellow-900
                 dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-                          >
-                            <div className="flex items-center gap-2">
-                              <span>
-                                Inventory: {inventoryData.total_quantity} (₹
-                                {Number(
-                                  inventoryData.total_value.toFixed(0),
-                                ).toLocaleString("en-IN")}
-                                )
+                            >
+                              <div className="flex items-center gap-2">
+                                <span>
+                                  Inventory: {inventoryData.total_quantity} (₹
+                                  {Number(
+                                    inventoryData.total_value.toFixed(0),
+                                  ).toLocaleString("en-IN")}
+                                  )
+                                </span>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  type="button"
+                                  onClick={() => setOpenDialogIndex(index)}
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </Button>
+                              </div>
+                              <span className="text-[15px] text-yellow-800 dark:text-yellow-400">
+                                Updated:{" "}
+                                {(() => {
+                                  const updatedAt = new Date(
+                                    inventoryData.updated_at,
+                                  );
+                                  const daysAgo = differenceInDays(
+                                    new Date(),
+                                    updatedAt,
+                                  );
+                                  return daysAgo === 0
+                                    ? "Today"
+                                    : `${daysAgo} day${daysAgo > 1 ? "s" : ""} ago`;
+                                })()}
                               </span>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                type="button"
-                                onClick={() => setOpenDialogIndex(index)}
-                              >
-                                <Eye className="w-4 h-4" />
-                              </Button>
                             </div>
-                            <span className="text-[15px] text-yellow-800 dark:text-yellow-400">
-                              Updated:{" "}
-                              {(() => {
-                                const updatedAt = new Date(
-                                  inventoryData.updated_at,
-                                );
-                                const daysAgo = differenceInDays(
-                                  new Date(),
-                                  updatedAt,
-                                );
-                                return daysAgo === 0
-                                  ? "Today"
-                                  : `${daysAgo} day${daysAgo > 1 ? "s" : ""} ago`;
-                              })()}
-                            </span>
-                          </div>
 
-                          <InventoryInfo
-                            isOpen={openDialogIndex === index}
-                            data={inventoryData}
-                            onClose={() => setOpenDialogIndex(null)}
-                          />
-                        </>
-                      ) : (
-                        <div
-                          className="rounded-md px-3 py-2 font-medium
+                            <InventoryInfo
+                              isOpen={openDialogIndex === index}
+                              data={inventoryData}
+                              onClose={() => setOpenDialogIndex(null)}
+                            />
+                          </>
+                        ) : (
+                          <div
+                            className="rounded-md px-3 py-2 font-medium
               bg-yellow-200 text-yellow-900
               dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
-                        >
-                          No Inventory Data
-                        </div>
-                      )}
-
-                      {/* Image Section */}
-                      <div className="w-full lg:w-[350px] space-y-2">
-                        {imageUrls.length > 0 ? (
-                          <div className="relative w-full rounded-md overflow-hidden">
-                            <Carousel className="w-full">
-                              <CarouselContent>
-                                {imageUrls.map((url: string, i: number) => (
-                                  <CarouselItem
-                                    key={`${url}-${i}`}
-                                    className="flex justify-center overflow-hidden rounded-md"
-                                  >
-                                    <img
-                                      src={url}
-                                      alt={`Product image ${i + 1}`}
-                                      className="w-full h-full max-h-36 object-contain"
-                                    />
-                                  </CarouselItem>
-                                ))}
-                              </CarouselContent>
-                              {imageUrls.length > 1 && (
-                                <>
-                                  <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                                  <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                                </>
-                              )}
-                            </Carousel>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-center h-36 bg-muted rounded-md">
-                            <p className="text-muted-foreground">
-                              No images available
-                            </p>
+                          >
+                            No Inventory Data
                           </div>
                         )}
-                      </div>
-                    </>
-                  );
-                })()}
-            </div>
-          ))}
-        </div>
 
-        {/* Extra Charges Bifurcation Section */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
+                        {/* Image Section */}
+                        <div className="w-full lg:w-[350px] space-y-2">
+                          {imageUrls.length > 0 ? (
+                            <div className="relative w-full rounded-md overflow-hidden">
+                              <Carousel className="w-full">
+                                <CarouselContent>
+                                  {imageUrls.map((url: string, i: number) => (
+                                    <CarouselItem
+                                      key={`${url}-${i}`}
+                                      className="flex justify-center overflow-hidden rounded-md"
+                                    >
+                                      <img
+                                        src={url}
+                                        alt={`Product image ${i + 1}`}
+                                        className="w-full h-full max-h-36 object-contain"
+                                      />
+                                    </CarouselItem>
+                                  ))}
+                                </CarouselContent>
+                                {imageUrls.length > 1 && (
+                                  <>
+                                    <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
+                                    <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
+                                  </>
+                                )}
+                              </Carousel>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-center h-36 bg-muted rounded-md">
+                              <p className="text-muted-foreground">
+                                No images available
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+              </div>
+            ))}
+          </div>
 
-          {fieldsExtraCharges.map((field, index) => (
-            <div
-              key={field.id}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-            >
-              {/* Extra Charges */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.extra_charges`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Extra Charges</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Extra Charges"
-                          type="number"
-                          step="any"
-                          {...field}
+          {/* Extra Charges Bifurcation Section */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
+
+            {fieldsExtraCharges.map((field, index) => (
+              <div
+                key={field.id}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+              >
+                {/* Extra Charges */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`extra_charges_bifurcation.${index}.extra_charges`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Extra Charges</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Extra Charges"
+                            type="number"
+                            step="any"
+                            {...field}
+                            disabled={!isEditable}
+                            // Calculate Extra Charges Amount
+                            onChange={(e) => {
+                              field.onChange(e);
+                              calculateExtraChargesAmount(index);
+                            }}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Extra Charges Remarks */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Extra Charges Remarks</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Extra Charges Remarks"
+                            {...field}
+                            disabled={!isEditable}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Tax on Extra Charges */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`extra_charges_bifurcation.${index}.tax`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Tax</FormLabel>
+                        <Combobox
+                          options={[
+                            { label: "0%", value: "0" },
+                            { label: "3%", value: "3" },
+                            { label: "5%", value: "5" },
+                            { label: "12%", value: "12" },
+                            { label: "18%", value: "18" },
+                            { label: "28%", value: "28" },
+                          ]}
+                          value={String(field.value)}
                           disabled={!isEditable}
                           // Calculate Extra Charges Amount
                           onChange={(e) => {
                             field.onChange(e);
                             calculateExtraChargesAmount(index);
                           }}
+                          placeholder="Select Tax on Extra Charges"
                         />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
 
-              {/* Extra Charges Remarks */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Extra Charges Remarks</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Extra Charges Remarks"
-                          {...field}
-                          disabled={!isEditable}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+                {/* Extra Charges Amount */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Extra Charges Amount</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Extra Charges Amount"
+                            type="number"
+                            step="any"
+                            readOnly
+                            disabled={!isEditable}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
 
-              {/* Tax on Extra Charges */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Tax</FormLabel>
-                      <Combobox
-                        options={[
-                          { label: "0%", value: "0" },
-                          { label: "3%", value: "3" },
-                          { label: "5%", value: "5" },
-                          { label: "12%", value: "12" },
-                          { label: "18%", value: "18" },
-                          { label: "28%", value: "28" },
-                        ]}
-                        value={String(field.value)}
-                        disabled={!isEditable}
-                        // Calculate Extra Charges Amount
-                        onChange={(e) => {
-                          field.onChange(e);
-                          calculateExtraChargesAmount(index);
-                        }}
-                        placeholder="Select Tax on Extra Charges"
-                      />
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Extra Charges Amount */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Extra Charges Amount</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Extra Charges Amount"
-                          type="number"
-                          step="any"
-                          readOnly
-                          disabled={!isEditable}
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    insertExtraCharges(index + 1, defaultExtraChargeItem)
-                  }
-                  className="flex items-center justify-center p-2"
-                  disabled={!isEditable}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-                {fieldsExtraCharges.length > 1 && (
+                {/* Action Buttons */}
+                <div className="flex gap-2">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => removeExtraCharges(index)}
+                    onClick={() =>
+                      insertExtraCharges(index + 1, defaultExtraChargeItem)
+                    }
                     className="flex items-center justify-center p-2"
                     disabled={!isEditable}
                   >
-                    <Minus className="h-4 w-4" />
+                    <Plus className="h-4 w-4" />
                   </Button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-        {/* Advance Payment Section */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-medium">Advance Payment Terms</h3>
-
-          {mrData?.advances?.length > 0 ? (
-            mrData.advances.map((adv: any, index: number) => (
-              <div
-                key={index}
-                className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 border border-gray-400 rounded-lg"
-              >
-                <div>
-                  <p className="font-medium">Type</p>
-                  <p>{adv.unit_type}</p>
-                </div>
-
-                {adv.unit_type === "Percentage" && (
-                  <div>
-                    <p className="font-medium">Percentage</p>
-                    <p>{adv.value}%</p>
-                  </div>
-                )}
-
-                <div>
-                  <p className="font-medium">Calculated Amount</p>
-                  <p>₹ {Number(adv.calculated_amount).toLocaleString("en-IN")}</p>
-                </div>
-
-                <div>
-                  <p className="font-medium">Due Date</p>
-                  <p>{new Date(adv.due_date).toLocaleDateString("en-IN")}</p>
-                </div>
-              </div>
-            ))
-          ) : (
-            <p className="text-sm text-gray-500">No advance payments added.</p>
-          )}
-        </div>
-
-        {/* Amount Bifurcation Section */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-medium">Amount Bifurcation</h3>
-
-          {fieldsAmount.map((field, index) => (
-            <div
-              key={field.id}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-            >
-              {/* Amount to be paid */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`amount_bifurcation.${index}.amount`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Amount Payment</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Amount to be Paid"
-                          type="number"
-                          {...field}
-                          disabled={!isEditable}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Amount Month */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`amount_bifurcation.${index}.amount_month`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">
-                        Amount Payment Month
-                      </FormLabel>
-                      <FormControl>
-                        <MonthPicker
-                          {...field}
-                          disabled={!isEditable}
-                          value={
-                            field.value instanceof Date
-                              ? field.value
-                              : field.value
-                                ? new Date(field.value)
-                                : undefined
-                          }
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    insertAmount(index + 1, defaultAmountBifurcationItem)
-                  }
-                  className="flex items-center justify-center p-2"
-                  disabled={!isEditable}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-                {fieldsAmount.length > 1 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => removeAmount(index)}
-                    className="flex items-center justify-center p-2"
-                    disabled={!isEditable}
-                  >
-                    <Minus className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* MR Extra Information Section */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
-          {/* Total Amount */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="total_amount"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Total Amount</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="Total Amount"
-                      type="number"
+                  {fieldsExtraCharges.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => removeExtraCharges(index)}
+                      className="flex items-center justify-center p-2"
                       disabled={!isEditable}
-                      readOnly
-                      {...field}
+                    >
+                      <Minus className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+          {/* Advance Payment Section */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium">Advance Payment Terms</h3>
+
+            {mrData?.advances?.length > 0 ? (
+              mrData.advances.map((adv: any, index: number) => (
+                <div
+                  key={index}
+                  className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 border border-gray-400 rounded-lg"
+                >
+                  <div>
+                    <p className="font-medium">Type</p>
+                    <p>{adv.unit_type}</p>
+                  </div>
+
+                  {adv.unit_type === "Percentage" && (
+                    <div>
+                      <p className="font-medium">Percentage</p>
+                      <p>{adv.value}%</p>
+                    </div>
+                  )}
+
+                  <div>
+                    <p className="font-medium">Calculated Amount</p>
+                    <p>₹ {Number(adv.calculated_amount).toLocaleString("en-IN")}</p>
+                  </div>
+
+                  <div>
+                    <p className="font-medium">Due Date</p>
+                    <p>{new Date(adv.due_date).toLocaleDateString("en-IN")}</p>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="text-sm text-gray-500">No advance payments added.</p>
+            )}
+          </div>
+
+          {/* Amount Bifurcation Section */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium">Amount Bifurcation</h3>
+
+            {fieldsAmount.map((field, index) => (
+              <div
+                key={field.id}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+              >
+                {/* Amount to be paid */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`amount_bifurcation.${index}.amount`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Amount Payment</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Amount to be Paid"
+                            type="number"
+                            {...field}
+                            disabled={!isEditable}
+                            onChange={field.onChange}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Amount Month */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`amount_bifurcation.${index}.amount_month`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">
+                          Amount Payment Month
+                        </FormLabel>
+                        <FormControl>
+                          <MonthPicker
+                            {...field}
+                            disabled={!isEditable}
+                            value={
+                              field.value instanceof Date
+                                ? field.value
+                                : field.value
+                                  ? new Date(field.value)
+                                  : undefined
+                            }
+                            onChange={field.onChange}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      insertAmount(index + 1, defaultAmountBifurcationItem)
+                    }
+                    className="flex items-center justify-center p-2"
+                    disabled={!isEditable}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                  {fieldsAmount.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => removeAmount(index)}
+                      className="flex items-center justify-center p-2"
+                      disabled={!isEditable}
+                    >
+                      <Minus className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* MR Extra Information Section */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
+            {/* Total Amount */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="total_amount"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Total Amount</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="Total Amount"
+                        type="number"
+                        disabled={!isEditable}
+                        readOnly
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* MR Type */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="type"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Type</FormLabel>
+                    <Combobox
+                      options={allTypes.map((type: any) => ({
+                        label: type.name,
+                        value: type.name,
+                      }))}
+                      value={field.value}
+                      disabled={!isEditable}
+                      onChange={field.onChange}
+                      placeholder="Select PO Type"
                     />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* MR Type */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="type"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Type</FormLabel>
-                  <Combobox
-                    options={allTypes.map((type: any) => ({
-                      label: type.name,
-                      value: type.name,
-                    }))}
-                    value={field.value}
-                    disabled={!isEditable}
-                    onChange={field.onChange}
-                    placeholder="Select PO Type"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* MR Department */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="department"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Department</FormLabel>
-                  <Combobox
-                    options={allDepartments.map((department: any) => ({
-                      label: department.name,
-                      value: department.name,
-                    }))}
-                    value={field.value}
-                    disabled={!isEditable}
-                    onChange={field.onChange}
-                    placeholder="Select PO Department"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* MR Reason */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="reason"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Reason</FormLabel>
-                  <Combobox
-                    options={allReasons.map((reason: any) => ({
-                      label: reason.name,
-                      value: reason.name,
-                    }))}
-                    value={field.value}
-                    disabled={!isEditable}
-                    onChange={field.onChange}
-                    placeholder="Select PO Reason"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* MR Location */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="location"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Location</FormLabel>
-                  <Combobox
-                    options={allLocations.map((location: any) => ({
-                      label: location.name,
-                      value: location.name,
-                    }))}
-                    value={field.value}
-                    disabled={!isEditable}
-                    onChange={field.onChange}
-                    placeholder="Select PO Location"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-        </div>
-
-        {/* MR Actions Input */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">
-          {/* MR is Reviewed */}
-          {/* MR Review Date */}
-          {mrData.mr_review_date && (
-            <div className="w-full">PO Review: {mrData.mr_review_date}</div>
-          )}
-
-          {/* PO Number */}
-          {!mrData.po_created_date && mrData.mr_review_date && (
-            <div className="w-full">
-              <FormField
-                control={form.control}
-                name="po_number"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="required">PO Number</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Enter PO Number" {...field} />
-                    </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
-          )}
 
-          {/* NEW: Job Work Specific Fields */}
-          {!mrData.po_created_date &&
-            mrData.mr_review_date &&
-            form.watch("type") === "Job Work" && ( // Adjust "Job Work" to match your actual type label/ID
-              <>
-                <div className="w-full">
-                  <FormField
-                    control={form.control}
-                    name="jobwork_out_order_no"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="required">
-                          Jobwork Out Order No.
-                        </FormLabel>
-                        <FormControl>
-                          <Input placeholder="Enter JW Order No." {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="w-full">
-                  <FormField
-                    control={form.control}
-                    name="material_out_challan_no"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="required">
-                          Material Out Challan No.
-                        </FormLabel>
-                        <FormControl>
-                          <Input placeholder="Enter Challan No." {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-              </>
-            )}
-
-          {/* PO is Created */}
-          {/* PO Number */}
-          {mrData.po_created_date && (
-            <div className="w-full">PO Number: {mrData.po_number}</div>
-          )}
-
-          {/* PO Created Date */}
-          {mrData.po_created_date && (
-            <div className="w-full">PO Created: {mrData.po_created_date}</div>
-          )}
-
-          {mrData.jobwork_out_order_no && (
-            <div className="w-full">
-              JobWork Out Order No: {mrData.jobwork_out_order_no}
-            </div>
-          )}
-          {mrData.material_out_challan_no && (
-            <div className="w-full">
-              Material Out Challan No: {mrData.material_out_challan_no}
-            </div>
-          )}
-
-          {/* PO is Reviewed */}
-          {/* PO Review Date */}
-          {mrData.po_review_date && (
-            <div className="w-full">PO Review: {mrData.po_review_date}</div>
-          )}
-
-          {/* PO is Approved */}
-          {/* Remarks */}
-          {!mrData.po_approved_date && mrData.po_review_date && (
+            {/* MR Department */}
             <div className="w-full">
               <FormField
                 control={form.control}
-                name="remarks"
+                name="department"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Remarks</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Enter Remarks" {...field} />
-                    </FormControl>
+                    <FormLabel className="required">PO Department</FormLabel>
+                    <Combobox
+                      options={allDepartments.map((department: any) => ({
+                        label: department.name,
+                        value: department.name,
+                      }))}
+                      value={field.value}
+                      disabled={!isEditable}
+                      onChange={field.onChange}
+                      placeholder="Select PO Department"
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
-          )}
 
-          {/* PO Approve Date */}
-          {mrData.po_approved_date && (
-            <div className="w-full">PO Approved: {mrData.po_approved_date}</div>
-          )}
-
-          {/* Remarks */}
-          {mrData.po_approved_date && (
-            <div className="w-full">Remarks: {mrData.remarks}</div>
-          )}
-        </div>
-
-        {/* MR Workflow Action Buttons */}
-        <div className="flex justify-center gap-x-4">
-          {!mrData.mr_review_date &&
-            typeof userRole === "number" &&
-            (userRole <= 2 || userRole === 7) && (
-              <Button
-                type="button"
-                className="w-60 h-70 text-lg"
-                onClick={() => onMRReview()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  "PO Review"
+            {/* MR Reason */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="reason"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Reason</FormLabel>
+                    <Combobox
+                      options={allReasons.map((reason: any) => ({
+                        label: reason.name,
+                        value: reason.name,
+                      }))}
+                      value={field.value}
+                      disabled={!isEditable}
+                      onChange={field.onChange}
+                      placeholder="Select PO Reason"
+                    />
+                    <FormMessage />
+                  </FormItem>
                 )}
-              </Button>
-            )}
-          {!mrData.po_created_date &&
-            mrData.mr_review_date &&
-            typeof userRole === "number" &&
-            (userRole <= 2 || userRole === 7) && (
-              <Button
-                type="button"
-                className="w-60 h-70 text-lg"
-                onClick={() => onPOCreated()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  "Create PO"
-                )}
-              </Button>
-            )}
-          {!mrData.po_review_date &&
-            mrData.po_created_date &&
-            typeof userRole === "number" &&
-            (userRole <= 1 || userRole === 7) && (
-              <Button
-                type="button"
-                className="w-60 h-70 text-lg"
-                onClick={() => onPOReview()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  "PO Review"
-                )}
-              </Button>
-            )}
-          {!mrData.po_approved_date &&
-            mrData.po_review_date &&
-            typeof userRole === "number" &&
-            (userRole <= 1 || userRole === 7) && (
-              <Button
-                type="button"
-                className="w-60 h-70 text-lg"
-                onClick={() => onPOApprove()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  "Approve PO"
-                )}
-              </Button>
-            )}
-          {/* PO Upload */}
-          {mrData.po_approved_date && !mrData.po_drive_id && (
-            <div className="w-full flex justify-center items-center">
-              <Button
-                type="button"
-                onClick={() => setUploadDialogOpen(true)}
-                className="w-60 h-70 text-lg"
-              >
-                {isSubmitting ? (
-                  <>
-                    <FaSpinner className="animate-spin mr-2" /> {/* spinner icon */}
-                    Uploading PO ...
-                  </>
-                ) : (
-                  "Upload PO"
-                )}
-              </Button>
-              <POUploadDialog
-                onUpload={onPOUpload}
-                open={uploadDialogOpen}
-                setOpen={setUploadDialogOpen}
-                isJobWork={isJobWorkType}
               />
             </div>
-          )}
 
-          {/* PO Download and Challan Download Group */}
-          <div className="flex flex-wrap justify-center gap-4">
-            {/* Existing PO Download Button */}
-            {mrData.po_drive_id && (
-              <Button
-                type="button"
-                onClick={() => onPODownload()}
-                className="w-60 h-12 text-lg bg-slate-800 hover:bg-slate-900"
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  "Download PO"
+            {/* MR Location */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="location"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Location</FormLabel>
+                    <Combobox
+                      options={allLocations.map((location: any) => ({
+                        label: location.name,
+                        value: location.name,
+                      }))}
+                      value={field.value}
+                      disabled={!isEditable}
+                      onChange={field.onChange}
+                      placeholder="Select PO Location"
+                    />
+                    <FormMessage />
+                  </FormItem>
                 )}
-              </Button>
+              />
+            </div>
+          </div>
+
+          {/* MR Actions Input */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">
+            {/* MR is Reviewed */}
+            {/* MR Review Date */}
+            {mrData.mr_review_date && (
+              <div className="w-full">PO Review: {mrData.mr_review_date}</div>
             )}
 
-            {/* NEW: Material Out Download Button */}
-            {mrData.type === "Job Work" && mrData.material_out_challan_drive_id && (
-              <Button
-                type="button"
-                onClick={() => onChallanDownload()}
-                className="w-60 h-12 text-lg bg-slate-800 hover:bg-slate-900"
-              >
-                {isSubmitting ? (
-                  <FaSpinner className="animate-spin mr-2" />
-                ) : (
-                  <>Download Material Out</>
-                )}
-              </Button>
+            {/* PO Number */}
+            {!mrData.po_created_date && mrData.mr_review_date && (
+              <div className="w-full">
+                <FormField
+                  control={form.control}
+                  name="po_number"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="required">PO Number</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Enter PO Number" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+            )}
+
+            {/* NEW: Job Work Specific Fields */}
+            {!mrData.po_created_date &&
+              mrData.mr_review_date &&
+              form.watch("type") === "Job Work" && ( // Adjust "Job Work" to match your actual type label/ID
+                <>
+                  <div className="w-full">
+                    <FormField
+                      control={form.control}
+                      name="jobwork_out_order_no"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="required">
+                            Jobwork Out Order No.
+                          </FormLabel>
+                          <FormControl>
+                            <Input placeholder="Enter JW Order No." {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                  <div className="w-full">
+                    <FormField
+                      control={form.control}
+                      name="material_out_challan_no"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="required">
+                            Material Out Challan No.
+                          </FormLabel>
+                          <FormControl>
+                            <Input placeholder="Enter Challan No." {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                </>
+              )}
+
+            {/* PO is Created */}
+            {/* PO Number */}
+            {mrData.po_created_date && (
+              <div className="w-full">PO Number: {mrData.po_number}</div>
+            )}
+
+            {/* PO Created Date */}
+            {mrData.po_created_date && (
+              <div className="w-full">PO Created: {mrData.po_created_date}</div>
+            )}
+
+            {mrData.jobwork_out_order_no && (
+              <div className="w-full">
+                JobWork Out Order No: {mrData.jobwork_out_order_no}
+              </div>
+            )}
+            {mrData.material_out_challan_no && (
+              <div className="w-full">
+                Material Out Challan No: {mrData.material_out_challan_no}
+              </div>
+            )}
+
+            {/* PO is Reviewed */}
+            {/* PO Review Date */}
+            {mrData.po_review_date && (
+              <div className="w-full">PO Review: {mrData.po_review_date}</div>
+            )}
+
+            {/* PO is Approved */}
+            {/* Remarks */}
+            {!mrData.po_approved_date && mrData.po_review_date && (
+              <div className="w-full">
+                <FormField
+                  control={form.control}
+                  name="remarks"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Remarks</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Enter Remarks" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+            )}
+
+            {/* PO Approve Date */}
+            {mrData.po_approved_date && (
+              <div className="w-full">PO Approved: {mrData.po_approved_date}</div>
+            )}
+
+            {/* Remarks */}
+            {mrData.po_approved_date && (
+              <div className="w-full">Remarks: {mrData.remarks}</div>
             )}
           </div>
-        </div>
-        {poUploadIssue && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-            <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg shadow-lg w-full max-w-2xl p-6">
-              <h2 className="text-lg font-semibold mb-2">
-                {poUploadIssue.status === "blocked"
-                  ? "PO Validation Failed (Hard Block)"
-                  : "PO Validation Requires Confirmation"}
-              </h2>
 
-              <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
-                {poUploadIssue.message}
-              </p>
+          {/* MR Workflow Action Buttons */}
+          <div className="flex justify-center gap-x-4">
+            {!mrData.mr_review_date &&
+              typeof userRole === "number" &&
+              (userRole <= 2 || userRole === 7) && (
+                <Button
+                  type="button"
+                  className="w-60 h-70 text-lg"
+                  onClick={() => onMRReview()}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? (
+                    <FaSpinner className="animate-spin mr-2" />
+                  ) : (
+                    "PO Review"
+                  )}
+                </Button>
+              )}
+            {!mrData.po_created_date &&
+              mrData.mr_review_date &&
+              typeof userRole === "number" &&
+              (userRole <= 2 || userRole === 7) && (
+                <Button
+                  type="button"
+                  className="w-60 h-70 text-lg"
+                  onClick={() => onPOCreated()}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? (
+                    <FaSpinner className="animate-spin mr-2" />
+                  ) : (
+                    "Create PO"
+                  )}
+                </Button>
+              )}
+            {!mrData.po_review_date &&
+              mrData.po_created_date &&
+              typeof userRole === "number" &&
+              (userRole <= 1 || userRole === 7) && (
+                <Button
+                  type="button"
+                  className="w-60 h-70 text-lg"
+                  onClick={() => onPOReview()}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? (
+                    <FaSpinner className="animate-spin mr-2" />
+                  ) : (
+                    "PO Review"
+                  )}
+                </Button>
+              )}
+            {!mrData.po_approved_date &&
+              mrData.po_review_date &&
+              typeof userRole === "number" &&
+              (userRole <= 1 || userRole === 7) && (
+                <Button
+                  type="button"
+                  className="w-60 h-70 text-lg"
+                  onClick={() => onPOApprove()}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? (
+                    <FaSpinner className="animate-spin mr-2" />
+                  ) : (
+                    "Approve PO"
+                  )}
+                </Button>
+              )}
+            {/* PO Upload */}
+            {mrData.po_approved_date && !mrData.po_drive_id && (
+              <div className="w-full flex justify-center items-center">
+                <Button
+                  type="button"
+                  onClick={() => setUploadDialogOpen(true)}
+                  className="w-60 h-70 text-lg"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <FaSpinner className="animate-spin mr-2" />{" "}
+                      {/* spinner icon */}
+                      Uploading PO ...
+                    </>
+                  ) : (
+                    "Upload PO"
+                  )}
+                </Button>
+                <POUploadDialog
+                  onUpload={onPOUpload}
+                  open={uploadDialogOpen}
+                  setOpen={setUploadDialogOpen}
+                  isJobWork={isJobWorkType}
+                />
+              </div>
+            )}
 
-              <div className="border rounded-md overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead className="bg-gray-100 dark:bg-gray-800">
-                    <tr>
-                      <th className="p-2 text-left text-gray-700 dark:text-gray-200">
-                        Field
-                      </th>
-                      <th className="p-2 text-left text-gray-700 dark:text-gray-200">
-                        Expected
-                      </th>
-                      <th className="p-2 text-left text-gray-700 dark:text-gray-200">
-                        Found in PDF
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {poUploadIssue.status === "blocked" &&
-                      poUploadIssue.errors?.map((err: any, idx: number) => (
-                        <tr
-                          key={idx}
-                          className="border-t border-gray-200 dark:border-gray-700"
-                        >
-                          <td className="p-2 font-medium">{err.field}</td>
-                          <td className="p-2 text-green-700 dark:text-green-400">
-                            {err.expected}
-                          </td>
-                          <td className="p-2 text-red-700 dark:text-red-400">
-                            {err.found}
-                          </td>
-                        </tr>
-                      ))}
+            {/* PO Download and Challan Download Group */}
+            <div className="flex flex-wrap justify-center gap-4">
+              {/* Existing PO Download Button */}
+              {mrData.po_drive_id && (
+                <Button
+                  type="button"
+                  onClick={() => onPODownload()}
+                  className="w-60 h-12 text-lg bg-slate-800 hover:bg-slate-900"
+                >
+                  {isSubmitting ? (
+                    <FaSpinner className="animate-spin mr-2" />
+                  ) : (
+                    "Download PO"
+                  )}
+                </Button>
+              )}
 
-                    {poUploadIssue.status !== "blocked" &&
-                      poUploadIssue.expected &&
-                      Object.keys(poUploadIssue.expected).map(
-                        (key: string, idx: number) => (
-                          <tr key={idx} className="border-t">
-                            <td className="p-2 font-medium">{key}</td>
-                            <td className="p-2 text-green-700">
-                              {poUploadIssue.expected[key]}
+              {/* NEW: Material Out Download Button */}
+              {mrData.type === "Job Work" &&
+                mrData.material_out_challan_drive_id && (
+                  <Button
+                    type="button"
+                    onClick={() => onChallanDownload()}
+                    className="w-60 h-12 text-lg bg-slate-800 hover:bg-slate-900"
+                  >
+                    {isSubmitting ? (
+                      <FaSpinner className="animate-spin mr-2" />
+                    ) : (
+                      <>Download Material Out</>
+                    )}
+                  </Button>
+                )}
+            </div>
+          </div>
+          {poUploadIssue && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+              <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg shadow-lg w-full max-w-2xl p-6">
+                <h2 className="text-lg font-semibold mb-2">
+                  {poUploadIssue.status === "blocked"
+                    ? "PO Validation Failed (Hard Block)"
+                    : "PO Validation Requires Confirmation"}
+                </h2>
+
+                <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+                  {poUploadIssue.message}
+                </p>
+
+                <div className="border rounded-md overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead className="bg-gray-100 dark:bg-gray-800">
+                      <tr>
+                        <th className="p-2 text-left text-gray-700 dark:text-gray-200">
+                          Field
+                        </th>
+                        <th className="p-2 text-left text-gray-700 dark:text-gray-200">
+                          Expected
+                        </th>
+                        <th className="p-2 text-left text-gray-700 dark:text-gray-200">
+                          Found in PDF
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {poUploadIssue.status === "blocked" &&
+                        poUploadIssue.errors?.map((err: any, idx: number) => (
+                          <tr
+                            key={idx}
+                            className="border-t border-gray-200 dark:border-gray-700"
+                          >
+                            <td className="p-2 font-medium">{err.field}</td>
+                            <td className="p-2 text-green-700 dark:text-green-400">
+                              {err.expected}
                             </td>
-                            <td className="p-2 text-red-700">
-                              {poUploadIssue.extracted[key]}
+                            <td className="p-2 text-red-700 dark:text-red-400">
+                              {err.found}
                             </td>
                           </tr>
-                        ),
-                      )}
-                  </tbody>
-                </table>
-              </div>
+                        ))}
 
-              <div className="flex justify-end gap-3 mt-4">
-                <Button variant="outline" onClick={() => setPoUploadIssue(null)}>
-                  Cancel
-                </Button>
+                      {poUploadIssue.status !== "blocked" &&
+                        poUploadIssue.expected &&
+                        Object.keys(poUploadIssue.expected).map(
+                          (key: string, idx: number) => (
+                            <tr key={idx} className="border-t">
+                              <td className="p-2 font-medium">{key}</td>
+                              <td className="p-2 text-green-700">
+                                {poUploadIssue.expected[key]}
+                              </td>
+                              <td className="p-2 text-red-700">
+                                {poUploadIssue.extracted[key]}
+                              </td>
+                            </tr>
+                          ),
+                        )}
+                    </tbody>
+                  </table>
+                </div>
 
-                {poUploadIssue.can_force_submit && (
-                  <Button
-                    variant="destructive"
-                    onClick={() => {
-                      if (!pendingPOFile) {
-                        toast.error("No file available to force submit");
-                        return;
-                      }
-                      setPoUploadIssue(null);
-                      // Trigger upload using BOTH stored pending files
-                      onPOUpload(
-                        pendingPOFile,
-                        pendingChallanFile || undefined,
-                        true,
-                      );
-                    }}
-                  >
-                    Force Submit
+                <div className="flex justify-end gap-3 mt-4">
+                  <Button variant="outline" onClick={() => setPoUploadIssue(null)}>
+                    Cancel
                   </Button>
-                )}
+
+                  {poUploadIssue.can_force_submit && (
+                    <Button
+                      variant="destructive"
+                      onClick={() => {
+                        if (!pendingPOFile) {
+                          toast.error("No file available to force submit");
+                          return;
+                        }
+                        setPoUploadIssue(null);
+                        // Trigger upload using BOTH stored pending files
+                        onPOUpload(
+                          pendingPOFile,
+                          pendingChallanFile || undefined,
+                          true,
+                        );
+                      }}
+                    >
+                      Force Submit
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
-      </form>
-    </Form>
+          )}
+        </form>
+      </Form>
+    </TooltipProvider>
   );
 }
