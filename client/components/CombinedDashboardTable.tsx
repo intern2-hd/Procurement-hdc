@@ -425,7 +425,7 @@ export const CombinedDashboardTable = ({
                             className="cursor-pointer"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {Math.ceil(product.x_factor)}
+                            {product.x_factor.toFixed(1)}
                           </span>
                         </HoverCardTrigger>
                         <HoverCardContent className="w-auto p-3 text-xs shadow-md">
