@@ -228,6 +228,124 @@ def upload_export_order_file(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
     
 
+@Export_Order_File_Processing.route("/update/<int:file_id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def update_export_order_file(user_id, user_role, file_id):
+    file = request.files.get("file")
+
+    if not file:
+        return APIResponse.respond({"message": "File not found"}, 400)
+
+    # Check existing record
+    file_record = ExportOrderFile.query.get(file_id)
+    if not file_record:
+        return APIResponse.respond({"message": "File record not found"}, 404)
+
+    if not allowed_file(file.filename):
+        return APIResponse.respond({"message": "Invalid file format"}, 400)
+
+    try:
+        token = get_token()
+
+        # Save file temporarily
+        original_filename = file.filename
+        ext = original_filename.rsplit(".", 1)[1].lower() if "." in original_filename else ""
+        clean_base_name = secure_filename(original_filename.rsplit(".", 1)[0])
+        unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
+
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+
+        temp_path = os.path.join(temp_dir, unique_name)
+        file.save(temp_path)
+
+        # Upload to OneDrive
+        folder_id = ensure_nested_folder(
+            token,
+            "export_orders_files",
+            f"ticket_{file_record.ticket_id}"
+        )
+
+        item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=unique_name,
+        )
+
+        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+
+        # Extract new file data
+        extracted_data = extract_export_order_data(view_url + "?download=1")
+
+        header = extracted_data.get("header_data", {})
+        rows = extracted_data.get("items", [])
+
+        # Update parent record
+        file_record.file_path_url = view_url
+        file_record.file_name = original_filename
+        file_record.updated_by = user_id
+        file_record.updated_at = helpers.get_ist_now()
+
+        # Update extracted header fields
+        file_record.buyer_name = header.get("buyer_name")
+        file_record.bill_address = header.get("bill_address")
+        file_record.bill_city = header.get("bill_city")
+        file_record.bill_state = header.get("bill_state")
+        file_record.bill_pincode = header.get("bill_pincode")
+        file_record.bill_country = header.get("bill_country")
+        file_record.bill_email = header.get("bill_email")
+        file_record.bill_phone = header.get("bill_phone")
+
+        file_record.ship_name = header.get("ship_name")
+        file_record.ship_address = header.get("ship_address")
+        file_record.ship_phone = header.get("ship_phone")
+        file_record.ship_city = header.get("ship_city")
+        file_record.ship_country = header.get("ship_country")
+        file_record.ship_state = header.get("ship_state")
+        file_record.ship_pincode = header.get("ship_pincode")
+
+        # Delete old child items
+        ExportOrderFileItem.query.filter_by(
+            export_file_id=file_id
+        ).delete()
+
+        # Insert new child items
+        for row in rows:
+            style_no = str(row.get("style_no")).strip()
+            product = Product.query.filter(
+                Product.sku.ilike(style_no)
+            ).first()
+
+            item = ExportOrderFileItem(
+                export_file_id=file_id,
+                item_code=row.get("style_no"),
+                sku_id=product.id if product else None,
+                hsn_code=row.get("hsn"),
+                product_description=row.get("description"),
+                qty=row.get("qty", 0),
+                rate=row.get("rate"),
+                amount=row.get("amount"),
+                courier_charges=row.get("courier_charge", 0)
+            )
+
+            db.session.add(item)
+
+        # Cleanup local file
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "File updated successfully",
+            "file_id": file_id,
+            "rows_updated": len(rows)
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 @Export_Order_File_Processing.route("/get-file-info/<int:ticket_id>", methods=["GET"])
 @check_jwt
