@@ -816,4 +816,62 @@ def get_batch_skus_for_allocation(user_id, user_role):
         return HDCoError.server_error(error=str(e))
 
 
+@Manufacturing_Plan_Routes.route("/scan-and-issue-material", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 8, 7, 3, 4])
+def scan_and_issue_material(user_id, user_role):
+    try:
+        data = request.get_json()
+        barcode = data.get('barcode')
+        manifest_id = data.get('manifest_id')
+
+        if not barcode or not manifest_id:
+            return APIResponse.respond({"message": "Barcode and Manifest ID required"}, 400)
+
+        # 1. Identify the Raw Material from Barcode
+        material = Product.query.filter_by(barcode=barcode).first()
+        if not material:
+            return APIResponse.respond({"message": f"Barcode {barcode} not recognized"}, 404)
+
+        # 2. Identify the Finished Good Batch (Manifest)
+        manifest = DispatchManifest.query.get(manifest_id)
+        if not manifest:
+            return APIResponse.respond({"message": "Target SKU Batch not found"}, 404)
+
+        # 3. Upsert into MaterialIssueLine (BOM Check Skipped for Testing)
+        # We set theoretical_req_qty to 0.0 for now so Prahlad can just enter issued_qty manually
+        line = MaterialIssueLine.query.filter_by(
+            manifest_id=manifest_id, 
+            component_id=material.id
+        ).first()
+
+        if not line:
+            line = MaterialIssueLine(
+                manifest_id=manifest_id,
+                parent_id=manifest.product_id,
+                component_id=material.id,
+                theoretical_req_qty=0.0,  # Defaulted for testing
+                line_status='allocated',
+                added_by=user_id
+            )
+            db.session.add(line)
+        
+        # We don't update theoretical_req_qty if it already exists to avoid overwriting manual data
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": f"Material {material.sku} linked successfully",
+            "line_details": {
+                "id": line.id,
+                "material_name": material.name,
+                "material_sku": material.sku,
+                "uom": material.unit_of_measure,
+                "theoretical": line.theoretical_req_qty
+            }
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e))
+
 

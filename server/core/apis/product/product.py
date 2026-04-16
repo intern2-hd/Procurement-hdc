@@ -365,7 +365,7 @@ def list_all_products(user_id, user_role):
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
 @check_jwt
-@cache.cached(timeout=900, key_prefix="products", query_string=True)
+@cache.cached(timeout=900, key_prefix="products",query_string=True)
 def list_products(user_id, user_role):
     """List all products with optional search and pagination."""
     try:
