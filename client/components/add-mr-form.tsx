@@ -43,6 +43,7 @@ import { differenceInDays } from "date-fns";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { Product, UsersService } from "@/middleware";
 import { MrSkuBifurcationRow } from "./MrSkuBifurcationRow";
+import { TooltipProvider } from "./ui/tooltip";
 
 import {
   Select,
@@ -789,245 +790,305 @@ export default function AddMRForm({
   }
 
   return (
-    <Form {...form}>
-      <form
-        onSubmit={form.handleSubmit(onSubmit, onError)}
-        className="space-y-8 m-4"
-      >
-        {/* MR Basic Information Section */}
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full">
-          {/* MR Details */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="details"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Details</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Enter PO Details" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* Mr owner  */}
-
-          <FormField
-            control={form.control}
-            name="owner"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel className="required">PO Owner</FormLabel>
-                <Combobox
-                  // Use the correct `users` array
-                  options={users.map((user) => ({
-                    // Use a fallback for the label. If user.name is null, use the email.
-                    label:
-                      user.name && user.name !== "null"
-                        ? `${user.name} (${user.email})`
-                        : user.email,
-                    value: String(user.id),
-                  }))}
-                  value={field.value}
-                  onChange={field.onChange}
-                  placeholder="Select PO Owner"
-                />
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          {/* Vendor Code */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="vendor_code"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Vendor Code</FormLabel>
-                  <OptimizedCombobox
-                    options={vendorOptions}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Type at least 3 characters to search Vendor Code"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* PO Due Date */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="po_due_date"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Due Date</FormLabel>
-                  <DatePicker
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select PO Due Date"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* Purchase State */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="purchase_state"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Purchase State</FormLabel>
-                  <Combobox
-                    options={[
-                      { label: "Same", value: "same" },
-                      { label: "Different", value: "different" },
-                    ]}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select Purchase State"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          {/* Payment Terms */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="payment_terms"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Payment Terms</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Enter Payment Terms" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-          {/* Advance Payment Dropdown */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="is_advance"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">
-                    Advance Payment Required ?
-                  </FormLabel>
-                  <Select
-                    onValueChange={(val: "true" | "false") => {
-                      field.onChange(val);
-
-                      // Logic to clear/add advance bifurcation based on selection
-                      if (val === "false") {
-                        form.setValue("advance_bifurcation", []);
-                      } else {
-                        form.setValue("advance_bifurcation", [defaultAdvanceItem]);
-                      }
-                    }}
-                    value={field.value}
-                  >
+    <TooltipProvider>
+      <Form {...form}>
+        <form
+          onSubmit={form.handleSubmit(onSubmit, onError)}
+          className="space-y-8 m-4"
+        >
+          {/* MR Basic Information Section */}
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full">
+            {/* MR Details */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="details"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Details</FormLabel>
                     <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select Advance Status" />
-                      </SelectTrigger>
+                      <Input placeholder="Enter PO Details" {...field} />
                     </FormControl>
-                    <SelectContent>
-                      <SelectItem value="true">Yes, Required</SelectItem>
-                      <SelectItem value="false">No, Not Required</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* Mr owner  */}
+
+            <FormField
+              control={form.control}
+              name="owner"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="required">PO Owner</FormLabel>
+                  <Combobox
+                    // Use the correct `users` array
+                    options={users.map((user) => ({
+                      // Use a fallback for the label. If user.name is null, use the email.
+                      label:
+                        user.name && user.name !== "null"
+                          ? `${user.name} (${user.email})`
+                          : user.email,
+                      value: String(user.id),
+                    }))}
+                    value={field.value}
+                    onChange={field.onChange}
+                    placeholder="Select PO Owner"
+                  />
                   <FormMessage />
                 </FormItem>
               )}
             />
+
+            {/* Vendor Code */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="vendor_code"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Vendor Code</FormLabel>
+                    <OptimizedCombobox
+                      options={vendorOptions}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Type at least 3 characters to search Vendor Code"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* PO Due Date */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="po_due_date"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Due Date</FormLabel>
+                    <DatePicker
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select PO Due Date"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* Purchase State */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="purchase_state"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Purchase State</FormLabel>
+                    <Combobox
+                      options={[
+                        { label: "Same", value: "same" },
+                        { label: "Different", value: "different" },
+                      ]}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select Purchase State"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* Payment Terms */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="payment_terms"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Payment Terms</FormLabel>
+                    <FormControl>
+                      <Input placeholder="Enter Payment Terms" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+            {/* Advance Payment Dropdown */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="is_advance"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">
+                      Advance Payment Required ?
+                    </FormLabel>
+                    <Select
+                      onValueChange={(val: "true" | "false") => {
+                        field.onChange(val);
+
+                        // Logic to clear/add advance bifurcation based on selection
+                        if (val === "false") {
+                          form.setValue("advance_bifurcation", []);
+                        } else {
+                          form.setValue("advance_bifurcation", [
+                            defaultAdvanceItem,
+                          ]);
+                        }
+                      }}
+                      value={field.value}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select Advance Status" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="true">Yes, Required</SelectItem>
+                        <SelectItem value="false">No, Not Required</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
           </div>
-        </div>
-        {form.watch("is_advance") === "true" && (
-          <div className="space-y-4">
-            <h3 className="text-lg font-medium">Advance Payment Terms</h3>
-            {/* <p className="text-sm text-gray-500">
+          {form.watch("is_advance") === "true" && (
+            <div className="space-y-4">
+              <h3 className="text-lg font-medium">Advance Payment Terms</h3>
+              {/* <p className="text-sm text-gray-500">
             Base Amount for Percentage Calculation:
             **₹{calculateBaseAmount.toFixed(2)}** (Sum of all 'Amount Before Tax' from SKUs)
         </p> */}
 
-            {fieldsAdvance.map((field, index) => (
-              <div
-                key={field.id}
-                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-              >
-                {/* 1. Unit Type (Percentage / Amount) */}
-                <div className="w-full">
-                  <FormField
-                    control={form.control}
-                    name={`advance_bifurcation.${index}.unit_type`}
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="required">Unit Type</FormLabel>
-                        <Select
-                          onValueChange={(val: "Percentage" | "Amount") => {
-                            field.onChange(val);
-                            // Reset calculation/trigger validation on change
-                            form.setValue(`advance_bifurcation.${index}.value`, 0);
-                            form.setValue(
-                              `advance_bifurcation.${index}.calculated_amount`,
-                              0,
-                            );
-                            calculateAdvanceAmount(index);
-                          }}
-                          defaultValue={field.value}
-                        >
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select Unit Type" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="Percentage">Percentage</SelectItem>
-                            <SelectItem value="Amount">Amount</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
-                {/* 2. Value (Percentage Input) - Visible only if Percentage is selected */}
-                {form.watch(`advance_bifurcation.${index}.unit_type`) ===
-                  "Percentage" && (
+              {fieldsAdvance.map((field, index) => (
+                <div
+                  key={field.id}
+                  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+                >
+                  {/* 1. Unit Type (Percentage / Amount) */}
                   <div className="w-full">
                     <FormField
                       control={form.control}
-                      name={`advance_bifurcation.${index}.value`}
+                      name={`advance_bifurcation.${index}.unit_type`}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="required">Unit Type</FormLabel>
+                          <Select
+                            onValueChange={(val: "Percentage" | "Amount") => {
+                              field.onChange(val);
+                              // Reset calculation/trigger validation on change
+                              form.setValue(
+                                `advance_bifurcation.${index}.value`,
+                                0,
+                              );
+                              form.setValue(
+                                `advance_bifurcation.${index}.calculated_amount`,
+                                0,
+                              );
+                              calculateAdvanceAmount(index);
+                            }}
+                            defaultValue={field.value}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue placeholder="Select Unit Type" />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="Percentage">Percentage</SelectItem>
+                              <SelectItem value="Amount">Amount</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+
+                  {/* 2. Value (Percentage Input) - Visible only if Percentage is selected */}
+                  {form.watch(`advance_bifurcation.${index}.unit_type`) ===
+                    "Percentage" && (
+                    <div className="w-full">
+                      <FormField
+                        control={form.control}
+                        name={`advance_bifurcation.${index}.value`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="required">
+                              Percentage Value (%)
+                            </FormLabel>
+                            <FormControl>
+                              <Input
+                                placeholder="Enter Percentage"
+                                type="number"
+                                {...field}
+                                onChange={(e) => {
+                                  field.onChange(e);
+                                  calculateAdvanceAmount(index);
+                                }}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                  )}
+
+                  {/* 3. Calculated Amount / Fixed Amount (always visible) */}
+                  <div className="w-full">
+                    <FormField
+                      control={form.control}
+                      name={`advance_bifurcation.${index}.calculated_amount`}
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel className="required">
-                            Percentage Value (%)
+                            {form.watch(
+                              `advance_bifurcation.${index}.unit_type`,
+                            ) === "Percentage"
+                              ? "Advance Amount"
+                              : "Advance Amount (₹)"}
                           </FormLabel>
                           <FormControl>
                             <Input
-                              placeholder="Enter Percentage"
+                              placeholder="Amount"
                               type="number"
+                              readOnly={
+                                form.watch(
+                                  `advance_bifurcation.${index}.unit_type`,
+                                ) === "Percentage"
+                              }
                               {...field}
                               onChange={(e) => {
                                 field.onChange(e);
-                                calculateAdvanceAmount(index);
+                                // Manual entry for Amount type triggers validation on final bifurcation
+                                if (
+                                  form.watch(
+                                    `advance_bifurcation.${index}.unit_type`,
+                                  ) === "Amount"
+                                ) {
+                                  form.trigger("amount_bifurcation");
+                                }
                               }}
+                              // Use calculated value if Percentage, use entered value if Amount
+                              value={
+                                form.watch(
+                                  `advance_bifurcation.${index}.unit_type`,
+                                ) === "Percentage"
+                                  ? form.watch(
+                                      `advance_bifurcation.${index}.calculated_amount`,
+                                    )
+                                  : field.value
+                              }
                             />
                           </FormControl>
                           <FormMessage />
@@ -1035,52 +1096,108 @@ export default function AddMRForm({
                       )}
                     />
                   </div>
-                )}
 
-                {/* 3. Calculated Amount / Fixed Amount (always visible) */}
+                  {/* 4. Due Date */}
+                  <div className="w-full">
+                    <FormField
+                      control={form.control}
+                      name={`advance_bifurcation.${index}.due_date`}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="required">Due Date</FormLabel>
+                          <DatePicker
+                            value={field.value}
+                            onChange={field.onChange}
+                            placeholder="Select Due Date"
+                          />
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+
+                  {/* 5. Action Buttons (Insert/Remove) */}
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => insertAdvance(index + 1, defaultAdvanceItem)}
+                      className="flex items-center justify-center p-2"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </Button>
+                    {fieldsAdvance.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => removeAdvance(index)}
+                        className="flex items-center justify-center p-2"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {/* SKU Bifurcation Section */}       {" "}
+          <div className="space-y-4">
+                      <h3 className="text-lg font-medium">SKU Bifurcation</h3>     
+               {" "}
+            {fieldsSku.map((field, index) => (
+              <MrSkuBifurcationRow
+                key={field.id}
+                index={index}
+                form={form}
+                skuLookup={skuLookup}
+                inventoryLookup={inventoryLookup}
+                pendingMRs={pendingMRs}
+                prOptions={prOptions}
+                getRfqOptions={getRfqOptions}
+                defaultSkuItem={defaultSkuItem}
+                handleRemoveSku={handleRemoveSku}
+                insertSku={insertSku}
+                replaceSku={replaceSku}
+                handlePrSelected={handlePrSelected}
+                // Pass calculation functions needed in the row
+                calculateAmountBeforeTax={calculateAmountBeforeTax}
+                calculateAmountAfterTax={calculateAmountAfterTax}
+                openDialogIndex={openDialogIndex}
+                setOpenDialogIndex={setOpenDialogIndex}
+              />
+            ))}
+                   {" "}
+          </div>
+          {/* Extra Charges Bifurcation Section */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
+
+            {fieldsExtraCharges.map((field, index) => (
+              <div
+                key={field.id}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+              >
+                {/* Extra Charges */}
                 <div className="w-full">
                   <FormField
                     control={form.control}
-                    name={`advance_bifurcation.${index}.calculated_amount`}
+                    name={`extra_charges_bifurcation.${index}.extra_charges`}
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel className="required">
-                          {form.watch(`advance_bifurcation.${index}.unit_type`) ===
-                          "Percentage"
-                            ? "Advance Amount"
-                            : "Advance Amount (₹)"}
-                        </FormLabel>
+                        <FormLabel>Extra Charges</FormLabel>
                         <FormControl>
                           <Input
-                            placeholder="Amount"
+                            placeholder="Enter Extra Charges"
                             type="number"
-                            readOnly={
-                              form.watch(
-                                `advance_bifurcation.${index}.unit_type`,
-                              ) === "Percentage"
-                            }
                             {...field}
+                            // Calculate Extra Charges Amount
                             onChange={(e) => {
                               field.onChange(e);
-                              // Manual entry for Amount type triggers validation on final bifurcation
-                              if (
-                                form.watch(
-                                  `advance_bifurcation.${index}.unit_type`,
-                                ) === "Amount"
-                              ) {
-                                form.trigger("amount_bifurcation");
-                              }
+                              calculateExtraChargesAmount(index);
                             }}
-                            // Use calculated value if Percentage, use entered value if Amount
-                            value={
-                              form.watch(
-                                `advance_bifurcation.${index}.unit_type`,
-                              ) === "Percentage"
-                                ? form.watch(
-                                    `advance_bifurcation.${index}.calculated_amount`,
-                                  )
-                                : field.value
-                            }
                           />
                         </FormControl>
                         <FormMessage />
@@ -1089,18 +1206,50 @@ export default function AddMRForm({
                   />
                 </div>
 
-                {/* 4. Due Date */}
+                {/* Extra Charges Remarks */}
                 <div className="w-full">
                   <FormField
                     control={form.control}
-                    name={`advance_bifurcation.${index}.due_date`}
+                    name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel className="required">Due Date</FormLabel>
-                        <DatePicker
-                          value={field.value}
-                          onChange={field.onChange}
-                          placeholder="Select Due Date"
+                        <FormLabel>Extra Charges Remarks</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Extra Charges Remarks"
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Tax on Extra Charges */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`extra_charges_bifurcation.${index}.tax`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Tax</FormLabel>
+                        <Combobox
+                          options={[
+                            { label: "0%", value: "0" },
+                            { label: "3%", value: "3" },
+                            { label: "5%", value: "5" },
+                            { label: "12%", value: "12" },
+                            { label: "18%", value: "18" },
+                            { label: "28%", value: "28" },
+                          ]}
+                          value={String(field.value)}
+                          // Calculate Extra Charges Amount
+                          onChange={(e) => {
+                            field.onChange(e);
+                            calculateExtraChargesAmount(index);
+                          }}
+                          placeholder="Select Tax on Extra Charges"
                         />
                         <FormMessage />
                       </FormItem>
@@ -1108,23 +1257,47 @@ export default function AddMRForm({
                   />
                 </div>
 
-                {/* 5. Action Buttons (Insert/Remove) */}
+                {/* Extra Charges Amount */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Extra Charges Amount</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Extra Charges Amount"
+                            type="number"
+                            readOnly
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Action Buttons */}
                 <div className="flex gap-2">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => insertAdvance(index + 1, defaultAdvanceItem)}
+                    onClick={() =>
+                      insertExtraCharges(index + 1, defaultExtraChargeItem)
+                    }
                     className="flex items-center justify-center p-2"
                   >
                     <Plus className="h-4 w-4" />
                   </Button>
-                  {fieldsAdvance.length > 1 && (
+                  {fieldsExtraCharges.length > 1 && (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => removeAdvance(index)}
+                      onClick={() => removeExtraCharges(index)}
                       className="flex items-center justify-center p-2"
                     >
                       <Minus className="h-4 w-4" />
@@ -1134,405 +1307,245 @@ export default function AddMRForm({
               </div>
             ))}
           </div>
-        )}
-        {/* SKU Bifurcation Section */}       {" "}
-        <div className="space-y-4">
-                    <h3 className="text-lg font-medium">SKU Bifurcation</h3>       
-           {" "}
-          {fieldsSku.map((field, index) => (
-            <MrSkuBifurcationRow
-              key={field.id}
-              index={index}
-              form={form}
-              skuLookup={skuLookup}
-              inventoryLookup={inventoryLookup}
-              pendingMRs={pendingMRs}
-              prOptions={prOptions}
-              getRfqOptions={getRfqOptions}
-              defaultSkuItem={defaultSkuItem}
-              handleRemoveSku={handleRemoveSku}
-              insertSku={insertSku}
-              replaceSku={replaceSku}
-              handlePrSelected={handlePrSelected}
-              // Pass calculation functions needed in the row
-              calculateAmountBeforeTax={calculateAmountBeforeTax}
-              calculateAmountAfterTax={calculateAmountAfterTax}
-              openDialogIndex={openDialogIndex}
-              setOpenDialogIndex={setOpenDialogIndex}
-            />
-          ))}
-                 {" "}
-        </div>
-        {/* Extra Charges Bifurcation Section */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
+          {/* Amount Bifurcation Section */}
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium">Amount Bifurcation</h3>
 
-          {fieldsExtraCharges.map((field, index) => (
-            <div
-              key={field.id}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-            >
-              {/* Extra Charges */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.extra_charges`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Extra Charges</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Extra Charges"
-                          type="number"
-                          {...field}
-                          // Calculate Extra Charges Amount
-                          onChange={(e) => {
-                            field.onChange(e);
-                            calculateExtraChargesAmount(index);
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
+            {fieldsAmount.map((field, index) => (
+              <div
+                key={field.id}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+              >
+                {/* Amount to be paid */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`amount_bifurcation.${index}.amount`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">Amount Payment</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Enter Amount to be Paid"
+                            type="number"
+                            {...field}
+                            onChange={field.onChange}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Amount Month */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`amount_bifurcation.${index}.amount_month`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="required">
+                          Amount Payment Month
+                        </FormLabel>
+                        <FormControl>
+                          <MonthPicker
+                            {...field}
+                            value={
+                              typeof field.value === "string" && field.value
+                                ? new Date(field.value)
+                                : undefined
+                            }
+                            onChange={field.onChange}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      insertAmount(index + 1, defaultAmountBifurcationItem)
+                    }
+                    className="flex items-center justify-center p-2"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                  {fieldsAmount.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => removeAmount(index)}
+                      className="flex items-center justify-center p-2"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </Button>
                   )}
-                />
+                </div>
               </div>
-
-              {/* Extra Charges Remarks */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.extra_charges_remarks`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Extra Charges Remarks</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Extra Charges Remarks"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Tax on Extra Charges */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.tax`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Tax</FormLabel>
-                      <Combobox
-                        options={[
-                          { label: "0%", value: "0" },
-                          { label: "3%", value: "3" },
-                          { label: "5%", value: "5" },
-                          { label: "12%", value: "12" },
-                          { label: "18%", value: "18" },
-                          { label: "28%", value: "28" },
-                        ]}
-                        value={String(field.value)}
-                        // Calculate Extra Charges Amount
-                        onChange={(e) => {
-                          field.onChange(e);
-                          calculateExtraChargesAmount(index);
-                        }}
-                        placeholder="Select Tax on Extra Charges"
+            ))}
+          </div>
+          {/* MR Extra Information Section */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 w-full">
+            {/* Total Amount */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="total_amount"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">Total Amount</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="Total Amount"
+                        type="number"
+                        readOnly
+                        {...field}
                       />
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Extra Charges Amount */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`extra_charges_bifurcation.${index}.extra_charges_amount`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Extra Charges Amount</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Extra Charges Amount"
-                          type="number"
-                          readOnly
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    insertExtraCharges(index + 1, defaultExtraChargeItem)
-                  }
-                  className="flex items-center justify-center p-2"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-                {fieldsExtraCharges.length > 1 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => removeExtraCharges(index)}
-                    className="flex items-center justify-center p-2"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </Button>
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
                 )}
-              </div>
+              />
             </div>
-          ))}
-        </div>
-        {/* Amount Bifurcation Section */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-medium">Amount Bifurcation</h3>
 
-          {fieldsAmount.map((field, index) => (
-            <div
-              key={field.id}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-            >
-              {/* Amount to be paid */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`amount_bifurcation.${index}.amount`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">Amount Payment</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Enter Amount to be Paid"
-                          type="number"
-                          {...field}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Amount Month */}
-              <div className="w-full">
-                <FormField
-                  control={form.control}
-                  name={`amount_bifurcation.${index}.amount_month`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="required">
-                        Amount Payment Month
-                      </FormLabel>
-                      <FormControl>
-                        <MonthPicker
-                          {...field}
-                          value={
-                            typeof field.value === "string" && field.value
-                              ? new Date(field.value)
-                              : undefined
-                          }
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    insertAmount(index + 1, defaultAmountBifurcationItem)
-                  }
-                  className="flex items-center justify-center p-2"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-                {fieldsAmount.length > 1 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => removeAmount(index)}
-                    className="flex items-center justify-center p-2"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-        {/* MR Extra Information Section */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 w-full">
-          {/* Total Amount */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="total_amount"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">Total Amount</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="Total Amount"
-                      type="number"
-                      readOnly
-                      {...field}
+            {/* MR Type */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="type"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Type</FormLabel>
+                    <Combobox
+                      options={allTypes.map((type: any) => ({
+                        label: type.name,
+                        value: type.name,
+                      }))}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select PO Type"
                     />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
-          {/* MR Type */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="type"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Type</FormLabel>
-                  <Combobox
-                    options={allTypes.map((type: any) => ({
-                      label: type.name,
-                      value: type.name,
-                    }))}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select PO Type"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
+            {/* MR Department */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="department"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Department</FormLabel>
+                    <Combobox
+                      options={allDepartments.map((department: any) => ({
+                        label: department.name,
+                        value: department.name,
+                      }))}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select PO Department"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
-          {/* MR Department */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="department"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Department</FormLabel>
-                  <Combobox
-                    options={allDepartments.map((department: any) => ({
-                      label: department.name,
-                      value: department.name,
-                    }))}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select PO Department"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
+            {/* MR Reason */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="reason"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Reason</FormLabel>
+                    <Combobox
+                      options={allReasons.map((reason: any) => ({
+                        label: reason.name,
+                        value: reason.name,
+                      }))}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select PO Reason"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
-          {/* MR Reason */}
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="reason"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Reason</FormLabel>
-                  <Combobox
-                    options={allReasons.map((reason: any) => ({
-                      label: reason.name,
-                      value: reason.name,
-                    }))}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select PO Reason"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {/* MR Location */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="location"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required">PO Location</FormLabel>
+                    <Combobox
+                      options={allLocations.map((location: any) => ({
+                        label: location.name,
+                        value: location.name,
+                      }))}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select PO Location"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
           </div>
-
-          {/* MR Location */}
           <div className="w-full">
-            <FormField
-              control={form.control}
-              name="location"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="required">PO Location</FormLabel>
-                  <Combobox
-                    options={allLocations.map((location: any) => ({
-                      label: location.name,
-                      value: location.name,
-                    }))}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Select PO Location"
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="grn"
+                disabled
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>GRN (Auto Set)</FormLabel>
+                    <FormControl>
+                      <Input {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
           </div>
-        </div>
-        <div className="w-full">
-          <div className="w-full">
-            <FormField
-              control={form.control}
-              name="grn"
-              disabled
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>GRN (Auto Set)</FormLabel>
-                  <FormControl>
-                    <Input {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
+          {/* Submit Button */}
+          <div className="flex justify-center">
+            <Button
+              type="submit"
+              className="w-60 h-70 text-lg"
+              disabled={submitting}
+            >
+              {submitting ? (
+                <>
+                  <FaSpinner className="animate-spin mr-2" /> {/* spinner icon */}
+                  Submitting PO ...
+                </>
+              ) : (
+                "Submit"
               )}
-            />
+            </Button>
           </div>
-        </div>
-        {/* Submit Button */}
-        <div className="flex justify-center">
-          <Button type="submit" className="w-60 h-70 text-lg" disabled={submitting}>
-            {submitting ? (
-              <>
-                <FaSpinner className="animate-spin mr-2" /> {/* spinner icon */}
-                Submitting PO ...
-              </>
-            ) : (
-              "Submit"
-            )}
-          </Button>
-        </div>
-      </form>
-    </Form>
+        </form>
+      </Form>
+    </TooltipProvider>
   );
 }

@@ -28,8 +28,9 @@ import {
   CarouselNext,
   CarouselPrevious,
 } from "./ui/carousel";
-import { cn } from "@/lib/utils";
 import { mrForm, getFilteredSkuOptions, AddMRProps } from "./add-mr-form"; // Import necessary types and logic
+import { cn } from "@/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 // --- Component Props Definition ---
 interface MrSkuBifurcationRowProps {
@@ -393,49 +394,72 @@ const MrSkuBifurcationRowComponent = ({
           )}
         />
         {selectedSkuData && (
-          <div className="flex flex-wrap gap-1 mt-1.5 ml-1">
-            {/* Stock Status Tag */}
+          <div className="flex flex-col gap-y-1 mt-1.5 ml-1">
             {(() => {
-              const status = getStockStatus(selectedSkuData);
-              return status ? (
+              const product = skuLookup[currentSkuCode];
+              if (product?.name) {
+                return (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200 line-clamp-1 cursor-help">
+                        {product.name}
+                      </p>
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="bottom"
+                      className="max-w-[300px] break-words"
+                    >
+                      <p>{product.name}</p>
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              }
+              return null;
+            })()}
+            <div className="flex flex-wrap gap-1">
+              {/* Stock Status Tag */}
+              {(() => {
+                const status = getStockStatus(selectedSkuData);
+                return status ? (
+                  <span
+                    className={cn(
+                      "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                      status.color,
+                    )}
+                  >
+                    {status.label}
+                  </span>
+                ) : null;
+              })()}
+
+              {/* Utilization Tag */}
+              {selectedSkuData.utilization_tag && (
                 <span
                   className={cn(
                     "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
-                    status.color,
+                    selectedSkuData.utilization_tag === "HIGH"
+                      ? "bg-green-600 border-green-400"
+                      : "bg-orange-500 border-orange-400",
                   )}
                 >
-                  {status.label}
+                  U: {selectedSkuData.utilization_tag}
                 </span>
-              ) : null;
-            })()}
+              )}
 
-            {/* Utilization Tag */}
-            {selectedSkuData.utilization_tag && (
-              <span
-                className={cn(
-                  "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
-                  selectedSkuData.utilization_tag === "HIGH"
-                    ? "bg-green-600 border-green-400"
-                    : "bg-orange-500 border-orange-400",
-                )}
-              >
-                U: {selectedSkuData.utilization_tag}
-              </span>
-            )}
-
-            {/* Value Tag */}
-            {selectedSkuData.value_tag && (
-              <span
-                className={cn(
-                  "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
-                  selectedSkuData.value_tag === "HIGH"
-                    ? "bg-green-600 border-green-500"
-                    : "bg-orange-500 border-orange-400",
-                )}
-              >
-                V: {selectedSkuData.value_tag}
-              </span>
-            )}
+              {/* Value Tag */}
+              {selectedSkuData.value_tag && (
+                <span
+                  className={cn(
+                    "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border shadow-sm text-white",
+                    selectedSkuData.value_tag === "HIGH"
+                      ? "bg-green-600 border-green-500"
+                      : "bg-orange-500 border-orange-400",
+                  )}
+                >
+                  V: {selectedSkuData.value_tag}
+                </span>
+              )}
+            </div>
           </div>
         )}
       </div>
