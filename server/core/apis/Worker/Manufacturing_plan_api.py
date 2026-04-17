@@ -696,11 +696,13 @@ def update_material_allocation(user_id, user_role):
                 # Update Issued Qty if provided in the payload
                 if issued_val is not None:
                     line.issued_qty = issued_val
+                    line.added_at = helpers.get_ist_now()
                 
                 # Update Returned Qty if provided in the payload
                 if returned_val is not None:
                     line.returned_qty = returned_val
-                
+                    line.returned_at = helpers.get_ist_now()
+
                 # Logic: If any material is issued, mark line as 'active' or 'partial'
                 line.line_status = 'issued' if line.issued_qty > 0 else 'pending'
 
@@ -822,24 +824,28 @@ def get_batch_skus_for_allocation(user_id, user_role):
 def scan_and_issue_material(user_id, user_role):
     try:
         data = request.get_json()
-        barcode = data.get('barcode')
+        # Clean the input: treat the scanned value as the SKU
+        scanned_val = data.get('barcode', '')
+        sku_to_find = str(scanned_val).strip() 
         manifest_id = data.get('manifest_id')
 
-        if not barcode or not manifest_id:
-            return APIResponse.respond({"message": "Barcode and Manifest ID required"}, 400)
+        if not sku_to_find or not manifest_id:
+            return APIResponse.respond({"message": "SKU and Manifest ID required"}, 400)
 
-        # 1. Identify the Raw Material from Barcode
-        material = Product.query.filter_by(barcode=barcode).first()
+        # 1. Identify the Raw Material using the SKU column
+        material = Product.query.filter_by(sku=sku_to_find).first()
+        
         if not material:
-            return APIResponse.respond({"message": f"Barcode {barcode} not recognized"}, 404)
+            print(f"DEBUG: SKU '{sku_to_find}' not found in Product table.")
+            return APIResponse.respond({"message": f"SKU {sku_to_find} not recognized"}, 404)
 
         # 2. Identify the Finished Good Batch (Manifest)
         manifest = DispatchManifest.query.get(manifest_id)
         if not manifest:
             return APIResponse.respond({"message": "Target SKU Batch not found"}, 404)
 
-        # 3. Upsert into MaterialIssueLine (BOM Check Skipped for Testing)
-        # We set theoretical_req_qty to 0.0 for now so Prahlad can just enter issued_qty manually
+        # 3. Upsert into MaterialIssueLine
+        # Check if this component is already linked to this specific manifest
         line = MaterialIssueLine.query.filter_by(
             manifest_id=manifest_id, 
             component_id=material.id
@@ -850,13 +856,12 @@ def scan_and_issue_material(user_id, user_role):
                 manifest_id=manifest_id,
                 parent_id=manifest.product_id,
                 component_id=material.id,
-                theoretical_req_qty=0.0,  # Defaulted for testing
+                theoretical_req_qty=0.0,  # Placeholder for BOM calculation
                 line_status='allocated',
                 added_by=user_id
             )
             db.session.add(line)
         
-        # We don't update theoretical_req_qty if it already exists to avoid overwriting manual data
         db.session.commit()
 
         return APIResponse.respond({
@@ -872,6 +877,9 @@ def scan_and_issue_material(user_id, user_role):
 
     except Exception as e:
         db.session.rollback()
+        import traceback
+        traceback.print_exc() # Helps see the exact line of failure in logs
         return HDCoError.server_error(error=str(e))
+    
 
 

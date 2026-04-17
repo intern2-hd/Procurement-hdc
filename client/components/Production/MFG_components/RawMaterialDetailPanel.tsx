@@ -257,3 +257,5 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
     </div>
   );
 }
+
+
