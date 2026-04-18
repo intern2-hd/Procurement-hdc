@@ -446,22 +446,29 @@ export class ProductsService {
       query: { category_id: categoryId },
     });
   }
-
-  /**
-     * Bulk update bin locations using an Excel file
-     * @param formData Should contain the 'file' key with the Excel blob
-     */
-    public static putBulkBinUpdate(file: File): CancelablePromise<any> {
-    const formData = new FormData();
-    formData.append("file", file);
+/**
+ * Bulk update bin locations using an Excel file
+ * @param file The Excel or CSV file object
+ */
+public static putBulkBinUpdate(file: File): CancelablePromise<any> {
+    // ❌ REMOVE: const formData = new FormData();
+    // ❌ REMOVE: formData.append("file", file);
 
     return __request(OpenAPI, {
         method: "PUT",
-        url: "/products/bulk-update-bins",
-        body: formData,
-        formData: formData,
+        url: "/product/bulk-update-bins", 
+        // ✅ PASS A PLAIN OBJECT matching the working uploadTechFile pattern
+        formData: {
+            file: file, 
+        },
+        mediaType: "multipart/form-data",
+        errors: {
+            400: "Bad Request - Check file columns",
+            500: "Internal Server Error",
+        },
     });
 }
-
-
 }
+
+
+

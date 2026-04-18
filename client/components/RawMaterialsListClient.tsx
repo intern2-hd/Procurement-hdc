@@ -128,26 +128,38 @@ export default function RawMaterialsListPage() {
   useEffect(() => { loadData(); }, [categoryId]);
 
 
-  const handleBulkUpdate = async () => {
+ const handleBulkUpdate = async () => {
     if (!bulkFile) return toast.error("Please select an Excel file");
+    
     setUploadLoading(true);
     try {
-      const formData = new FormData();
-      formData.append("file", bulkFile);
-      
-      // Note: You will need to define this endpoint in your ProductsService
-      await ProductsService.postBulkUpdateBins(formData);
-      
-      toast.success("Bulk bins updated successfully");
-      setIsBulkUpdateOpen(false);
-      setBulkFile(null);
-      loadData();
+        // 🚀 Call the service with the raw file
+        const res = await ProductsService.putBulkBinUpdate(bulkFile);
+        
+        // 📊 Smart Feedback based on API response
+        if (res.skipped_count > 0) {
+            toast.warning(
+                `Updated ${res.updated_count} items. ${res.skipped_count} SKUs were not found in the system.`,
+                {
+                    description: `Missing: ${res.skipped_skus.slice(0, 3).join(", ")}${res.skipped_skus.length > 3 ? "..." : ""}`,
+                    duration: 6000,
+                }
+            );
+        } else {
+            toast.success(`Successfully updated all ${res.updated_count} bins!`);
+        }
+
+        setIsBulkUpdateOpen(false);
+        setBulkFile(null);
+        loadData(); // Refresh the list to show new bins
     } catch (err: any) {
-      toast.error(err.message || "Bulk update failed");
+        // Handle backend errors (like missing columns)
+        const errorMessage = err.body?.message || err.message || "Bulk update failed";
+        toast.error(errorMessage);
     } finally {
-      setUploadLoading(false);
+        setUploadLoading(false);
     }
-  };
+};
 
   const handleRowClick = (id: number) => router.push(`/product-master/products/${id}`);
 
@@ -367,13 +379,16 @@ const filteredProducts = products.filter((p) => {
                 className="cursor-pointer"
                 onChange={(e) => setBulkFile(e.target.files?.[0] || null)}
               />
+              <p className="text-[10px] text-slate-400 text-center  font-bold tracking-widest">
+                Upload excel with columns: [sku, bin]
+              </p>
               <p className="text-[10px] text-slate-400 text-center uppercase font-bold tracking-widest">
-                Upload excel with columns: [sku, rm_bin]
+                Note: SKUs not found in the system will be skipped and reported in the response.
+                <br />
+                Note: Ensure skus are written in capitals in the excel for accurate matching.
               </p>
             </div>
-            <Button variant="link" className="text-xs w-full" onClick={() => toast.info("Downloading template...")}>
-              <Download className="mr-2 h-3 w-3" /> Download Sample Template
-            </Button>
+            
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setIsBulkUpdateOpen(false)}>Cancel</Button>
