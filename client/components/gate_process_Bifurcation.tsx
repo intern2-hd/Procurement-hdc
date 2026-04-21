@@ -548,6 +548,17 @@ export default function GateEntryBifurcation({ entry }) {
   const [otherChargeReason, setOtherChargeReason] = useState("");
   const [otherChargeAmount, setOtherChargeAmount] = useState("");
 
+  // 🆕 Imprest fields
+  const [isImprestPaid, setIsImprestPaid] = useState<boolean>(
+    entry?.is_imprest_paid || false,
+  );
+  const [imprestPerson, setImprestPerson] = useState(entry?.imprest_person || "");
+  const [imprestAmount, setImprestAmount] = useState(entry?.imprest_amount || "");
+  const [imprestRemarks, setImprestRemarks] = useState(
+    entry?.imprest_remarks || "",
+  );
+  const [imprestDate, setImprestDate] = useState(entry?.imprest_date || "");
+
   const handleAddOtherCharge = () => {
     if (!otherChargeReason || !otherChargeAmount) return;
     const newCharge = {
@@ -714,6 +725,16 @@ export default function GateEntryBifurcation({ entry }) {
   // 🆕 Load Reviewed items for verification form
   useEffect(() => {
     const fetchReviewed = async () => {
+      // If we already have items saved for this list in the entry, don't re-fetch!
+      // This prevents overwriting with an empty array if the backend items are moved out of "Reviewed" status.
+      if (
+        entry?.identified_items?.length > 0 &&
+        selectedPurchaseListId === entry?.purchase_list_id
+      ) {
+        setVerifiedItems(entry.identified_items);
+        return;
+      }
+
       if (
         processType === "cash_purchase_unregistered" &&
         selectedProVendorId &&
@@ -735,7 +756,7 @@ export default function GateEntryBifurcation({ entry }) {
       }
     };
     fetchReviewed();
-  }, [processType, selectedProVendorId, selectedPurchaseListId, isLocked]);
+  }, [processType, selectedProVendorId, selectedPurchaseListId, isLocked, entry]);
 
   // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
@@ -838,6 +859,13 @@ export default function GateEntryBifurcation({ entry }) {
       provisional_vendor_id: selectedProVendorId,
       purchase_list_id: selectedPurchaseListId,
       identified_items: verifiedItems,
+
+      // 🆕 Imprest fields
+      is_imprest_paid: isImprestPaid,
+      imprest_person: imprestPerson,
+      imprest_amount: parseFloat(imprestAmount as string) || 0,
+      imprest_remarks: imprestRemarks,
+      imprest_date: imprestDate || undefined,
     };
 
     // ❗ Only if user manually typed in GRN/PB fields (if you have them)
@@ -1377,7 +1405,9 @@ export default function GateEntryBifurcation({ entry }) {
                         <div className="text-left flex-1">
                           <span className="block font-bold text-slate-800 dark:text-slate-100 text-sm">
                             Gate Verified Receipt{" "}
-                            {!isLocked ? "(Editor Mode)" : "(Click to view items)"}
+                            {!isLocked && !(entry?.identified_items?.length > 0)
+                              ? "(Editor Mode)"
+                              : "(Click to view items)"}
                           </span>
                           <span className="text-[11px] text-emerald-600 dark:text-emerald-500 font-medium font-sans">
                             {(verifiedItems || []).length} items confirmed at gate
@@ -1425,9 +1455,10 @@ export default function GateEntryBifurcation({ entry }) {
                                 <TableHead className="text-right text-[10px] uppercase font-bold">
                                   Amount
                                 </TableHead>
-                                {!isLocked && (
-                                  <TableHead className="w-[60px]"></TableHead>
-                                )}
+                                {!isLocked &&
+                                  !(entry?.identified_items?.length > 0) && (
+                                    <TableHead className="w-[60px]"></TableHead>
+                                  )}
                               </TableRow>
                             </TableHeader>
                             <TableBody className="font-sans">
@@ -1507,74 +1538,76 @@ export default function GateEntryBifurcation({ entry }) {
                                   <TableCell className="text-right text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
                                     ₹{Number(item.total_amount).toLocaleString()}
                                   </TableCell>
-                                  {!isLocked && (
-                                    <TableCell className="text-right">
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => {
-                                          setVerifiedItems(
-                                            verifiedItems.filter(
-                                              (_, i) => i !== idx,
-                                            ),
-                                          );
-                                        }}
-                                        className="text-slate-400 hover:text-red-500 hover:bg-red-50 h-8 w-8 p-0"
-                                      >
-                                        <X className="h-4 w-4" />
-                                      </Button>
-                                    </TableCell>
-                                  )}
+                                  {!isLocked &&
+                                    !(entry?.identified_items?.length > 0) && (
+                                      <TableCell className="text-right">
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => {
+                                            setVerifiedItems(
+                                              verifiedItems.filter(
+                                                (_, i) => i !== idx,
+                                              ),
+                                            );
+                                          }}
+                                          className="text-slate-400 hover:text-red-500 hover:bg-red-50 h-8 w-8 p-0"
+                                        >
+                                          <X className="h-4 w-4" />
+                                        </Button>
+                                      </TableCell>
+                                    )}
                                 </TableRow>
                               ))}
-                              {!isLocked && (
-                                <TableRow className="bg-slate-50/50 dark:bg-slate-900/50 border-t-2 border-slate-200/50">
-                                  <TableCell className="py-2">
-                                    <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center border border-dashed border-indigo-200">
-                                      <Plus className="h-4 w-4 text-indigo-400" />
-                                    </div>
-                                  </TableCell>
-                                  <TableCell className="py-2">
-                                    <Input
-                                      placeholder="Reason (e.g. Transport)"
-                                      className="h-9 text-xs font-sans border-slate-200 focus:ring-indigo-500"
-                                      value={otherChargeReason}
-                                      onChange={(e) =>
-                                        setOtherChargeReason(e.target.value)
-                                      }
-                                    />
-                                  </TableCell>
-                                  <TableCell className="py-2 text-center">
-                                    <span className="text-[10px] text-slate-400 uppercase font-bold italic">
-                                      Manual Add
-                                    </span>
-                                  </TableCell>
-                                  <TableCell className="py-2 text-right">
-                                    <div className="flex items-center gap-2 justify-end">
+                              {!isLocked &&
+                                !(entry?.identified_items?.length > 0) && (
+                                  <TableRow className="bg-slate-50/50 dark:bg-slate-900/50 border-t-2 border-slate-200/50">
+                                    <TableCell className="py-2">
+                                      <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center border border-dashed border-indigo-200">
+                                        <Plus className="h-4 w-4 text-indigo-400" />
+                                      </div>
+                                    </TableCell>
+                                    <TableCell className="py-2">
                                       <Input
-                                        type="number"
-                                        placeholder="₹ 0.00"
-                                        className="h-9 w-24 text-right text-xs font-mono font-bold border-emerald-200 focus:ring-emerald-500"
-                                        value={otherChargeAmount}
+                                        placeholder="Reason (e.g. Transport)"
+                                        className="h-9 text-xs font-sans border-slate-200 focus:ring-indigo-500"
+                                        value={otherChargeReason}
                                         onChange={(e) =>
-                                          setOtherChargeAmount(e.target.value)
+                                          setOtherChargeReason(e.target.value)
                                         }
                                       />
-                                      <Button
-                                        size="sm"
-                                        onClick={handleAddOtherCharge}
-                                        disabled={
-                                          !otherChargeReason || !otherChargeAmount
-                                        }
-                                        className="h-9 w-9 p-0 bg-indigo-600 hover:bg-indigo-700 shadow-sm"
-                                      >
-                                        <Plus className="h-4 w-4" />
-                                      </Button>
-                                    </div>
-                                  </TableCell>
-                                  <TableCell></TableCell>
-                                </TableRow>
-                              )}
+                                    </TableCell>
+                                    <TableCell className="py-2 text-center">
+                                      <span className="text-[10px] text-slate-400 uppercase font-bold italic">
+                                        Manual Add
+                                      </span>
+                                    </TableCell>
+                                    <TableCell className="py-2 text-right">
+                                      <div className="flex items-center gap-2 justify-end">
+                                        <Input
+                                          type="number"
+                                          placeholder="₹ 0.00"
+                                          className="h-9 w-24 text-right text-xs font-mono font-bold border-emerald-200 focus:ring-emerald-500"
+                                          value={otherChargeAmount}
+                                          onChange={(e) =>
+                                            setOtherChargeAmount(e.target.value)
+                                          }
+                                        />
+                                        <Button
+                                          size="sm"
+                                          onClick={handleAddOtherCharge}
+                                          disabled={
+                                            !otherChargeReason || !otherChargeAmount
+                                          }
+                                          className="h-9 w-9 p-0 bg-indigo-600 hover:bg-indigo-700 shadow-sm"
+                                        >
+                                          <Plus className="h-4 w-4" />
+                                        </Button>
+                                      </div>
+                                    </TableCell>
+                                    <TableCell></TableCell>
+                                  </TableRow>
+                                )}
                             </TableBody>
                           </Table>
                         </div>
@@ -1582,7 +1615,7 @@ export default function GateEntryBifurcation({ entry }) {
                     </AccordionContent>
                   </AccordionItem>
                 </Accordion>
-                {!isLocked && (
+                {!isLocked && !(entry?.identified_items?.length > 0) && (
                   <div className="bg-amber-50/50 dark:bg-amber-900/10 p-3 border-t border-amber-100/50 dark:border-amber-800/50 flex gap-2 items-start">
                     <Info className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
                     <p className="text-[10px] text-amber-800 dark:text-amber-400 leading-normal">
@@ -1608,6 +1641,78 @@ export default function GateEntryBifurcation({ entry }) {
           </div>
         </section>
       )}
+      {/* 🆕 IMPREST LOGIC */}
+      {[
+        "purchase_goods",
+        "job_work",
+        "Service & Expense",
+        "cash_purchase_unregistered",
+      ].includes(processType) &&
+        currentStatus === "received" && (
+          <section className="space-y-4 border p-4 rounded-xl shadow-sm bg-orange-50/30 dark:bg-orange-950/20 border-orange-100 dark:border-orange-800/50">
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id="imprest-paid"
+                checked={isImprestPaid}
+                onCheckedChange={(checked) => setIsImprestPaid(Boolean(checked))}
+                disabled={isLocked}
+                className="w-5 h-5 border-2 data-[state=checked]:bg-orange-500 data-[state=checked]:border-orange-500 border-gray-400"
+              />
+              <Label
+                htmlFor="imprest-paid"
+                className="font-semibold text-orange-900 dark:text-orange-200"
+              >
+                Paid through Imprest
+              </Label>
+            </div>
+
+            {isImprestPaid && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3">
+                <div className="space-y-2">
+                  <Label>Person Paid</Label>
+                  <Input
+                    value={imprestPerson}
+                    onChange={(e) => setImprestPerson(e.target.value)}
+                    disabled={isLocked}
+                    placeholder="Name of person paid"
+                    className="bg-white dark:bg-gray-800"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Amount</Label>
+                  <Input
+                    type="number"
+                    value={imprestAmount}
+                    onChange={(e) => setImprestAmount(e.target.value)}
+                    disabled={isLocked}
+                    placeholder="₹ 0.00"
+                    className="bg-white dark:bg-gray-800 font-mono shadow-sm"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Paid Date</Label>
+                  <Input
+                    type="date"
+                    value={imprestDate}
+                    onChange={(e) => setImprestDate(e.target.value)}
+                    disabled={isLocked}
+                    className="bg-white dark:bg-gray-800"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Remarks</Label>
+                  <Input
+                    value={imprestRemarks}
+                    onChange={(e) => setImprestRemarks(e.target.value)}
+                    disabled={isLocked}
+                    placeholder="Additional note (e.g., cash given manually)"
+                    className="bg-white dark:bg-gray-800"
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+        )}
       {/* INVOICE UPLOAD & LISTING (Modified) */}
       {shouldShowQCManager && (
         <div className="bg-emerald-50 dark:bg-emerald-950/40 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 shadow-sm">

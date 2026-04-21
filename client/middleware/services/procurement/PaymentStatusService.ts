@@ -5,24 +5,24 @@ import { request as __request } from "../../core/request";
 // --- Type Definition (Matches your Marshmallow Schema and DB Model) ---
 export interface PaymentStatusItem {
   id: number;
-  date: string; // YYYY-MM-DD
+  date: string;
   ref_no: string | null;
   po_number: string | null;
   party_name: string;
   nature_of_expense: string;
-  payment_type: "Advance" | "PurchaseBooking";
+  payment_type: "Advance" | "PurchaseBooking" | "Imprest";
   amount: number;
-  due_date: string; // YYYY-MM-DD
-  status: "Pending" | "Paid"; // Simplified status based on our final logic
+  due_date: string;
+  status: "Pending" | "Paid";
   due_by_days: number | null;
   approval: boolean;
   utr: string | null;
+  remarks: string | null;
 }
 
-// --- New Response Structure Type (Matches API response) ---
 export interface PaymentStatusSummary {
   new: PaymentStatusItem[];
-  overdue: PaymentStatusItem[];
+  approved: PaymentStatusItem[];
   closed: PaymentStatusItem[];
 }
 

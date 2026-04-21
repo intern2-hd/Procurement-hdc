@@ -448,9 +448,11 @@ class PaymentStatusSchema(ma.SQLAlchemyAutoSchema):
     payment_type = ma.auto_field()
     amount = ma.auto_field()
     due_date = ma.auto_field()
+    due_by_days = ma.auto_field()
     approval = ma.auto_field()
     utr = ma.auto_field()
     status = ma.auto_field()
+    remarks = ma.auto_field()
 
 
 payment_status_schema = PaymentStatusSchema()

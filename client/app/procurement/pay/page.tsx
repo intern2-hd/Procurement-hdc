@@ -330,60 +330,71 @@ const UTRInputCell = ({
   );
 };
 
-const PaymentTable = ({
-  data,
-  isLoading,
+const PAYMENT_TYPE_LABELS: Record<string, string> = {
+  Advance: "Advance",
+  Imprest: "Imprest",
+  PurchaseBooking: "Ref No",
+};
+
+const PAYMENT_TYPE_ORDER = ["Advance", "Imprest", "PurchaseBooking"];
+
+// Dynamically calculate overdue days from due_date vs today
+const calcOverdueDays = (dueDateStr: string | null): number | null => {
+  if (!dueDateStr) return null;
+  const due = new Date(dueDateStr);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  due.setHours(0, 0, 0, 0);
+  const diff = Math.floor(
+    (today.getTime() - due.getTime()) / (1000 * 60 * 60 * 24),
+  );
+  return diff > 0 ? diff : null;
+};
+
+const PaymentTypeSection = ({
+  label,
+  items,
   currentTab,
   onUpdateItem,
-  isDuplicate,
+  masterDuplicateIds,
 }: {
-  data: PaymentStatusItem[];
-  isLoading: boolean;
+  label: string;
+  items: PaymentStatusItem[];
   currentTab: string;
   onUpdateItem: (
     updatedItem: PaymentStatusItem,
-    originalTab: "new" | "overdue" | "closed",
+    originalTab: "new" | "approved" | "closed",
   ) => void;
-  isDuplicate: boolean[];
+  masterDuplicateIds: Set<number>;
 }) => {
   const { user } = useStore();
   const currentUserId = user?.id;
   const currentUserRole = user?.role;
-
-  // Specific user IDs for approval and UTR
   const APPROVAL_USER_ID = 8;
   const UTR_USER_ID = 135;
   const ADMIN_ROLE_ID = 7;
-  console.log("AuthStoreUser:", user);
-
   const isApprovalAllowed =
     currentUserRole === ADMIN_ROLE_ID || currentUserId === APPROVAL_USER_ID;
   const isUtrAllowed =
     currentUserRole === ADMIN_ROLE_ID || currentUserId === UTR_USER_ID;
-
-  // State for managing loading status per row (to avoid global table lock)
   const [rowLoadingId, setRowLoadingId] = useState<number | null>(null);
-
-  // --- Actions ---
 
   const handleApprovalToggle = async (
     item: PaymentStatusItem,
     newStatus: boolean,
   ) => {
     if (!isApprovalAllowed) return;
-
     setRowLoadingId(item.id);
     try {
       const updatedItem = await PaymentStatusService.toggleApproval(
         item.id,
         newStatus,
       );
-      onUpdateItem(updatedItem, currentTab as "new" | "overdue" | "closed");
+      onUpdateItem(updatedItem, currentTab as "new" | "approved" | "closed");
       toast.success(
         `Payment ${newStatus ? "approved" : "unapproved"} successfully.`,
       );
     } catch (e) {
-      console.error("Approval error:", e);
       toast.error("Failed to update approval status.");
     } finally {
       setRowLoadingId(null);
@@ -392,27 +403,137 @@ const PaymentTable = ({
 
   const handleUtrAndClose = async (id: number, utr: string) => {
     if (!isUtrAllowed) return;
-
     setRowLoadingId(id);
     try {
       const updatedItem = await PaymentStatusService.recordUtrAndClose(id, utr);
-      // On success, the status is 'Paid', so we remove it from the current list
-      onUpdateItem(updatedItem, currentTab as "new" | "overdue" | "closed");
+      onUpdateItem(updatedItem, currentTab as "new" | "approved" | "closed");
       toast.success("Payment recorded and closed successfully!");
     } catch (e) {
-      console.error("UTR/Close error:", e);
       toast.error("Failed to record UTR and close payment. Approval required.");
     } finally {
       setRowLoadingId(null);
     }
   };
 
-  // // Helper for PO/Ref No.
-  // const getPoOrRef = (item: PaymentStatusItem) => {
-  //     if (item.po_number && item.po_number.trim() !== "") return item.po_number;
-  //     if (item.ref_no && item.ref_no.trim() !== "") return item.ref_no;
-  //     return "-";
-  // };
+  const getPoOrRef = (item: PaymentStatusItem) =>
+    item.po_number?.trim() || item.ref_no?.trim() || "-";
+
+  return (
+    <div>
+      {items.length === 0 ? (
+        <p className="text-xs text-muted-foreground italic px-1 py-4 text-center">
+          No {label} payments.
+        </p>
+      ) : (
+        <div className="border rounded-lg overflow-auto">
+          <Table>
+            <TableHeader className="sticky top-0 bg-background z-10">
+              <TableRow>
+                <TableHead className="w-[95px]">Date</TableHead>
+                <TableHead className="w-[130px]">PO / Ref No.</TableHead>
+                <TableHead className="min-w-[120px]">Party Name</TableHead>
+                <TableHead className="min-w-[110px]">Expense</TableHead>
+                <TableHead className="w-[95px]">Due Date</TableHead>
+                <TableHead className="w-[80px] text-center">Overdue By</TableHead>
+                <TableHead className="w-[110px] text-right">Amount</TableHead>
+                <TableHead className="min-w-[160px]">Remarks</TableHead>
+                <TableHead className="w-[110px] text-center">Status</TableHead>
+                <TableHead className="w-[190px]">UTR</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.map((item) => {
+                const isRowLoading = rowLoadingId === item.id;
+                const overdueDays = calcOverdueDays(item.due_date);
+                const isDup = masterDuplicateIds.has(item.id);
+                return (
+                  <TableRow
+                    key={item.id}
+                    className={
+                      isDup
+                        ? "bg-yellow-100/70 hover:bg-yellow-200/70 dark:bg-yellow-900/40"
+                        : ""
+                    }
+                  >
+                    <TableCell>{formatDateGlobal(item.date)}</TableCell>
+                    <TableCell className="font-medium">
+                      {getPoOrRef(item)}
+                    </TableCell>
+                    <TableCell>{item.party_name}</TableCell>
+                    <TableCell>{item.nature_of_expense}</TableCell>
+                    <TableCell>{formatDateGlobal(item.due_date)}</TableCell>
+                    <TableCell
+                      className={`text-center font-semibold ${
+                        overdueDays ? "text-red-600" : "text-muted-foreground"
+                      }`}
+                    >
+                      {overdueDays ? `${overdueDays}d` : "-"}
+                    </TableCell>
+                    <TableCell className="text-right font-semibold">
+                      {formatCurrency(item.amount)}
+                    </TableCell>
+                    <TableCell
+                      className="text-xs text-muted-foreground max-w-[200px] truncate"
+                      title={item.remarks || ""}
+                    >
+                      {item.remarks || "-"}
+                    </TableCell>
+                    <TableCell className="text-center">
+                      {item.approval ? (
+                        <span className="font-semibold text-green-600">
+                          Approved
+                        </span>
+                      ) : isApprovalAllowed ? (
+                        <button
+                          className="text-xs px-2 py-1 border border-blue-500 text-blue-600 rounded hover:bg-blue-50 disabled:opacity-50"
+                          onClick={() => handleApprovalToggle(item, true)}
+                          disabled={isRowLoading}
+                        >
+                          {isRowLoading ? "..." : "Approve"}
+                        </button>
+                      ) : (
+                        <span className="font-semibold text-orange-500">
+                          Pending
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <UTRInputCell
+                        item={item}
+                        isAllowed={isUtrAllowed}
+                        onStatusUpdate={handleUtrAndClose}
+                        isSaving={isRowLoading}
+                      />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const PaymentTable = ({
+  data,
+  isLoading,
+  currentTab,
+  onUpdateItem,
+  masterDuplicateIds,
+}: {
+  data: PaymentStatusItem[];
+  isLoading: boolean;
+  currentTab: string;
+  onUpdateItem: (
+    updatedItem: PaymentStatusItem,
+    originalTab: "new" | "approved" | "closed",
+  ) => void;
+  masterDuplicateIds: Set<number>;
+}) => {
+  const [activeTypeTab, setActiveTypeTab] = useState("Advance");
+
   if (isLoading) {
     return (
       <div className="p-4 space-y-4">
@@ -432,101 +553,67 @@ const PaymentTable = ({
     );
   }
 
-  // Function to handle the PO/Ref No. display logic (Re-included for completeness)
-  const getPoOrRef = (item: PaymentStatusItem) => {
-    if (item.po_number && item.po_number.trim() !== "") {
-      return item.po_number;
-    }
-    if (item.ref_no && item.ref_no.trim() !== "") {
-      return item.ref_no;
-    }
-    return "-";
-  };
+  // Group by payment_type
+  const grouped = PAYMENT_TYPE_ORDER.reduce(
+    (acc, type) => {
+      acc[type] = data.filter((i) => i.payment_type === type);
+      return acc;
+    },
+    {} as Record<string, PaymentStatusItem[]>,
+  );
+
+  const getTypeTotal = (type: string) =>
+    (grouped[type] || []).reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+
+  const activeTotal = getTypeTotal(activeTypeTab);
+  const activeCount = (grouped[activeTypeTab] || []).length;
 
   return (
-    <div className="relative w-full overflow-auto max-h-[70vh] border rounded-lg">
-      <Table>
-        <TableHeader className="sticky top-0 bg-background z-10">
-          <TableRow>
-            <TableHead className="w-[100px]">Date</TableHead>
-            <TableHead className="w-[140px]">PO / Ref No.</TableHead>
-            <TableHead className="w-[80px]">Type</TableHead>
-            <TableHead className="min-w-[120px]">Party Name</TableHead>
-            <TableHead className="min-w-[120px]">Expense</TableHead>
-            <TableHead className="w-[100px]">Due Date</TableHead>
-            <TableHead className="w-[80px] text-center">Days</TableHead>
-            <TableHead className="w-[120px] text-right">Amount</TableHead>
-
-            <TableHead className="w-[120px] text-center">Approval</TableHead>
-
-            <TableHead className="w-[200px]">UTR</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {data.map((item, index) => {
-            const isRowLoading = rowLoadingId === item.id;
-            const overdueDays =
-              item.due_by_days && item.due_by_days > 0 ? item.due_by_days : null;
-            const isThisRowDuplicate = isDuplicate[index] || false;
+    <Tabs value={activeTypeTab} onValueChange={setActiveTypeTab} className="w-full">
+      <div className="flex items-center justify-between mb-3">
+        <TabsList>
+          {PAYMENT_TYPE_ORDER.map((type) => {
+            const count = (grouped[type] || []).length;
             return (
-              <TableRow
-                key={item.id}
-                className={
-                  isThisRowDuplicate
-                    ? "bg-yellow-100/70 hover:bg-yellow-200/70 dark:bg-yellow-900/40 dark:hover:bg-yellow-800/40 transition-colors"
-                    : ""
-                }
+              <TabsTrigger
+                key={type}
+                value={type}
+                className="flex items-center gap-1.5"
               >
-                {/* Data Columns */}
-                <TableCell>{formatDateGlobal(item.date)}</TableCell>
-                <TableCell className="font-medium">{getPoOrRef(item)}</TableCell>
-                <TableCell>{item.payment_type}</TableCell>
-                <TableCell>{item.party_name}</TableCell>
-                <TableCell>{item.nature_of_expense}</TableCell>
-                <TableCell>{formatDateGlobal(item.due_date)}</TableCell>
-                <TableCell
-                  className={`text-center font-semibold ${
-                    overdueDays ? "text-red-600" : "text-muted-foreground"
-                  }`}
-                >
-                  {overdueDays || "-"}
-                </TableCell>
-                <TableCell className="text-right font-semibold">
-                  {formatCurrency(item.amount)}
-                </TableCell>
-
-                <TableCell className="text-center">
-                  {item.approval ? (
-                    <span className="font-semibold text-green-600">Approved</span>
-                  ) : isApprovalAllowed ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs px-2 border-blue-500 text-blue-500 hover:bg-blue-50/50"
-                      onClick={() => handleApprovalToggle(item, true)}
-                      disabled={isRowLoading}
-                    >
-                      {isRowLoading ? "..." : "Approve"}
-                    </Button>
-                  ) : (
-                    <span className="font-semibold text-orange-500">Pending</span>
-                  )}
-                </TableCell>
-
-                <TableCell>
-                  <UTRInputCell
-                    item={item}
-                    isAllowed={isUtrAllowed}
-                    onStatusUpdate={handleUtrAndClose}
-                    isSaving={isRowLoading}
-                  />
-                </TableCell>
-              </TableRow>
+                <span>{PAYMENT_TYPE_LABELS[type]}</span>
+                <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono">
+                  {count}
+                </span>
+              </TabsTrigger>
             );
           })}
-        </TableBody>
-      </Table>
-    </div>
+        </TabsList>
+
+        <div className="text-right">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-wide">
+            Total ({PAYMENT_TYPE_LABELS[activeTypeTab]})
+          </p>
+          <p className="text-sm font-bold font-mono">
+            ₹{activeTotal.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+            <span className="text-xs font-normal text-muted-foreground ml-1">
+              ({activeCount} items)
+            </span>
+          </p>
+        </div>
+      </div>
+
+      {PAYMENT_TYPE_ORDER.map((type) => (
+        <TabsContent key={type} value={type} className="mt-0">
+          <PaymentTypeSection
+            label={PAYMENT_TYPE_LABELS[type]}
+            items={grouped[type] || []}
+            currentTab={currentTab}
+            onUpdateItem={onUpdateItem}
+            masterDuplicateIds={masterDuplicateIds}
+          />
+        </TabsContent>
+      ))}
+    </Tabs>
   );
 };
 // --- MAIN PAGE COMPONENT ---
@@ -541,7 +628,7 @@ const DepartmentSpendingPage = () => {
   // 1. States for Payment Status Tabs (New, Overdue, Closed)
   const [paymentsSummary, setPaymentsSummary] = useState<PaymentStatusSummary>({
     new: [],
-    overdue: [],
+    approved: [],
     closed: [],
   });
   const [isStatusLoading, setIsStatusLoading] = useState(true);
@@ -583,7 +670,7 @@ const DepartmentSpendingPage = () => {
       if (err.status !== 204) {
         setStatusError("Failed to load payment management data.");
       }
-      setPaymentsSummary({ new: [], overdue: [], closed: [] });
+      setPaymentsSummary({ new: [], approved: [], closed: [] });
     } finally {
       setIsStatusLoading(false);
     }
@@ -626,7 +713,7 @@ const DepartmentSpendingPage = () => {
 
   const onUpdateItem = (
     updatedItem: PaymentStatusItem,
-    originalTab: "new" | "overdue" | "closed",
+    originalTab: "new" | "approved" | "closed",
   ) => {
     setPaymentsSummary((prevSummary) => {
       const newSummary = { ...prevSummary };
@@ -639,17 +726,11 @@ const DepartmentSpendingPage = () => {
 
       // 2. Determine where the item should go based on its new status/data
       if (updatedItem.status === "Paid") {
-        // Item is closed, add it to the 'closed' tab (it might already be there if the user refreshes later, but we add it now for immediate UI update)
         newSummary.closed = [updatedItem, ...newSummary.closed];
       } else if (updatedItem.approval !== undefined) {
-        // Approval changed, but status is still Pending. We just need to ensure the item is in the correct remaining list.
-        // Since approval doesn't change the list, we re-insert it back into the original list with the new data.
-
-        // Recalculate which 'Pending' category it belongs to if we had approval-based filtering,
-        // but since the GET API is simple (Pending=New/Overdue), we rely on its DUE_BY_DAYS.
-
-        const isOverdue = updatedItem.due_by_days && updatedItem.due_by_days > 0;
-        const targetList = isOverdue ? "overdue" : "new";
+        // Move between new and approved based on approval status
+        const isApproved = updatedItem.approval === true;
+        const targetList = isApproved ? "approved" : "new";
 
         newSummary[targetList] = [updatedItem, ...newSummary[targetList]];
       }
@@ -723,13 +804,13 @@ const DepartmentSpendingPage = () => {
 
   // Helper to get count for a specific tab
   // Helper to get count for a specific tab
-  const getCount = (tab: "new" | "overdue" | "closed") =>
+  const getCount = (tab: "new" | "approved" | "closed") =>
     paymentsSummary[tab].length;
   // --- 1. NEW MEMO: Identify Master Duplicate IDs Across ALL Tabs (Restoring original logic) ---
   const masterDuplicateIds = useMemo(() => {
     const allItems: PaymentStatusItem[] = [
       ...paymentsSummary.new,
-      ...paymentsSummary.overdue,
+      ...paymentsSummary.approved,
       ...paymentsSummary.closed,
     ];
     const signatureMap = new Map<string, number[]>();
@@ -784,7 +865,7 @@ const DepartmentSpendingPage = () => {
 
     return {
       new: filterItems(paymentsSummary.new),
-      overdue: filterItems(paymentsSummary.overdue),
+      approved: filterItems(paymentsSummary.approved),
       closed: filterItems(paymentsSummary.closed),
     };
   }, [paymentsSummary, searchTerm]);
@@ -962,8 +1043,8 @@ const DepartmentSpendingPage = () => {
             New ({isStatusLoading ? "..." : getCount("new")})
           </TabsTrigger>
           {/* 2. Overdue Payments Tab */}
-          <TabsTrigger value="overdue">
-            Overdue ({isStatusLoading ? "..." : getCount("overdue")})
+          <TabsTrigger value="approved">
+            Approved ({isStatusLoading ? "..." : getCount("approved")})
           </TabsTrigger>
           {/* 3. Closed Payments Tab */}
           <TabsTrigger value="closed">
@@ -981,22 +1062,18 @@ const DepartmentSpendingPage = () => {
               isLoading={isStatusLoading && activeTab === "new"}
               currentTab="new"
               onUpdateItem={onUpdateItem}
-              isDuplicate={filteredPayments.new.map((item) =>
-                masterDuplicateIds.has(item.id),
-              )}
+              masterDuplicateIds={masterDuplicateIds}
             />
           </TabsContent>
 
-          {/* Content for Overdue Payments */}
-          <TabsContent value="overdue" className="mt-0">
+          {/* Content for Approved Payments */}
+          <TabsContent value="approved" className="mt-0">
             <PaymentTable
-              data={filteredPayments.overdue}
-              isLoading={isStatusLoading && activeTab === "overdue"}
-              currentTab="overdue"
+              data={filteredPayments.approved}
+              isLoading={isStatusLoading && activeTab === "approved"}
+              currentTab="approved"
               onUpdateItem={onUpdateItem}
-              isDuplicate={filteredPayments.overdue.map((item) =>
-                masterDuplicateIds.has(item.id),
-              )}
+              masterDuplicateIds={masterDuplicateIds}
             />
           </TabsContent>
 
@@ -1007,9 +1084,7 @@ const DepartmentSpendingPage = () => {
               isLoading={isStatusLoading && activeTab === "closed"}
               currentTab="closed"
               onUpdateItem={onUpdateItem}
-              isDuplicate={filteredPayments.closed.map((item) =>
-                masterDuplicateIds.has(item.id),
-              )}
+              masterDuplicateIds={masterDuplicateIds}
             />
           </TabsContent>
 

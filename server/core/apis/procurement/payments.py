@@ -49,21 +49,19 @@ def get_payments_for_management(user_id, user_role):
     suitable for a payment management page.
     """
     try:
-        # 1. New Payments (Pending & Not Overdue)
-        # Logic: status = 'Pending' AND (due_by_days IS NULL OR due_by_days <= 0)
+        # 1. New Payments (Pending & not yet approved)
         new_payments_query = Payment.query.filter(
             Payment.status == "Pending",
-            or_(Payment.due_by_days.is_(None), Payment.due_by_days <= 0),
+            Payment.approval == False,
         ).order_by(Payment.due_date.asc())
 
-        # 2. Overdue Payments (Pending & Overdue)
-        # Logic: status = 'Pending' AND due_by_days > 0
-        overdue_payments_query = Payment.query.filter(
-            Payment.status == "Pending", Payment.due_by_days > 0
+        # 2. Approved Payments (Pending & approved)
+        approved_payments_query = Payment.query.filter(
+            Payment.status == "Pending",
+            Payment.approval == True,
         ).order_by(Payment.due_date.asc())
 
         # 3. Closed Payments (Paid)
-        # Logic: status = 'Paid'
         closed_payments_query = Payment.query.filter(Payment.status == "Paid").order_by(
             Payment.updated_at.desc()
         )
@@ -71,7 +69,7 @@ def get_payments_for_management(user_id, user_role):
         # Fetch and serialize all queries
         response_data = {
             "new": payments_status_schema.dump(new_payments_query.all()),
-            "overdue": payments_status_schema.dump(overdue_payments_query.all()),
+            "approved": payments_status_schema.dump(approved_payments_query.all()),
             "closed": payments_status_schema.dump(closed_payments_query.all()),
         }
 

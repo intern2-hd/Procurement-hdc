@@ -42,7 +42,7 @@ class Payment(db.Model):
     nature_of_expense = db.Column(db.String(200), nullable=False)
 
     payment_type = db.Column(
-        SQLEnum("Advance", "PurchaseBooking", name="payment_types"),
+        SQLEnum("Advance", "PurchaseBooking", "Imprest", name="payment_types"),
         nullable=False,
         index=True,
     )
@@ -57,13 +57,14 @@ class Payment(db.Model):
     approval = db.Column(db.Boolean, nullable=False, default=False)
     utr = db.Column(db.String(100), nullable=True)
 
-    # Status: Pending, Paid, Overdue, etc.
     status = db.Column(
         SQLEnum("Pending", "Paid", name="payment_status"),
         nullable=False,
         default="Pending",
         index=True,
     )
+
+    remarks = db.Column(db.String(500), nullable=True)
 
     created_at = db.Column(db.DateTime(), server_default=db.func.now())
     updated_at = db.Column(
