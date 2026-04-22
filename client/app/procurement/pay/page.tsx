@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-// Import necessary services and types
+import { useState, useEffect, useMemo, useCallback } from "react";
 import {
   MRDepartmentService,
   DepartmentSpendingReport,
@@ -17,20 +16,28 @@ import {
   PaymentStatusService,
   PaymentStatusSummary,
   PaymentStatusItem,
-} from "@/middleware/services/procurement/PaymentStatusService"; // Adjust path as needed
+  PaymentType,
+} from "@/middleware/services/procurement/PaymentStatusService";
 import { toast } from "sonner";
-import { format, formatDistanceToNow, subDays } from "date-fns";
+import { formatDistanceToNow } from "date-fns";
 import { Input } from "@/components/ui/input";
 import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
 import { withAuth } from "@/components/auth/withAuth";
-import { Eye } from "lucide-react";
+import {
+  Eye,
+  CheckSquare,
+  Square,
+  Download,
+  RefreshCw,
+  ChevronDown,
+  AlertCircle,
+} from "lucide-react";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
-
-// Import UI components
 import { PendencyUploadDialog } from "@/components/ui/pendency-upload";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -44,6 +51,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import {
   Table,
@@ -58,32 +66,51 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { useRouter } from "next/navigation";
 
-// --- EXISTING HELPER FUNCTIONS AND DIALOG COMPONENTS (Keep these separate) ---
+// ---------------------------------------------------------------------------
+// Constants & Helpers
+// ---------------------------------------------------------------------------
 
-interface SpendingDetailsProps {
-  department: string;
-  month: keyof MonthlyTotals;
-  year: string;
-}
+const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {
+  Advance: "Advance",
+  Imprest: "Imprest",
+  PurchaseBooking: "Ref No",
+};
+
+const PAYMENT_TYPE_ORDER: PaymentType[] = ["Advance", "Imprest", "PurchaseBooking"];
+
+// Which types are visible in each main tab
+const TAB_TYPE_VISIBILITY: Record<string, PaymentType[]> = {
+  new: ["Advance", "PurchaseBooking"], // Imprest never Pending
+  reviewed: ["Advance", "PurchaseBooking"],
+  approved: ["Advance", "Imprest", "PurchaseBooking"],
+  under_process: ["Advance", "PurchaseBooking"],
+  closed: ["Advance", "Imprest", "PurchaseBooking"],
+};
 
 const getYearOptions = () => {
-  const currentYear = new Date().getFullYear();
-  const years = [];
-  for (let i = 0; i < 5; i++) {
-    years.push((currentYear - i).toString());
-  }
-  return years;
+  const y = new Date().getFullYear();
+  return Array.from({ length: 5 }, (_, i) => (y - i).toString());
 };
 
-const formatCurrency = (value: number | null | undefined) => {
-  if (value === null || value === undefined || value === 0) {
-    return <span className="text-muted-foreground">-</span>;
-  }
-  return value.toLocaleString("en-IN", {
-    maximumFractionDigits: 0,
-    minimumFractionDigits: 0,
-  });
+const formatAmount = (v: number | null | undefined) => {
+  if (!v) return <span className="text-muted-foreground">-</span>;
+  return `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 };
+
+const formatAmountNum = (v: number | null | undefined) => Number(v) || 0;
+
+const calcOverdueDays = (dueDateStr: string | null): number | null => {
+  if (!dueDateStr) return null;
+  const due = new Date(dueDateStr);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  due.setHours(0, 0, 0, 0);
+  const diff = Math.floor((today.getTime() - due.getTime()) / 86400000);
+  return diff > 0 ? diff : null;
+};
+
+const getPoOrRef = (item: PaymentStatusItem) =>
+  item.po_number?.trim() || item.ref_no?.trim() || "-";
 
 const monthColumns: (keyof MonthlyTotals)[] = [
   "jan",
@@ -100,7 +127,15 @@ const monthColumns: (keyof MonthlyTotals)[] = [
   "dec",
 ];
 
-// Re-use the existing dialog content component (omitted for brevity, assume it's imported or defined here)
+// ---------------------------------------------------------------------------
+// Spending details dialog (unchanged)
+// ---------------------------------------------------------------------------
+interface SpendingDetailsProps {
+  department: string;
+  month: keyof MonthlyTotals;
+  year: string;
+}
+
 const SpendingDetailsDialogContent = ({
   department,
   month,
@@ -108,39 +143,29 @@ const SpendingDetailsDialogContent = ({
 }: SpendingDetailsProps) => {
   const [details, setDetails] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const router = useRouter();
 
   useEffect(() => {
-    const fetchDetails = async () => {
+    (async () => {
       setIsLoading(true);
-      setError(null);
-
       try {
         const monthNumber = monthColumns.indexOf(month) + 1;
         const data = await MRDepartmentService.getDepartmentSpendingDetails(
-          parseInt(year, 10),
+          parseInt(year),
           monthNumber,
           department,
         );
         setDetails(data);
       } catch (err: any) {
-        if (err.status === 204) {
-          setDetails([]);
-        } else {
-          console.error("Failed to fetch details:", err);
-          setError("Failed to load details.");
-        }
+        if (err.status !== 204) console.error(err);
+        setDetails([]);
       } finally {
         setIsLoading(false);
       }
-    };
-
-    fetchDetails();
+    })();
   }, [department, month, year]);
 
   const monthName = month.charAt(0).toUpperCase() + month.slice(1);
-
   return (
     <>
       <DialogHeader>
@@ -151,376 +176,407 @@ const SpendingDetailsDialogContent = ({
       </DialogHeader>
       <div className="relative h-96 overflow-y-auto pr-4 mt-4">
         {isLoading && (
-          <div className="flex justify-center items-center h-full">
-            <p>Loading details...</p>
-          </div>
+          <p className="text-center mt-10 text-muted-foreground">Loading…</p>
         )}
-        {error && (
-          <div className="flex justify-center items-center h-full text-destructive">
-            {error}
-          </div>
+        {!isLoading && details.length === 0 && (
+          <p className="text-muted-foreground text-center mt-10">
+            No records found.
+          </p>
         )}
-        {!isLoading && !error && (
-          <>
-            {details.length === 0 ? (
-              <p className="text-muted-foreground text-center">
-                No detailed records found.
-              </p>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>View</TableHead>
-                    <TableHead>PO ID</TableHead>
-                    <TableHead>PO Number</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Owner</TableHead>
-                    <TableHead>Vendor</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead className="text-right">PO Total</TableHead>
-                    <TableHead className="text-right">Month Amount</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {details.map((item) => (
-                    <TableRow key={item.mr_id}>
-                      <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => {
-                            const mrId = item.mr_id;
-                            window.open(`/procurement/mrs/${mrId}`, "_blank");
-                          }}
-                        >
-                          <Eye className="w-4 h-4" />
-                        </Button>
-                      </TableCell>
-                      <TableCell>{item.mr_id}</TableCell>
-                      <TableCell>{item.po_number || "-"}</TableCell>
-                      <TableCell>{item.date || "-"}</TableCell>
-                      <TableCell>{item.owner_name}</TableCell>
-                      <TableCell>{item.vendor_name}</TableCell>
-                      <TableCell>{item.type_name}</TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(item.total_amount)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(item.bifurcation_amount)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </>
+        {!isLoading && details.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>View</TableHead>
+                <TableHead>PO ID</TableHead>
+                <TableHead>PO Number</TableHead>
+                <TableHead>Date</TableHead>
+                <TableHead>Owner</TableHead>
+                <TableHead>Vendor</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead className="text-right">PO Total</TableHead>
+                <TableHead className="text-right">Month Amt</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {details.map((item) => (
+                <TableRow key={item.mr_id}>
+                  <TableCell>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() =>
+                        window.open(`/procurement/mrs/${item.mr_id}`, "_blank")
+                      }
+                    >
+                      <Eye className="w-4 h-4" />
+                    </Button>
+                  </TableCell>
+                  <TableCell>{item.mr_id}</TableCell>
+                  <TableCell>{item.po_number || "-"}</TableCell>
+                  <TableCell>{item.date || "-"}</TableCell>
+                  <TableCell>{item.owner_name}</TableCell>
+                  <TableCell>{item.vendor_name}</TableCell>
+                  <TableCell>{item.type_name}</TableCell>
+                  <TableCell className="text-right">
+                    {formatAmount(item.total_amount)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {formatAmount(item.bifurcation_amount)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         )}
       </div>
     </>
   );
 };
 
-// --- NEW/OVERDUE/CLOSED Tab Content Renderer (Promoted from PaymentStatusTabs) ---
-const UTRInputCell = ({
-  item,
-  isAllowed,
-  onStatusUpdate,
-  isSaving,
-}: {
-  item: PaymentStatusItem;
-  isAllowed: boolean;
-  onStatusUpdate: (id: number, utr: string) => Promise<void>;
-  isSaving: boolean;
-}) => {
-  const [utrValue, setUtrValue] = useState(item.utr || "");
-  const [localSaving, setLocalSaving] = useState(false);
+// ---------------------------------------------------------------------------
+// BulkActionBar — appears when rows are selected
+// ---------------------------------------------------------------------------
+interface BulkActionBarProps {
+  selectedIds: number[];
+  currentTab: string;
+  activeType: PaymentType;
+  onAction: (action: string, value?: string) => Promise<void>;
+  isLoading: boolean;
+  onClear: () => void;
+  user: any;
+}
 
-  // If already closed, just show the UTR
-  if (item.status === "Paid") {
-    return <span className="font-medium text-green-600">{item.utr || "N/A"}</span>;
-  }
-  const tooltipMessage = item.approval
-    ? "Enter UTR after entry in Tally and click 'Save & Close'."
-    : "Payment pending approval. UTR cannot be entered yet.";
-  // Not allowed to input UTR
-  if (!isAllowed) {
-    return (
-      // We need a wrapper element to provide the tooltip for the disabled input.
-      <TooltipProvider>
-        <Tooltip delayDuration={300}>
-          <TooltipTrigger asChild>
-            <Input
-              type="text"
-              value={item.utr || ""} // Show existing UTR if available but unclosed
-              placeholder="Not Permitted"
-              className="h-8 w-[150px] p-2 text-xs text-muted-foreground cursor-not-allowed"
-              disabled
-            />
-          </TooltipTrigger>
-          <TooltipContent>
-            <p className="text-sm">You do not have permission to record the UTR.</p>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    );
-  }
+const BulkActionBar = ({
+  selectedIds,
+  currentTab,
+  activeType,
+  onAction,
+  isLoading,
+  onClear,
+  user,
+}: BulkActionBarProps) => {
+  const [inputValue, setInputValue] = useState("");
 
-  // UTR input and save logic for authorized users
-  const handleSave = async () => {
-    if (!utrValue.trim()) {
-      toast.error("UTR cannot be empty.");
-      return;
-    }
-    setLocalSaving(true);
-    try {
-      await onStatusUpdate(item.id, utrValue.trim());
-    } catch (e) {
-      // Error handling is done in the parent, just reset local state
-    } finally {
-      setLocalSaving(false);
-    }
+  if (selectedIds.length === 0) return null;
+
+  const count = selectedIds.length;
+
+  // Determine what actions are available for this tab + type combo
+  const showMarkReviewed = currentTab === "new";
+  const isApprover = user?.role === 7 || user?.id === 8;
+  const showMarkApproved = currentTab === "reviewed" && isApprover;
+  const showTallyInput = currentTab === "approved" && activeType === "Advance";
+  const showJbInput = currentTab === "approved" && activeType === "Imprest";
+  const showMarkUnderProcess =
+    currentTab === "approved" && activeType === "PurchaseBooking";
+  const showUtrInput = currentTab === "under_process";
+
+  const handleConfirm = async (action: string) => {
+    await onAction(action, inputValue.trim());
+    setInputValue("");
   };
 
   return (
-    <TooltipProvider>
-      <Tooltip delayDuration={300}>
-        <TooltipTrigger asChild>
-          <div className="flex items-center space-x-2">
-            <Input
-              type="text"
-              value={utrValue}
-              onChange={(e) => setUtrValue(e.target.value)}
-              placeholder="Enter UTR"
-              className={`h-8 w-[150px] p-2 text-xs ${
-                item.approval ? "" : "bg-gray-50/50 cursor-not-allowed"
-              }`}
-              disabled={isSaving || localSaving || !item.approval} // Disabled if saving OR not approved
-            />
-
-            {/* The button is disabled unless approved AND UTR is entered */}
-            {utrValue.trim() && (
-              <Button
-                variant="default"
-                size="sm"
-                className="h-8 text-xs px-2"
-                onClick={handleSave}
-                disabled={isSaving || localSaving || !item.approval}
-              >
-                {isSaving || localSaving ? "Saving..." : "Save & Close"}
-              </Button>
-            )}
-          </div>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p
-            className={`text-sm ${
-              item.approval ? "text-green-500" : "text-orange-500"
-            }`}
+    <div className="flex items-center gap-3 px-4 py-2.5 mb-3 bg-primary/5 border border-primary/20 rounded-lg text-sm">
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="font-semibold text-primary">{count} selected</span>
+        <button
+          onClick={onClear}
+          className="text-muted-foreground hover:text-foreground text-xs underline"
+        >
+          Clear
+        </button>
+      </div>
+      <div className="h-4 w-px bg-border" />
+      <div className="flex items-center gap-2 flex-wrap">
+        {showMarkReviewed && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isLoading}
+            onClick={() => onAction("Reviewed")}
           >
-            {tooltipMessage}
-          </p>
-          {!item.approval && (
-            <p className="text-xs text-muted-foreground mt-1">
-              Awaiting approval before UTR can be processed.
-            </p>
-          )}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+            {isLoading ? "…" : "Mark Reviewed"}
+          </Button>
+        )}
+        {showMarkApproved && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isLoading}
+            onClick={() => onAction("Approved")}
+          >
+            {isLoading ? "…" : "Mark Approved"}
+          </Button>
+        )}
+        {showMarkUnderProcess && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isLoading}
+            onClick={() => onAction("Under Process")}
+          >
+            {isLoading ? "…" : "Mark Under Process"}
+          </Button>
+        )}
+        {(showTallyInput || showJbInput || showUtrInput) && (
+          <div className="flex items-center gap-2">
+            <Input
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              placeholder={
+                showTallyInput
+                  ? "Tally No."
+                  : showJbInput
+                    ? "JB Number"
+                    : "UTR Number"
+              }
+              className="h-8 w-44 text-xs"
+            />
+            <Button
+              size="sm"
+              disabled={isLoading || !inputValue.trim()}
+              onClick={() =>
+                handleConfirm(showTallyInput ? "tally" : showJbInput ? "jb" : "utr")
+              }
+            >
+              {isLoading
+                ? "…"
+                : showTallyInput
+                  ? "Set Tally"
+                  : showJbInput
+                    ? "Close with JB"
+                    : "Close with UTR"}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 };
 
-const PaymentTable = ({
-  data,
-  isLoading,
-  currentTab,
-  onUpdateItem,
-  isDuplicate,
-}: {
-  data: PaymentStatusItem[];
-  isLoading: boolean;
+// ---------------------------------------------------------------------------
+// Row is locked (already processed, can't re-select for bulk action)
+const isRowLocked = (item: PaymentStatusItem, tab: string): boolean => {
+  if (tab === "approved" && item.payment_type === "Advance" && !!item.tally_no)
+    return true;
+  if (tab === "approved" && item.payment_type === "Imprest" && !!item.jb_number)
+    return true;
+  if (tab === "under_process" && !!item.utr) return true;
+  return false;
+};
+
+// ---------------------------------------------------------------------------
+// PaymentTypeTable — one table for a given payment type within a tab
+// ---------------------------------------------------------------------------
+interface PaymentTypeTableProps {
+  items: PaymentStatusItem[];
   currentTab: string;
-  onUpdateItem: (
-    updatedItem: PaymentStatusItem,
-    originalTab: "new" | "overdue" | "closed",
-  ) => void;
-  isDuplicate: boolean[];
-}) => {
-  const { user } = useStore();
-  const currentUserId = user?.id;
-  const currentUserRole = user?.role;
+  selectedIds: number[];
+  masterDuplicateIds: Set<number>;
+  onToggleSelect: (id: number) => void;
+  onToggleAll: (ids: number[]) => void;
+}
 
-  // Specific user IDs for approval and UTR
-  const APPROVAL_USER_ID = 8;
-  const UTR_USER_ID = 135;
-  const ADMIN_ROLE_ID = 7;
-  console.log("AuthStoreUser:", user);
-
-  const isApprovalAllowed =
-    currentUserRole === ADMIN_ROLE_ID || currentUserId === APPROVAL_USER_ID;
-  const isUtrAllowed =
-    currentUserRole === ADMIN_ROLE_ID || currentUserId === UTR_USER_ID;
-
-  // State for managing loading status per row (to avoid global table lock)
-  const [rowLoadingId, setRowLoadingId] = useState<number | null>(null);
-
-  // --- Actions ---
-
-  const handleApprovalToggle = async (
-    item: PaymentStatusItem,
-    newStatus: boolean,
-  ) => {
-    if (!isApprovalAllowed) return;
-
-    setRowLoadingId(item.id);
-    try {
-      const updatedItem = await PaymentStatusService.toggleApproval(
-        item.id,
-        newStatus,
-      );
-      onUpdateItem(updatedItem, currentTab as "new" | "overdue" | "closed");
-      toast.success(
-        `Payment ${newStatus ? "approved" : "unapproved"} successfully.`,
-      );
-    } catch (e) {
-      console.error("Approval error:", e);
-      toast.error("Failed to update approval status.");
-    } finally {
-      setRowLoadingId(null);
-    }
-  };
-
-  const handleUtrAndClose = async (id: number, utr: string) => {
-    if (!isUtrAllowed) return;
-
-    setRowLoadingId(id);
-    try {
-      const updatedItem = await PaymentStatusService.recordUtrAndClose(id, utr);
-      // On success, the status is 'Paid', so we remove it from the current list
-      onUpdateItem(updatedItem, currentTab as "new" | "overdue" | "closed");
-      toast.success("Payment recorded and closed successfully!");
-    } catch (e) {
-      console.error("UTR/Close error:", e);
-      toast.error("Failed to record UTR and close payment. Approval required.");
-    } finally {
-      setRowLoadingId(null);
-    }
-  };
-
-  // // Helper for PO/Ref No.
-  // const getPoOrRef = (item: PaymentStatusItem) => {
-  //     if (item.po_number && item.po_number.trim() !== "") return item.po_number;
-  //     if (item.ref_no && item.ref_no.trim() !== "") return item.ref_no;
-  //     return "-";
-  // };
-  if (isLoading) {
+const PaymentTypeTable = ({
+  items,
+  currentTab,
+  selectedIds,
+  masterDuplicateIds,
+  onToggleSelect,
+  onToggleAll,
+}: PaymentTypeTableProps) => {
+  if (items.length === 0) {
     return (
-      <div className="p-4 space-y-4">
-        <Skeleton className="h-10 w-full" />
-        {[...Array(5)].map((_, i) => (
-          <Skeleton key={i} className="h-8 w-full" />
-        ))}
-      </div>
-    );
-  }
-
-  if (data.length === 0) {
-    return (
-      <p className="p-4 text-muted-foreground text-center">
-        No payments found in this category.
+      <p className="py-6 text-center text-sm text-muted-foreground italic">
+        No payments in this category.
       </p>
     );
   }
 
-  // Function to handle the PO/Ref No. display logic (Re-included for completeness)
-  const getPoOrRef = (item: PaymentStatusItem) => {
-    if (item.po_number && item.po_number.trim() !== "") {
-      return item.po_number;
-    }
-    if (item.ref_no && item.ref_no.trim() !== "") {
-      return item.ref_no;
-    }
-    return "-";
-  };
+  const allSelected = items
+    .filter((i) => !isRowLocked(i, currentTab))
+    .every((i) => selectedIds.includes(i.id));
+  const someSelected = items.some((i) => selectedIds.includes(i.id));
+
+  // Which extra columns to show based on tab
+  const showOverdueBy = ["new", "reviewed", "approved"].includes(currentTab);
+  const showRemarks = true;
+  const showTallyNo = ["approved", "under_process", "closed"].includes(currentTab);
+  const showJbNumber = currentTab === "closed";
+  const showUtr = ["under_process", "closed"].includes(currentTab);
+  const showStatus = currentTab === "approved"; // show sub-status badge in approved tab
 
   return (
-    <div className="relative w-full overflow-auto max-h-[70vh] border rounded-lg">
+    <div className="border rounded-lg overflow-auto max-h-[60vh]">
       <Table>
         <TableHeader className="sticky top-0 bg-background z-10">
           <TableRow>
-            <TableHead className="w-[100px]">Date</TableHead>
-            <TableHead className="w-[140px]">PO / Ref No.</TableHead>
-            <TableHead className="w-[80px]">Type</TableHead>
-            <TableHead className="min-w-[120px]">Party Name</TableHead>
-            <TableHead className="min-w-[120px]">Expense</TableHead>
-            <TableHead className="w-[100px]">Due Date</TableHead>
-            <TableHead className="w-[80px] text-center">Days</TableHead>
-            <TableHead className="w-[120px] text-right">Amount</TableHead>
-
-            <TableHead className="w-[120px] text-center">Approval</TableHead>
-
-            <TableHead className="w-[200px]">UTR</TableHead>
+            <TableHead className="w-10">
+              <button
+                onClick={() => {
+                  const selectableIds = items
+                    .filter((i) => !isRowLocked(i, currentTab))
+                    .map((i) => i.id);
+                  onToggleAll(selectableIds);
+                }}
+                className="flex items-center justify-center opacity-70 hover:opacity-100"
+                title={allSelected ? "Deselect all" : "Select all"}
+              >
+                {allSelected ? (
+                  <CheckSquare className="w-4 h-4 text-primary" />
+                ) : someSelected ? (
+                  <Square className="w-4 h-4 text-primary/60" />
+                ) : (
+                  <Square className="w-4 h-4" />
+                )}
+              </button>
+            </TableHead>
+            <TableHead className="w-[90px]">Date</TableHead>
+            <TableHead className="w-[120px]">PO / Ref No.</TableHead>
+            <TableHead className="min-w-[130px]">Party Name</TableHead>
+            <TableHead className="min-w-[110px]">Expense</TableHead>
+            <TableHead className="w-[90px]">Due Date</TableHead>
+            {showOverdueBy && (
+              <TableHead className="w-[80px] text-center">Overdue By</TableHead>
+            )}
+            <TableHead className="w-[110px] text-right">Amount</TableHead>
+            {showRemarks && (
+              <TableHead className="min-w-[160px]">Remarks</TableHead>
+            )}
+            {showTallyNo && <TableHead className="w-[110px]">Tally No</TableHead>}
+            {showJbNumber && <TableHead className="w-[110px]">JB No</TableHead>}
+            {showUtr && <TableHead className="w-[130px]">UTR</TableHead>}
+            {showStatus && (
+              <TableHead className="w-[110px] text-center">Stage</TableHead>
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
-          {data.map((item, index) => {
-            const isRowLoading = rowLoadingId === item.id;
-            const overdueDays =
-              item.due_by_days && item.due_by_days > 0 ? item.due_by_days : null;
-            const isThisRowDuplicate = isDuplicate[index] || false;
+          {items.map((item) => {
+            const isSelected = selectedIds.includes(item.id);
+            const locked = isRowLocked(item, currentTab);
+            const overdueDays = calcOverdueDays(item.due_date);
+            const isDuplicate = masterDuplicateIds.has(item.id);
+
             return (
               <TableRow
                 key={item.id}
-                className={
-                  isThisRowDuplicate
-                    ? "bg-yellow-100/70 hover:bg-yellow-200/70 dark:bg-yellow-900/40 dark:hover:bg-yellow-800/40 transition-colors"
-                    : ""
-                }
+                className={`
+                  ${isSelected ? "bg-primary/5" : ""}
+                  ${locked ? "opacity-60" : "cursor-pointer"}
+                  ${isDuplicate ? "bg-red-50 dark:bg-red-950/30" : ""}
+                `}
+                onClick={() => !locked && onToggleSelect(item.id)}
               >
-                {/* Data Columns */}
-                <TableCell>{formatDateGlobal(item.date)}</TableCell>
-                <TableCell className="font-medium">{getPoOrRef(item)}</TableCell>
-                <TableCell>{item.payment_type}</TableCell>
-                <TableCell>{item.party_name}</TableCell>
-                <TableCell>{item.nature_of_expense}</TableCell>
-                <TableCell>{formatDateGlobal(item.due_date)}</TableCell>
                 <TableCell
-                  className={`text-center font-semibold ${
-                    overdueDays ? "text-red-600" : "text-muted-foreground"
-                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!locked) onToggleSelect(item.id);
+                  }}
                 >
-                  {overdueDays || "-"}
-                </TableCell>
-                <TableCell className="text-right font-semibold">
-                  {formatCurrency(item.amount)}
-                </TableCell>
-
-                <TableCell className="text-center">
-                  {item.approval ? (
-                    <span className="font-semibold text-green-600">Approved</span>
-                  ) : isApprovalAllowed ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs px-2 border-blue-500 text-blue-500 hover:bg-blue-50/50"
-                      onClick={() => handleApprovalToggle(item, true)}
-                      disabled={isRowLoading}
-                    >
-                      {isRowLoading ? "..." : "Approve"}
-                    </Button>
+                  {locked ? (
+                    <span className="text-muted-foreground/40">
+                      <Square className="w-4 h-4" />
+                    </span>
+                  ) : isSelected ? (
+                    <CheckSquare className="w-4 h-4 text-primary" />
+                  ) : isDuplicate ? (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <AlertCircle className="w-4 h-4 text-destructive" />
+                        </TooltipTrigger>
+                        <TooltipContent>Possible Duplicate Entry</TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
                   ) : (
-                    <span className="font-semibold text-orange-500">Pending</span>
+                    <Square className="w-4 h-4 text-muted-foreground" />
                   )}
                 </TableCell>
-
-                <TableCell>
-                  <UTRInputCell
-                    item={item}
-                    isAllowed={isUtrAllowed}
-                    onStatusUpdate={handleUtrAndClose}
-                    isSaving={isRowLoading}
-                  />
+                <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                  {formatDateGlobal(item.date)}
                 </TableCell>
+                <TableCell className="font-medium text-xs">
+                  {getPoOrRef(item)}
+                </TableCell>
+                <TableCell className="text-sm">{item.party_name}</TableCell>
+                <TableCell className="text-xs text-muted-foreground">
+                  {item.nature_of_expense}
+                </TableCell>
+                <TableCell className="text-xs whitespace-nowrap">
+                  {formatDateGlobal(item.due_date)}
+                </TableCell>
+                {showOverdueBy && (
+                  <TableCell className="text-center">
+                    {overdueDays ? (
+                      <span className="text-xs font-semibold text-destructive">
+                        {overdueDays}d
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">-</span>
+                    )}
+                  </TableCell>
+                )}
+                <TableCell className="text-right font-semibold text-sm">
+                  {formatAmount(item.amount)}
+                </TableCell>
+                {showRemarks && (
+                  <TableCell
+                    className="text-xs text-muted-foreground max-w-[200px] truncate"
+                    title={item.remarks || ""}
+                  >
+                    {item.remarks || "-"}
+                  </TableCell>
+                )}
+                {showTallyNo && (
+                  <TableCell className="text-xs font-mono">
+                    {item.tally_no ? (
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        {item.tally_no}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">-</span>
+                    )}
+                  </TableCell>
+                )}
+                {showJbNumber && (
+                  <TableCell className="text-xs font-mono">
+                    {item.jb_number ? (
+                      <span className="text-violet-600 dark:text-violet-400">
+                        {item.jb_number}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">-</span>
+                    )}
+                  </TableCell>
+                )}
+                {showUtr && (
+                  <TableCell className="text-xs font-mono">
+                    {item.utr ? (
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        {item.utr}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">-</span>
+                    )}
+                  </TableCell>
+                )}
+                {showStatus && (
+                  <TableCell className="text-center">
+                    <Badge
+                      variant="outline"
+                      className={
+                        item.status === "Tally Updated"
+                          ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 text-[10px]"
+                          : "border-blue-500 text-blue-600 dark:text-blue-400 text-[10px]"
+                      }
+                    >
+                      {item.status === "Tally Updated" ? "Tally Done" : "Approved"}
+                    </Badge>
+                  </TableCell>
+                )}
               </TableRow>
             );
           })}
@@ -529,518 +585,685 @@ const PaymentTable = ({
     </div>
   );
 };
-// --- MAIN PAGE COMPONENT ---
 
+// ---------------------------------------------------------------------------
+// PaymentTabContent — inner tabs (Advance / Imprest / Ref No) + bulk bar
+// ---------------------------------------------------------------------------
+interface PaymentTabContentProps {
+  data: PaymentStatusItem[];
+  isLoading: boolean;
+  currentTab: string;
+  visibleTypes: PaymentType[];
+  masterDuplicateIds: Set<number>;
+  user: any;
+  onRefresh: () => void;
+  onDownload?: () => void;
+}
+
+const PaymentTabContent = ({
+  data,
+  isLoading,
+  currentTab,
+  visibleTypes,
+  masterDuplicateIds,
+  user,
+  onRefresh,
+  onDownload,
+}: PaymentTabContentProps) => {
+  const [activeType, setActiveType] = useState<PaymentType>(visibleTypes[0]);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [isBulkLoading, setIsBulkLoading] = useState(false);
+
+  // Reset selection and active type when outer tab changes
+  useEffect(() => {
+    setSelectedIds([]);
+    setActiveType(visibleTypes[0]);
+  }, [currentTab]);
+
+  // Reset selection when type tab changes
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [activeType]);
+
+  if (isLoading) {
+    return (
+      <div className="p-4 space-y-3">
+        <Skeleton className="h-10 w-full" />
+        {[...Array(4)].map((_, i) => (
+          <Skeleton key={i} className="h-8 w-full" />
+        ))}
+      </div>
+    );
+  }
+
+  if (data.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-2">
+        <AlertCircle className="w-8 h-8 opacity-30" />
+        <p className="text-sm">No payments in this stage.</p>
+      </div>
+    );
+  }
+
+  // Group by type
+  const grouped: Record<PaymentType, PaymentStatusItem[]> = {
+    Advance: data.filter((i) => i.payment_type === "Advance"),
+    Imprest: data.filter((i) => i.payment_type === "Imprest"),
+    PurchaseBooking: data.filter((i) => i.payment_type === "PurchaseBooking"),
+  };
+
+  const getTotal = (type: PaymentType) =>
+    grouped[type].reduce((s, i) => s + formatAmountNum(i.amount), 0);
+
+  const activeTotal = getTotal(activeType);
+  const activeItems = grouped[activeType] || [];
+  const activeCount = activeItems.length;
+
+  const toggleSelect = (id: number) =>
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+
+  const toggleAll = (ids: number[]) => {
+    const allIn = ids.every((id) => selectedIds.includes(id));
+    setSelectedIds((prev) =>
+      allIn
+        ? prev.filter((id) => !ids.includes(id))
+        : [...new Set([...prev, ...ids])],
+    );
+  };
+
+  const handleBulkAction = async (action: string, value?: string) => {
+    setIsBulkLoading(true);
+    try {
+      if (
+        action === "Reviewed" ||
+        action === "Approved" ||
+        action === "Under Process"
+      ) {
+        await PaymentStatusService.bulkUpdateStatus(selectedIds, action);
+        toast.success(`${selectedIds.length} payment(s) marked as ${action}.`);
+      } else if (action === "tally") {
+        await PaymentStatusService.bulkSetTallyNumber(selectedIds, value!);
+        toast.success(`Tally No. set for ${selectedIds.length} payment(s).`);
+      } else if (action === "jb") {
+        await PaymentStatusService.bulkSetJbNumber(selectedIds, value!);
+        toast.success(`JB Number set. ${selectedIds.length} payment(s) closed.`);
+      } else if (action === "utr") {
+        await PaymentStatusService.bulkSetUtr(selectedIds, value!);
+        toast.success(`UTR set. ${selectedIds.length} payment(s) closed.`);
+      }
+      setSelectedIds([]);
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err.body?.message || "Action failed. Please try again.");
+    } finally {
+      setIsBulkLoading(false);
+    }
+  };
+
+  return (
+    <div>
+      {/* Type sub-tabs row with total on right */}
+      <div className="flex items-center justify-between mb-3">
+        <Tabs
+          value={activeType}
+          onValueChange={(v) => setActiveType(v as PaymentType)}
+        >
+          <TabsList className="h-8">
+            {visibleTypes.map((type) => {
+              const count = grouped[type].length;
+              return (
+                <TabsTrigger
+                  key={type}
+                  value={type}
+                  className="h-7 text-xs flex items-center gap-1.5 px-3"
+                >
+                  {PAYMENT_TYPE_LABELS[type]}
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono
+                    ${
+                      activeType === type
+                        ? "bg-muted-foreground/20 text-foreground"
+                        : "bg-muted/50 text-muted-foreground"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
+
+        <div className="flex items-center gap-3">
+          {/* Download button for approved tab */}
+          {onDownload && currentTab === "approved" && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs gap-1.5 border-emerald-500 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950"
+              onClick={onDownload}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download &amp; Process
+            </Button>
+          )}
+          {/* Active type total */}
+          <div className="text-right">
+            <p className="text-[10px] text-muted-foreground tracking-wide">
+              {PAYMENT_TYPE_LABELS[activeType]} Total
+            </p>
+            <p className="text-sm font-bold font-mono text-foreground">
+              ₹{activeTotal.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+              <span className="text-xs font-normal text-muted-foreground ml-1.5">
+                ({activeCount})
+              </span>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Bulk action bar */}
+      <BulkActionBar
+        selectedIds={selectedIds}
+        currentTab={currentTab}
+        activeType={activeType}
+        onAction={handleBulkAction}
+        isLoading={isBulkLoading}
+        onClear={() => setSelectedIds([])}
+        user={user}
+      />
+
+      {/* Table */}
+      <PaymentTypeTable
+        items={activeItems}
+        currentTab={currentTab}
+        selectedIds={selectedIds}
+        masterDuplicateIds={masterDuplicateIds}
+        onToggleSelect={toggleSelect}
+        onToggleAll={toggleAll}
+      />
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Main Page
+// ---------------------------------------------------------------------------
 const DepartmentSpendingPage = () => {
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const yearOptions = getYearOptions();
-  // State for the main tabs
   const [activeTab, setActiveTab] = useState("new");
   const { user } = useStore();
 
-  // 1. States for Payment Status Tabs (New, Overdue, Closed)
-  const [paymentsSummary, setPaymentsSummary] = useState<PaymentStatusSummary>({
+  const emptyScaffold: PaymentStatusSummary = {
     new: [],
-    overdue: [],
+    reviewed: [],
+    approved: [],
+    under_process: [],
     closed: [],
-  });
+  };
+
+  const [paymentsSummary, setPaymentsSummary] =
+    useState<PaymentStatusSummary>(emptyScaffold);
   const [isStatusLoading, setIsStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
-
-  // 2. States for Payment Schedule Tab (Original Report)
-  const [selectedYear, setSelectedYear] = useState<string>(yearOptions[0]);
-  const [reportData, setReportData] = useState<DepartmentSpendingReport[]>([]);
-  const [isScheduleLoading, setIsScheduleLoading] = useState(false); // Only loads when schedule tab is active
-  const [scheduleError, setScheduleError] = useState<string | null>(null);
-  const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
   const [lastPaymentUploadTime, setLastPaymentUploadTime] = useState<string | null>(
     null,
   );
+  const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+
+  // Payment schedule states
+  const [selectedYear, setSelectedYear] = useState<string>(yearOptions[0]);
+  const [reportData, setReportData] = useState<DepartmentSpendingReport[]>([]);
+  const [isScheduleLoading, setIsScheduleLoading] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [dialogParams, setDialogParams] = useState<{
     department: string;
     month: keyof MonthlyTotals;
     year: string;
   } | null>(null);
 
-  const fetchLastPaymentUploadTime = async () => {
-    try {
-      const response = await PaymentStatusService.getLastUploadTime();
-      setLastPaymentUploadTime(response.last_upload_time);
-    } catch (error) {
-      console.error("Error fetching last payment upload time:", error);
-      setLastPaymentUploadTime(null);
-    }
-  };
-  // Effect 1: Fetch Payment Status Data (New, Overdue, Closed) - Fetch once on load
-  const fetchPaymentStatusData = async () => {
+  const fetchPaymentStatusData = useCallback(async () => {
     setIsStatusLoading(true);
     setStatusError(null);
     try {
       const data = await PaymentStatusService.getPaymentsSummary();
       setPaymentsSummary(data);
     } catch (err: any) {
-      console.error("Failed to fetch payment status data:", err);
-      if (err.status !== 204) {
-        setStatusError("Failed to load payment management data.");
-      }
-      setPaymentsSummary({ new: [], overdue: [], closed: [] });
+      if (err.status !== 204) setStatusError("Failed to load payment data.");
+      setPaymentsSummary(emptyScaffold);
     } finally {
       setIsStatusLoading(false);
     }
-  };
+  }, []);
+
+  const fetchLastUploadTime = useCallback(async () => {
+    try {
+      const res = await PaymentStatusService.getLastUploadTime();
+      setLastPaymentUploadTime(res.last_upload_time);
+    } catch {
+      setLastPaymentUploadTime(null);
+    }
+  }, []);
 
   useEffect(() => {
     fetchPaymentStatusData();
-    fetchLastPaymentUploadTime();
+    fetchLastUploadTime();
   }, []);
 
-  // Effect 2: Fetch Payment Schedule Data (Existing Report) - Fetch only when schedule tab is active OR year changes
   useEffect(() => {
-    if (activeTab !== "payment-schedule") {
-      // Optimization: Don't load if not on the schedule tab
-      return;
-    }
-
-    const fetchData = async () => {
+    if (activeTab !== "payment-schedule") return;
+    (async () => {
       setIsScheduleLoading(true);
       setScheduleError(null);
       try {
-        const year = parseInt(selectedYear, 10);
-        const data = await MRDepartmentService.getDepartmentSpendingReport(year);
+        const data = await MRDepartmentService.getDepartmentSpendingReport(
+          parseInt(selectedYear),
+        );
         setReportData(data);
       } catch (err: any) {
-        if (err.status === 204) {
-          setReportData([]);
-        } else {
-          console.error("Failed to fetch spending report:", err);
-          setScheduleError("Failed to load spending report data.");
+        if (err.status === 204) setReportData([]);
+        else {
+          setScheduleError("Failed to load spending report.");
           setReportData([]);
         }
       } finally {
         setIsScheduleLoading(false);
       }
-    };
-
-    fetchData();
+    })();
   }, [selectedYear, activeTab]);
 
-  const onUpdateItem = (
-    updatedItem: PaymentStatusItem,
-    originalTab: "new" | "overdue" | "closed",
-  ) => {
-    setPaymentsSummary((prevSummary) => {
-      const newSummary = { ...prevSummary };
-      const itemId = updatedItem.id;
-
-      // 1. Remove the item from its current list (originalTab)
-      newSummary[originalTab] = newSummary[originalTab].filter(
-        (item) => item.id !== itemId,
-      );
-
-      // 2. Determine where the item should go based on its new status/data
-      if (updatedItem.status === "Paid") {
-        // Item is closed, add it to the 'closed' tab (it might already be there if the user refreshes later, but we add it now for immediate UI update)
-        newSummary.closed = [updatedItem, ...newSummary.closed];
-      } else if (updatedItem.approval !== undefined) {
-        // Approval changed, but status is still Pending. We just need to ensure the item is in the correct remaining list.
-        // Since approval doesn't change the list, we re-insert it back into the original list with the new data.
-
-        // Recalculate which 'Pending' category it belongs to if we had approval-based filtering,
-        // but since the GET API is simple (Pending=New/Overdue), we rely on its DUE_BY_DAYS.
-
-        const isOverdue = updatedItem.due_by_days && updatedItem.due_by_days > 0;
-        const targetList = isOverdue ? "overdue" : "new";
-
-        newSummary[targetList] = [updatedItem, ...newSummary[targetList]];
+  const handleDownload = async () => {
+    try {
+      const url = `${process.env.NEXT_PUBLIC_API_BASE_URL}/procurement/payments/download`;
+      // Get token from Zustand store (persisted in localStorage)
+      const token = useStore.getState().token;
+      const res = await fetch(url, {
+        method: "GET",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.status === 204) {
+        toast.info("No eligible payments to download.");
+        return;
       }
-
-      return newSummary;
-    });
+      if (res.status === 403) {
+        toast.error("Not authorized to download.");
+        return;
+      }
+      if (!res.ok) {
+        toast.error("Download failed.");
+        return;
+      }
+      const blob = await res.blob();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      const cd = res.headers.get("content-disposition") || "";
+      const match = cd.match(/filename="?([^"]+)"?/);
+      link.download = match ? match[1] : `payments_${Date.now()}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(link.href);
+      toast.success("Downloaded! Payments moved to Under Process.");
+      fetchPaymentStatusData();
+    } catch (err) {
+      toast.error("Download error. Please try again.");
+    }
   };
 
   const handlePaymentUpload = async (file: File) => {
-    setIsStatusLoading(true); // Re-use existing loading state
-    toast.info("Payment file upload has started...");
-
+    setIsStatusLoading(true);
+    toast.info("Uploading payment file…");
     try {
-      // NOTE: 'uploadPayments' service does not exist yet. We will create it next.
-      const response = await (PaymentStatusService as any).uploadPayments(file);
-      toast.success(response.message || "Payments uploaded successfully!", {
-        description: `Deleted: ${response.deleted}, Inserted: ${response.inserted}, message: ${response.message}`,
+      const res = await PaymentStatusService.uploadPayments(file);
+      toast.success(res.message || "Uploaded successfully!", {
+        description: `Deleted: ${res.deleted}, Inserted: ${res.inserted}`,
       });
-      await fetchPaymentStatusData(); // Refresh the tabs
-      await fetchLastPaymentUploadTime();
+      await fetchPaymentStatusData();
+      await fetchLastUploadTime();
     } catch (err: any) {
-      console.error("Payment Upload Error:", err);
-      toast.error("Upload Failed", {
+      toast.error("Upload failed.", {
         description: err.body?.message || err.message,
       });
     } finally {
       setIsStatusLoading(false);
-      setIsUploadDialogOpen(false); // Close the dialog
+      setIsUploadDialogOpen(false);
     }
   };
 
-  // Calculate grand totals for Payment Schedule Report
-  const { monthlyGrandTotals, grandTotal } = useMemo(() => {
-    const totals: { [key in keyof MonthlyTotals]: number } = {
-      jan: 0,
-      feb: 0,
-      mar: 0,
-      apr: 0,
-      may: 0,
-      jun: 0,
-      jul: 0,
-      aug: 0,
-      sep: 0,
-      oct: 0,
-      nov: 0,
-      dec: 0,
-    };
-    let total = 0;
-    for (const row of reportData) {
-      total += row.year_total;
-      for (const month of monthColumns) {
-        totals[month] += row.monthly_totals[month];
-      }
-    }
-    return { monthlyGrandTotals: totals, grandTotal: total };
-  }, [reportData]);
-
-  const handleCellClick = (
-    department: string,
-    month: keyof MonthlyTotals,
-    value: number,
-  ) => {
-    if (value > 0) {
-      setDialogParams({
-        department,
-        month,
-        year: selectedYear,
-      });
-    }
-  };
-
-  // Helper to get count for a specific tab
-  // Helper to get count for a specific tab
-  const getCount = (tab: "new" | "overdue" | "closed") =>
-    paymentsSummary[tab].length;
-  // --- 1. NEW MEMO: Identify Master Duplicate IDs Across ALL Tabs (Restoring original logic) ---
-  const masterDuplicateIds = useMemo(() => {
-    const allItems: PaymentStatusItem[] = [
-      ...paymentsSummary.new,
-      ...paymentsSummary.overdue,
-      ...paymentsSummary.closed,
-    ];
-    const signatureMap = new Map<string, number[]>();
-    const DUPLICATE_KEYS: (keyof PaymentStatusItem)[] = [
-      "date",
-      "po_number",
-      "ref_no",
-      "payment_type",
-      "party_name",
-      "nature_of_expense",
-      "due_date",
-      "amount",
-      "total_amount",
-    ];
-    const duplicateIdSet = new Set<number>();
-
-    allItems.forEach((item) => {
-      // Create a consistent signature string from the relevant fields (excluding ID and status)
-      const signature = DUPLICATE_KEYS.map((key) =>
-        item[key] ? item[key].toString().trim().toLowerCase() : "null",
-      ).join("|");
-      if (signatureMap.has(signature)) {
-        // If the signature exists, add the current item ID AND all existing item IDs
-        signatureMap.get(signature)!.forEach((id) => duplicateIdSet.add(id));
-        duplicateIdSet.add(item.id);
-        signatureMap.get(signature)!.push(item.id);
-      } else {
-        signatureMap.set(signature, [item.id]);
-      }
-    });
-
-    return duplicateIdSet;
-  }, [paymentsSummary]); // Depend only on the master data
-  // --- 2. NEW MEMO: Apply Search Filtering (using the master data) ---
-
+  // ----- Global search filtering -----
   const filteredPayments = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     const filterItems = (items: PaymentStatusItem[]) => {
-      if (!term) return items; // Return all data if no search term
-
-      return items.filter((item) => {
-        return [
+      if (!term) return items;
+      return items.filter((item) =>
+        [
           item.po_number,
           item.ref_no,
           item.party_name,
           item.nature_of_expense,
           item.utr,
+          item.jb_number,
+          item.tally_no,
           item.amount?.toString(),
-        ].some((field) => field && field.toLowerCase().includes(term));
-      });
+        ].some((f) => f && f.toLowerCase().includes(term)),
+      );
     };
-
     return {
       new: filterItems(paymentsSummary.new),
-      overdue: filterItems(paymentsSummary.overdue),
+      reviewed: filterItems(paymentsSummary.reviewed),
+      approved: filterItems(paymentsSummary.approved),
+      under_process: filterItems(paymentsSummary.under_process),
       closed: filterItems(paymentsSummary.closed),
     };
   }, [paymentsSummary, searchTerm]);
-  // --- Component for the original Spending Report (Payment Schedule) ---
-  const PaymentScheduleContent = () => {
-    const renderTable = () => {
-      if (isScheduleLoading) {
-        // Skeleton loader for schedule tab
-        return (
-          <>
-            {[...Array(5)].map((_, i) => (
-              <TableRow key={i}>
-                <TableCell>
-                  <Skeleton className="h-5 w-32" />
-                </TableCell>
-                {[...Array(12)].map((_, j) => (
-                  <TableCell key={j} className="text-right">
-                    <Skeleton className="h-5 w-20" />
-                  </TableCell>
-                ))}
-                <TableCell className="text-right">
-                  <Skeleton className="h-5 w-24" />
-                </TableCell>
-              </TableRow>
-            ))}
-          </>
-        );
+
+  // ----- Identify Master Duplicate IDs Across ALL Tabs -----
+  const masterDuplicateIds = useMemo(() => {
+    const allItems: PaymentStatusItem[] = [
+      ...paymentsSummary.new,
+      ...paymentsSummary.reviewed,
+      ...paymentsSummary.approved,
+      ...paymentsSummary.under_process,
+      ...paymentsSummary.closed,
+    ];
+
+    const signatureMap = new Map<string, number[]>();
+    const duplicateIdSet = new Set<number>();
+
+    allItems.forEach((item) => {
+      // Signature checks same amount, same party, same type, same date
+      // Note: we don't include status here because it can move between tabs
+      const sig = [
+        item.date,
+        item.party_name?.trim().toLowerCase(),
+        item.payment_type,
+        item.amount?.toString(),
+        item.nature_of_expense?.trim().toLowerCase(),
+      ].join("|");
+
+      if (signatureMap.has(sig)) {
+        signatureMap.get(sig)!.forEach((id) => duplicateIdSet.add(id));
+        duplicateIdSet.add(item.id);
+        signatureMap.get(sig)!.push(item.id);
+      } else {
+        signatureMap.set(sig, [item.id]);
       }
+    });
 
-      if (scheduleError) {
-        return (
-          <TableRow>
-            <TableCell colSpan={14} className="text-center text-destructive">
-              {scheduleError}
-            </TableCell>
-          </TableRow>
-        );
-      }
+    return duplicateIdSet;
+  }, [paymentsSummary]);
 
-      if (reportData.length === 0) {
-        return (
-          <TableRow>
-            <TableCell colSpan={14} className="text-center text-muted-foreground">
-              No spending data found for the year {selectedYear}.
-            </TableCell>
-          </TableRow>
-        );
-      }
+  // ----- Tab count helpers -----
+  const getCount = (tab: keyof typeof filteredPayments) =>
+    filteredPayments[tab].length;
 
-      // Main data rows
-      return reportData.map((row) => (
-        <TableRow key={row.department}>
-          <TableCell className="font-medium sticky left-0 bg-background z-10">
-            {row.department}
-          </TableCell>
-          {monthColumns.map((month) => {
-            const cellValue = row.monthly_totals[month];
-            return (
-              <TableCell
-                key={month}
-                className={`text-right ${
-                  cellValue > 0 ? "cursor-pointer hover:font-bold" : ""
-                }`}
-                onClick={() => handleCellClick(row.department, month, cellValue)}
-              >
-                {formatCurrency(cellValue)}
-              </TableCell>
-            );
-          })}
-          <TableCell className="text-right font-bold">
-            {formatCurrency(row.year_total)}
-          </TableCell>
-        </TableRow>
-      ));
-    };
+  // ----- Payment Schedule -----
+  const { monthlyGrandTotals, grandTotal } = useMemo(() => {
+    const totals = Object.fromEntries(monthColumns.map((m) => [m, 0])) as Record<
+      keyof MonthlyTotals,
+      number
+    >;
+    let total = 0;
+    for (const row of reportData) {
+      total += row.year_total;
+      for (const m of monthColumns) totals[m] += row.monthly_totals[m];
+    }
+    return { monthlyGrandTotals: totals, grandTotal: total };
+  }, [reportData]);
 
-    return (
-      <>
-        <div className="flex justify-end items-center mb-4">
-          <div className="flex items-center space-x-2">
-            <Label htmlFor="year-select">Year</Label>
-            <Select
-              value={selectedYear}
-              onValueChange={setSelectedYear}
-              disabled={isScheduleLoading}
-            >
-              <SelectTrigger id="year-select" className="w-[120px]">
-                <SelectValue placeholder="Select Year" />
-              </SelectTrigger>
-              <SelectContent>
-                {yearOptions.map((year) => (
-                  <SelectItem key={year} value={year}>
-                    {year}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        <div className="relative w-full overflow-auto border rounded-lg">
-          <Table className="min-w-max">
-            <TableHeader className="sticky top-0 bg-muted">
-              <TableRow>
-                <TableHead className="sticky left-0 bg-muted z-10 w-[200px]">
-                  Department
-                </TableHead>
-                {monthColumns.map((month) => (
-                  <TableHead key={month} className="text-right capitalize">
-                    {month}
-                  </TableHead>
-                ))}
-                <TableHead className="text-right w-[150px]">Year Total</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>{renderTable()}</TableBody>
-
-            {!isScheduleLoading && !scheduleError && reportData.length > 0 && (
-              <TableFooter className="sticky bottom-0 bg-muted">
-                <TableRow>
-                  <TableHead className="sticky left-0 bg-muted z-10 font-bold">
-                    Grand Total
-                  </TableHead>
-                  {monthColumns.map((month) => (
-                    <TableCell
-                      key={`total-${month}`}
-                      className="text-right font-bold"
-                    >
-                      {formatCurrency(monthlyGrandTotals[month])}
-                    </TableCell>
-                  ))}
-                  <TableCell className="text-right font-bold">
-                    {formatCurrency(grandTotal)}
-                  </TableCell>
-                </TableRow>
-              </TableFooter>
-            )}
-          </Table>
-        </div>
-      </>
-    );
+  const formatCurrencyCell = (value: number | null | undefined) => {
+    if (!value) return <span className="text-muted-foreground">-</span>;
+    return value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
   };
 
-  // --- Main Render Block ---
+  const MAIN_TABS = [
+    { value: "new", label: "New", count: getCount("new") },
+    { value: "reviewed", label: "Reviewed", count: getCount("reviewed") },
+    { value: "approved", label: "Approved", count: getCount("approved") },
+    {
+      value: "under_process",
+      label: "Under Process",
+      count: getCount("under_process"),
+    },
+    { value: "closed", label: "Closed", count: getCount("closed") },
+  ];
+
   return (
-    <div className="container mx-auto p-4">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-2xl font-bold">Payment Management</h1>
-        <div className="flex items-center gap-4">
+    <div className="container mx-auto p-4 pb-12">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Payment Management</h1>
           {lastPaymentUploadTime && (
-            <span className="text-sm text-muted-foreground text-right">
-              Last Upload: {/* Format the time relative to now */}
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Last upload:{" "}
               {formatDistanceToNow(new Date(lastPaymentUploadTime), {
                 addSuffix: true,
               })}
-            </span>
+            </p>
           )}
-
-          <Button onClick={() => setIsUploadDialogOpen(true)}>
-            Upload Payments
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Refresh"
+            onClick={fetchPaymentStatusData}
+            disabled={isStatusLoading}
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isStatusLoading ? "animate-spin" : ""}`}
+            />
+          </Button>
+          <Button onClick={() => setIsUploadDialogOpen(true)} size="sm">
+            Upload Sheet
           </Button>
         </div>
       </div>
 
-      {statusError && activeTab !== "payment-schedule" && (
-        <div className="p-3 mb-4 bg-red-100 border border-red-400 text-red-700 rounded text-sm">
+      {statusError && (
+        <div className="flex items-center gap-2 p-3 mb-4 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-sm">
+          <AlertCircle className="w-4 h-4 shrink-0" />
           {statusError}
         </div>
       )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="p-1 mb-6">
-          {/* 1. New Payments Tab */}
-          <TabsTrigger value="new">
-            New ({isStatusLoading ? "..." : getCount("new")})
+        {/* Main tab list */}
+        <TabsList className="mb-5 flex-wrap h-auto gap-1">
+          {MAIN_TABS.map(({ value, label, count }) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="flex items-center gap-1.5 h-9 px-4"
+            >
+              {label}
+              {isStatusLoading ? (
+                <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono">
+                  …
+                </span>
+              ) : (
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-mono
+                  ${
+                    count > 0
+                      ? "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+                      : "bg-muted text-muted-foreground"
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
+            </TabsTrigger>
+          ))}
+          <TabsTrigger value="payment-schedule" className="h-9 px-4">
+            Payment Schedule
           </TabsTrigger>
-          {/* 2. Overdue Payments Tab */}
-          <TabsTrigger value="overdue">
-            Overdue ({isStatusLoading ? "..." : getCount("overdue")})
-          </TabsTrigger>
-          {/* 3. Closed Payments Tab */}
-          <TabsTrigger value="closed">
-            Closed ({isStatusLoading ? "..." : getCount("closed")})
-          </TabsTrigger>
-          {/* 4. Payment Schedule Tab (Existing Logic) */}
-          <TabsTrigger value="payment-schedule">Payment Schedule</TabsTrigger>
         </TabsList>
 
-        <div className="min-h-[400px]">
-          {/* Content for New Payments */}
-          <TabsContent value="new" className="mt-0">
-            <PaymentTable
-              data={filteredPayments.new}
-              isLoading={isStatusLoading && activeTab === "new"}
-              currentTab="new"
-              onUpdateItem={onUpdateItem}
-              isDuplicate={filteredPayments.new.map((item) =>
-                masterDuplicateIds.has(item.id),
-              )}
+        {/* Payment status tabs */}
+        {MAIN_TABS.map(({ value }) => (
+          <TabsContent key={value} value={value} className="mt-0">
+            <PaymentTabContent
+              data={filteredPayments[value as keyof typeof filteredPayments]}
+              isLoading={isStatusLoading && activeTab === value}
+              currentTab={value}
+              visibleTypes={TAB_TYPE_VISIBILITY[value]}
+              masterDuplicateIds={masterDuplicateIds}
+              user={user}
+              onRefresh={fetchPaymentStatusData}
+              onDownload={value === "approved" ? handleDownload : undefined}
             />
           </TabsContent>
+        ))}
 
-          {/* Content for Overdue Payments */}
-          <TabsContent value="overdue" className="mt-0">
-            <PaymentTable
-              data={filteredPayments.overdue}
-              isLoading={isStatusLoading && activeTab === "overdue"}
-              currentTab="overdue"
-              onUpdateItem={onUpdateItem}
-              isDuplicate={filteredPayments.overdue.map((item) =>
-                masterDuplicateIds.has(item.id),
+        {/* Payment Schedule */}
+        <TabsContent value="payment-schedule" className="mt-0">
+          <div className="flex justify-end mb-4">
+            <div className="flex items-center gap-2">
+              <Label htmlFor="year-select" className="text-sm">
+                Year
+              </Label>
+              <Select
+                value={selectedYear}
+                onValueChange={setSelectedYear}
+                disabled={isScheduleLoading}
+              >
+                <SelectTrigger id="year-select" className="w-[120px] h-8">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {yearOptions.map((y) => (
+                    <SelectItem key={y} value={y}>
+                      {y}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="relative w-full overflow-auto border rounded-lg">
+            <Table className="min-w-max">
+              <TableHeader className="sticky top-0 bg-muted">
+                <TableRow>
+                  <TableHead className="sticky left-0 bg-muted z-10 w-[200px]">
+                    Department
+                  </TableHead>
+                  {monthColumns.map((m) => (
+                    <TableHead key={m} className="text-right capitalize">
+                      {m}
+                    </TableHead>
+                  ))}
+                  <TableHead className="text-right w-[150px]">Year Total</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {isScheduleLoading &&
+                  [...Array(5)].map((_, i) => (
+                    <TableRow key={i}>
+                      <TableCell>
+                        <Skeleton className="h-5 w-32" />
+                      </TableCell>
+                      {[...Array(13)].map((_, j) => (
+                        <TableCell key={j} className="text-right">
+                          <Skeleton className="h-5 w-20" />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                {!isScheduleLoading && scheduleError && (
+                  <TableRow>
+                    <TableCell
+                      colSpan={14}
+                      className="text-center text-destructive"
+                    >
+                      {scheduleError}
+                    </TableCell>
+                  </TableRow>
+                )}
+                {!isScheduleLoading &&
+                  !scheduleError &&
+                  reportData.length === 0 && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={14}
+                        className="text-center text-muted-foreground"
+                      >
+                        No spending data for {selectedYear}.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                {!isScheduleLoading &&
+                  reportData.map((row) => (
+                    <TableRow key={row.department}>
+                      <TableCell className="font-medium sticky left-0 bg-background z-10">
+                        {row.department}
+                      </TableCell>
+                      {monthColumns.map((m) => {
+                        const v = row.monthly_totals[m];
+                        return (
+                          <TableCell
+                            key={m}
+                            className={`text-right ${
+                              v > 0 ? "cursor-pointer hover:font-bold" : ""
+                            }`}
+                            onClick={() =>
+                              v > 0 &&
+                              setDialogParams({
+                                department: row.department,
+                                month: m,
+                                year: selectedYear,
+                              })
+                            }
+                          >
+                            {formatCurrencyCell(v)}
+                          </TableCell>
+                        );
+                      })}
+                      <TableCell className="text-right font-bold">
+                        {formatCurrencyCell(row.year_total)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+              </TableBody>
+              {!isScheduleLoading && !scheduleError && reportData.length > 0 && (
+                <TableFooter className="sticky bottom-0 bg-muted">
+                  <TableRow>
+                    <TableHead className="sticky left-0 bg-muted z-10 font-bold">
+                      Grand Total
+                    </TableHead>
+                    {monthColumns.map((m) => (
+                      <TableCell key={`t-${m}`} className="text-right font-bold">
+                        {formatCurrencyCell(monthlyGrandTotals[m])}
+                      </TableCell>
+                    ))}
+                    <TableCell className="text-right font-bold">
+                      {formatCurrencyCell(grandTotal)}
+                    </TableCell>
+                  </TableRow>
+                </TableFooter>
               )}
-            />
-          </TabsContent>
-
-          {/* Content for Closed Payments */}
-          <TabsContent value="closed" className="mt-0">
-            <PaymentTable
-              data={filteredPayments.closed}
-              isLoading={isStatusLoading && activeTab === "closed"}
-              currentTab="closed"
-              onUpdateItem={onUpdateItem}
-              isDuplicate={filteredPayments.closed.map((item) =>
-                masterDuplicateIds.has(item.id),
-              )}
-            />
-          </TabsContent>
-
-          {/* Content for Payment Schedule (Existing Report) */}
-          <TabsContent value="payment-schedule" className="mt-0">
-            <PaymentScheduleContent />
-          </TabsContent>
-        </div>
+            </Table>
+          </div>
+        </TabsContent>
       </Tabs>
 
-      {/* Dialog for Spending Details (Only used by Payment Schedule tab) */}
+      {/* Spending details dialog */}
       <Dialog
         open={!!dialogParams}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) {
-            setDialogParams(null);
-          }
-        }}
+        onOpenChange={(open) => !open && setDialogParams(null)}
       >
         <DialogContent className="max-w-5xl">
-          {dialogParams && (
-            <SpendingDetailsDialogContent
-              department={dialogParams.department}
-              month={dialogParams.month}
-              year={dialogParams.year}
-            />
-          )}
+          {dialogParams && <SpendingDetailsDialogContent {...dialogParams} />}
         </DialogContent>
       </Dialog>
+
+      {/* Upload dialog */}
       <PendencyUploadDialog
-        onUpload={(file) => handlePaymentUpload(file)}
+        onUpload={handlePaymentUpload}
         open={isUploadDialogOpen}
         setOpen={setIsUploadDialogOpen}
         hideDatePickers

@@ -2,124 +2,139 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
-// --- Type Definition (Matches your Marshmallow Schema and DB Model) ---
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type PaymentStatus =
+  | "Pending"
+  | "Reviewed"
+  | "Approved"
+  | "Tally Updated"
+  | "Under Process"
+  | "Closed";
+
+export type PaymentType = "Advance" | "PurchaseBooking" | "Imprest";
+
 export interface PaymentStatusItem {
   id: number;
-  date: string; // YYYY-MM-DD
+  date: string;
   ref_no: string | null;
   po_number: string | null;
   party_name: string;
   nature_of_expense: string;
-  payment_type: "Advance" | "PurchaseBooking";
+  payment_type: PaymentType;
   amount: number;
-  due_date: string; // YYYY-MM-DD
-  status: "Pending" | "Paid"; // Simplified status based on our final logic
+  due_date: string;
+  status: PaymentStatus;
   due_by_days: number | null;
-  approval: boolean;
   utr: string | null;
+  jb_number: string | null;
+  tally_no: string | null;
+  remarks: string | null;
 }
 
-// --- New Response Structure Type (Matches API response) ---
 export interface PaymentStatusSummary {
   new: PaymentStatusItem[];
-  overdue: PaymentStatusItem[];
+  reviewed: PaymentStatusItem[];
+  approved: PaymentStatusItem[];
+  under_process: PaymentStatusItem[];
   closed: PaymentStatusItem[];
 }
 
 export interface LastPaymentUploadTime {
-  last_upload_time: string | null; // ISO string or null
+  last_upload_time: string | null;
 }
-// ----------------------------------------------------------------------
 
-/**
- * Service to interact with the new payment status data (from the 'payments' table).
- */
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
 export class PaymentStatusService {
-  /**
-   * Fetches categorized payments for the 'New', 'Overdue', and 'Closed' tabs
-   * from the dedicated management endpoint.
-   * @returns Object containing three arrays: new, overdue, and closed payments.
-   */
+  /** Fetch all payment buckets */
   public static getPaymentsSummary(): CancelablePromise<PaymentStatusSummary> {
     return __request(OpenAPI, {
       method: "GET",
-      // --- UPDATED URL to the final API endpoint ---
       url: "/procurement/payments/due_and_paid",
-      errors: {
-        500: "Internal Server Error",
-        204: "No Payment Status records found",
-      },
+      errors: { 500: "Internal Server Error" },
     });
   }
-  public static toggleApproval(
-    paymentId: number,
-    approvalStatus: boolean,
-  ): CancelablePromise<PaymentStatusItem> {
+
+  /** Bulk status update (Pending→Reviewed, Reviewed→Approved, etc.) */
+  public static bulkUpdateStatus(
+    ids: number[],
+    new_status: string,
+  ): CancelablePromise<{ message: string }> {
     return __request(OpenAPI, {
       method: "PATCH",
-      url: `/procurement/payments/${paymentId}/approval`,
-      body: { approval: approvalStatus },
-      errors: {
-        400: "Bad Request: Approval status must be a boolean.",
-        404: "Not Found: Payment record not found.",
-        500: "Internal Server Error",
-      },
+      url: "/procurement/payments/bulk-status",
+      body: { ids, new_status },
+      errors: { 400: "Bad Request", 404: "Not Found" },
     });
   }
 
-  // --- 3. PUT: Record UTR and Close Payment (New) ---
-
-  /**
-   * Records the UTR number and sets the payment status to 'Paid' (Closed).
-   * @param paymentId The ID of the payment to update.
-   * @param utrNumber The UTR/Transaction number.
-   * @returns The updated PaymentStatusItem.
-   */
-  public static recordUtrAndClose(
-    paymentId: number,
-    utrNumber: string,
-  ): CancelablePromise<PaymentStatusItem> {
+  /** Bulk set JB Number on Imprest payments → Closed */
+  public static bulkSetJbNumber(
+    ids: number[],
+    jb_number: string,
+  ): CancelablePromise<{ message: string }> {
     return __request(OpenAPI, {
-      method: "PUT",
-      url: `/procurement/payments/${paymentId}/utr`,
-      body: { utr: utrNumber },
-      errors: {
-        400: "Bad Request: Approval is required.",
-        404: "Not Found: Payment record not found.",
-        500: "Internal Server Error",
-      },
+      method: "PATCH",
+      url: "/procurement/payments/bulk-jb",
+      body: { ids, jb_number },
+      errors: { 400: "Bad Request", 404: "Not Found" },
     });
   }
 
-  /**
-   * Uploads a file containing payment data for bulk processing.
-   * @param file The .csv or .xlsx file to upload.
-   * @returns A summary of the upload process.
-   * @throws ApiError
-   */
+  /** Bulk set Tally No on Advance payments → Tally Updated */
+  public static bulkSetTallyNumber(
+    ids: number[],
+    tally_no: string,
+  ): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/procurement/payments/bulk-tally",
+      body: { ids, tally_no },
+      errors: { 400: "Bad Request", 404: "Not Found" },
+    });
+  }
+
+  /** Bulk set UTR on Under Process payments → Closed */
+  public static bulkSetUtr(
+    ids: number[],
+    utr: string,
+  ): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/procurement/payments/bulk-utr",
+      body: { ids, utr },
+      errors: { 400: "Bad Request", 404: "Not Found" },
+    });
+  }
+
+  /** Download approved payments as Excel + mark Under Process */
+  public static downloadPayments(): string {
+    return `${OpenAPI.BASE}/procurement/payments/download`;
+  }
+
+  /** Upload PurchaseBooking sheet */
   public static uploadPayments(file: File): CancelablePromise<any> {
     const formData = new FormData();
     formData.append("file", file);
-
     return __request(OpenAPI, {
       method: "POST",
-      url: "/procurement/payments/upload", // This will be our new backend endpoint
+      url: "/procurement/payments/upload",
       body: formData,
-      errors: {
-        400: "Bad Request: File not uploaded or incorrect format.",
-        422: "Unprocessable Entity: Missing required columns in the file.",
-        500: "Internal Server Error during upload process.",
-      },
+      errors: { 400: "Bad Request", 422: "Unprocessable Entity" },
     });
   }
+
+  /** Last upload time */
   public static getLastUploadTime(): CancelablePromise<LastPaymentUploadTime> {
     return __request(OpenAPI, {
       method: "GET",
-      // Matches the new backend API route
       url: "/procurement/payments/last_upload_time",
-      errors: {
-        500: "Internal Server Error",
-      },
+      errors: { 500: "Internal Server Error" },
     });
   }
 }

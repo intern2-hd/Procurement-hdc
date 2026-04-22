@@ -1135,6 +1135,13 @@ def update_gate_entry_status(user_id, user_role, id):
 
         print("Process Type:", process_type)
 
+        # 🆕 IMPREST LOGIC PAYLOAD
+        is_imprest_paid = gate_data.get("is_imprest_paid", False)
+        imprest_person = gate_data.get("imprest_person")
+        imprest_amount = gate_data.get("imprest_amount")
+        imprest_remarks = gate_data.get("imprest_remarks")
+        imprest_date_str = gate_data.get("imprest_date")
+
         # -------------------------
         # Fetch Gate Entry record
         # -------------------------
@@ -1260,6 +1267,52 @@ def update_gate_entry_status(user_id, user_role, id):
         # Common updates
         entry.updated_by = user_id
         sync_gate_entry_status(entry, user_id)
+
+        # 🆕 IMPREST PAYMENT CREATION
+        if is_imprest_paid:
+            from core.models.procurement.payment import Payment
+            from datetime import timedelta
+
+            # Use today as the live date
+            payment_live_date = helpers.get_ist_now_datetime().date()
+            due_date = payment_live_date + timedelta(days=2)
+
+            # Format po_number prefix for purchase list
+            purchase_list_id = (
+                gate_data.get("purchase_list_id") or entry.purchase_list_id
+            )
+            if purchase_list_id:
+                imprest_po = f"PL-{purchase_list_id}"
+            else:
+                imprest_po = entry.po_number
+
+            vendor_for_remarks = entry.vendor_name or "Unknown Vendor"
+            gate_entry_no = entry.gate_entry_no or ""
+
+            # Format: [Date] GE#<no> | Paid to <vendor> | <user remarks>
+            parts = []
+            if imprest_date_str:
+                parts.append(f"[{imprest_date_str}]")
+            if gate_entry_no:
+                parts.append(f"{gate_entry_no}")
+            parts.append(f"Paid to {vendor_for_remarks}")
+            if imprest_remarks:
+                parts.append(imprest_remarks)
+
+            final_remarks = " | ".join(parts)
+
+            payment = Payment(
+                date=payment_live_date,
+                po_number=imprest_po,
+                party_name=imprest_person or "Unknown Person",
+                nature_of_expense="production expense",
+                payment_type="Imprest",
+                amount=imprest_amount or 0,
+                due_date=due_date,
+                status="Approved",
+                remarks=final_remarks,
+            )
+            db.session.add(payment)
 
         db.session.commit()
         # --- EMAIL TRIGGER LOGIC END ---
