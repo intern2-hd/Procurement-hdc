@@ -54,11 +54,25 @@ class Payment(db.Model):
 
     # Due in how many days (optional shortcut for sorting)
     due_by_days = db.Column(db.Integer, nullable=True)
-    approval = db.Column(db.Boolean, nullable=False, default=False)
+
     utr = db.Column(db.String(100), nullable=True)
 
+    # Journal Booking number - used to close Imprest payments
+    jb_number = db.Column(db.String(100), nullable=True)
+
+    # Tally voucher number - entered after Tally entry for Advance payments
+    tally_no = db.Column(db.String(100), nullable=True)
+
     status = db.Column(
-        SQLEnum("Pending", "Paid", name="payment_status"),
+        SQLEnum(
+            "Pending",
+            "Reviewed",
+            "Approved",
+            "Tally Updated",
+            "Under Process",
+            "Closed",
+            name="payment_status",
+        ),
         nullable=False,
         default="Pending",
         index=True,
@@ -72,4 +86,4 @@ class Payment(db.Model):
     )
 
     def __repr__(self):
-        return f"<Payment id={self.id} type={self.payment_type} amount={self.amount}>"
+        return f"<Payment id={self.id} type={self.payment_type} status={self.status} amount={self.amount}>"

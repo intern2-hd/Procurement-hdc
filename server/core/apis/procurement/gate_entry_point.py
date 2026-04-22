@@ -1294,7 +1294,7 @@ def update_gate_entry_status(user_id, user_role, id):
             if imprest_date_str:
                 parts.append(f"[{imprest_date_str}]")
             if gate_entry_no:
-                parts.append(f"GE#{gate_entry_no}")
+                parts.append(f"{gate_entry_no}")
             parts.append(f"Paid to {vendor_for_remarks}")
             if imprest_remarks:
                 parts.append(imprest_remarks)
@@ -1305,11 +1305,11 @@ def update_gate_entry_status(user_id, user_role, id):
                 date=payment_live_date,
                 po_number=imprest_po,
                 party_name=imprest_person or "Unknown Person",
-                nature_of_expense="Finished Goods",
+                nature_of_expense="production expense",
                 payment_type="Imprest",
                 amount=imprest_amount or 0,
                 due_date=due_date,
-                status="Pending",
+                status="Approved",
                 remarks=final_remarks,
             )
             db.session.add(payment)

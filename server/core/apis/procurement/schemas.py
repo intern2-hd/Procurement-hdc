@@ -432,7 +432,7 @@ sku_vendor_rfq_bifurcations_schema = SkuVendorRFQBifurcationSchema(many=True)
 
 
 class PaymentStatusSchema(ma.SQLAlchemyAutoSchema):
-    """Schema for the new payment status table."""
+    """Schema for the payment status table."""
 
     class Meta:
         model = Payment
@@ -449,8 +449,9 @@ class PaymentStatusSchema(ma.SQLAlchemyAutoSchema):
     amount = ma.auto_field()
     due_date = ma.auto_field()
     due_by_days = ma.auto_field()
-    approval = ma.auto_field()
     utr = ma.auto_field()
+    jb_number = ma.auto_field()
+    tally_no = ma.auto_field()
     status = ma.auto_field()
     remarks = ma.auto_field()
 
