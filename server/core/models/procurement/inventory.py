@@ -6,7 +6,7 @@ class Inventory(db.Model):
     __tablename__ = "inventory"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
-    sku = db.Column(db.String(100), nullable=False, index=True)
+    sku = db.Column(db.Text(), nullable=False, index=True)
     total_quantity = db.Column(db.Float, nullable=False)
     total_value = db.Column(db.Float, nullable=True)
 

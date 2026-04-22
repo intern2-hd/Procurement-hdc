@@ -49,29 +49,37 @@ def get_payments_for_management(user_id, user_role):
     suitable for a payment management page.
     """
     try:
-        # 1. New Payments (Pending & Not Overdue)
-        # Logic: status = 'Pending' AND (due_by_days IS NULL OR due_by_days <= 0)
+        # New: Pending (Advance + Ref No only)
         new_payments_query = Payment.query.filter(
             Payment.status == "Pending",
-            or_(Payment.due_by_days.is_(None), Payment.due_by_days <= 0),
+            Payment.payment_type.in_(["Advance", "PurchaseBooking"]),
         ).order_by(Payment.due_date.asc())
 
-        # 2. Overdue Payments (Pending & Overdue)
-        # Logic: status = 'Pending' AND due_by_days > 0
-        overdue_payments_query = Payment.query.filter(
-            Payment.status == "Pending", Payment.due_by_days > 0
+        # Reviewed
+        reviewed_payments_query = Payment.query.filter(
+            Payment.status == "Reviewed",
         ).order_by(Payment.due_date.asc())
 
-        # 3. Closed Payments (Paid)
-        # Logic: status = 'Paid'
-        closed_payments_query = Payment.query.filter(Payment.status == "Paid").order_by(
-            Payment.updated_at.desc()
-        )
+        # Approved (includes Tally Updated — both shown in same tab)
+        approved_payments_query = Payment.query.filter(
+            Payment.status.in_(["Approved", "Tally Updated"]),
+        ).order_by(Payment.due_date.asc())
 
-        # Fetch and serialize all queries
+        # Under Process
+        under_process_query = Payment.query.filter(
+            Payment.status == "Under Process",
+        ).order_by(Payment.due_date.asc())
+
+        # Closed
+        closed_payments_query = Payment.query.filter(
+            Payment.status == "Closed",
+        ).order_by(Payment.updated_at.desc())
+
         response_data = {
             "new": payments_status_schema.dump(new_payments_query.all()),
-            "overdue": payments_status_schema.dump(overdue_payments_query.all()),
+            "reviewed": payments_status_schema.dump(reviewed_payments_query.all()),
+            "approved": payments_status_schema.dump(approved_payments_query.all()),
+            "under_process": payments_status_schema.dump(under_process_query.all()),
             "closed": payments_status_schema.dump(closed_payments_query.all()),
         }
 
@@ -88,81 +96,268 @@ def get_payments_for_management(user_id, user_role):
         return HDCoError.server_error(error=e, rollback_db=True)
 
 
-@payment_status_resources.route(
-    "/<int:payment_id>/approval", methods=["PATCH"], strict_slashes=False
-)
+# Removed: toggle_payment_approval (approval boolean removed)
+# Status is now managed exclusively via status enum transitions.
+
+
+# ---------------------------------------------------------------------------
+# BULK STATUS UPDATE
+# ---------------------------------------------------------------------------
+VALID_STATUS_TRANSITIONS = {
+    "Pending": ["Reviewed"],
+    "Reviewed": ["Approved"],
+    "Approved": [
+        "Tally Updated",
+        "Under Process",
+    ],  # Advance->Tally Updated, RefNo->Under Process
+    "Tally Updated": ["Under Process"],
+    "Under Process": ["Closed"],
+}
+
+
+@payment_status_resources.route("/bulk-status", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
-def toggle_payment_approval(user_id, user_role, payment_id):
+@role_required([1, 2, 7, 10])
+def bulk_update_status(user_id, user_role):
     """
-    Toggles the boolean 'approval' status for a specific payment.
-    Expects JSON body: {"approval": true/false}
+    Bulk update payment status.
+    Body: { "ids": [1,2,3], "new_status": "Reviewed" }
     """
     try:
         data = request.json
-        new_approval_status = data.get("approval")
+        ids = data.get("ids", [])
+        new_status = data.get("new_status")
 
-        if new_approval_status is None or not isinstance(new_approval_status, bool):
-            return HDCoError.bad_request("Boolean 'approval' status is required.")
+        if not ids or not new_status:
+            return HDCoError.bad_request("ids and new_status are required.")
 
-        payment = Payment.query.get(payment_id)
-        if not payment:
-            return HDCoError.not_found("Payment record not found.")
+        # Hard requirement: Only role 7 or user_id 8 can mark as Approved
+        if new_status == "Approved" and user_role != 7 and user_id != 8:
+            return HDCoError.forbidden("Only user Vivek or Dev can approve payments.")
 
-        # Update the approval status
-        payment.approval = new_approval_status
+        payments = Payment.query.filter(Payment.id.in_(ids)).all()
+        if not payments:
+            return HDCoError.not_found("No payments found for given IDs.")
+
+        for p in payments:
+            allowed = VALID_STATUS_TRANSITIONS.get(p.status, [])
+            if new_status not in allowed:
+                return HDCoError.bad_request(
+                    f"Payment #{p.id} cannot move from '{p.status}' to '{new_status}'."
+                )
+            p.status = new_status
+
         db.session.commit()
-
-        # Return the updated record (optional, but helpful for frontend synchronization)
-        return APIResponse.respond(payment_status_schema.dump(payment), 200)
-
+        return APIResponse.respond(
+            {"message": f"{len(payments)} payment(s) updated to '{new_status}'."}, 200
+        )
     except Exception as e:
         db.session.rollback()
-        print(f"Error toggling payment approval: {e}")
         return HDCoError.server_error(error=e, rollback_db=True)
 
 
-@payment_status_resources.route(
-    "/<int:payment_id>/utr", methods=["PUT"], strict_slashes=False
-)
+# ---------------------------------------------------------------------------
+# BULK JB NUMBER (Imprest → Closed)
+# ---------------------------------------------------------------------------
+@payment_status_resources.route("/bulk-jb", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7, 10])
-def record_utr_and_close_payment(user_id, user_role, payment_id):
+@role_required([1, 2, 7, 10])
+def bulk_set_jb_number(user_id, user_role):
     """
-    Records the UTR, marking the payment as 'Paid' (Closed).
-    Expects JSON body: {"utr": "YOUR_UTR_NUMBER"}
+    Set JB number on multiple Imprest payments and mark them Closed.
+    Body: { "ids": [1,2], "jb_number": "JB-2024-001" }
     """
     try:
         data = request.json
-        utr_number = data.get("utr")
+        ids = data.get("ids", [])
+        jb_number = data.get("jb_number", "").strip()
 
-        if not utr_number or not isinstance(utr_number, str) or not utr_number.strip():
-            return HDCoError.bad_request("A valid UTR string is required.")
+        if not ids or not jb_number:
+            return HDCoError.bad_request("ids and jb_number are required.")
 
-        payment = Payment.query.get(payment_id)
-        if not payment:
-            return HDCoError.not_found("Payment record not found.")
+        payments = Payment.query.filter(
+            Payment.id.in_(ids),
+            Payment.payment_type == "Imprest",
+            Payment.status == "Approved",
+        ).all()
 
-        if not payment.approval:
-            return HDCoError.bad_request(
-                "Payment must be Approved before recording the UTR."
-            )
+        if not payments:
+            return HDCoError.not_found("No eligible Imprest payments found.")
 
-        # Check if the payment is already closed (optional guardrail)
-        if payment.status == "Paid":
-            return HDCoError.bad_request("Payment is already marked as Paid (Closed).")
+        for p in payments:
+            p.jb_number = jb_number
+            p.status = "Closed"
 
-        # Update the UTR and Status
-        payment.utr = utr_number.strip()
-        payment.status = "Paid"  # Sets the status to closed
         db.session.commit()
-
-        # Return the updated record
-        return APIResponse.respond(payment_status_schema.dump(payment), 200)
-
+        return APIResponse.respond(
+            {
+                "message": f"{len(payments)} Imprest payment(s) closed with JB# {jb_number}."
+            },
+            200,
+        )
     except Exception as e:
         db.session.rollback()
-        print(f"Error recording UTR and closing payment: {e}")
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+# ---------------------------------------------------------------------------
+# BULK TALLY NUMBER (Advance → Tally Updated)
+# ---------------------------------------------------------------------------
+@payment_status_resources.route("/bulk-tally", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10])
+def bulk_set_tally_number(user_id, user_role):
+    """
+    Set tally voucher number on multiple Advance payments and mark them Tally Updated.
+    Body: { "ids": [1,2], "tally_no": "TLY-001" }
+    """
+    try:
+        data = request.json
+        ids = data.get("ids", [])
+        tally_no = data.get("tally_no", "").strip()
+
+        if not ids or not tally_no:
+            return HDCoError.bad_request("ids and tally_no are required.")
+
+        payments = Payment.query.filter(
+            Payment.id.in_(ids),
+            Payment.payment_type == "Advance",
+            Payment.status == "Approved",
+        ).all()
+
+        if not payments:
+            return HDCoError.not_found("No eligible Advance payments found.")
+
+        for p in payments:
+            p.tally_no = tally_no
+            p.status = "Tally Updated"
+
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"{len(payments)} Advance payment(s) marked as Tally Updated."},
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+# ---------------------------------------------------------------------------
+# BULK UTR + CLOSE  (Under Process → Closed)
+# ---------------------------------------------------------------------------
+@payment_status_resources.route("/bulk-utr", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10])
+def bulk_set_utr(user_id, user_role):
+    """
+    Set UTR and close multiple payments.
+    Body: { "ids": [1,2], "utr": "UTR123456" }
+    """
+    try:
+        data = request.json
+        ids = data.get("ids", [])
+        utr = data.get("utr", "").strip()
+
+        if not ids or not utr:
+            return HDCoError.bad_request("ids and utr are required.")
+
+        payments = Payment.query.filter(
+            Payment.id.in_(ids),
+            Payment.status == "Under Process",
+        ).all()
+
+        if not payments:
+            return HDCoError.not_found("No eligible payments found.")
+
+        for p in payments:
+            p.utr = utr
+            p.status = "Closed"
+
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"{len(payments)} payment(s) closed with UTR {utr}."}, 200
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+# ---------------------------------------------------------------------------
+# DOWNLOAD + MARK UNDER PROCESS
+# ---------------------------------------------------------------------------
+@payment_status_resources.route("/download", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10])
+def download_approved_payments(user_id, user_role):
+    """
+    Downloads approved Ref No (PurchaseBooking) + Tally Updated Advance payments as Excel.
+    Sets their status to 'Under Process' so they are not downloaded again.
+    """
+    try:
+        eligible = (
+            Payment.query.filter(
+                db.or_(
+                    db.and_(
+                        Payment.payment_type == "PurchaseBooking",
+                        Payment.status == "Approved",
+                    ),
+                    db.and_(
+                        Payment.payment_type == "Advance",
+                        Payment.status == "Tally Updated",
+                    ),
+                )
+            )
+            .order_by(Payment.due_date.asc())
+            .all()
+        )
+
+        if not eligible:
+            return APIResponse.respond(
+                {"message": "No eligible payments to download."}, 204
+            )
+
+        import io
+        import pandas as pd
+
+        rows = []
+        for p in eligible:
+            rows.append(
+                {
+                    "Date": str(p.date),
+                    "PO / Ref No": p.po_number or p.ref_no or "",
+                    "Type": p.payment_type,
+                    "Party Name": p.party_name,
+                    "Nature of Expense": p.nature_of_expense,
+                    "Due Date": str(p.due_date),
+                    "Amount": float(p.amount),
+                    "Tally No": p.tally_no or "",
+                    "Remarks": p.remarks or "",
+                }
+            )
+
+        df = pd.DataFrame(rows)
+
+        # Mark all as Under Process
+        for p in eligible:
+            p.status = "Under Process"
+        db.session.commit()
+
+        buf = io.BytesIO()
+        df.to_excel(buf, index=False)
+        buf.seek(0)
+
+        from flask import send_file
+        from datetime import datetime as dt
+
+        filename = f"payments_{dt.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        return send_file(
+            buf,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=filename,
+        )
+    except Exception as e:
+        db.session.rollback()
         return HDCoError.server_error(error=e, rollback_db=True)
 
 
@@ -256,10 +451,9 @@ def upload_payments(user_id, user_role):
         df["party_name"] = df["party_name"].astype(str).str.strip()
         df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
 
-        # Add hardcoded values
+        # Add hardcoded values — PurchaseBooking always starts Pending
         df["payment_type"] = "PurchaseBooking"
         df["status"] = "Pending"
-        df["approval"] = False
 
         # Calculate due_by_days (Days OVERDUE. Positive = Overdue, Negative = Days remaining)
         today_dt = pd.to_datetime(datetime.now().date())
@@ -285,12 +479,12 @@ def upload_payments(user_id, user_role):
         records_to_insert = df.to_dict(orient="records")
         inserted_count = len(records_to_insert)
 
-        # Step A: Delete existing pending purchase bookings
+        # Step A: Delete all non-Closed PurchaseBooking rows (Pending, Reviewed, Approved, Under Process)
         deleted_count = (
             db.session.query(Payment)
             .filter(
-                Payment.status == "Pending",
                 Payment.payment_type == "PurchaseBooking",
+                Payment.status != "Closed",
             )
             .delete(synchronize_session=False)
         )
