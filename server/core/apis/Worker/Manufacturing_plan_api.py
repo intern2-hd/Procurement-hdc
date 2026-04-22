@@ -696,11 +696,13 @@ def update_material_allocation(user_id, user_role):
                 # Update Issued Qty if provided in the payload
                 if issued_val is not None:
                     line.issued_qty = issued_val
+                    line.added_at = helpers.get_ist_now()
                 
                 # Update Returned Qty if provided in the payload
                 if returned_val is not None:
                     line.returned_qty = returned_val
-                
+                    line.returned_at = helpers.get_ist_now()
+
                 # Logic: If any material is issued, mark line as 'active' or 'partial'
                 line.line_status = 'issued' if line.issued_qty > 0 else 'pending'
 
@@ -815,5 +817,69 @@ def get_batch_skus_for_allocation(user_id, user_role):
         traceback.print_exc()
         return HDCoError.server_error(error=str(e))
 
+
+@Manufacturing_Plan_Routes.route("/scan-and-issue-material", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 8, 7, 3, 4])
+def scan_and_issue_material(user_id, user_role):
+    try:
+        data = request.get_json()
+        # Clean the input: treat the scanned value as the SKU
+        scanned_val = data.get('barcode', '')
+        sku_to_find = str(scanned_val).strip() 
+        manifest_id = data.get('manifest_id')
+
+        if not sku_to_find or not manifest_id:
+            return APIResponse.respond({"message": "SKU and Manifest ID required"}, 400)
+
+        # 1. Identify the Raw Material using the SKU column
+        material = Product.query.filter_by(sku=sku_to_find).first()
+        
+        if not material:
+            print(f"DEBUG: SKU '{sku_to_find}' not found in Product table.")
+            return APIResponse.respond({"message": f"SKU {sku_to_find} not recognized"}, 404)
+
+        # 2. Identify the Finished Good Batch (Manifest)
+        manifest = DispatchManifest.query.get(manifest_id)
+        if not manifest:
+            return APIResponse.respond({"message": "Target SKU Batch not found"}, 404)
+
+        # 3. Upsert into MaterialIssueLine
+        # Check if this component is already linked to this specific manifest
+        line = MaterialIssueLine.query.filter_by(
+            manifest_id=manifest_id, 
+            component_id=material.id
+        ).first()
+
+        if not line:
+            line = MaterialIssueLine(
+                manifest_id=manifest_id,
+                parent_id=manifest.product_id,
+                component_id=material.id,
+                theoretical_req_qty=0.0,  # Placeholder for BOM calculation
+                line_status='allocated',
+                added_by=user_id
+            )
+            db.session.add(line)
+        
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": f"Material {material.sku} linked successfully",
+            "line_details": {
+                "id": line.id,
+                "material_name": material.name,
+                "material_sku": material.sku,
+                "uom": material.unit_of_measure,
+                "theoretical": line.theoretical_req_qty
+            }
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc() # Helps see the exact line of failure in logs
+        return HDCoError.server_error(error=str(e))
+    
 
 

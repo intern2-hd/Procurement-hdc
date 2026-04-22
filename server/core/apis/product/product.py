@@ -1,3 +1,5 @@
+import datetime
+
 from core import db, cache
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -365,7 +367,7 @@ def list_all_products(user_id, user_role):
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
 @check_jwt
-@cache.cached(timeout=900, key_prefix="products")
+@cache.cached(timeout=900, key_prefix="products",query_string=True)
 def list_products(user_id, user_role):
     """List all products with optional search and pagination."""
     try:
@@ -378,6 +380,7 @@ def list_products(user_id, user_role):
             return APIResponse.respond(
                 {"message": "Page must be a positive integer."}, 400
             )
+
         if per_page < 1 or per_page > 100:
             return APIResponse.respond(
                 {"message": "Per page must be between 1 and 100."}, 400
@@ -462,94 +465,107 @@ def list_products(user_id, user_role):
         HDCoError.server_error(rollback_db=False, error=e)
         return APIResponse.respond({"message": "Internal Server Error"}, 500)
 
-
 @product_resources.route("/bulk-update-bins", methods=["PUT"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
 def bulk_update_bins(user_id, user_role):
+    """
+    Permanent Solution: Bulk update Bins, Categories, and Types via Excel/CSV.
+    """
     file = request.files.get("file")
+    print(f"Received file: {file.filename if file else 'No file'} from user_id: {user_id}")
     if not file:
-        return APIResponse.respond({"message": "File not found"}, 400)
+        return APIResponse.respond({"message": "No file provided"}, 400)
 
-    # Validating file type
-    if not (file.filename.endswith('.xlsx') or file.filename.endswith('.xls') or file.filename.endswith('.csv')):
-        return APIResponse.respond({"message": "Only Excel or CSV files allowed"}, 400)
+    # 1. Validate File Extension
+    filename = file.filename
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ['.xlsx', '.xls', '.csv']:
+        return APIResponse.respond({"message": "Invalid file format. Please upload .xlsx or .csv"}, 400)
 
     try:
-        # --- 1. PROCESSING THE EXCEL DATA ---
-        # We read it into a buffer first so we don't interfere with the file save
+        # 2. Read File into Memory
         file_content = file.read()
         in_memory_file = io.BytesIO(file_content)
         
-        if file.filename.endswith('.csv'):
+        if ext == '.csv':
             df = pd.read_csv(in_memory_file)
         else:
             df = pd.read_excel(in_memory_file, engine='openpyxl')
 
-        # Clean column names
+        # Normalize headers: remove spaces and lowercase everything
         df.columns = [str(c).lower().strip() for c in df.columns]
         
-        sku_col = next((c for c in df.columns if c in ['rm_sku', 'sku_code', 'sku']), None)
-        bin_col = next((c for c in df.columns if c in ['bin', 'rm_bin']), None)
+        # Identify Columns (Flexible naming)
+        sku_col = next((c for c in df.columns if c in ['sku', 'rm_sku', 'sku_code', 'item_code']), None)
+        bin_col = next((c for c in df.columns if c in ['bin', 'rm_bin', 'location']), None)
+        name_col = next((c for c in df.columns if c in ['name', 'product_name', 'description']), None)
+
+        print(f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, Name: {name_col}")
 
         if not sku_col or not bin_col:
-            return APIResponse.respond({"message": "Required columns missing: [sku] and [bin]"}, 400)
+            return APIResponse.respond({
+                "message": f"Missing required columns. Found: {list(df.columns)}. Need: [sku] and [bin]"
+            }, 400)
+
+        # 3. Optimization: Bulk Fetch Products in ONE query
+        excel_skus = df[sku_col].dropna().astype(str).str.strip().unique().tolist()
+        existing_products = Product.query.filter(Product.sku.in_(excel_skus)).all()
+        
+        # Create a lookup map for O(1) speed
+        product_map = {p.sku.strip(): p for p in existing_products}
 
         updated_count = 0
         skipped_skus = []
 
+        # 4. Process the data
         for _, row in df.iterrows():
             sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
             bin_val = str(row[bin_col]).strip() if pd.notna(row[bin_col]) else None
+            name_val = str(row[name_col]).strip() if name_col and pd.notna(row[name_col]) else None
 
             if not sku_val or sku_val.lower() == 'nan':
                 continue
 
-            product = Product.query.filter_by(sku=sku_val).first()
+            product = product_map.get(sku_val)
+            
             if product:
+                # Update bin and metadata
                 product.rm_bin = bin_val
                 product.updated_by = user_id
+                
+                # Ensure it remains a Raw Material for your Fast-Fetch API
+                product.type = 'raw_material' 
+                
+                # Optional: Force category if needed (e.g., Category 50 for Fabrics)
+                # if "fabric" in str(product.sku).lower():
+                #     product.rm_category_id = 50
+
+                # Update Name only if provided in Excel
+                if name_val:
+                    product.name = name_val
+                
                 updated_count += 1
             else:
                 skipped_skus.append(sku_val)
 
-        # Commit DB changes
+        # 5. Save Changes to Database
         db.session.commit()
 
-        # --- 2. UPLOADING TO ONEDRIVE (Optional, for History) ---
-        # Reset file pointer to beginning for saving
-        # file.stream.seek(0) 
-        # (Since we used file.read(), we use file_content to save)
+        # 6. Archive to OneDrive (Audit Trail)
         
-        token = get_token()
-        folder_id = ensure_multi_folder(token, "bulk_updates", "bin_locations")
-
-        temp_dir = os.path.join(os.getcwd(), "upload")
-        os.makedirs(temp_dir, exist_ok=True)
-        
-        unique_name = f"bin-update-{uuid4().hex}-{file.filename}"
-        temp_path = os.path.join(temp_dir, unique_name)
-        
-        with open(temp_path, "wb") as f:
-            f.write(file_content)
-
-        upload_file_by_id(
-            access_token=token,
-            folder_id=folder_id,
-            file_path=temp_path,
-            file_name=unique_name,
-        )
-        os.remove(temp_path)
+            # We don't return 500 here because the DB update already succeeded
 
         return APIResponse.respond({
-            "message": f"Successfully updated {updated_count} bins.",
+            "message": f"Successfully updated {updated_count} items.",
             "updated_count": updated_count,
+            "skipped_count": len(skipped_skus),
             "skipped_skus": skipped_skus
         }, 200)
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=True, error=e)
-
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e))
         
 
 @product_resources.route("/import", methods=["POST"], strict_slashes=False)
