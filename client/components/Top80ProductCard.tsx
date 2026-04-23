@@ -9,10 +9,17 @@ interface ProductCardProps {
   top80Metric: "qty" | "revenue";
   top80Period: "yesterday" | "7d" | "30d";
   formatINRCompact: (v: number) => string;
+  channelPeriodTotal?: number;
 }
 
 const Top80ProductCard = React.memo(
-  ({ prod, top80Metric, top80Period, formatINRCompact }: ProductCardProps) => {
+  ({
+    prod,
+    top80Metric,
+    top80Period,
+    formatINRCompact,
+    channelPeriodTotal,
+  }: ProductCardProps) => {
     // 1. Determine Min Stock for alerts
     const [showPreview, setShowPreview] = useState(false);
     const minStock = useMemo(() => {
@@ -59,8 +66,14 @@ const Top80ProductCard = React.memo(
         mainLabel: selected.label,
         mainValue: `${formatRev(selected.rev)} | ${selected.qty}`,
         rows: otherRows,
+        metricValue: top80Metric === "revenue" ? selected.rev : selected.qty,
       };
     }, [prod, top80Metric, top80Period, formatINRCompact]);
+
+    const contributionPercent = useMemo(() => {
+      if (!channelPeriodTotal || channelPeriodTotal <= 0) return "0.0";
+      return ((displayMetrics.metricValue / channelPeriodTotal) * 100).toFixed(1);
+    }, [displayMetrics.metricValue, channelPeriodTotal]);
 
     return (
       <div className="min-w-[240px] max-w-[240px] bg-card border rounded-2xl p-4 shadow-sm hover:shadow-md hover:border-primary/40 transition-all flex flex-col gap-4">
@@ -84,8 +97,13 @@ const Top80ProductCard = React.memo(
               </span>
             </div>
           )}
-          <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-md text-white px-2 py-1 rounded-lg text-[10px] font-black border border-white/20 z-10">
-            #{prod.original_rank}
+          <div className="absolute top-2 left-2 flex items-center gap-1">
+            <div className="bg-black/60 backdrop-blur-md text-white px-2 py-1 rounded-lg text-[10px] font-black border border-white/20 z-10">
+              #{prod.original_rank}
+            </div>
+            <div className="bg-black/60 backdrop-blur-md text-white px-2 py-1 rounded-lg text-[10px] font-bold border border-white/20 z-10 shadow-sm">
+              {contributionPercent}%
+            </div>
           </div>
 
           {/* Status Tags */}

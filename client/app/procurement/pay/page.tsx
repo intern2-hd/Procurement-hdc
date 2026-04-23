@@ -797,16 +797,14 @@ const DepartmentSpendingPage = () => {
   const [activeTab, setActiveTab] = useState("new");
   const { user } = useStore();
 
-  const emptyScaffold: PaymentStatusSummary = {
+  const [paymentsSummary, setPaymentsSummary] = useState<PaymentStatusSummary>({
     new: [],
     reviewed: [],
     approved: [],
     under_process: [],
     closed: [],
-  };
+  });
 
-  const [paymentsSummary, setPaymentsSummary] =
-    useState<PaymentStatusSummary>(emptyScaffold);
   const [isStatusLoading, setIsStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [lastPaymentUploadTime, setLastPaymentUploadTime] = useState<string | null>(
@@ -830,10 +828,24 @@ const DepartmentSpendingPage = () => {
     setStatusError(null);
     try {
       const data = await PaymentStatusService.getPaymentsSummary();
-      setPaymentsSummary(data);
+      setPaymentsSummary(
+        data || {
+          new: [],
+          reviewed: [],
+          approved: [],
+          under_process: [],
+          closed: [],
+        },
+      );
     } catch (err: any) {
       if (err.status !== 204) setStatusError("Failed to load payment data.");
-      setPaymentsSummary(emptyScaffold);
+      setPaymentsSummary({
+        new: [],
+        reviewed: [],
+        approved: [],
+        under_process: [],
+        closed: [],
+      });
     } finally {
       setIsStatusLoading(false);
     }
@@ -936,7 +948,8 @@ const DepartmentSpendingPage = () => {
   // ----- Global search filtering -----
   const filteredPayments = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    const filterItems = (items: PaymentStatusItem[]) => {
+    const filterItems = (items: PaymentStatusItem[] | undefined) => {
+      if (!items) return [];
       if (!term) return items;
       return items.filter((item) =>
         [
@@ -952,22 +965,22 @@ const DepartmentSpendingPage = () => {
       );
     };
     return {
-      new: filterItems(paymentsSummary.new),
-      reviewed: filterItems(paymentsSummary.reviewed),
-      approved: filterItems(paymentsSummary.approved),
-      under_process: filterItems(paymentsSummary.under_process),
-      closed: filterItems(paymentsSummary.closed),
+      new: filterItems(paymentsSummary?.new),
+      reviewed: filterItems(paymentsSummary?.reviewed),
+      approved: filterItems(paymentsSummary?.approved),
+      under_process: filterItems(paymentsSummary?.under_process),
+      closed: filterItems(paymentsSummary?.closed),
     };
   }, [paymentsSummary, searchTerm]);
 
   // ----- Identify Master Duplicate IDs Across ALL Tabs -----
   const masterDuplicateIds = useMemo(() => {
     const allItems: PaymentStatusItem[] = [
-      ...paymentsSummary.new,
-      ...paymentsSummary.reviewed,
-      ...paymentsSummary.approved,
-      ...paymentsSummary.under_process,
-      ...paymentsSummary.closed,
+      ...(paymentsSummary?.new || []),
+      ...(paymentsSummary?.reviewed || []),
+      ...(paymentsSummary?.approved || []),
+      ...(paymentsSummary?.under_process || []),
+      ...(paymentsSummary?.closed || []),
     ];
 
     const signatureMap = new Map<string, number[]>();
@@ -1047,17 +1060,6 @@ const DepartmentSpendingPage = () => {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            title="Refresh"
-            onClick={fetchPaymentStatusData}
-            disabled={isStatusLoading}
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${isStatusLoading ? "animate-spin" : ""}`}
-            />
-          </Button>
           <Button onClick={() => setIsUploadDialogOpen(true)} size="sm">
             Upload Sheet
           </Button>
