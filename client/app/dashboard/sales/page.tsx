@@ -1465,6 +1465,7 @@ const SalesDashboardPage = () => {
           top80Metric={top80Metric}
           top80Period={top80Period}
           formatINRCompact={formatINRCompact}
+          channelPeriodTotal={row.activeTotal}
         />
       </div>
     ));
