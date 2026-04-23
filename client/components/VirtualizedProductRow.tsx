@@ -10,6 +10,7 @@ export default function VirtualizedProductRow({
   top80Metric,
   top80Period,
   formatINRCompact,
+  channelPeriodTotal,
 }: any) {
   const parentRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -114,6 +115,7 @@ export default function VirtualizedProductRow({
                 top80Metric={top80Metric}
                 top80Period={top80Period}
                 formatINRCompact={formatINRCompact}
+                channelPeriodTotal={channelPeriodTotal}
               />
             </div>
           ))}
