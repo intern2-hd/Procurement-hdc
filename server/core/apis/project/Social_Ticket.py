@@ -173,6 +173,12 @@ def update_social_ticket(user_id, user_role, ticket_id):
             # If status becomes "Accepted", you might want to track accepted_at
             if data["status"] == "Accepted" and not ticket.accepted_at:
                 ticket.accepted_at = helpers.get_ist_now()
+
+            if data["status"] == "Completed" and not ticket.completed_at:
+                ticket.completed_at = helpers.get_ist_now()
+
+            if data["status"] == "Cancelled" and not ticket.cancelled_at:
+                ticket.cancelled_at = helpers.get_ist_now()        
         
         # 2. Update Deadline (RESTRICTED)
         if "deadline_date" in data:

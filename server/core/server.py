@@ -1,67 +1,65 @@
 from core import app, db
-from core.apis import ALL_API_ROUTES
 from core.libs import helpers
 from flask import jsonify, request
-from core.apis.backup import backup_resources
-from core.models.procurement.po_invoice import PoInvoice
 
+# ==============================================================================
+# 1. CORE MODEL REGISTRY (Imported FIRST to prevent Registry Errors)
+# ==============================================================================
+from core.models.user.user import User
+from core.models.product.product import Product
 from core.models.Project.Ticket import Ticket, TicketAttachment
-
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.Project.SubProject import SubProject
 from core.models.app_settings import AppSettings
-from core.models.Project.Notification_ticket import TicketNotification
+
+# Production & Worker Management Models
+from core.models.Worker.ManufacturingPlan import ManufacturingPlan, ManufacturingPlanItem
+from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
+from core.models.Worker.ProductionTask import ProductionTask
+from core.models.Worker.TaskSession import TaskSession
+from core.models.Worker.ProductionRemarks import ProductionRemark
+from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
+from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
+from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
+
+# Procurement & Warehouse Models
+from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.gate_entry_point import GateEntry
 from core.models.procurement.payment import POAdvance, Payment
+from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 
-from core.models.Project.Blinkit_file import BlinkitFile, BlinkitFileItem
-
+# Other Project & Integration Models
+from core.models.Project.Notification_ticket import TicketNotification
 from core.models.Project.States import State
+from core.models.Project.Social_Ticket import SocialTicket, SocialTicketRemark
+from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileItem
+from core.models.Project.Blinkit_file import BlinkitFile, BlinkitFileItem
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice, VinculumInvoiceData
 from core.models.Project.Amazon_file import AmazonFBAFile, AmazonFBAFileItem
 from core.models.Project.Eway_bill import EWayBill, EWayBillData
-
 from core.models.Project.Pmn_file import PmnFile, PmnFileItem
-
 from core.models.Project.Hamleys_file import HamleysFile, HamleysFileItem
-
 from core.models.Project.HamleysStores import HamleysStore
-
 from core.models.Project.Hamleys_Vinculam import (
     HamleysVinculumInvoice,
     HamleysVinculumInvoiceData,
 )
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
-from core.models.Project.Social_Ticket import SocialTicket, SocialTicketRemark
-from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileItem
 
-from core.models.Worker.ProductionTask import ProductionTask
-from core.models.Worker.TaskSession import TaskSession
-from core.models.warehouse.packing import PackingOrder, PackingOrderItem
-from core.models.Worker.ProductionRemarks import ProductionRemark
-from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
-from core.models.Worker.ManufacturingPlan import ManufacturingPlan,ManufacturingPlanItem
-from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
-from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
-
-from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
-
+# ==============================================================================
+# 2. API ROUTES & BLUEPRINTS (Imported SECOND so they find registered models)
+# ==============================================================================
+from core.apis import ALL_API_ROUTES
+from core.apis.backup import backup_resources
 
 # Register all routes
 for blueprint, url_prefix in ALL_API_ROUTES:
     app.register_blueprint(blueprint, url_prefix=url_prefix)
 
-
-if __name__ == "__main__":
-    # 🚨 CRUCIAL: Run the app using socketio.run()
-    # This enables WebSocket support (via eventlet/gevent).
-    print("Starting Flask server with SocketIO enabled...")
-    app.run(
-        host="0.0.0.0",
-        port=8000,  # Use your desired port
-        debug=app.config.get("DEBUG", True),
-    )
-
+# ==============================================================================
+# 3. APP CONFIGURATION & ROUTES
+# ==============================================================================
 
 @app.route("/", methods=["GET"])
 def ready():
@@ -74,4 +72,12 @@ def ready():
         }
     )
 
-
+if __name__ == "__main__":
+    # 🚨 CRUCIAL: Run the app using socketio.run() if you use WebSockets
+    # For now, using standard app.run for debugging.
+    print("Starting Flask server with SocketIO enabled...")
+    app.run(
+        host="0.0.0.0",
+        port=8000,
+        debug=app.config.get("DEBUG", True),
+    )

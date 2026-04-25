@@ -64,10 +64,11 @@ class User(db.Model):
     @classmethod
     def get_all_users(cls):
         return (
-            cls.query.filter(cls.role != 6)  # exclude only vendors
-            .order_by(cls.name.asc())  # alphabetical order
-            .all()
-        )
+        cls.query.filter(cls.role != 6)   # Exclude vendors
+        .filter(cls.role != 13)          # Also exclude karigars
+        .order_by(cls.name.asc())
+        .all()
+    )
 
     @classmethod
     def get_all(cls):

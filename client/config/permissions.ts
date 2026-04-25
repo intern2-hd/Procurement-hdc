@@ -225,7 +225,12 @@ export const productionNavLinks: NavLink[] = [
   
   {name: "Raw Issue Allocator",
   url: "/worker-task-master/RawIssueAllocator",
-  roles: [1, 2, 3, 4, 5, 7, 10]}
+  roles: [1, 2, 3, 4, 5, 7, 10]},
+  {
+    name: "Production Traceability Board",
+    url: "/worker-task-master/mfg_dashboard_sku",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  }
 ];
 
 export const warehouseNavLinks: NavLink[] = [

@@ -4,10 +4,14 @@ from core.models.user.user import User
 from core.models.product import Product 
 from core.models.Project.Ticket import Ticket
 
+
 class ProductionTask(db.Model):
     __tablename__ = "production_tasks"
 
     id = db.Column(db.Integer, primary_key=True)
+
+    # 1. Use the TABLE NAME string in the ForeignKey
+    mfg_link_id = db.Column(db.Integer, db.ForeignKey("mfg_plan_ticket_links.id"), nullable=True)
 
     ticket_id = db.Column(db.Integer, db.ForeignKey("tickets.project_id"), nullable=True)
     sku_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
@@ -42,5 +46,9 @@ class ProductionTask(db.Model):
     sku = db.relationship("Product")
     worker = db.relationship("User")
     ticket = db.relationship("Ticket")
+    
+    # somewhere in your app initialization (like in models/__init__.py)
+    mfg_link = db.relationship("ManufacturingTicketLink", backref="tasks", lazy=True)
+    
 
     

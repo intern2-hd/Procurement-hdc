@@ -58,6 +58,10 @@ export default function RmAllocatorPage() {
                <ArrowLeft size={18} /> Exit Folder
             </Button>
             <div className="flex items-center gap-4">
+
+              <h2 className="font-black text-slate-800 uppercase italic tracking-tight text-lg">
+                  Daily plan No:
+               </h2>
                <Badge className="bg-indigo-600 uppercase font-mono tracking-tighter px-4 py-1.5 rounded-full text-[10px]">
                   {selectedDispatch.id}
                </Badge>

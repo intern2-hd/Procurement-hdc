@@ -55,12 +55,18 @@ export default function DailyBatchAllocationBoard({ groupedSkus, allUsers, onRef
   }, [groupedSkus]);
 
   // 2. Filter Logic
+  // 2. Filter Logic (FIXED)
   const filteredSkus = useMemo(() => {
     if (!searchQuery) return groupedSkus;
     const q = searchQuery.toLowerCase();
-    return groupedSkus.filter((s: any) => 
-      s.sku_code.toLowerCase().includes(q) || s.product_name.toLowerCase().includes(q)
-    );
+    
+    return groupedSkus.filter((s: any) => {
+      // 🛡️ Added safeties to prevent null errors
+      const skuCode = s?.sku_code?.toLowerCase() ?? "";
+      const productName = s?.product_name?.toLowerCase() ?? "";
+      
+      return skuCode.includes(q) || productName.includes(q);
+    });
   }, [groupedSkus, searchQuery]);
 
   // 3. Selection Logic (Aggregate into single SKU task)
