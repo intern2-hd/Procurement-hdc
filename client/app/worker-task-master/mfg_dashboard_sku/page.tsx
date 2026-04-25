@@ -1,0 +1,132 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { 
+  RefreshCcw, 
+  Layers, 
+  CheckCircle2, 
+  Clock, 
+  FileText, 
+  Search,
+  PackageCheck
+} from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { useState, useMemo } from "react";
+import MfgWorkflowTable from "@/components/Production/MFG_components/MfgWorkflowTable";
+
+export default function MfgPlanLedgerPage() {
+  const [searchTerm, setSearchTerm] = useState("");
+
+  const { 
+    data: ledgerRes, 
+    isLoading, 
+    isRefetching, 
+    refetch 
+  } = useQuery({
+    queryKey: ["mfg-plan-ledger"],
+    queryFn: () => ManufacturingPlanService.getMfgPlanLedger(),
+    staleTime: 1000 * 60,
+  });
+
+  const ledgerData = Array.isArray(ledgerRes) ? ledgerRes : ledgerRes?.data || [];
+
+  console.log("Ledger Data:", ledgerData);
+
+  // Filter logic
+  const filteredData = useMemo(() => {
+    return ledgerData.filter((item: any) => 
+      item.sku_code?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.sku_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.ticket_id?.toString().includes(searchTerm) ||
+      item.plan_name?.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+  }, [ledgerData, searchTerm]);
+
+  // Aggregate Stats
+  const stats = useMemo(() => {
+    const totalQty = filteredData.reduce((acc: number, curr: any) => acc + (curr.qty || 0), 0);
+    const issued = filteredData.filter((d: any) => d.is_material_issued).length;
+    const completed = filteredData.filter((d: any) => d.is_production_complete).length;
+    return { totalQty, issued, completed };
+  }, [filteredData]);
+
+  if (isLoading) return <LedgerSkeleton />;
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC]">
+      <div className="bg-slate-900 pt-10 pb-20 px-8 rounded-b-[3rem] shadow-2xl relative">
+        <div className="max-w-[1700px] mx-auto flex flex-col md:flex-row justify-between items-end gap-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-indigo-400 font-black text-[10px] uppercase tracking-[0.3em]">
+              <Layers size={14} />
+              <span>Traceability Ledger</span>
+            </div>
+            <h1 className="text-4xl font-black text-white tracking-tighter italic uppercase">
+              MFG Plan <span className="text-indigo-500 underline decoration-indigo-500/30">Dashboard</span>
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-4">
+             <div className="relative w-80">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
+                <Input 
+                  placeholder="Search SKU, Name, Ticket or Plan..." 
+                  className="bg-white/10 border-white/10 text-white placeholder:text-slate-500 rounded-xl pl-10 h-12 focus:bg-white focus:text-slate-900 transition-all font-bold"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+             </div>
+            <Button 
+              onClick={() => refetch()}
+              disabled={isRefetching}
+              className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl px-6 h-12 font-black uppercase text-[10px] tracking-widest shadow-lg active:scale-95 transition-all"
+            >
+              <RefreshCcw className={`mr-2 h-4 w-4 ${isRefetching ? 'animate-spin' : ''}`} />
+              Sync Data
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-[1700px] mx-auto px-2 -mt-8">
+        <div className="bg-white rounded-[2rem] shadow-xl border border-slate-200 overflow-hidden">
+            <div className="grid grid-cols-2 md:grid-cols-4 border-b">
+                <StatCard label="Active Items" value={filteredData.length} subLabel="Total SKU Links" icon={<FileText size={18}/>} />
+                <StatCard label="Total Production" value={stats.totalQty} subLabel="Units Required" icon={<PackageCheck size={18} className="text-indigo-500"/>} />
+                <StatCard label="Material Ready" value={stats.issued} subLabel="Issuance Complete" icon={<CheckCircle2 size={18} className="text-emerald-500"/>} />
+                <StatCard label="Closed Loops" value={stats.completed} subLabel="Production Done" icon={<CheckCircle2 size={18} className="text-blue-500"/>} />
+            </div>
+
+            <div className="p-2">
+                <MfgWorkflowTable data={filteredData} />
+            </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, subLabel, icon }: { label: string; value: number | string; subLabel: string; icon: React.ReactNode }) {
+    return (
+        <div className="p-10 flex items-center justify-between border-r last:border-r-0 hover:bg-slate-50/50 transition-colors">
+            <div className="space-y-1">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">{label}</p>
+                <h3 className="text-3xl font-black text-slate-900 tracking-tighter">{value}</h3>
+                <p className="text-[9px] font-bold text-slate-500 italic">{subLabel}</p>
+            </div>
+            <div className="h-12 w-12 bg-white rounded-2xl shadow-sm border border-slate-100 flex items-center justify-center">
+                {icon}
+            </div>
+        </div>
+    )
+}
+
+const LedgerSkeleton = () => (
+    <div className="p-8 space-y-8">
+      <Skeleton className="h-20 w-full rounded-2xl" />
+      <Skeleton className="h-[600px] w-full rounded-[2.5rem]" />
+    </div>
+);

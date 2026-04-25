@@ -41,6 +41,11 @@ def print_barcode(user, role):
         rm_sizes = data.get("rm_sizes", [])
         rm_bins = data.get("rm_bins", [])
 
+
+        # mrp_values = data.get("mrp_list", [])  # List of MRPs e.g. [1500, 1200]
+        # batch_nos = data.get("batch_nos", [])  # List of Batch Nos
+        # mfg_dates = data.get("mfg_dates", [])
+
         filename = "labels.pdf"
         width_mm, height_mm = 80, 30  # Label size in mm
         margin_mm = 5  # Margin in mm
@@ -87,6 +92,8 @@ def print_barcode(user, role):
                     barcode_data=barcode[i],
                     category=category[i],
                     copies=quantity[i],
+                    # batch_no=batch_nos[i] if i < len(batch_nos) else "HD6D001",
+                    # mfg_date=mfg_dates[i] if i < len(mfg_dates) else "04/2026",
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )

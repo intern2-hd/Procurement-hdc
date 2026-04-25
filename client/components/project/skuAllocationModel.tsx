@@ -5,7 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { ProductBomingService } from "@/middleware/services/product-master/ProductBomingService"
 import { toast } from "sonner";
@@ -14,8 +14,11 @@ import { useGlobalCapacity } from "../ui/GlobalSkusCapacity"; // 👈 IMPORT THE
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import { TooltipPortal } from "@radix-ui/react-tooltip";
 
-import { Package, X, Loader2, ChevronDown, ChevronRight, CornerDownRight } from "lucide-react";
+import { Package, X, Loader2, ChevronDown, ChevronRight, CornerDownRight, Send } from "lucide-react";
 import React from "react";
+import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
+import { useQuery } from "@tanstack/react-query";
+import { Label } from "recharts";
 
 // Interface definitions (assuming they are globally available or imported)
 interface AllocationSku {
@@ -74,6 +77,8 @@ const DEPARTMENT_COLUMNS = [
     'procurement', // Column 5
 ];
 
+
+
 /**
  * Calculates commitment totals for specific departments from an array of commitment details.
  * NOTE: The logic provided only aggregates from the 'commitments_detail' of the main ticket SKU.
@@ -128,12 +133,18 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
     const [isBomLoading, setIsBomLoading] = useState(false);
     const [expandedParents, setExpandedParents] = useState<Set<number>>(new Set());
 
+    const [isSyncDialogOpen, setIsSyncDialogOpen] = useState(false);
+    const [selectedPlanId, setSelectedPlanId] = useState<string>("");
+    const [newPlanName, setNewPlanName] = useState("");
+
     const toggleParent = (skuId: number) => {
         const next = new Set(expandedParents);
         if (next.has(skuId)) next.delete(skuId);
         else next.add(skuId);
         setExpandedParents(next);
     };
+
+
 
     const fetchAllBoms = async () => {
         setIsBomLoading(true);
@@ -156,6 +167,79 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
             setIsBomLoading(false);
         }
     };
+    
+    // 🗓️ Fetch Open Plans for the Production Shortcut
+   const { data: openPlans = [] } = useQuery({
+        queryKey: ["open-mfg-plans"],
+        queryFn: () => ManufacturingPlanService.listOpenPlans().then(res => res.filter((p: any) => p.status !== "Closed")),
+        enabled: open
+    });
+
+    // Extract all production allocations for the "Sync Bar"
+    // Extract all production allocations for the "Sync Bar"
+const productionAllocations = useMemo(() => {
+    const list: { sku_id: number; qty: number; sku_name: string; ticket_id: number }[] = [];
+    
+    subTickets.forEach(subT => {
+        // Only look at Production department sub-tickets
+        if (subT.assigned_department?.toLowerCase() === 'production') {
+            data.forEach(sku => {
+                const parentKey = `parent-${sku.sku_id}`;
+                const qty = allocations.get(parentKey)?.get(subT.project_id) || 0;
+                
+                if (qty > 0) {
+                    list.push({ 
+                        sku_id: sku.sku_id, 
+                        qty: qty, 
+                        sku_name: sku.sku_name,
+                        ticket_id: subT.project_id // 👈 ADDED: Now we have the link!
+                    });
+                }
+            });
+        }
+    });
+    return list;
+}, [allocations, subTickets, data]);
+
+
+
+    
+   const handleBatchSync = async () => {
+    if (!selectedPlanId && !newPlanName) return toast.error("Please select a plan or enter a name");
+    
+    setIsSubmitting(true);
+    try {
+        const payload = {
+            plan_name: newPlanName,
+            plan_month: new Date().getMonth() + 1,
+            plan_year: new Date().getFullYear(),
+            items: productionAllocations.map(i => ({
+                sku_id: i.sku_id,
+                qty: i.qty,
+                ticket_id: i.ticket_id, // 👈 Successfully passed from the memo above
+                remark: `Synced from Ticket #${i.ticket_id}`
+            }))
+        };
+
+        if (!selectedPlanId) {
+            // New Plan Flow
+            await ManufacturingPlanService.createPlan(payload);
+        } else {
+            // Existing Plan Flow
+            await ManufacturingPlanService.updatePlanItems(Number(selectedPlanId), payload);
+        }
+
+        toast.success("Production Successfully Synced & Linked");
+        setIsSyncDialogOpen(false);
+         
+    } catch (e) {
+        console.error("Sync Error:", e);
+        toast.error("Sync failed");
+    } finally {
+        setIsSubmitting(false);
+    }
+};
+
 
     useEffect(() => {
         if (open && data.length > 0) {
@@ -165,26 +249,36 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
 
     // Initialize state when data changes (when modal is opened/data refreshed)
     useEffect(() => {
+    if (open && data.length > 0) {
         const newAllocations = new Map<string, Map<number, number>>();
         
-        // 1. Parent Keys
         data.forEach(sku => {
             const subMap = new Map<number, number>();
             const parentKey = `parent-${sku.sku_id}`;
             
-            if (sku.sub_ticket_allocations instanceof Map) {
-                 sku.sub_ticket_allocations.forEach((qty, subTId) => {
-                    subMap.set(subTId, qty);
-                 });
-            } else if (Array.isArray(sku.sub_ticket_allocations)) {
-                (sku.sub_ticket_allocations as [number, number][]).forEach(([subTId, qty]) => {
-                    subMap.set(subTId, qty);
-                });
+            // 1. Load Existing DB Allocations first
+            if (sku.sub_ticket_allocations) {
+                if (sku.sub_ticket_allocations instanceof Map) {
+                    sku.sub_ticket_allocations.forEach((qty, subTId) => subMap.set(subTId, qty));
+                } else if (Array.isArray(sku.sub_ticket_allocations)) {
+                    sku.sub_ticket_allocations.forEach(([subTId, qty]) => subMap.set(subTId, qty));
+                }
             }
+
+            // 2. 🔥 FORCE AUTO-FILL WH-PACKAGING
+            subTickets.forEach(subT => {
+                if (subT.assigned_department?.toLowerCase() === 'wh-packaging') {
+                    // Only fill if it's currently 0 or empty to avoid overwriting user changes
+                    const currentVal = subMap.get(subT.project_id);
+                    if (!currentVal || currentVal === 0) {
+                        subMap.set(subT.project_id, sku.parent_qty);
+                    }
+                }
+            });
+
             newAllocations.set(parentKey, subMap);
         });
 
-        // 2. BOM Pre-fill from existing sub-ticket skus
         subTickets.forEach(subT => {
             (subT.skus || []).forEach(ts => {
                 if (!data.some(p => p.sku_id === ts.sku_id)) {
@@ -201,18 +295,17 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
         });
 
         setAllocations(newAllocations);
-    }, [data, open, bomMap, subTickets, allSkus]);
+    }
+}, [open, data, subTickets, bomMap]); // Add all dependencies
 
-    const handleQtyChange = (uniqueKey: string, subTId: number, value: string) => {
-        const qty = parseInt(value) || 0;
-
-        setAllocations(prevAllocations => {
-            const newAllocations = new Map(prevAllocations);
-            const subMap = new Map(newAllocations.get(uniqueKey) || new Map());
-            
-            subMap.set(subTId, qty);
-            newAllocations.set(uniqueKey, subMap);
-            return newAllocations;
+   const handleQtyChange = (key: string, id: number, val: string) => {
+        const qty = parseInt(val) || 0;
+        setAllocations(prev => {
+            const next = new Map(prev);
+            const sub = new Map(next.get(key) || new Map());
+            sub.set(id, qty);
+            next.set(key, sub);
+            return next;
         });
     };
 
@@ -397,11 +490,19 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
                                                     <td className="text-center bg-yellow-50 dark:bg-yellow-950/50 border-l border-r font-medium text-sm p-4">{deptCommitments["wh-inventory"].completed} / {deptCommitments["wh-inventory"].requested}</td>
                                                     <td className="text-center bg-red-50 dark:bg-red-950/50 border-l border-r font-medium text-sm p-4">{deptCommitments["production"].completed} / {deptCommitments["production"].requested}</td>
                                                     <td className="text-center bg-green-50 dark:bg-green-950/50 border-l border-r font-medium text-sm p-4">{deptCommitments["procurement"].completed} / {deptCommitments["procurement"].requested}</td>
-                                                    {subTickets.map((subT) => (
-                                                        <td key={subT.project_id} className="text-center border-l border-r p-4">
-                                                            <Input type="number" min="0" value={allocations.get(parentKey)?.get(subT.project_id) || ""} onChange={(e) => handleQtyChange(parentKey, subT.project_id, e.target.value)} className="w-20 text-center text-sm mx-auto" placeholder="0" />
-                                                        </td>
-                                                    ))}
+                                                    {subTickets.map((subT) => {
+                                                const isPkg = subT.assigned_department?.toLowerCase() === 'wh-packaging';
+                                                return (
+                                                    <td key={subT.project_id} className={`p-3 border-l text-center ${isPkg ? 'bg-green-50/50' : ''}`}>
+                                                        <Input 
+                                                            type="number" 
+                                                            className={`w-20 mx-auto text-center font-bold ${isPkg ? 'border-green-300 ring-green-200' : ''}`}
+                                                            value={allocations.get(parentKey)?.get(subT.project_id) || ""}
+                                                            onChange={(e) => handleQtyChange(parentKey, subT.project_id, e.target.value)}
+                                                        />
+                                                    </td>
+                                                );
+                                            })}
                                                 </tr>
 
                                                 {/* BOM ROWS */}
@@ -442,7 +543,122 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
                             </tbody>
                         </table>
                     </div>
+
+                    
                 </div>
+
+                {/* 🚀 FIXED ACTION BAR FOR PRODUCTION SYNC */}
+                {productionAllocations.length > 0 && (
+                    <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-[100] bg-slate-900 text-white px-10 py-5 rounded-3xl shadow-2xl flex items-center gap-8 border border-white/20">
+                        <div className="flex flex-col">
+                            <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Production Pipeline</span>
+                            <span className="text-sm font-bold">{productionAllocations.length} SKUs Identified</span>
+                        </div>
+                        <Button onClick={() => setIsSyncDialogOpen(true)} className="bg-indigo-600 hover:bg-indigo-500 rounded-xl px-6 h-12 font-black uppercase text-[10px] tracking-widest">
+                            Sync to Mfg Plan <Send className="ml-2 h-4 w-4" />
+                        </Button>
+                    </div>
+                )}
+
+                {/* 📋 SYNC DIALOG OVERLAY */}
+               <Dialog open={isSyncDialogOpen} onOpenChange={setIsSyncDialogOpen}>
+    <DialogContent className="max-w-md rounded-[2rem] border-none shadow-2xl">
+        <DialogHeader>
+            <DialogTitle className="uppercase italic font-black text-slate-800 tracking-tight">
+                Finalize Manufacturing Sync
+            </DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-6 py-4">
+            {/* 📍 MAPPING SUMMARY LIST */}
+            <div className="bg-slate-50 rounded-2xl border border-slate-100 p-4">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-3">
+                    Items for Production
+                </p>
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-2 scrollbar-thin">
+                    {productionAllocations.map((item, idx) => (
+                        <div key={idx} className="flex justify-between items-center bg-white p-3 rounded-xl border shadow-sm group hover:border-indigo-300 transition-all">
+                            <div className="flex flex-col">
+                                <span className="text-xs font-black text-slate-700">{item.sku_name}</span>
+                                <div className="flex items-center gap-2">
+                                    <span className="text-[9px] font-bold text-indigo-500 uppercase">
+                                        Ticket #{item.ticket_id}
+                                    </span>
+                                    <div className="h-1 w-1 rounded-full bg-slate-200" />
+                                    <span className="text-[9px] font-bold text-slate-400 uppercase">
+                                        Dept: Production
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="text-right flex flex-col items-end">
+                                <span className="text-sm font-black text-slate-900 leading-none">{item.qty}</span>
+                                <span className="text-[8px] font-bold text-slate-400 uppercase tracking-tighter">Units</span>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+
+            {/* 🏗️ PLAN SELECTION */}
+            <div className="space-y-4">
+                <div className="space-y-1.5">
+                    <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest ml-1">
+                        Select Destination Plan
+                    </Label>
+                    <select 
+                        className="w-full h-12 rounded-xl border border-slate-200 bg-white px-4 font-bold text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+                        value={selectedPlanId} 
+                        onChange={(e) => setSelectedPlanId(e.target.value)}
+                    >
+                        <option value="">+ Create New Plan Instead</option>
+                        {openPlans.map((p: any) => (
+                            <option key={p.id} value={p.id}>
+                                ID: {p.id} | {p.plan_name || p.name}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+
+                {!selectedPlanId && (
+                    <div className="space-y-1.5 animate-in fade-in slide-in-from-top-2 duration-300">
+                        <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest ml-1">
+                            New Plan Description
+                        </Label>
+                        <Input 
+                            placeholder="e.g. Urgent Batch - April 2026" 
+                            value={newPlanName} 
+                            onChange={(e) => setNewPlanName(e.target.value)} 
+                            className="h-12 rounded-xl border-slate-200 font-bold focus:ring-indigo-500" 
+                        />
+                    </div>
+                )}
+            </div>
+        </div>
+
+        <DialogFooter className="gap-2 sm:gap-0">
+            <Button 
+                variant="ghost" 
+                onClick={() => setIsSyncDialogOpen(false)}
+                className="font-black uppercase text-[10px] tracking-widest text-slate-400 hover:text-slate-600"
+            >
+                Cancel
+            </Button>
+            <Button 
+                onClick={handleBatchSync} 
+                disabled={isSubmitting} 
+                className="bg-slate-900 hover:bg-indigo-600 text-white rounded-xl px-10 h-12 font-black uppercase text-[10px] tracking-widest shadow-xl transition-all active:scale-95"
+            >
+                {isSubmitting ? (
+                    <Loader2 className="animate-spin h-4 w-4" />
+                ) : (
+                    "Finalize & Sync"
+                )}
+            </Button>
+        </DialogFooter>
+    </DialogContent>
+</Dialog>
+
+
 
                 <DialogFooter className="p-4 border-t dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
                     <Button onClick={handleSubmit} disabled={isSubmitting} className="bg-purple-600 hover:bg-purple-700 text-white w-full sm:w-auto">

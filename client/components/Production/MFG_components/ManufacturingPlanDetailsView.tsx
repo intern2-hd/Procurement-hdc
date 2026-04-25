@@ -12,14 +12,16 @@ import {
   Edit3, Save, X, Image as ImageIcon, 
   FileUp, Loader2, CheckCircle2, Factory, ListChecks,
   PackagePlus, Type, FileStack, AlertCircle, Info,
-  ClipboardList
+  ClipboardList,
+  UserCheck
 } from "lucide-react";
 import { toast } from "sonner";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import MraPlanDetails from "../MFG_components/Mra_Plan_Details";
 import DailyProductionBatchList from "../MFG_components/Mfg_daily_batch_list";
+import PlanTaskAllocation from "./PlanTaskAllocation";
 
-export default function ManufacturingPlanDetailsView({ plan, onRefresh }) {
+export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers }) {
   // --- UI States ---
   const [isEditing, setIsEditing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -156,7 +158,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh }) {
                         {plan.status.replace('_', ' ')}
                     </Badge>
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest border-l pl-2">
-                        Timeline: {plan.month}/{plan.year}
+                        Timeline: {plan.created_at} 
                     </span>
                 </div>
             </div>
@@ -202,6 +204,9 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh }) {
           <TabsTrigger value="batches" className="flex gap-2 rounded-lg font-bold">
             <ClipboardList className="h-4 w-4" /> Daily Batches
           </TabsTrigger>
+          <TabsTrigger value="allocation" className="flex gap-2 rounded-lg font-bold">
+    <UserCheck className="h-4 w-4" /> Task Allocation
+  </TabsTrigger>
         </TabsList>
 
         <TabsContent value="production" className="mt-6 space-y-6">
@@ -401,6 +406,13 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh }) {
         </TabsContent>
         <TabsContent value="batches" className="mt-6">
            <DailyProductionBatchList planId={plan.id} />
+        </TabsContent>
+        <TabsContent value="allocation" className="mt-6">
+  <PlanTaskAllocation 
+    plan={plan} 
+    allUsers={allUsers} 
+    onRefresh={onRefresh} 
+  />
         </TabsContent>
       </Tabs>
     </div>

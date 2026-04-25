@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft, RefreshCcw } from "lucide-react";
 import ManufacturingPlanDetailsView from "@/components/Production/MFG_components/ManufacturingPlanDetailsView";
+import { useQuery } from "@tanstack/react-query";
+import { UsersService } from "@/middleware";
 
 export default function MfgPlanDetailsPage() {
   const params = useParams();
@@ -22,6 +24,7 @@ export default function MfgPlanDetailsPage() {
     try {
       // We only need this one call now!
       const res = await ManufacturingPlanService.getPlanDetails(planId);
+      console.log("Fetched Plan Details:", res);
       setPlanData(res);
     } catch (error) {
       console.error("Error:", error);
@@ -30,10 +33,22 @@ export default function MfgPlanDetailsPage() {
     }
   }, [planId]);
 
+  const { 
+    data: usersRes, 
+    isLoading: isUsersLoading, 
+    refetch: refetchUsers 
+  } = useQuery({
+    queryKey: ["all-workers"],
+    queryFn: () => UsersService.getAllWorkers(),
+    staleTime: 1000 * 60 * 10,
+  });
+
   useEffect(() => {
     loadPlanDetails();
   }, [loadPlanDetails]);
 
+
+  const workers = usersRes?.data || usersRes || [];
   if (loading) return <div className="p-8"><Skeleton className="h-64 w-full" /></div>;
 
   return (
@@ -45,7 +60,7 @@ export default function MfgPlanDetailsPage() {
           </Button>
           <div>
             <h1 className="text-2xl font-bold">{planData?.plan_name}</h1>
-            <p className="text-sm text-muted-foreground">ID: #{planData?.id} | Period: {planData?.month}/{planData?.year}</p>
+            <p className="text-sm text-muted-foreground">Plan_Id: #{planData?.id} | Period: {planData?.month}/{planData?.year}</p>
           </div>
         </div>
         <Button variant="outline" size="sm" onClick={loadPlanDetails}>
@@ -53,7 +68,7 @@ export default function MfgPlanDetailsPage() {
         </Button>
       </div>
 
-      <ManufacturingPlanDetailsView plan={planData} onRefresh={loadPlanDetails} />
+      <ManufacturingPlanDetailsView plan={planData} onRefresh={loadPlanDetails} allUsers={workers} />
     </div>
   );
 }

@@ -1,13 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation"; // For navigation
+import { useRouter } from "next/navigation";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { RefreshCw, Download, Eye, Loader2, CalendarDays } from "lucide-react";
+import { 
+  RefreshCw, Download, Eye, Loader2, CalendarDays, 
+  Lock, AlertTriangle, CheckCircle2 
+} from "lucide-react";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { toast } from "sonner";
+import { useMutation } from "@tanstack/react-query";
+import { cn } from "@/lib/utils";
 
 // --- Date Formatter Utility ---
 export function formatDateGlobal(date: string | Date | null | undefined) {
@@ -26,6 +31,17 @@ export default function ManufacturingPlanList({ plans, onRefresh }) {
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const router = useRouter();
 
+  // --- 🔒 FORCE CLOSE MUTATION ---
+  const forceCloseMutation = useMutation({
+    mutationFn: (planId: number) => 
+      ManufacturingPlanService.forceComplete({ id: planId, level: 'plan' }),
+    onSuccess: () => {
+      toast.success("Manufacturing Plan and all linked Daily Batches closed successfully.");
+      onRefresh();
+    },
+    onError: () => toast.error("Failed to close manufacturing plan")
+  });
+
   const handleDownload = async (plan: any) => {
     try {
       setDownloadingId(plan.id);
@@ -40,103 +56,131 @@ export default function ManufacturingPlanList({ plans, onRefresh }) {
 
   const getStatusColor = (status: string) => {
     const s = status?.toLowerCase() || "";
-    if (s.includes("Open")) return "bg-amber-200 text-amber-700 border-amber-200";
-    if (s.includes("export")) return "bg-blue-100 text-blue-700 border-blue-200";
-    if (s.includes("Closed") || s.includes("closed")) return "bg-red-300 text-red-700 border-black-200";
-    return "bg-slate-100 text-slate-700 border-slate-200";
+    if (s.includes("open")) return "bg-amber-50 text-amber-600 border-amber-200 shadow-amber-100/50";
+    if (s.includes("closed")) return "bg-emerald-50 text-emerald-600 border-emerald-200 shadow-emerald-100/50";
+    return "bg-slate-50 text-slate-400 border-slate-200";
   };
 
   return (
-    <div className="border rounded-xl bg-white shadow-sm overflow-hidden">
-      <div className="flex justify-between items-center p-4 border-b bg-slate-50/50">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-indigo-50 rounded-lg">
-            <CalendarDays className="h-5 w-5 text-indigo-600" />
+    <div className="border-4 border-slate-50 rounded-[2.5rem] bg-white shadow-[0_30px_80px_rgba(0,0,0,0.05)] overflow-hidden">
+      <div className="flex justify-between items-center p-8 border-b bg-slate-50/30">
+        <div className="flex items-center gap-4">
+          <div className="p-3 bg-indigo-600 rounded-2xl shadow-lg shadow-indigo-200">
+            <CalendarDays className="h-6 w-6 text-white" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-slate-800">Manufacturing Plan Log</h2>
-            <p className="text-xs text-slate-500">View and manage manufacturing history</p>
+            <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight italic">Manufacturing Plan Log</h2>
+            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Master production lifecycle management</p>
           </div>
         </div>
-        <Button variant="outline" size="sm" onClick={onRefresh} className="h-9">
-          <RefreshCw className="mr-2 h-3.5 w-3.5" /> Sync Plans
+        <Button variant="outline" size="sm" onClick={onRefresh} className="h-12 rounded-xl border-2 border-slate-100 px-6 font-black uppercase text-[10px] tracking-widest hover:bg-slate-900 hover:text-white transition-all">
+          <RefreshCw className="mr-2 h-4 w-4" /> Sync Database
         </Button>
       </div>
 
       <Table>
-        <TableHeader className="bg-slate-50/80">
-          <TableRow>
-            <TableHead className="w-[60px] text-center">View</TableHead>
-            <TableHead className="w-[100px]">ID</TableHead>
-            <TableHead className="min-w-[200px]">Plan Name</TableHead>
-            <TableHead>Created Date</TableHead>
-           
-            <TableHead>Status</TableHead>
-            <TableHead className="text-right">Export</TableHead>
+        <TableHeader className="bg-slate-900">
+          <TableRow className="h-16 border-none hover:bg-slate-900">
+            <TableHead className="w-[80px] text-center text-slate-400 font-black uppercase text-[9px] tracking-widest">View</TableHead>
+            <TableHead className="w-[100px] text-slate-400 font-black uppercase text-[9px] tracking-widest">Plan ID</TableHead>
+            <TableHead className="min-w-[250px] text-slate-400 font-black uppercase text-[9px] tracking-widest">Project Name</TableHead>
+            <TableHead className="text-slate-400 font-black uppercase text-[9px] tracking-widest">Registration Date</TableHead>
+            <TableHead className="text-slate-400 font-black uppercase text-[9px] tracking-widest">Operation Status</TableHead>
+            <TableHead className="text-right pr-8 text-slate-400 font-black uppercase text-[9px] tracking-widest">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {plans.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={7} className="text-center py-20 text-slate-400">
-                No manufacturing plans found.
+              <TableCell colSpan={7} className="h-80 text-center bg-slate-50/20">
+                <div className="flex flex-col items-center gap-4 opacity-20">
+                   <CalendarDays size={100} strokeWidth={1} />
+                   <p className="text-xs font-black uppercase tracking-[0.5em]">No Plans Found</p>
+                </div>
               </TableCell>
             </TableRow>
           ) : (
             plans.map((plan) => (
-              <TableRow key={plan.id} className="hover:bg-slate-50/30 transition-colors">
-                {/* 1. VIEW BUTTON FIRST */}
+              <TableRow key={plan.id} className="h-24 hover:bg-indigo-50/20 transition-all group border-b border-slate-50">
+                {/* 1. VIEW ACTION */}
                 <TableCell className="text-center">
                   <Button 
                     variant="ghost" 
                     size="icon" 
-                    className="h-8 w-8 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50"
+                    className="h-12 w-12 rounded-2xl bg-slate-50 text-slate-400 hover:text-indigo-600 hover:bg-white hover:shadow-xl transition-all"
                     onClick={() => router.push(`/worker-task-master/Prodcution_mfg_plan/${plan.id}`)}
                   >
-                    <Eye className="h-4 w-4" />
+                    <Eye className="h-5 w-5" />
                   </Button>
                 </TableCell>
 
-                {/* 2. ID */}
-                <TableCell className="font-mono text-xs text-slate-500">
-                  #{plan.id}
+                {/* 2. PLAN ID */}
+                <TableCell className="font-mono text-xs font-black text-indigo-500">
+                  <span className="bg-indigo-50 px-3 py-1 rounded-lg border border-indigo-100">#{plan.id}</span>
                 </TableCell>
 
                 {/* 3. PLAN NAME */}
-                <TableCell className="font-semibold text-slate-800">
-                  {plan.name}
-                </TableCell>
-
-                {/* 4. CREATED AT (using your global formatter) */}
-                <TableCell className="text-slate-600 text-sm">
-                  {formatDateGlobal(plan.created_at)}
-                </TableCell>
-
-              
-
-                {/* 6. STATUS */}
                 <TableCell>
-                  <Badge variant="outline" className={`${getStatusColor(plan.status)} capitalize border shadow-sm`}>
+                  <p className="font-black text-slate-800 uppercase italic text-[15px] leading-none group-hover:text-indigo-600 transition-colors">{plan.name}</p>
+                  <p className="text-[9px] font-bold text-slate-400 mt-1 uppercase tracking-tighter tracking-[0.1em]">Internal Manufacturing Project</p>
+                </TableCell>
+
+                {/* 4. CREATED DATE */}
+                <TableCell>
+                  <div className="flex flex-col">
+                    <span className="text-[13px] font-black text-slate-600 tracking-tight">{formatDateGlobal(plan.created_at)}</span>
+                    <span className="text-[8px] font-bold text-slate-400 uppercase">System Timestamp</span>
+                  </div>
+                </TableCell>
+
+                {/* 5. STATUS BADGE */}
+                <TableCell>
+                  <Badge variant="outline" className={cn(
+                    "uppercase text-[9px] font-black px-4 py-1.5 rounded-full border-2 transition-all",
+                    getStatusColor(plan.status)
+                  )}>
                     {plan.status.replace("_", " ")}
                   </Badge>
                 </TableCell>
 
-                {/* 7. DOWNLOAD ACTION */}
-                <TableCell className="text-right">
-                  <Button 
-                    variant="ghost" 
-                    size="sm"
-                    className="text-blue-600 hover:bg-blue-50 font-medium h-8"
-                    disabled={downloadingId === plan.id}
-                    onClick={() => handleDownload(plan)}
-                  >
-                    {downloadingId === plan.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin mr-2" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5 mr-2" />
+                {/* 6. ACTIONS (EXCEL + CLOSE) */}
+                <TableCell className="text-right pr-8">
+                  <div className="flex items-center justify-end gap-3">
+                    {/* EXCEL DOWNLOAD */}
+                    <Button 
+                      variant="outline" 
+                      size="sm"
+                      className="border-2 border-blue-100 text-blue-600 hover:bg-blue-600 hover:text-white rounded-xl h-10 px-4 font-black uppercase text-[9px] tracking-widest transition-all"
+                      disabled={downloadingId === plan.id}
+                      onClick={() => handleDownload(plan)}
+                    >
+                      {downloadingId === plan.id ? <Loader2 className="h-3 w-3 animate-spin mr-2" /> : <Download className="h-3 w-3 mr-2" />}
+                      Export
+                    </Button>
+
+                    {/* DIRECT CLOSE ACTION */}
+                    {plan.status.toLowerCase() !== 'closed' && (
+                      <Button 
+                        variant="outline" 
+                        size="sm"
+                        className="border-2 border-rose-100 text-rose-500 hover:bg-rose-500 hover:text-white rounded-xl h-10 px-4 font-black uppercase text-[9px] tracking-widest transition-all"
+                        onClick={() => {
+                          if(confirm(`WARNING: Closing Plan #${plan.id} will automatically mark all daily batches and SKUs as COMPLETED. Proceed?`)) {
+                            forceCloseMutation.mutate(plan.id);
+                          }
+                        }}
+                      >
+                        <Lock className="h-3 w-3 mr-2" />
+                        Close Plan
+                      </Button>
                     )}
-                    Excel
-                  </Button>
+                    
+                    {plan.status.toLowerCase() === 'closed' && (
+                       <div className="h-10 w-10 flex items-center justify-center text-emerald-500">
+                          <CheckCircle2 size={20} />
+                       </div>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))

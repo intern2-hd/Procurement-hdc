@@ -4,6 +4,7 @@ from flask import Blueprint, request
 from core import db
 from core.models.product.product import Product
 from core.models.Worker.ManufacturingPlan import ManufacturingPlan, ManufacturingPlanItem
+from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -30,6 +31,7 @@ from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
 from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
 from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
 from core.models.Worker.ProductionTask import ProductionTask
+import math # Make sure this is at the top of your file
 
 Manufacturing_Plan_Routes = Blueprint("ManufacturingPlanRoutes", __name__)
 
@@ -43,20 +45,19 @@ def calculate_batch_qty(requested_qty, min_batch):
 
 @Manufacturing_Plan_Routes.route("/create-plan", methods=["POST"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7,4,3])  # Admin, Production Manager, etc.
+@role_required([1, 2, 7, 4, 3])
 def create_mfg_plan(user_id, user_role):
     try:
         data = request.get_json()
-        print("data mfg",data)
         plan_name = data.get("plan_name")
-        plan_month = data.get("plan_month") # 1-12
-        plan_year = data.get("plan_year")   # 2026
-        items_input = data.get("items", []) # List of {sku_id, qty}
+        plan_month = data.get("plan_month") 
+        plan_year = data.get("plan_year")   
+        items_input = data.get("items", []) # List of {sku_id, qty, ticket_id, remark}
 
         if not plan_name or not items_input:
             return APIResponse.respond({"error": "Plan name and items are required"}, 400)
 
-        # 1. Create the Header (DB-1)
+        # 1. Create the Main Plan Header
         new_plan = ManufacturingPlan(
             plan_name=plan_name,
             plan_month=plan_month,
@@ -65,47 +66,68 @@ def create_mfg_plan(user_id, user_role):
             created_by=user_id
         )
         db.session.add(new_plan)
-        db.session.flush() # Generate ID for foreign keys
+        db.session.flush() # Generate new_plan.id for links
 
-        created_items_count = 0
+        items_processed = 0
 
-        # 2. Process Line Items (DB-2)
+        # 2. Process Line Items
         for item in items_input:
             sku_id = item.get("sku_id")
-            raw_qty = item.get("qty")
+            raw_qty = float(item.get("qty") or item.get("raw_qty") or 0)
+            ticket_id = item.get("ticket_id") # Optional field
 
-            if not sku_id or not raw_qty:
+            if not sku_id or raw_qty <= 0:
                 continue
 
             product = db.session.get(Product, sku_id)
             if not product:
                 continue
 
-            # 🚀 Apply the Batch Logic discussed
-            # It uses the product.min_batch_qty we added to the model
+            # Calculate batch adjusted quantity
             adjusted_qty = calculate_batch_qty(raw_qty, product.min_batch_qty)
 
-            plan_item = ManufacturingPlanItem(
-                plan_id=new_plan.id,
-                sku_id=sku_id,
-                raw_qty_requested=raw_qty,
-                batch_adjusted_qty=adjusted_qty,
-                remark=item.get("remark")
-            )
-            db.session.add(plan_item)
-            created_items_count += 1
+            # --- A. Update Summary Table (Total Plan qty) ---
+            # Even if 2 tickets add the same SKU, we group them into one plan item row
+            plan_item = ManufacturingPlanItem.query.filter_by(plan_id=new_plan.id, sku_id=sku_id).first()
+            if plan_item:
+                plan_item.raw_qty_requested += raw_qty
+                plan_item.batch_adjusted_qty = calculate_batch_qty(plan_item.raw_qty_requested, product.min_batch_qty)
+            else:
+                plan_item = ManufacturingPlanItem(
+                    plan_id=new_plan.id,
+                    sku_id=sku_id,
+                    raw_qty_requested=raw_qty,
+                    batch_adjusted_qty=adjusted_qty,
+                    remark=item.get("remark")
+                )
+                db.session.add(plan_item)
+
+            # --- B. Update Traceability Link (Dashboard Logic) ---
+            # Only runs if created via Ticket Modal
+            if ticket_id:
+                new_link = ManufacturingTicketLink(
+                    plan_id=new_plan.id,
+                    ticket_id=ticket_id,
+                    sku_id=sku_id,
+                    qty=raw_qty,
+                    Adjusted_batch_qty=adjusted_qty
+                )
+                db.session.add(new_link)
+
+            items_processed += 1
 
         db.session.commit()
 
         return APIResponse.respond({
-            "message": "Manufacturing plan created successfully",
+            "message": "Manufacturing plan created and linked successfully",
             "plan_id": new_plan.id,
-            "items_processed": created_items_count
+            "items_processed": items_processed
         }, 201)
 
     except Exception as e:
         db.session.rollback()
-        return HDCoError.server_error(rollback_db=True, error=e)
+        print(f"Error creating mfg plan: {str(e)}")
+        return APIResponse.respond({"error": str(e)}, 500)
     
 
 
@@ -125,6 +147,31 @@ def list_plans(user_id, user_role):
 
 
 
+@Manufacturing_Plan_Routes.route("/list-open-plans", methods=["GET"], strict_slashes=False)
+@check_jwt
+def list_open_plans(user_id, user_role):
+    """Fetch only plans that are currently Open."""
+    try:
+        # Filter strictly for 'Open' status
+        open_plans = (
+            ManufacturingPlan.query
+            .filter_by(status="Open")
+            .order_by(ManufacturingPlan.created_at.desc())
+            .all()
+        )
+        
+        return APIResponse.respond([{
+            "id": p.id,
+            "plan_name": p.plan_name,  # Key matches frontend dropdown logic
+            "month": p.plan_month,
+            "year": p.plan_year,
+            "status": p.status,
+            "created_at": p.created_at.strftime("%Y-%m-%d")
+        } for p in open_plans], 200)
+
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
 
 @Manufacturing_Plan_Routes.route("/get-plan-details", methods=["GET"], strict_slashes=False)
 @check_jwt
@@ -141,8 +188,14 @@ def get_plan_details(user_id, user_role):
 
         items_data = []
         for item in plan.items:
-            # 🚀 SUM of quantities already assigned to Daily Batches/Dispatches
-            # Replace 'DispatchManifest' with your daily batch table name if different
+            # 1. Fetch the Magic Link ID for this Plan and SKU
+            # This is the ID you will send to the ProductionTask table
+            mfg_link = db.session.query(ManufacturingTicketLink).filter(
+                ManufacturingTicketLink.plan_id == plan.id,
+                ManufacturingTicketLink.sku_id == item.sku_id
+            ).first()
+
+            # 2. SUM of quantities already assigned
             already_batched = db.session.query(
                 db.func.sum(DispatchManifest.planned_qty)
             ).join(ProductionDispatch).filter(
@@ -150,14 +203,11 @@ def get_plan_details(user_id, user_role):
                 DispatchManifest.product_id == item.sku_id
             ).scalar() or 0.0
 
-            # Calculate remaining
             remaining_to_batch = max(0, item.batch_adjusted_qty - already_batched)
             
-            # 🚩 FLAG: Is it currently active in a daily batch?
-            is_active_daily = already_batched > 0
-
             items_data.append({
                 "id": item.id,
+                "mfg_link_id": mfg_link.id if mfg_link else None, # 👈 Crucial for Task Allocation
                 "sku_id": item.sku_id,
                 "sku_code": item.product.sku,
                 "image_url": item.product.image_url,
@@ -167,7 +217,7 @@ def get_plan_details(user_id, user_role):
                 "already_batched": already_batched,      
                 "remaining_qty": remaining_to_batch,     
                 "is_fully_assigned": remaining_to_batch <= 0,
-                "is_active_daily": is_active_daily, # New flag for UI indicator
+                "is_active_daily": already_batched > 0,
                 "min_batch": item.product.min_batch_qty,
                 "remark": item.remark
             })
@@ -175,6 +225,7 @@ def get_plan_details(user_id, user_role):
         return APIResponse.respond({
             "id": plan.id,
             "plan_name": plan.plan_name,
+            "created_at": plan.created_at.strftime("%d-%m-%Y"),
             "month": plan.plan_month,
             "year": plan.plan_year,
             "status": plan.status,
@@ -233,30 +284,90 @@ def export_plan_excel():
 
 
 
+
+
+
+
 @Manufacturing_Plan_Routes.route("/update-plan-items/<int:plan_id>", methods=["PUT"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2,7,4,3])  # Admin, Production Manager, etc.
 def update_plan_items(user_id, user_role, plan_id):
     data = request.json
-    items_to_update = data.get("items", []) # List of {item_id, raw_qty, remark}
+    items_to_sync = data.get("items", []) 
 
     try:
-        for item_update in items_to_update:
-            item = db.session.get(ManufacturingPlanItem, item_update['item_id'])
+        for entry in items_to_sync:
+            # 1. IDENTIFY THE TARGET
+            # 'item_id' usually comes from the Edit Page (PK of ManufacturingPlanItem)
+            # 'sku_id' usually comes from the Ticket Modal (PK of Product)
+            item_pk = entry.get('item_id') 
+            sku_id = entry.get('sku_id')
+            
+            # Use parseFloat/float for strings like '10'
+            raw_qty = float(entry.get('raw_qty') or entry.get('qty') or 0)
+            ticket_id = entry.get('ticket_id')
+
+            item = None
+
+            # 2. FIND EXISTING RECORD
+            if item_pk:
+                # If we have a Primary Key, get it directly
+                item = db.session.get(ManufacturingPlanItem, item_pk)
+            elif sku_id:
+                # If we only have a SKU ID, find it within this plan
+                item = ManufacturingPlanItem.query.filter_by(plan_id=plan_id, sku_id=sku_id).first()
+
+            # 3. UPDATE OR CREATE
             if item:
-                # Update the raw quantity
-                item.raw_qty_requested = item_update['raw_qty']
-                item.remark = item_update.get('remark')
+                # If coming from Edit Page, we probably want to OVERWRITE
+                # If coming from Ticket Sync (ticket_id exists), we probably want to ADD
+                if ticket_id:
+                    item.raw_qty_requested += raw_qty
+                else:
+                    item.raw_qty_requested = raw_qty
+            else:
+                # If it doesn't exist and we have a sku_id, create it
+                if not sku_id:
+                    print(f"Skipping entry: No SKU_ID provided for new item")
+                    continue
                 
-                # RECALCULATE BATCH ADJUSTED QTY
-                # Ensure you have min_batch_qty accessible via relationship
-                batch_size = item.product.min_batch_qty or 1
+                item = ManufacturingPlanItem(
+                    plan_id=plan_id,
+                    sku_id=sku_id,
+                    raw_qty_requested=raw_qty
+                )
+                db.session.add(item)
+
+            # 4. RECALCULATE MATH
+            item.remark = entry.get('remark', item.remark)
+            
+            # Safety check for product relationship
+            target_sku = sku_id or item.sku_id
+            product = db.session.get(Product, target_sku)
+            if product:
+                batch_size = product.min_batch_qty or 1
                 item.batch_adjusted_qty = math.ceil(item.raw_qty_requested / batch_size) * batch_size
 
+            # 5. DASHBOARD LINK (Traceability)
+            if ticket_id and sku_id:
+                link = ManufacturingTicketLink.query.filter_by(
+                    plan_id=plan_id, ticket_id=ticket_id, sku_id=sku_id
+                ).first()
+                if link:
+                    link.qty += raw_qty
+                    link.Adjusted_batch_qty = math.ceil(link.qty / batch_size) * batch_size
+                else:
+                    new_link = ManufacturingTicketLink(
+                        plan_id=plan_id, ticket_id=ticket_id, sku_id=sku_id,
+                        qty=raw_qty, Adjusted_batch_qty=item.batch_adjusted_qty
+                    )
+                    db.session.add(new_link)
+
         db.session.commit()
-        return APIResponse.respond({"message": "Plan updated"}, 200)
+        return APIResponse.respond({"message": "Sync successful"}, 200)
+
     except Exception as e:
         db.session.rollback()
+        print(f"Update Error Trace: {str(e)}") 
         return APIResponse.respond({"error": str(e)}, 500)
 
 
@@ -458,42 +569,43 @@ def create_production_dispatch(user_id, user_role):
     try:
         data = request.get_json()
         plan_id = data.get("plan_id")
-        # 🚀 NEW: Get the custom name from the user
         custom_plan_name = data.get("daily_plan_name") 
-        items_to_process = data.get("items", []) # List of {sku_id, batch_qty}
+        items_to_process = data.get("items", []) 
 
         if not plan_id or not items_to_process:
             return APIResponse.respond({"error": "Missing Plan ID or Items list"}, 400)
+
+        # 1. Update the Parent Manufacturing Plan Status
+        main_plan = ManufacturingPlan.query.get(plan_id)
+        if main_plan:
+            main_plan.status = "Processing" # Change status to Processing
 
         # Generate Dispatch Number
         current_time = helpers.get_ist_now()
         date_str = datetime.now().strftime('%Y%m%d') if isinstance(current_time, str) else current_time.strftime('%Y%m%d')
         dispatch_no = f"DISP-{date_str}-{str(uuid.uuid4())[:4].upper()}"
         
-        # 1. Create the Main Dispatch Folder (Level 1)
+        # 2. Create the Daily Plan (Level 1)
         new_dispatch = ProductionDispatch(
             plan_id=plan_id,
             dispatch_no=dispatch_no,
-            # 🚀 SAVE: The custom name provided by the user
             daily_plan_name=custom_plan_name, 
-            status='draft',
+            status='Open',
             created_by=user_id
         )
         db.session.add(new_dispatch)
-        db.session.flush() 
+        db.session.flush() # Generates new_dispatch.id
 
         processed_count = 0
 
-        # 2. Loop through selected SKUs (Level 2)
+        # 3. Loop through selected SKUs (Level 2)
         for item in items_to_process:
             sku_id = item.get("sku_id")
-            # 🚀 USER INPUT: This is the manual qty the user entered in the UI
             batch_qty = float(item.get("batch_qty", 0))
 
             if not sku_id or batch_qty <= 0:
                 continue
 
-            # Fetch the Monthly Plan Item to verify target and get recipe divisor
             monthly_item = ManufacturingPlanItem.query.filter_by(
                 plan_id=plan_id, sku_id=sku_id
             ).first()
@@ -505,19 +617,30 @@ def create_production_dispatch(user_id, user_role):
             manifest_item = DispatchManifest(
                 dispatch_id=new_dispatch.id,
                 product_id=sku_id,
-                planned_qty=batch_qty, # Saving the manual user qty
-                status='pending'
-              )
+                planned_qty=batch_qty,
+                status='Pending'
+            )
             db.session.add(manifest_item)
             db.session.flush() 
 
-            # 3. Create Material Issue Lines from MRA (Level 3)
+            # 🚀 NEW: Link Traceability for the Dashboard
+            # Find all ticket links for this SKU in this plan and update with the Daily Plan ID
+            ticket_links = ManufacturingTicketLink.query.filter_by(
+                plan_id=plan_id, 
+                sku_id=sku_id
+            ).all()
+            
+            for link in ticket_links:
+                # We assign the daily_plan_id so the dashboard knows which daily batch 
+                # this ticket's quantity is currently part of.
+                link.daily_plan_id = new_dispatch.id
+
+            # 4. Create Material Issue Lines from MRA (Level 3)
             mra_requirements = ManufacturingPlanMRA.query.filter_by(
                 plan_id=plan_id, parent_product_id=sku_id
             ).all()
 
             for mra in mra_requirements:
-                # 📐 MATH: (Total MRA Qty / Total Monthly Plan Qty) * Manual Batch Qty
                 divisor = monthly_item.batch_adjusted_qty if monthly_item.batch_adjusted_qty > 0 else 1
                 theoretical_qty = (mra.required_qty / divisor) * batch_qty
 
@@ -536,11 +659,11 @@ def create_production_dispatch(user_id, user_role):
 
         if processed_count == 0:
             db.session.rollback()
-            return APIResponse.respond({"error": "No valid items with quantities were processed"}, 400)
+            return APIResponse.respond({"error": "No valid items processed"}, 400)
 
         db.session.commit()
         return APIResponse.respond({
-            "message": f"Dispatch {dispatch_no} created successfully.",
+            "message": f"Daily Plan {custom_plan_name} created and plan status updated.",
             "dispatch_id": new_dispatch.id
         }, 201)
 
@@ -681,11 +804,11 @@ def update_material_allocation(user_id, user_role):
     manifest_id = data.get("manifest_id")
     allocations = data.get("allocations", [])
 
-    if not manifest_id or not allocations:
-        return APIResponse.respond({"error": "Manifest ID and allocations are required"}, 400)
+    if not manifest_id:
+        return APIResponse.respond({"error": "Manifest ID is required"}, 400)
 
     try:
-        # 1. Update each material line
+        # 1. Update individual material lines
         for entry in allocations:
             line_id = entry.get("line_id")
             issued_val = entry.get("issued_qty")
@@ -693,27 +816,62 @@ def update_material_allocation(user_id, user_role):
 
             line = db.session.get(MaterialIssueLine, line_id)
             if line:
-                # Update Issued Qty if provided in the payload
                 if issued_val is not None:
-                    line.issued_qty = issued_val
+                    line.issued_qty = float(issued_val)
                     line.added_at = helpers.get_ist_now()
                 
-                # Update Returned Qty if provided in the payload
                 if returned_val is not None:
-                    line.returned_qty = returned_val
+                    line.returned_qty = float(returned_val)
                     line.returned_at = helpers.get_ist_now()
 
-                # Logic: If any material is issued, mark line as 'active' or 'partial'
-                line.line_status = 'issued' if line.issued_qty > 0 else 'pending'
+                # Calculate derived values
+                line.actual_consumption = line.issued_qty - line.returned_qty
+                line.wastage_variance = line.actual_consumption - line.theoretical_req_qty
+                
+                # Update line status
+                if line.returned_qty > 0:
+                    line.line_status = 'returned'
+                elif line.issued_qty > 0:
+                    line.line_status = 'issued'
 
-        # 2. Check if the entire Manifest should change status
+        # 2. Update Manifest Status logic
         manifest = db.session.get(DispatchManifest, manifest_id)
         if manifest:
-            # If all materials are handled, you might mark it as 'in_production'
-            manifest.status = 'in_production'
+            all_lines = MaterialIssueLine.query.filter_by(manifest_id=manifest_id).all()
+            
+            # Checks for Dashboard Sync
+            is_fully_issued = all(l.issued_qty > 0 for l in all_lines) if all_lines else False
+            # Check if returns are done for every line that was issued
+            is_fully_returned = all(l.returned_qty >= 0 for l in all_lines) if all_lines else False
+            is_any_returned = any(l.returned_qty > 0 for l in all_lines)
+
+            # Update Internal Manifest Status
+            if is_fully_issued and is_fully_returned:
+                manifest.status = 'issued_started'
+                
+            elif is_fully_issued:
+                manifest.status = 'issued_completed'
+            elif is_any_returned:
+                manifest.status = 'partially_returned'
+
+            # 3. Sync to ManufacturingTicketLink (Dashboard Checklist)
+            links = ManufacturingTicketLink.query.filter_by(
+                daily_plan_id=manifest.dispatch_id,
+                sku_id=manifest.product_id
+            ).all()
+
+            for link in links:
+                # Checkbox: Material Issued
+                link.is_material_issued = is_fully_issued
+                # Checkbox: Extra Material Submitted (If returns were recorded)
+                link.is_extra_material_submitted = is_any_returned
+                
+                # Logic for Issued Qty
+                if is_fully_issued:
+                    link.issued_qty = link.qty
 
         db.session.commit()
-        return APIResponse.respond({"message": "Inventory allocation updated successfully"}, 200)
+        return APIResponse.respond({"message": "Inventory and Dashboard synced successfully"}, 200)
 
     except Exception as e:
         db.session.rollback()
@@ -882,4 +1040,150 @@ def scan_and_issue_material(user_id, user_role):
         return HDCoError.server_error(error=str(e))
     
 
+@Manufacturing_Plan_Routes.route("/ledgers", methods=["GET"],strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_mfg_plan_ledgers(user_id, user_role):
+    try:
+        # Join logic to include DispatchManifest to check the current production status
+        ledgers = (
+            db.session.query(
+                ManufacturingTicketLink, 
+                ManufacturingPlan, 
+                Product, 
+                ProductionDispatch,
+                DispatchManifest
+            )
+            .join(ManufacturingPlan, ManufacturingTicketLink.plan_id == ManufacturingPlan.id)
+            .join(Product, ManufacturingTicketLink.sku_id == Product.id)
+            .outerjoin(ProductionDispatch, ManufacturingTicketLink.daily_plan_id == ProductionDispatch.id)
+            # Match the manifest using the daily plan (dispatch) and the SKU
+            .outerjoin(DispatchManifest, db.and_(
+                DispatchManifest.dispatch_id == ProductionDispatch.id,
+                DispatchManifest.product_id == Product.id
+            ))
+            .order_by(ManufacturingTicketLink.created_at.desc())
+            .all()
+        )
+
+        result = []
+        for link, plan, product, dispatch, manifest in ledgers:
+            img = getattr(product, 'image_url', None) or getattr(product, 'main_image', None)
+            
+            # Determine overall SKU Status for the Ledger
+            overall_status = "Pending"
+            if manifest:
+                if manifest.status == 'completed':
+                    overall_status = "Return Completed"
+                elif manifest.status == 'issued_completed':
+                    overall_status = "Material Issued"
+                elif manifest.status == 'Issued_Started':
+                    overall_status = "Issue in Progress"
+
+            result.append({
+                "id": link.id,
+                "ticket_id": link.ticket_id,
+                "plan_id": link.plan_id,
+                "plan_name": plan.plan_name,
+                "daily_plan_id": link.daily_plan_id,
+                "daily_plan_name": dispatch.daily_plan_name if dispatch else "Not Assigned", 
+                "sku_code": product.sku,
+                "sku_name": product.name,
+                "product_image": img,
+                "qty": link.qty,
+                "adjusted_batch_qty": link.Adjusted_batch_qty,
+                "overall_status": overall_status, # Use this for a badge in UI
+                "is_material_issued": link.is_material_issued,
+                "is_production_complete": link.is_production_complete,
+                "is_extra_material_submitted": link.is_extra_material_submitted,
+                "bom_updated_procure": link.bom_updated_procure,
+                "bom_updated_tally": link.bom_updated_tally,
+                "tally_production_entry": link.tally_entry_complete,
+                "is_qc_complete": link.is_qc_complete,
+                "is_vinculum_updated": link.is_vinculum_updated,
+                "issued_qty": link.issued_qty,
+                "completed_qty": link.completed_qty
+            })
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": "Internal Server Error", "details": str(e)}, 500)   
+
+    
+
+
+@Manufacturing_Plan_Routes.route("/update-manifest-status", methods=["POST"])
+@check_jwt
+def update_manifest_status(user_id, user_role):
+    try:
+        data = request.get_json()
+        manifest_id = data.get('manifest_id')
+        new_status = data.get('status') # 'issued_completed' or 'completed'
+
+        manifest = DispatchManifest.query.get(manifest_id)
+        if not manifest:
+            return APIResponse.respond({"message": "Manifest not found"}, 404)
+
+        manifest.status = new_status
+        
+        # If moving to issued_completed, we can also update the parent dispatch status
+        if new_status == 'issued_completed':
+            manifest.dispatch_header.issued_at = helpers.get_ist_now()
+            manifest.dispatch_header.issued_by = user_id
+
+        db.session.commit()
+        return APIResponse.respond({"message": f"Status updated to {new_status}"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e))
+    
+
+
+@Manufacturing_Plan_Routes.route("/force-complete-production", methods=["PUT"],strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 8, 7, 3, 4]) # Only Admins/Managers can Force Close
+def force_complete_production(user_id, user_role):
+    try:
+        data = request.get_json()
+        target_id = data.get('id')
+        level = data.get('level') # 'plan', 'batch', or 'manifest'
+        now = helpers.get_ist_now()
+
+        # --- LEVEL: MAIN MANUFACTURING PLAN ---
+        if level == 'plan':
+            plan = db.session.get(ManufacturingPlan, target_id)
+            plan.status = 'closed'
+            # Find all batches under this plan
+            batches = ProductionDispatch.query.filter_by(plan_id=target_id).all()
+            for b in batches:
+                b.status = 'Completed'
+                b.closed_at = now
+                # Find all manifests under each batch
+                manifests = DispatchManifest.query.filter_by(dispatch_id=b.id).all()
+                for m in manifests:
+                    m.status = 'Completed'
+
+        # --- LEVEL: DAILY BATCH (DISPATCH) ---
+        elif level == 'batch':
+            batch = db.session.get(ProductionDispatch, target_id)
+            batch.status = 'Completed'
+            batch.closed_at = now
+            manifests = DispatchManifest.query.filter_by(dispatch_id=target_id).all()
+            for m in manifests:
+                m.status = 'Completed'
+
+        # --- LEVEL: SKU MANIFEST ---
+        elif level == 'manifest':
+            manifest = db.session.get(DispatchManifest, target_id)
+            manifest.status = 'Completed'
+
+        db.session.commit()
+        return APIResponse.respond({"message": f"Force completion successful at {level} level"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e))
+
+    
 

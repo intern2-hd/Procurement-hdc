@@ -440,7 +440,7 @@ def generate_export_excel(user_id, user_role, file_id):
         ws.append(columns)
         ws.append(["Datatype & Length"])
 
-        order_date = datetime.now().strftime("%m/%d/%Y")
+        order_date = datetime.now().strftime("%d-%m-%Y")  # Placeholder, can be extracted from file if available
 
         # 4. Process Rows using extracted data where available
         for item in items:
@@ -461,7 +461,7 @@ def generate_export_excel(user_id, user_role, file_id):
                 "Export-GJ",  # Site Location
                 "",  # Excpected Ship Date
                 "",  # Expected Delivery Date
-                "",  # Priority
+                "Normal",  # Priority
                 "",  # Delivery Slot
                 "",  # Ship Together
                 "Gujarat-Bulk",  # Source Wh Location
@@ -543,7 +543,7 @@ def generate_export_excel(user_id, user_role, file_id):
                 "",  # ChannelProductId
                 "",  # Alternate SKU Code
                 item.qty or 0,  # Order Qty is mandatory
-                "01",  # UOM
+                "Each",  # UOM
                 formatted_rate,  # Unit Cost
                 "",  # Tax Percentage
                 "",  # Discount Amount
