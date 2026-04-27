@@ -687,6 +687,20 @@ def upload_payments(user_id, user_role):
                 {"message": "No valid data to process after cleaning."}, 200
             )
 
+        # Filter to only expected columns + calculated ones to avoid extra trash from Excel (like NaN in 'Overdue' column)
+        relevant_columns = expected_columns + [
+            "due_by_days",
+            "nature_of_expense",
+            "payment_type",
+            "status",
+        ]
+        # Keep only existing columns from the list
+        final_cols = [c for c in relevant_columns if c in df.columns]
+        df = df[final_cols]
+
+        # Convert all NaN to None (null in JSON) to avoid serialization errors
+        df = df.where(pd.notnull(df), None)
+
         records_from_file = df.to_dict(orient="records")
 
         # --- 5. Dry Run Comparison ---
