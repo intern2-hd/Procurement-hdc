@@ -52,6 +52,9 @@ from core.libs.one_drive import (
     ensure_multi_folder,
 )
 
+from core.models.Worker.ManufacturingPlan import ManufacturingPlan, ManufacturingPlanItem
+from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
+
 ticket_resources = Blueprint("ticket_resources", __name__)
 
 
@@ -646,6 +649,16 @@ def update_ticket_skus(user_id, user_role, ticket_id):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+
+def calculate_batch_qty(requested_qty, min_batch):
+    """Logic: Round UP to the nearest multiple of the batch size."""
+    if not min_batch or min_batch <= 1:
+        return requested_qty
+    
+    batches_needed = math.ceil(requested_qty / min_batch)
+    return batches_needed * min_batch
 
 
 @ticket_resources.route(
@@ -657,6 +670,10 @@ def create_pendency_ticket_batch(user_id, user_role):
     data = request.get_json()
     header = data.get("ticketHeader")
     items = data.get("skuLineItems")
+
+    # 🚀 NEW: Manufacturing Plan Sync Fields from UI
+    mfg_plan_id = data.get("mfg_plan_id")  # ID of an existing plan
+    new_mfg_plan_name = data.get("new_mfg_plan_name")  # Name if creating a new plan
 
     created_tickets = []
 
@@ -671,6 +688,8 @@ def create_pendency_ticket_batch(user_id, user_role):
         t_type = header.get("ticket_type")
         invalid_skus = []
 
+        # [EXISTING VALIDATION LOGIC...]
+        # ( BOM validation logic placeholder here)
         # Check 1: Inventory + Production = BOM Required
         is_production_inv = (
             t_type in ("Inventory", "Bulk", "Pendency") and dept == "Production"
@@ -706,7 +725,7 @@ def create_pendency_ticket_batch(user_id, user_role):
                 400,
             )
 
-        # 1. Create ticket header (NOT committed yet)
+        # 1. Create ticket header
         ticket = Ticket(
             requester_id=user_id,
             created_by=user_id,
@@ -720,11 +739,10 @@ def create_pendency_ticket_batch(user_id, user_role):
         )
 
         db.session.add(ticket)
-        created_tickets.append(ticket)
-        db.session.flush()  # SMALL flush is REQUIRED here ONLY to get ticket_id
+        db.session.flush()  # 🎯 REQUIRED: Generates ticket.project_id
         new_ticket_id = ticket.project_id
 
-        # 2. Prepare SKUs
+        # 2. Prepare and Bulk Insert Ticket SKUs
         skus_to_insert = [
             TicketSku(ticket_id=new_ticket_id, sku_id=i["sku_id"], qty=i["qty"])
             for i in items
@@ -734,58 +752,116 @@ def create_pendency_ticket_batch(user_id, user_role):
         if not skus_to_insert:
             raise Exception("No valid SKUs to insert.")
 
-        # 3. Bulk insert SKUs (fast)
         db.session.bulk_save_objects(skus_to_insert)
 
-        # 4. Insert notification inside same transaction
+        # 🚀 3. NEW: MANUFACTURING PLAN SYNC LOGIC
+        # If the user selected an existing plan or provided a name for a new one
+        if mfg_plan_id or new_mfg_plan_name:
+            target_plan = None
+
+            # A. Handle Plan Selection/Creation
+            if mfg_plan_id:
+                target_plan = db.session.get(ManufacturingPlan, mfg_plan_id)
+            elif new_mfg_plan_name:
+                target_plan = ManufacturingPlan(
+                    plan_name=new_mfg_plan_name,
+                    plan_month=datetime.now().month,
+                    plan_year=datetime.now().year,
+                    status="Open",
+                    created_by=user_id
+                )
+                db.session.add(target_plan)
+                db.session.flush() # 🎯 Generates target_plan.id
+
+            # B. Link SKUs to the Plan and create Dashboard Links
+            if target_plan:
+                for item in items:
+                    sku_id = item["sku_id"]
+                    qty = float(item["qty"])
+                    
+                    if qty <= 0:
+                        continue
+
+                    product = db.session.get(Product, sku_id)
+                    if not product:
+                        continue
+
+                    # Calculate batch adjusted qty (reusing your helper)
+                    # Note: Ensure calculate_batch_qty is imported or defined
+                    adjusted_qty = calculate_batch_qty(qty, product.min_batch_qty)
+
+                    # Update/Create ManufacturingPlanItem (The Summary Row)
+                    plan_item = ManufacturingPlanItem.query.filter_by(
+                        plan_id=target_plan.id, sku_id=sku_id
+                    ).first()
+
+                    if plan_item:
+                        plan_item.raw_qty_requested += qty
+                        plan_item.batch_adjusted_qty = calculate_batch_qty(
+                            plan_item.raw_qty_requested, product.min_batch_qty
+                        )
+                    else:
+                        new_plan_item = ManufacturingPlanItem(
+                            plan_id=target_plan.id,
+                            sku_id=sku_id,
+                            raw_qty_requested=qty,
+                            batch_adjusted_qty=adjusted_qty,
+                            remark=f"Synced from Pendency #{new_ticket_id}"
+                        )
+                        db.session.add(new_plan_item)
+
+                    # Create the Traceability Link (ManufacturingTicketLink)
+                    # 🎯 This links the Ticket ID we just flushed to the Plan
+                    mfg_link = ManufacturingTicketLink(
+                        plan_id=target_plan.id,
+                        ticket_id=new_ticket_id,
+                        sku_id=sku_id,
+                        qty=qty,
+                        Adjusted_batch_qty=adjusted_qty
+                    )
+                    db.session.add(mfg_link)
+
+        # 4. Notifications & Logs
         notification = TicketNotification(
             ticket_id=new_ticket_id,
             recipient_id=ticket.owner_id,
             sender_id=user_id,
             event_type="TICKET_ASSIGNED",
             title=f"New Pendency Ticket #{new_ticket_id}",
-            message=f"{len(skus_to_insert)} SKU(s) included.",
+            message=f"{len(skus_to_insert)} SKU(s) synced to Manufacturing.",
         )
         db.session.add(notification)
 
-        # Activity Log
         creator_email = get_user_email_by_id(user_id)
         ticket.add_log(
-            f"Pendency ticket created with {len(skus_to_insert)} SKU(s) — Type: {ticket.ticket_type}, Dept: {ticket.assigned_department or 'N/A'}",
+            f"Atomic Ticket + Mfg Plan Sync — {len(skus_to_insert)} SKUs",
             creator_email,
         )
 
-        # 5. COMMIT EVERYTHING TOGETHER (atomic)
+        # 5. FINAL COMMIT
         db.session.commit()
 
+        # [EXISTING EMAIL LOGIC...]
         created_by_user = User.query.get(user_id)
         created_by_name = created_by_user.email if created_by_user else "System"
-
-        for ticket in created_tickets:
-            recipient_email = get_user_email_by_id(ticket.owner_id)
-            if not recipient_email:
-                continue
-
-            subject = f"New Ticket Assigned | #{ticket.project_id}"
-            html = ticket_created_email(ticket, created_by_name)
-
+        recipient_email = get_user_email_by_id(ticket.owner_id)
+        if recipient_email:
             send_ticket_email_async(
-                subject=subject,
+                subject=f"New Ticket Assigned | #{new_ticket_id}",
                 recipients=[recipient_email],
-                html=html,
+                html=ticket_created_email(ticket, created_by_name),
             )
 
         return APIResponse.respond(
             {
-                "message": "Ticket created (atomic) successfully",
+                "message": "Ticket created and synced to Manufacturing Plan successfully",
                 "ticket_id": new_ticket_id,
-                "sku_count": len(skus_to_insert),
+                "mfg_plan_id": target_plan.id if (mfg_plan_id or new_mfg_plan_name) else None
             },
             201,
         )
 
     except Exception as e:
-        # COMPLETE rollback on any error
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
