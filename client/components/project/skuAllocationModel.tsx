@@ -14,7 +14,7 @@ import { useGlobalCapacity } from "../ui/GlobalSkusCapacity"; // 👈 IMPORT THE
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import { TooltipPortal } from "@radix-ui/react-tooltip";
 
-import { Package, X, Loader2, ChevronDown, ChevronRight, CornerDownRight, Send } from "lucide-react";
+import { Package, X, Loader2, ChevronDown, ChevronRight, CornerDownRight, Send, Badge } from "lucide-react";
 import React from "react";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { useQuery } from "@tanstack/react-query";
@@ -176,30 +176,59 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
     });
 
     // Extract all production allocations for the "Sync Bar"
-    // Extract all production allocations for the "Sync Bar"
+const [updateTick, setUpdateTick] = useState(0);
+
 const productionAllocations = useMemo(() => {
-    const list: { sku_id: number; qty: number; sku_name: string; ticket_id: number }[] = [];
+    const list: { 
+        sku_id: number; 
+        qty: number; 
+        sku_name: string; 
+        ticket_id: number;
+        is_sub_component?: boolean;
+        parent_sku_name?: string;
+    }[] = [];
     
     subTickets.forEach(subT => {
         // Only look at Production department sub-tickets
         if (subT.assigned_department?.toLowerCase() === 'production') {
             data.forEach(sku => {
+                // --- A. Check Parent SKU Allocation ---
                 const parentKey = `parent-${sku.sku_id}`;
-                const qty = allocations.get(parentKey)?.get(subT.project_id) || 0;
+                const parentQty = allocations.get(parentKey)?.get(subT.project_id) || 0;
                 
-                if (qty > 0) {
+                if (parentQty > 0) {
                     list.push({ 
                         sku_id: sku.sku_id, 
-                        qty: qty, 
+                        qty: parentQty, 
                         sku_name: sku.sku_name,
-                        ticket_id: subT.project_id // 👈 ADDED: Now we have the link!
+                        ticket_id: subT.project_id 
                     });
                 }
+
+                // --- B. Check Sub-Component (BOM) Allocations ---
+                const components = bomMap.get(sku.sku_id) || [];
+                components.forEach((bomItem) => {
+                    const uniqueBomKey = `bom-${bomItem.id}-${sku.sku_id}`;
+                    // Use .get() - if this is empty, the logic won't run
+                    const bomQty = allocations.get(uniqueBomKey)?.get(subT.project_id) || 0;
+
+                    if (bomQty > 0) {
+                        const componentId = allSkus.find(s => s.sku?.trim() === bomItem.sku?.trim())?.id || bomItem.id;
+                        list.push({
+                            sku_id: componentId,
+                            qty: bomQty,
+                            sku_name: bomItem.sku,
+                            ticket_id: subT.project_id,
+                            is_sub_component: true,
+                            parent_sku_name: sku.sku_name
+                        });
+                    }
+                });
             });
         }
     });
     return list;
-}, [allocations, subTickets, data]);
+}, [allocations, subTickets, data, bomMap, allSkus,updateTick]);
 
 
 
@@ -298,16 +327,25 @@ const productionAllocations = useMemo(() => {
     }
 }, [open, data, subTickets, bomMap]); // Add all dependencies
 
-   const handleQtyChange = (key: string, id: number, val: string) => {
-        const qty = parseInt(val) || 0;
-        setAllocations(prev => {
-            const next = new Map(prev);
-            const sub = new Map(next.get(key) || new Map());
-            sub.set(id, qty);
-            next.set(key, sub);
-            return next;
-        });
-    };
+   const handleQtyChange = (uniqueKey, ticketId, value) => {
+    const numValue = parseFloat(value) || 0;
+    
+    // 1. Create a shallow copy of the top-level Map
+    const nextAllocations = new Map(allocations);
+    
+    // 2. Get or create the inner Map for this SKU/BOM
+    const innerMap = new Map(nextAllocations.get(uniqueKey) || []);
+    
+    // 3. Set the new quantity
+    innerMap.set(ticketId, numValue);
+    
+    // 4. Update the top-level Map
+    nextAllocations.set(uniqueKey, innerMap);
+    
+    // 5. Update State (This changes the reference, triggering the useMemo)
+    setAllocations(nextAllocations);
+    setUpdateTick(prev => prev + 1); // Optional: if using the tick method
+};
 
     const calculateTotalAllocated = (uniqueKey: string) => {
         let total = 0;
@@ -576,26 +614,38 @@ const productionAllocations = useMemo(() => {
                     Items for Production
                 </p>
                 <div className="space-y-2 max-h-48 overflow-y-auto pr-2 scrollbar-thin">
-                    {productionAllocations.map((item, idx) => (
-                        <div key={idx} className="flex justify-between items-center bg-white p-3 rounded-xl border shadow-sm group hover:border-indigo-300 transition-all">
-                            <div className="flex flex-col">
-                                <span className="text-xs font-black text-slate-700">{item.sku_name}</span>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-[9px] font-bold text-indigo-500 uppercase">
-                                        Ticket #{item.ticket_id}
-                                    </span>
-                                    <div className="h-1 w-1 rounded-full bg-slate-200" />
-                                    <span className="text-[9px] font-bold text-slate-400 uppercase">
-                                        Dept: Production
-                                    </span>
-                                </div>
-                            </div>
-                            <div className="text-right flex flex-col items-end">
-                                <span className="text-sm font-black text-slate-900 leading-none">{item.qty}</span>
-                                <span className="text-[8px] font-bold text-slate-400 uppercase tracking-tighter">Units</span>
-                            </div>
-                        </div>
-                    ))}
+                    {/* Inside your Dialog mapping */}
+{productionAllocations.map((item, idx) => (
+    <div key={idx} className={`flex justify-between items-center bg-white p-3 rounded-xl border shadow-sm group hover:border-indigo-300 transition-all ${item.is_sub_component ? 'border-l-4 border-l-amber-400' : ''}`}>
+        <div className="flex flex-col">
+            <div className="flex items-center gap-2">
+                <span className="text-xs font-black text-slate-700">{item.sku_name}</span>
+                {item.is_sub_component && (
+                    <Badge className="bg-amber-100 text-amber-700 text-[8px] font-black uppercase px-1 h-3.5">
+                        Raw Material
+                    </Badge>
+                )}
+            </div>
+            <div className="flex items-center gap-2">
+                <span className="text-[9px] font-bold text-indigo-500 uppercase">
+                    Ticket #{item.ticket_id}
+                </span>
+                {item.is_sub_component && (
+                    <>
+                        <div className="h-1 w-1 rounded-full bg-slate-200" />
+                        <span className="text-[9px] font-medium text-slate-400">
+                            For: {item.parent_sku_name}
+                        </span>
+                    </>
+                )}
+            </div>
+        </div>
+        <div className="text-right flex flex-col items-end">
+            <span className="text-sm font-black text-slate-900 leading-none">{item.qty}</span>
+            <span className="text-[8px] font-bold text-slate-400 uppercase tracking-tighter">Units</span>
+        </div>
+    </div>
+))}
                 </div>
             </div>
 

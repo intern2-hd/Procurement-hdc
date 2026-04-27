@@ -16,7 +16,7 @@ import {
 import { Combobox } from "@/components/ui/combobox";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { Minus, Plus, Search, PlusCircle, X } from "lucide-react";
+import { Minus, Plus, Search, PlusCircle, X, Send, Loader2, Badge, Factory } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Command,
@@ -33,6 +33,9 @@ import { cn } from "@/lib/utils";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { User } from "@/middleware/models/User";
 import { Product } from "@/middleware";
+import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
+import { useQuery } from "@tanstack/react-query";
+import { DialogDescription } from "@radix-ui/react-dialog";
 
 // --- 1. TYPES AND SCHEMA ---
 
@@ -151,6 +154,55 @@ export default function GapTicketCreatorModal({
       }));
   }, [allProducts, skuLineItems]);
 
+const [isSyncDialogOpen, setIsSyncDialogOpen] = useState(false);
+const [selectedPlanId, setSelectedPlanId] = useState("");
+const [newPlanName, setNewPlanName] = useState("");
+const [isSyncing, setIsSyncing] = useState(false);
+
+// Fetch Open Plans (reuse your existing query logic)
+const { data: openPlans = [] } = useQuery({
+    queryKey: ["open-mfg-plans"],
+    queryFn: () => ManufacturingPlanService.listOpenPlans().then(res => res.filter((p: any) => p.status !== "Closed")),
+    enabled: open // Only fetch when the main modal is open
+});
+
+
+const handleBatchPlanSync = async () => {
+    if (!selectedPlanId && !newPlanName) {
+        return toast.error("Please select a plan or enter a new plan name");
+    }
+
+    setIsSyncing(true);
+    try {
+        const payload = {
+            plan_name: newPlanName,
+            plan_month: new Date().getMonth() + 1,
+            plan_year: new Date().getFullYear(),
+            items: skuLineItems.map(item => ({
+                sku_id: item.sku_id,
+                qty: item.qty,
+                remark: `Synced from Pendency Batch: ${form.getValues("project_name")}`
+            }))
+        };
+
+        if (!selectedPlanId) {
+            // Create New
+            await ManufacturingPlanService.createPlan(payload);
+            toast.success("New Manufacturing Plan created and synced");
+        } else {
+            // Update Existing
+            await ManufacturingPlanService.updatePlanItems(Number(selectedPlanId), payload);
+            toast.success("Items added to existing Manufacturing Plan");
+        }
+
+        setIsSyncDialogOpen(false);
+    } catch (error) {
+        toast.error("Failed to sync with Manufacturing Plan");
+    } finally {
+        setIsSyncing(false);
+    }
+
+};
   const filteredOptions = useMemo(() => {
     if (!search) return productOptions;
     return productOptions.filter((opt) =>
@@ -221,13 +273,16 @@ export default function GapTicketCreatorModal({
 
     try {
       const payload = {
-        ticketHeader: { ...headerData, ticket_type: ticket_type },
-        skuLineItems: validSkus,
-      };
+      ticketHeader: { ...headerData, ticket_type: ticket_type },
+      skuLineItems: validSkus,
+      // 🚀 ATOMIC PAYLOAD: Sending plan info along with the ticket
+      mfg_plan_id: selectedPlanId ? Number(selectedPlanId) : null,
+      new_mfg_plan_name: !selectedPlanId ? newPlanName : null,
+    };
 
       await TicketServices.createAtomicPendencyTicket(payload);
 
-      toast.success(`✅ Batch ${ticketType} Ticket Created!`);
+     toast.success(`✅ Batch ${ticketType} Ticket & Mfg Plan Synced!`);
       form.reset();
       onClose();
       onSuccess();
@@ -605,7 +660,70 @@ export default function GapTicketCreatorModal({
                 )}
               </div>
             </div>
+
+            {/* 🏗️ MANUFACTURING PIPELINE CONFIGURATION */}
+<div className="p-5 bg-indigo-50/50 border-2 border-indigo-100 rounded-[2rem] space-y-4 mb-6 shadow-sm">
+  <div className="flex items-center justify-between">
+    <div className="flex items-center gap-3">
+      <div className="h-8 w-8 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-200">
+        <Factory size={16} className="text-white" />
+      </div>
+      <div>
+        <h4 className="text-[11px] font-black uppercase text-indigo-900 tracking-widest leading-none">
+          Manufacturing Sync
+        </h4>
+        <p className="text-[9px] font-bold text-indigo-400 uppercase mt-1">
+          Atomic Production Mapping
+        </p>
+      </div>
+    </div>
+    {/* Optional: Add a "Skip" indicator if user doesn't want production sync */}
+    <Badge className="bg-indigo-100 text-indigo-700 border-none text-[8px] font-black uppercase px-2 py-1">
+      Automatic Linking
+    </Badge>
+  </div>
+
+  <div className="grid grid-cols-1 gap-3">
+    <div className="space-y-1.5">
+      <Label className="text-[10px] font-black uppercase text-slate-400 ml-1">Destination Plan</Label>
+      <select 
+        className="w-full h-11 rounded-xl border-none bg-white px-4 font-bold text-xs shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+        value={selectedPlanId} 
+        onChange={(e) => {
+          setSelectedPlanId(e.target.value);
+          if (e.target.value) setNewPlanName(""); 
+        }}
+      >
+        <option value="">+ Create New Manufacturing Plan</option>
+        {openPlans.map((p: any) => (
+          <option key={p.id} value={p.id}>
+             ID: {p.id} | {p.plan_name}
+          </option>
+        ))}
+      </select>
+    </div>
+
+    {/* New Plan Name Input */}
+    {!selectedPlanId && (
+      <div className="space-y-1.5 animate-in fade-in slide-in-from-top-2 duration-300">
+        <Label className="text-[10px] font-black uppercase text-slate-400 ml-1">New Plan Name</Label>
+        <Input 
+          placeholder="e.g. Batch #402 - Summer Line" 
+          value={newPlanName} 
+          onChange={(e) => setNewPlanName(e.target.value)}
+          className="h-11 rounded-xl border-none shadow-sm font-bold text-slate-700 bg-white focus:ring-2 focus:ring-indigo-500"
+        />
+      </div>
+    )}
+  </div>
+</div>
+
+
           </div>
+
+          {/* sync manufacturing plan dialog .../// */}
+
+         
 
           {/* --- DIALOG FOOTER --- */}
           <DialogFooter className="mt-4 pt-4 flex-shrink-0">
