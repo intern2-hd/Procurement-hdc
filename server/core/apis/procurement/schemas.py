@@ -437,7 +437,7 @@ class PaymentStatusSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = Payment
         load_instance = True
-        exclude = ("created_at", "updated_at")
+        exclude = ("updated_at",)
 
     id = ma.auto_field()
     date = ma.auto_field()
@@ -454,6 +454,11 @@ class PaymentStatusSchema(ma.SQLAlchemyAutoSchema):
     tally_no = ma.auto_field()
     status = ma.auto_field()
     remarks = ma.auto_field()
+    activity_log = ma.auto_field()
+    reviewed_at = fields.DateTime(format="%Y-%m-%dT%H:%M:%S")
+    approved_at = fields.DateTime(format="%Y-%m-%dT%H:%M:%S")
+    closed_at = fields.DateTime(format="%Y-%m-%dT%H:%M:%S")
+    created_at = fields.DateTime(format="%Y-%m-%dT%H:%M:%S")
 
 
 payment_status_schema = PaymentStatusSchema()

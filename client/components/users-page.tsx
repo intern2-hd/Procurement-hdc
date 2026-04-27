@@ -63,6 +63,11 @@ export default function UsersPage() {
   const [emailError, setEmailError] = useState("");
   const [phoneError, setPhoneError] = useState("");
 
+  const [paymentMode, setPaymentMode] = useState<string>("NEFT");
+  const [beneAccountName, setBeneAccountName] = useState("");
+  const [beneAccountNo, setBeneAccountNo] = useState("");
+  const [beneIfsc, setBeneIfsc] = useState("");
+
   const { setDropdowns, globalVendors, globalOwners } =
     useProcurementDropdownStore();
 
@@ -287,6 +292,10 @@ export default function UsersPage() {
       setRole(String(user.role) || "");
       setName(user.name || "");
       setPhoneNumber(user.phone_number || "");
+      setPaymentMode(user.payment_mode || "NEFT");
+      setBeneAccountName(user.bene_account_name || "");
+      setBeneAccountNo(user.bene_account_no || "");
+      setBeneIfsc(user.bene_ifsc || "");
     } else {
       setEditingUser(null);
       setEmail("");
@@ -294,10 +303,37 @@ export default function UsersPage() {
       setRole("");
       setName("");
       setPhoneNumber("");
+      setPaymentMode("NEFT");
+      setBeneAccountName("");
+      setBeneAccountNo("");
+      setBeneIfsc("");
     }
     setDialogOpen(true);
   };
   const handleSaveUser = async () => {
+    if (activeTab === "vendors") {
+      if (
+        !name ||
+        !phoneNumber ||
+        !beneAccountName ||
+        !beneAccountNo ||
+        !beneIfsc
+      ) {
+        toast.error(
+          "All vendor details (Name, Phone, and Bank Details) are mandatory.",
+        );
+        return;
+      }
+      if (phoneNumber.length !== 10) {
+        toast.error("Phone number must be exactly 10 digits.");
+        return;
+      }
+      if (beneIfsc.length !== 11) {
+        toast.error("IFSC Code must be exactly 11 characters.");
+        return;
+      }
+    }
+
     try {
       if (editingUser) {
         const payload = {
@@ -307,6 +343,10 @@ export default function UsersPage() {
           role: activeTab === "vendors" ? 6 : Number(role),
           name: name || "",
           phone_number: phoneNumber || "",
+          payment_mode: activeTab === "vendors" ? paymentMode : undefined,
+          bene_account_name: activeTab === "vendors" ? beneAccountName : undefined,
+          bene_account_no: activeTab === "vendors" ? beneAccountNo : undefined,
+          bene_ifsc: activeTab === "vendors" ? beneIfsc : undefined,
         };
         await UsersService.patchUserEdit(payload);
 
@@ -342,6 +382,10 @@ export default function UsersPage() {
           phone_number: phoneNumber || "",
           password: undefined,
           role: 6,
+          payment_mode: paymentMode,
+          bene_account_name: beneAccountName,
+          bene_account_no: beneAccountNo,
+          bene_ifsc: beneIfsc,
         });
 
         toast.success("Vendor created successfully");
@@ -391,6 +435,10 @@ export default function UsersPage() {
                   setRole("");
                   setName("");
                   setPhoneNumber("");
+                  setPaymentMode("NEFT");
+                  setBeneAccountName("");
+                  setBeneAccountNo("");
+                  setBeneIfsc("");
                   setDialogOpen(true);
                 }}
               >
@@ -486,6 +534,67 @@ export default function UsersPage() {
                           <p className="text-sm text-red-500 mt-1">{phoneError}</p>
                         )}
                       </div>
+                    </div>
+
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <Label htmlFor="payment_mode" className="text-right">
+                        Payment Mode
+                      </Label>
+                      <Select value={paymentMode} onValueChange={setPaymentMode}>
+                        <SelectTrigger className="col-span-3">
+                          <SelectValue placeholder="Select mode" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="NEFT">NEFT</SelectItem>
+                          <SelectItem value="RTGS">RTGS</SelectItem>
+                          <SelectItem value="FT">FT</SelectItem>
+                          <SelectItem value="IMPS">IMPS</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <Label htmlFor="beneAccountName" className="text-right">
+                        Bank A/c Name
+                      </Label>
+                      <Input
+                        id="beneAccountName"
+                        value={beneAccountName}
+                        onChange={(e) => setBeneAccountName(e.target.value)}
+                        className="col-span-3"
+                        placeholder="Name on Bank Account"
+                      />
+                    </div>
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <Label htmlFor="beneAccountNo" className="text-right">
+                        Account No
+                      </Label>
+                      <Input
+                        id="beneAccountNo"
+                        value={beneAccountNo}
+                        onChange={(e) =>
+                          setBeneAccountNo(e.target.value.replace(/\D/g, ""))
+                        }
+                        className="col-span-3"
+                        placeholder="Account Number"
+                        maxLength={20}
+                      />
+                    </div>
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <Label htmlFor="beneIfsc" className="text-right">
+                        IFSC Code
+                      </Label>
+                      <Input
+                        id="beneIfsc"
+                        value={beneIfsc}
+                        onChange={(e) =>
+                          setBeneIfsc(
+                            e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""),
+                          )
+                        }
+                        className="col-span-3 uppercase"
+                        placeholder="11-digit IFSC"
+                        maxLength={11}
+                      />
                     </div>
                   </>
                 )}

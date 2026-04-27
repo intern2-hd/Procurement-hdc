@@ -1,6 +1,7 @@
 from core import db
 from sqlalchemy.types import Enum as SQLEnum
 from sqlalchemy import or_
+from core.libs import helpers
 
 
 class POAdvance(db.Model):
@@ -21,7 +22,7 @@ class POAdvance(db.Model):
     due_date = db.Column(db.Date, nullable=False)
     calculated_amount = db.Column(db.Numeric(10, 2), nullable=False)
 
-    created_at = db.Column(db.DateTime(), default=db.func.current_timestamp())
+    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
 
     def __repr__(self):
         return f"<AdvancePendency id={self.id} MR={self.mr_id} Amount={self.calculated_amount}>"
@@ -80,10 +81,33 @@ class Payment(db.Model):
 
     remarks = db.Column(db.String(500), nullable=True)
 
-    created_at = db.Column(db.DateTime(), server_default=db.func.now())
+    # SLA Timestamps
+    reviewed_at = db.Column(db.DateTime(), nullable=True)
+    approved_at = db.Column(db.DateTime(), nullable=True)
+    under_process_at = db.Column(db.DateTime(), nullable=True)
+    closed_at = db.Column(db.DateTime(), nullable=True)
+
+    # Activity Log
+    activity_log = db.Column(db.Text, nullable=True)
+
+    created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
     updated_at = db.Column(
-        db.DateTime(), server_default=db.func.now(), onupdate=db.func.now()
+        db.DateTime(),
+        default=helpers.get_ist_now_datetime,
+        onupdate=helpers.get_ist_now_datetime,
     )
 
     def __repr__(self):
         return f"<Payment id={self.id} type={self.payment_type} status={self.status} amount={self.amount}>"
+
+    def add_log(self, message, user_email=None):
+        from core.libs import helpers
+
+        timestamp = helpers.get_ist_now()
+        by_part = f" (by {user_email})" if user_email else ""
+        new_entry = f"[{timestamp}] {message}{by_part}"
+
+        if self.activity_log:
+            self.activity_log = f"{self.activity_log}\n{new_entry}"
+        else:
+            self.activity_log = new_entry

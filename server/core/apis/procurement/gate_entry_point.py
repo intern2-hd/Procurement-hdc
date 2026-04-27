@@ -1301,6 +1301,7 @@ def update_gate_entry_status(user_id, user_role, id):
 
             final_remarks = " | ".join(parts)
 
+            now_dt = helpers.get_ist_now_datetime()
             payment = Payment(
                 date=payment_live_date,
                 po_number=imprest_po,
@@ -1311,7 +1312,18 @@ def update_gate_entry_status(user_id, user_role, id):
                 due_date=due_date,
                 status="Approved",
                 remarks=final_remarks,
+                created_at=now_dt,
+                reviewed_at=now_dt,
+                approved_at=now_dt,
             )
+
+            user = User.get_by_id(user_id)
+            user_email = user.email if user else f"User {user_id}"
+            payment.add_log(
+                "Payment created and auto-approved from Gate Entry process",
+                user_email=user_email,
+            )
+
             db.session.add(payment)
 
         db.session.commit()
