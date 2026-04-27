@@ -913,6 +913,7 @@ def po_approve(user_id, user_role, mrid):
                     except Exception as err:
                         pass  # keep it None if calculation fails
 
+                now_dt = helpers.get_ist_now_datetime()
                 payment = Payment(
                     date=today_str,
                     ref_no=None,
@@ -924,6 +925,13 @@ def po_approve(user_id, user_role, mrid):
                     due_date=adv.due_date,
                     due_by_days=due_by_days,
                     status="Pending",
+                    created_at=now_dt,
+                )
+
+                user = User.get_by_id(user_id)
+                user_email = user.email if user else f"User {user_id}"
+                payment.add_log(
+                    "Advance payment created upon PO approval", user_email=user_email
                 )
 
                 db.session.add(payment)

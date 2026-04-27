@@ -12,11 +12,15 @@ class User(db.Model):
     phone_number = db.Column(db.String(100), nullable=True, index=True)
     password = db.Column(db.String(500), nullable=True)
     role = db.Column(db.Integer, db.ForeignKey(Role.id), nullable=False, index=True)
-     
-    department = db.Column(db.String(100), nullable=True, index=True) 
 
-    
-    
+    department = db.Column(db.String(100), nullable=True, index=True)
+
+    # Bank Details for Vendors (Role 6)
+    payment_mode = db.Column(db.String(50), nullable=True)
+    bene_account_name = db.Column(db.String(255), nullable=True)
+    bene_account_no = db.Column(db.String(100), nullable=True, index=True)
+    bene_ifsc = db.Column(db.String(50), nullable=True)
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,

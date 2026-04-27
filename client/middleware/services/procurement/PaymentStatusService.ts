@@ -32,6 +32,12 @@ export interface PaymentStatusItem {
   jb_number: string | null;
   tally_no: string | null;
   remarks: string | null;
+  activity_log: string | null;
+  reviewed_at: string | null;
+  approved_at: string | null;
+  under_process_at: string | null;
+  closed_at: string | null;
+  created_at: string;
 }
 
 export interface PaymentStatusSummary {
@@ -126,6 +132,19 @@ export class PaymentStatusService {
       url: "/procurement/payments/upload",
       body: formData,
       errors: { 400: "Bad Request", 422: "Unprocessable Entity" },
+    });
+  }
+
+  /** Confirm upload */
+  public static uploadConfirmPayments(payload: {
+    new_entries: any[];
+    updates: any[];
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/payments/upload-confirm",
+      body: payload,
+      errors: { 400: "Bad Request", 500: "Internal Server Error" },
     });
   }
 
