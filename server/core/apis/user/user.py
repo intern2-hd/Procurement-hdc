@@ -40,21 +40,23 @@ def login():
     """Authenticate a user and return a JWT token."""
     app.logger.info("Trying to login")
     data = request.get_json()
-    
-    # "email" key frontend se aa rahi hai (identifier), 
+
+    # "email" key frontend se aa rahi hai (identifier),
     # use generic identifier ki tarah treat karein
-    identifier = data.get("email") # Frontend 'email' bhej raha hai identifier field se
+    identifier = data.get("email")  # Frontend 'email' bhej raha hai identifier field se
     password = data.get("password")
 
     # Email aur Phone dono check karein
-    user = User.get_by_identifier(identifier) 
-    
+    user = User.get_by_identifier(identifier)
+
     is_valid = False
     if user:
         is_valid = check_password(password, user.password)
     else:
         # User hi nahi mila (neither email nor phone matched)
-        return APIResponse.respond({"message": "Incorrect email/phone or password"}, 401)
+        return APIResponse.respond(
+            {"message": "Incorrect email/phone or password"}, 401
+        )
 
     try:
         if is_valid:
@@ -62,8 +64,10 @@ def login():
             print(f"User {user.id} logged in successfully.,{jwt}")
             app.logger.info(f"user: {user.id} has logged in.")
             return APIResponse.respond({"token": f"{jwt}"}, 200)
-            
-        return APIResponse.respond({"message": "Incorrect email/phone or password"}, 401)
+
+        return APIResponse.respond(
+            {"message": "Incorrect email/phone or password"}, 401
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
@@ -94,6 +98,10 @@ def create(user_id, user_role):
         if role == 6:
             user.name = data.get("name")
             user.phone_number = data.get("phone_number")
+            user.payment_mode = data.get("payment_mode")
+            user.bene_account_name = data.get("bene_account_name")
+            user.bene_account_no = data.get("bene_account_no")
+            user.bene_ifsc = data.get("bene_ifsc")
 
         db.session.add(user)
         db.session.commit()
@@ -499,30 +507,29 @@ def delete_vendor(user_id, user_role):
         HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 @user_resources.route("/worker-list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
 def list_roles(user_id, user_role):
 
     role = Role.get_by_role("Worker(Production)")
-     
+
     workers = User.query.filter(User.role == role.id).all()
 
     if not workers:
         return APIResponse.respond({"message": "No Worker in Database"}, 204)
-    
+
     try:
         return [
-        {
-            "id": w.id,
-            "name": w.name,
-            "email": w.email,
-            "phone_number": w.phone_number,
-            "department": getattr(w, "department", None)
-        }
-        for w in workers
-    ]
+            {
+                "id": w.id,
+                "name": w.name,
+                "email": w.email,
+                "phone_number": w.phone_number,
+                "department": getattr(w, "department", None),
+            }
+            for w in workers
+        ]
     except Exception as e:
         HDCoError.server_error(rollback_db=False, error=e)
 
@@ -536,7 +543,7 @@ def create_worker(user_id, user_role):
     name = data.get("name")
     email = data.get("email")
     phone_number = data.get("phone_number")
-    
+
     password = data.get("password")
 
     # Validation
@@ -553,46 +560,39 @@ def create_worker(user_id, user_role):
     # Check duplicate phone
     existing_phone = User.query.filter_by(phone_number=phone_number).first()
     if existing_phone:
-        return APIResponse.respond(
-            {"message": "Phone number already exists"}, 403
-        )
+        return APIResponse.respond({"message": "Phone number already exists"}, 403)
 
     # Check duplicate email
     if email:
         existing_email = User.get_by_email(email)
         if existing_email:
-            return APIResponse.respond(
-                {"message": "Email already exists"}, 403
-            )
+            return APIResponse.respond({"message": "Email already exists"}, 403)
 
     try:
         role_obj = Role.get_by_role("Worker(Production)")
         if not role_obj:
-            return APIResponse.respond(
-                {"message": "Worker role not found"}, 404
-            )
+            return APIResponse.respond({"message": "Worker role not found"}, 404)
 
         worker = User(
             name=name,
             email=email or None,
             phone_number=phone_number,
-            
             role=role_obj.id,
-            password=hash_password(password)
+            password=hash_password(password),
         )
 
         db.session.add(worker)
         db.session.commit()
 
-        return APIResponse.respond(
-            {"message": "Worker created successfully"}, 200
-        )
+        return APIResponse.respond({"message": "Worker created successfully"}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@user_resources.route("/update-worker/<int:worker_id>", methods=["PUT"], strict_slashes=False)
+@user_resources.route(
+    "/update-worker/<int:worker_id>", methods=["PUT"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 7])  # Admin / Dev
 def update_worker(user_id, user_role, worker_id):
@@ -624,11 +624,13 @@ def update_worker(user_id, user_role, worker_id):
     # 3. Update basic fields
     if name:
         worker.name = name
-    
+
     # 4. Update password ONLY if provided and valid
     if password:
         if len(password) < 4:
-            return APIResponse.respond({"message": "Password must be at least 4 characters"}, 400)
+            return APIResponse.respond(
+                {"message": "Password must be at least 4 characters"}, 400
+            )
         worker.password = hash_password(password)
 
     try:
@@ -638,8 +640,9 @@ def update_worker(user_id, user_role, worker_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-@user_resources.route("/delete-worker/<int:worker_id>", methods=["DELETE"], strict_slashes=False)
+@user_resources.route(
+    "/delete-worker/<int:worker_id>", methods=["DELETE"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 7])  # Admin / Dev
 def delete_worker(user_id, user_role, worker_id):
@@ -652,8 +655,8 @@ def delete_worker(user_id, user_role, worker_id):
     try:
         # 2. Delete from 'task_sessions' (The furthest child)
         # Note: We use .delete() on the query level for efficiency
-         # Import here to avoid circular imports
-        
+        # Import here to avoid circular imports
+
         TaskSession.query.filter_by(worker_id=worker_id).delete()
 
         # 3. Delete from 'production_tasks'
@@ -666,11 +669,12 @@ def delete_worker(user_id, user_role, worker_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "Worker and all associated tasks/sessions deleted successfully"}, 
-            200
+            {
+                "message": "Worker and all associated tasks/sessions deleted successfully"
+            },
+            200,
         )
 
     except Exception as e:
         # If anything fails, rollback prevents partial deletion
         return HDCoError.server_error(rollback_db=True, error=e)
-

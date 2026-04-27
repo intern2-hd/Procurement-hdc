@@ -75,6 +75,10 @@ export class UsersService {
     email: string | undefined;
     password: string | undefined;
     role: number;
+    payment_mode?: string;
+    bene_account_name?: string;
+    bene_account_no?: string;
+    bene_ifsc?: string;
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -86,7 +90,6 @@ export class UsersService {
       },
     });
   }
-
 
   /**
    * Create a new user.
@@ -112,7 +115,6 @@ export class UsersService {
     });
   }
 
-
   /**
    * Edit an existing user.
    * <br/>
@@ -126,6 +128,10 @@ export class UsersService {
     role: number;
     name: string | undefined;
     phone_number: string | undefined;
+    payment_mode?: string;
+    bene_account_name?: string;
+    bene_account_no?: string;
+    bene_ifsc?: string;
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PATCH",
@@ -138,19 +144,21 @@ export class UsersService {
     });
   }
 
-
   /**
    * Update a worker's details.
    * <br/>
    * @returns any Worker updated successfully.
    * @throws ApiError
    */
-  public static putWorkerUpdate(worker_id: number, body: {
-    name: string | undefined;
-    phone_number: string | undefined;
-    email: string | undefined;
-    password: string | undefined;
-  }): CancelablePromise<any> {
+  public static putWorkerUpdate(
+    worker_id: number,
+    body: {
+      name: string | undefined;
+      phone_number: string | undefined;
+      email: string | undefined;
+      password: string | undefined;
+    },
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PUT",
       url: `/user/update-worker/${worker_id}`,

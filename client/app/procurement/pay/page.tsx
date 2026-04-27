@@ -8,10 +8,48 @@ import {
 } from "@/middleware/services/procurement/MRDepartmentService";
 import {
   Tooltip,
+  TooltipTrigger,
   TooltipContent,
   TooltipProvider,
-  TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+function StatusCell({
+  done,
+  date,
+  prevDate,
+  show,
+}: {
+  done: boolean;
+  date?: string | null;
+  prevDate?: string | null;
+  show: boolean;
+}) {
+  if (!show) return <div className="flex items-center justify-center">—</div>;
+
+  const sla = getSLA(prevDate, date);
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-0.5 min-w-[70px]">
+      <div className="flex items-center gap-1">
+        {done ? (
+          <span className="text-green-600 text-[10px]">✅</span>
+        ) : (
+          <span className="text-red-600 text-[10px]">❌</span>
+        )}
+      </div>
+      {prevDate && (
+        <span
+          className={cn(
+            "text-[9px] font-medium whitespace-nowrap",
+            done ? "text-gray-500" : "text-blue-600 font-bold",
+          )}
+        >
+          {done ? sla : `pending ${sla}`}
+        </span>
+      )}
+    </div>
+  );
+}
 import {
   PaymentStatusService,
   PaymentStatusSummary,
@@ -32,9 +70,16 @@ import {
   RefreshCw,
   ChevronDown,
   AlertCircle,
+  History,
 } from "lucide-react";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import { PendencyUploadDialog } from "@/components/ui/pendency-upload";
+import {
+  PaymentUploadConfirmDialog,
+  PaymentUploadConfirmData,
+} from "@/components/procurement/PaymentUploadConfirmDialog";
+import { PaymentLogsDialog } from "@/components/procurement/PaymentLogsDialog";
+import { cn, getSLA } from "@/lib/utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -245,6 +290,7 @@ interface BulkActionBarProps {
   isLoading: boolean;
   onClear: () => void;
   user: any;
+  items: PaymentStatusItem[];
 }
 
 const BulkActionBar = ({
@@ -255,6 +301,7 @@ const BulkActionBar = ({
   isLoading,
   onClear,
   user,
+  items,
 }: BulkActionBarProps) => {
   const [inputValue, setInputValue] = useState("");
 
@@ -262,14 +309,31 @@ const BulkActionBar = ({
 
   const count = selectedIds.length;
 
+  // Are all selected items already processed with their respective numbers?
+  const allAdvancesTallyUpdated =
+    activeType === "Advance" &&
+    selectedIds.every((id) => {
+      const item = items.find((i) => i.id === id);
+      return item && !!item.tally_no;
+    });
+
+  const allImprestsJbUpdated =
+    activeType === "Imprest" &&
+    selectedIds.every((id) => {
+      const item = items.find((i) => i.id === id);
+      return item && !!item.jb_number;
+    });
+
   // Determine what actions are available for this tab + type combo
   const showMarkReviewed = currentTab === "new";
   const isApprover = user?.role === 7 || user?.id === 8;
   const showMarkApproved = currentTab === "reviewed" && isApprover;
-  const showTallyInput = currentTab === "approved" && activeType === "Advance";
-  const showJbInput = currentTab === "approved" && activeType === "Imprest";
-  const showMarkUnderProcess =
-    currentTab === "approved" && activeType === "PurchaseBooking";
+  const showTallyInput =
+    currentTab === "approved" &&
+    activeType === "Advance" &&
+    !allAdvancesTallyUpdated;
+  const showJbInput =
+    currentTab === "approved" && activeType === "Imprest" && !allImprestsJbUpdated;
   const showUtrInput = currentTab === "under_process";
 
   const handleConfirm = async (action: string) => {
@@ -308,16 +372,6 @@ const BulkActionBar = ({
             onClick={() => onAction("Approved")}
           >
             {isLoading ? "…" : "Mark Approved"}
-          </Button>
-        )}
-        {showMarkUnderProcess && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={isLoading}
-            onClick={() => onAction("Under Process")}
-          >
-            {isLoading ? "…" : "Mark Under Process"}
           </Button>
         )}
         {(showTallyInput || showJbInput || showUtrInput) && (
@@ -359,10 +413,6 @@ const BulkActionBar = ({
 // ---------------------------------------------------------------------------
 // Row is locked (already processed, can't re-select for bulk action)
 const isRowLocked = (item: PaymentStatusItem, tab: string): boolean => {
-  if (tab === "approved" && item.payment_type === "Advance" && !!item.tally_no)
-    return true;
-  if (tab === "approved" && item.payment_type === "Imprest" && !!item.jb_number)
-    return true;
   if (tab === "under_process" && !!item.utr) return true;
   return false;
 };
@@ -377,6 +427,7 @@ interface PaymentTypeTableProps {
   masterDuplicateIds: Set<number>;
   onToggleSelect: (id: number) => void;
   onToggleAll: (ids: number[]) => void;
+  onViewLogs: (refNo: string, logs: string | null) => void;
 }
 
 const PaymentTypeTable = ({
@@ -386,6 +437,7 @@ const PaymentTypeTable = ({
   masterDuplicateIds,
   onToggleSelect,
   onToggleAll,
+  onViewLogs,
 }: PaymentTypeTableProps) => {
   if (items.length === 0) {
     return (
@@ -406,7 +458,6 @@ const PaymentTypeTable = ({
   const showTallyNo = ["approved", "under_process", "closed"].includes(currentTab);
   const showJbNumber = currentTab === "closed";
   const showUtr = ["under_process", "closed"].includes(currentTab);
-  const showStatus = currentTab === "approved"; // show sub-status badge in approved tab
 
   return (
     <div className="border rounded-lg overflow-auto max-h-[60vh]">
@@ -448,9 +499,40 @@ const PaymentTypeTable = ({
             {showTallyNo && <TableHead className="w-[110px]">Tally No</TableHead>}
             {showJbNumber && <TableHead className="w-[110px]">JB No</TableHead>}
             {showUtr && <TableHead className="w-[130px]">UTR</TableHead>}
-            {showStatus && (
-              <TableHead className="w-[110px] text-center">Stage</TableHead>
+
+            {/* Dynamic SLA Headers based on tab */}
+            {currentTab === "new" && (
+              <TableHead className="w-[100px] text-center">Review</TableHead>
             )}
+            {currentTab === "reviewed" && (
+              <>
+                <TableHead className="w-[100px] text-center">Reviewed</TableHead>
+                <TableHead className="w-[100px] text-center">Approve</TableHead>
+              </>
+            )}
+            {currentTab === "approved" && (
+              <>
+                <TableHead className="w-[100px] text-center">Reviewed</TableHead>
+                <TableHead className="w-[100px] text-center">Approved</TableHead>
+                <TableHead className="w-[100px] text-center">Download</TableHead>
+              </>
+            )}
+            {currentTab === "under_process" && (
+              <>
+                <TableHead className="w-[100px] text-center">Reviewed</TableHead>
+                <TableHead className="w-[100px] text-center">Approved</TableHead>
+                <TableHead className="w-[100px] text-center">Downloaded</TableHead>
+                <TableHead className="w-[100px] text-center">UTR Pending</TableHead>
+              </>
+            )}
+            {currentTab === "closed" && (
+              <>
+                <TableHead className="w-[100px] text-center">Downloaded</TableHead>
+                <TableHead className="w-[100px] text-center">Closed</TableHead>
+              </>
+            )}
+
+            <TableHead className="w-[60px] text-center">Logs</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -563,20 +645,132 @@ const PaymentTypeTable = ({
                     )}
                   </TableCell>
                 )}
-                {showStatus && (
+
+                {/* Dynamic SLA Cells based on tab */}
+                {currentTab === "new" && (
                   <TableCell className="text-center">
-                    <Badge
-                      variant="outline"
-                      className={
-                        item.status === "Tally Updated"
-                          ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 text-[10px]"
-                          : "border-blue-500 text-blue-600 dark:text-blue-400 text-[10px]"
-                      }
-                    >
-                      {item.status === "Tally Updated" ? "Tally Done" : "Approved"}
-                    </Badge>
+                    <StatusCell
+                      done={false}
+                      prevDate={item.created_at || item.date}
+                      show={true}
+                    />
                   </TableCell>
                 )}
+                {currentTab === "reviewed" && (
+                  <>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.reviewed_at}
+                        prevDate={item.created_at || item.date}
+                        show={true}
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={false}
+                        prevDate={item.reviewed_at}
+                        show={true}
+                      />
+                    </TableCell>
+                  </>
+                )}
+                {currentTab === "approved" && (
+                  <>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.reviewed_at}
+                        prevDate={item.created_at || item.date}
+                        show={true}
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.approved_at}
+                        prevDate={item.reviewed_at}
+                        show={true}
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={false}
+                        prevDate={item.approved_at}
+                        show={true}
+                      />
+                    </TableCell>
+                  </>
+                )}
+                {currentTab === "under_process" && (
+                  <>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.reviewed_at}
+                        prevDate={item.created_at || item.date}
+                        show={true}
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.approved_at}
+                        prevDate={item.reviewed_at}
+                        show={true}
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.under_process_at}
+                        prevDate={item.approved_at}
+                        show={true}
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={false}
+                        prevDate={item.under_process_at}
+                        show={true}
+                      />
+                    </TableCell>
+                  </>
+                )}
+                {currentTab === "closed" && (
+                  <>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.under_process_at}
+                        prevDate={item.approved_at}
+                        show={true}
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <StatusCell
+                        done={true}
+                        date={item.closed_at}
+                        prevDate={item.under_process_at}
+                        show={true}
+                      />
+                    </TableCell>
+                  </>
+                )}
+
+                <TableCell className="text-center">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-muted-foreground hover:text-primary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onViewLogs(getPoOrRef(item), item.activity_log);
+                    }}
+                  >
+                    <History className="w-3.5 h-3.5" />
+                  </Button>
+                </TableCell>
               </TableRow>
             );
           })}
@@ -597,7 +791,8 @@ interface PaymentTabContentProps {
   masterDuplicateIds: Set<number>;
   user: any;
   onRefresh: () => void;
-  onDownload?: () => void;
+  onDownload?: (selectedIds: number[]) => void;
+  onViewLogs: (refNo: string, logs: string | null) => void;
 }
 
 const PaymentTabContent = ({
@@ -609,6 +804,7 @@ const PaymentTabContent = ({
   user,
   onRefresh,
   onDownload,
+  onViewLogs,
 }: PaymentTabContentProps) => {
   const [activeType, setActiveType] = useState<PaymentType>(visibleTypes[0]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -743,7 +939,7 @@ const PaymentTabContent = ({
               size="sm"
               variant="outline"
               className="h-8 text-xs gap-1.5 border-emerald-500 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950"
-              onClick={onDownload}
+              onClick={() => onDownload(selectedIds)}
             >
               <Download className="w-3.5 h-3.5" />
               Download &amp; Process
@@ -773,6 +969,7 @@ const PaymentTabContent = ({
         isLoading={isBulkLoading}
         onClear={() => setSelectedIds([])}
         user={user}
+        items={activeItems}
       />
 
       {/* Table */}
@@ -783,6 +980,7 @@ const PaymentTabContent = ({
         masterDuplicateIds={masterDuplicateIds}
         onToggleSelect={toggleSelect}
         onToggleAll={toggleAll}
+        onViewLogs={onViewLogs}
       />
     </div>
   );
@@ -811,6 +1009,25 @@ const DepartmentSpendingPage = () => {
     null,
   );
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [confirmData, setConfirmData] = useState<PaymentUploadConfirmData | null>(
+    null,
+  );
+  const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState(false);
+
+  const [logsDialogData, setLogsDialogData] = useState<{
+    open: boolean;
+    logs: string | null;
+    refNo: string;
+  }>({
+    open: false,
+    logs: null,
+    refNo: "",
+  });
+
+  const [resolutionIssues, setResolutionIssues] = useState<any[]>([]);
+  const [isResolutionDialogOpen, setIsResolutionDialogOpen] = useState(false);
+  const [resolutionMap, setResolutionMap] = useState<Record<number, number>>({});
+  const [lastDownloadIds, setLastDownloadIds] = useState<number[]>([]);
 
   // Payment schedule states
   const [selectedYear, setSelectedYear] = useState<string>(yearOptions[0]);
@@ -887,14 +1104,21 @@ const DepartmentSpendingPage = () => {
     })();
   }, [selectedYear, activeTab]);
 
-  const handleDownload = async () => {
+  const handleDownload = async (
+    ids: number[],
+    currentResolutionMap: Record<number, number> = {},
+  ) => {
     try {
       const url = `${process.env.NEXT_PUBLIC_API_BASE_URL}/procurement/payments/download`;
       // Get token from Zustand store (persisted in localStorage)
       const token = useStore.getState().token;
       const res = await fetch(url, {
-        method: "GET",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: token ? `Bearer ${token}` : "",
+        },
+        body: JSON.stringify({ ids, resolution_map: currentResolutionMap }),
       });
       if (res.status === 204) {
         toast.info("No eligible payments to download.");
@@ -902,6 +1126,14 @@ const DepartmentSpendingPage = () => {
       }
       if (res.status === 403) {
         toast.error("Not authorized to download.");
+        return;
+      }
+      if (res.status === 428) {
+        // Needs resolution
+        const responseData = await res.json();
+        setResolutionIssues(responseData.data?.issues || []);
+        setLastDownloadIds(ids);
+        setIsResolutionDialogOpen(true);
         return;
       }
       if (!res.ok) {
@@ -927,14 +1159,17 @@ const DepartmentSpendingPage = () => {
 
   const handlePaymentUpload = async (file: File) => {
     setIsStatusLoading(true);
-    toast.info("Uploading payment file…");
+    toast.info("Analyzing payment file…");
     try {
       const res = await PaymentStatusService.uploadPayments(file);
-      toast.success(res.message || "Uploaded successfully!", {
-        description: `Deleted: ${res.deleted}, Inserted: ${res.inserted}`,
-      });
-      await fetchPaymentStatusData();
-      await fetchLastUploadTime();
+      if (res.status === "needs_confirmation") {
+        setConfirmData(res);
+        setIsConfirmDialogOpen(true);
+      } else {
+        toast.success(res.message || "Uploaded successfully!");
+        await fetchPaymentStatusData();
+        await fetchLastUploadTime();
+      }
     } catch (err: any) {
       toast.error("Upload failed.", {
         description: err.body?.message || err.message,
@@ -942,6 +1177,29 @@ const DepartmentSpendingPage = () => {
     } finally {
       setIsStatusLoading(false);
       setIsUploadDialogOpen(false);
+    }
+  };
+
+  const handleUploadConfirm = async (payload: {
+    new_entries: any[];
+    updates: any[];
+  }) => {
+    setIsStatusLoading(true);
+    try {
+      const res = await PaymentStatusService.uploadConfirmPayments(payload);
+      toast.success(res.message || "Payments processed successfully!", {
+        description: `Inserted: ${res.inserted}, Updated: ${res.updated}`,
+      });
+      setIsConfirmDialogOpen(false);
+      setConfirmData(null);
+      await fetchPaymentStatusData();
+      await fetchLastUploadTime();
+    } catch (err: any) {
+      toast.error("Confirmation failed.", {
+        description: err.body?.message || err.message,
+      });
+    } finally {
+      setIsStatusLoading(false);
     }
   };
 
@@ -984,6 +1242,7 @@ const DepartmentSpendingPage = () => {
     ];
 
     const signatureMap = new Map<string, number[]>();
+    const refPartyMap = new Map<string, number[]>();
     const duplicateIdSet = new Set<number>();
 
     allItems.forEach((item) => {
@@ -1003,6 +1262,20 @@ const DepartmentSpendingPage = () => {
         signatureMap.get(sig)!.push(item.id);
       } else {
         signatureMap.set(sig, [item.id]);
+      }
+
+      // 2. Ref No + Party Name checks for PurchaseBooking
+      if (item.payment_type === "PurchaseBooking" && item.ref_no) {
+        const refSig = `REF|${item.ref_no.trim().toLowerCase()}|${item.party_name
+          ?.trim()
+          .toLowerCase()}`;
+        if (refPartyMap.has(refSig)) {
+          refPartyMap.get(refSig)!.forEach((id) => duplicateIdSet.add(id));
+          duplicateIdSet.add(item.id);
+          refPartyMap.get(refSig)!.push(item.id);
+        } else {
+          refPartyMap.set(refSig, [item.id]);
+        }
       }
     });
 
@@ -1118,6 +1391,9 @@ const DepartmentSpendingPage = () => {
               user={user}
               onRefresh={fetchPaymentStatusData}
               onDownload={value === "approved" ? handleDownload : undefined}
+              onViewLogs={(refNo, logs) =>
+                setLogsDialogData({ open: true, refNo, logs })
+              }
             />
           </TabsContent>
         ))}
@@ -1270,6 +1546,117 @@ const DepartmentSpendingPage = () => {
         setOpen={setIsUploadDialogOpen}
         hideDatePickers
       />
+
+      {/* Confirmation Dialog */}
+      <PaymentUploadConfirmDialog
+        open={isConfirmDialogOpen}
+        setOpen={setIsConfirmDialogOpen}
+        data={confirmData}
+        onConfirm={handleUploadConfirm}
+        isLoading={isStatusLoading}
+      />
+
+      {/* Logs Dialog */}
+      <PaymentLogsDialog
+        open={logsDialogData.open}
+        setOpen={(open) => setLogsDialogData((prev) => ({ ...prev, open }))}
+        logs={logsDialogData.logs}
+        paymentRefNo={logsDialogData.refNo}
+      />
+
+      {/* Vendor Resolution Dialog */}
+      <Dialog
+        open={isResolutionDialogOpen}
+        onOpenChange={setIsResolutionDialogOpen}
+      >
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Action Required: Vendor Details</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <p className="text-sm text-muted-foreground">
+              We couldn't generate the download sheet because some payments have
+              missing or ambiguous vendor details. Please resolve the issues below
+              or fix them in the Users section.
+            </p>
+            {resolutionIssues.map((issue, idx) => (
+              <div key={idx} className="border p-3 rounded-md space-y-2">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <span className="font-semibold">{issue.party_name}</span>
+                    <Badge variant="outline" className="ml-2 text-[10px]">
+                      Payment #{issue.payment_id}
+                    </Badge>
+                  </div>
+                  {issue.issue_type === "duplicate_vendor" ? (
+                    <Badge
+                      variant="secondary"
+                      className="text-yellow-600 bg-yellow-50"
+                    >
+                      Duplicate Match
+                    </Badge>
+                  ) : (
+                    <Badge variant="destructive" className="text-red-600 bg-red-50">
+                      Action Needed
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">{issue.message}</p>
+
+                {issue.issue_type === "duplicate_vendor" && (
+                  <div className="mt-2">
+                    <Select
+                      value={resolutionMap[issue.payment_id]?.toString()}
+                      onValueChange={(val) =>
+                        setResolutionMap((prev) => ({
+                          ...prev,
+                          [issue.payment_id]: Number(val),
+                        }))
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select correct vendor profile" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {issue.candidates.map((cand: any) => (
+                          <SelectItem key={cand.id} value={cand.id.toString()}>
+                            {cand.name} (A/C: {cand.account || "None"}, IFSC:{" "}
+                            {cand.ifsc || "None"})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2 mt-4">
+            <Button
+              variant="outline"
+              onClick={() => setIsResolutionDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={
+                resolutionIssues.some(
+                  (i) =>
+                    i.issue_type === "duplicate_vendor" &&
+                    !resolutionMap[i.payment_id],
+                ) ||
+                resolutionIssues.some((i) => i.issue_type !== "duplicate_vendor")
+              }
+              onClick={() => {
+                setIsResolutionDialogOpen(false);
+                handleDownload(lastDownloadIds, resolutionMap);
+              }}
+            >
+              Retry Download
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
