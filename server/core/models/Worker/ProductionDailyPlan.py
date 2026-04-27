@@ -12,7 +12,7 @@ class ProductionDispatch(db.Model):
     daily_plan_name = db.Column(db.String(100), nullable=True) # e.g., "Headband Batch - 2026-09-15"
     
     # Status: draft -> ready_for_issue -> out_for_production -> partially_returned -> closed
-    status = db.Column(db.String(30), default='draft') 
+    status = db.Column(db.String(30), default='Open') 
 
     # --- Timing & SLA ---
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)

@@ -19,7 +19,7 @@ from core.models.Worker.TaskSession import TaskSession
 from sqlalchemy import func,Date, cast,case, or_
 from core.models.Worker.ProductionRemarks import ProductionRemark
 from core.models.product.bombing import ProductBombing
-
+from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 import pandas as pd
 
 from io import BytesIO
@@ -43,6 +43,12 @@ def task_creation(user_id, user_role):
         tasks_input = data.get("tasks", [])
         priority = data.get("priority", "medium")
         work_type = data.get("work_type", "production")
+
+        
+        # 🚀 NEW: Capture the Magic Link ID from the UI
+        
+
+        
         
         # 🚀 UI passes 'parallel' or 'sequential'
         flow_type = data.get("flow_type", "parallel") 
@@ -57,6 +63,7 @@ def task_creation(user_id, user_role):
             sku_id = item.get("sku_id")
             qty = item.get("qty")
             ticket_id = item.get("ticket_id")
+            mfg_link_id = item.get("mfg_link_id")
 
             if not sku_id or not qty:
                 continue
@@ -105,6 +112,7 @@ def task_creation(user_id, user_role):
                     ticket_id=ticket_id,
                     sku_id=sku_id,
                     worker_id=w_id,
+                    mfg_link_id=mfg_link_id if mfg_link_id else None,  # 🚀 Link to the Magic Link ID
                     assigned_qty=qty,
                     status="assigned",
                     priority=priority,
@@ -286,6 +294,21 @@ def update_task_status(user_id, user_role, task_id):
             if new_status == "completed":
                 # Ensure the quantity is transferred
                 task.completed_qty = task.assigned_qty 
+
+
+                if task.mfg_link_id:
+                    link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
+
+                    if link:
+                        if task.flow_type == "parallel" or task.is_last_stage:
+                          
+                          # Add this worker's work to the total dashboard qty
+                           link.completed_qty = (link.completed_qty or 0) + task.completed_qty
+
+
+                        # Auto-check the "Production Complete" checkbox
+                        if link.completed_qty >= (link.Adjusted_batch_qty or 0):
+                           link.is_production_complete = True  
                 
            
             

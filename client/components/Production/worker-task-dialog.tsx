@@ -36,7 +36,7 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
       
       const initial: Record<number, string> = {};
       selectedSkus.forEach((sku: any) => {
-        initial[sku.sku_id] = ""; 
+        initial[sku.sku_id] = sku.available_qty?.toString() || ""; 
       });
       setQuantities(initial);
       setSelectedWorkerIds([]);
@@ -68,6 +68,7 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
     const taskItems = draftSkus
       .map((sku: any) => ({
         sku_id: sku.sku_id,
+        mfg_link_id: sku.mfg_link_id || null,
         qty: parseInt(quantities[sku.sku_id] || "0"),
       }))
       .filter((item: any) => item.qty > 0);
@@ -276,38 +277,46 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
           </div>
 
           {/* Section 3: SKU Workload */}
-          <div className="space-y-4">
-            <label className="text-[11px] font-black uppercase text-slate-400 tracking-widest flex items-center gap-2">
-              <div className="h-4 w-1 bg-emerald-500 rounded-full" />
-              4. Target Quantities
-            </label>
-            <div className="space-y-3 pr-1">
-              {draftSkus.map((sku: any) => (
-                <div key={sku.sku_id} className="p-5 rounded-[1.75rem] border border-slate-100 bg-slate-50/30 hover:border-blue-200 hover:bg-white transition-all group relative overflow-hidden">
-                  <div className="flex items-center justify-between gap-4 relative z-10">
-                    <div className="flex flex-col gap-1 min-w-0">
-                       <span className="text-sm font-black text-slate-900 tracking-tighter uppercase">{sku.sku_code}</span>
-                       <p className="text-[10px] text-slate-400 font-bold uppercase truncate max-w-[200px]">
-                          {sku.product_name}
-                       </p>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest">PCS</span>
-                      <Input 
-                        type="number" 
-                        placeholder="0" 
-                        className="w-24 h-12 text-center font-black text-xl border-slate-200 rounded-2xl bg-white shadow-inner focus:ring-blue-500 transition-all tabular-nums"
-                        value={quantities[sku.sku_id] || ""}
-                        onChange={(e) => setQuantities(prev => ({...prev, [sku.sku_id]: e.target.value}))}
-                      />
-                    </div>
-                  </div>
-                  <div className="absolute top-0 right-0 h-8 w-8 bg-blue-500/5 rounded-bl-full" />
-                </div>
-              ))}
-            </div>
+          
+<div className="space-y-4">
+  <label className="text-[11px] font-black uppercase text-slate-400 tracking-widest flex items-center gap-2">
+    <div className="h-4 w-1 bg-emerald-500 rounded-full" />
+    4. Target Quantities
+  </label>
+  <div className="space-y-3 pr-1">
+    {draftSkus.map((sku: any) => (
+      <div key={sku.sku_id} className="p-5 rounded-[1.75rem] border border-slate-100 bg-slate-50/30 hover:border-blue-200 transition-all group relative">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1 min-w-0">
+             <span className="text-sm font-black text-slate-900 tracking-tighter uppercase">{sku.sku_code}</span>
+             <div className="flex items-center gap-2">
+                <p className="text-[10px] text-slate-400 font-bold uppercase truncate max-w-[150px]">
+                  {sku.product_name}
+                </p>
+                {sku.available_qty && (
+                  <Badge className="bg-emerald-50 text-emerald-600 text-[8px] border-none h-4">
+                    {sku.available_qty} AVAILABLE
+                  </Badge>
+                )}
+             </div>
           </div>
+
+          <div className="flex items-center gap-3">
+            <Input 
+              type="number" 
+              placeholder="0" 
+              // 🛡️ Prevent assigning more than available in the batch
+              max={sku.available_qty} 
+              className="w-24 h-12 text-center font-black text-xl border-slate-200 rounded-2xl bg-white shadow-inner focus:ring-blue-500"
+              value={quantities[sku.sku_id] || ""}
+              onChange={(e) => setQuantities(prev => ({...prev, [sku.sku_id]: e.target.value}))}
+            />
+          </div>
+        </div>
+      </div>
+    ))}
+  </div>
+</div>
 
           {/* Confirm Button */}
           <div className="pt-2 sticky bottom-0 bg-white/80 backdrop-blur-sm pb-2">

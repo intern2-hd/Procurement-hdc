@@ -1,21 +1,44 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Calendar, ChevronRight, Hash, X, ArrowLeft } from "lucide-react";
+import { 
+  Loader2, Calendar, ChevronRight, ArrowLeft, 
+  CheckCircle2, AlertTriangle, MoreVertical, Lock, 
+  AlertCircle
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import DispatchManifestManager from "./DispatchManifestManager"; // 🚀 Reuse our manager
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "sonner";
+import DispatchManifestManager from "./DispatchManifestManager";
 
 export default function DailyProductionBatchList({ planId }) {
-  // 📝 State to track which batch is being "inspected"
   const [selectedBatch, setSelectedBatch] = useState<any>(null);
 
+  // 🛰️ Fetch Batches
   const { data: res, isLoading, refetch } = useQuery({
     queryKey: ["plan-batches", planId],
     queryFn: () => ManufacturingPlanService.getPlanBatches(planId),
+  });
+
+  // 🚦 Mutation for Status Override (Force Close)
+  const statusMutation = useMutation({
+    mutationFn: (batchId: number) => 
+      ManufacturingPlanService.forceComplete({ id: batchId, level: 'batch' }),
+    onSuccess: () => {
+      toast.success("Batch and all SKUs marked as COMPLETED");
+      refetch();
+      if (selectedBatch) setSelectedBatch(null); // Return to list if in drill-down
+    },
+    onError: () => toast.error("Failed to update batch status")
   });
 
   const batches = Array.isArray(res) ? res : res?.data || [];
@@ -26,11 +49,11 @@ export default function DailyProductionBatchList({ planId }) {
     </div>
   );
 
-  // 📂 DRILL DOWN VIEW: Show the Manifest Manager for the specific Batch
+  // 📂 DRILL DOWN VIEW
   if (selectedBatch) {
     return (
       <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
-        <div className="flex items-center justify-between bg-slate-900 p-6 rounded-[2rem] text-white shadow-2xl">
+        <div className="flex items-center justify-between bg-slate-900 p-8 rounded-[2.5rem] text-white shadow-2xl">
             <div className="flex items-center gap-4">
                 <Button 
                     variant="ghost" 
@@ -39,96 +62,120 @@ export default function DailyProductionBatchList({ planId }) {
                 >
                     <ArrowLeft size={18} className="mr-2" /> Back to History
                 </Button>
-                <div className="h-8 w-px bg-slate-700" />
+                <div className="h-8 w-px bg-slate-700 mx-2" />
                 <div className="flex flex-col">
                     <span className="text-[10px] font-black uppercase text-indigo-400 tracking-widest">{selectedBatch.dispatch_no}</span>
-                    <h3 className="text-lg font-black uppercase italic tracking-tight">{selectedBatch.daily_plan_name}</h3>
+                    <h3 className="text-xl font-black uppercase italic tracking-tight">{selectedBatch.daily_plan_name}</h3>
                 </div>
             </div>
-            <Badge className="bg-indigo-500 border-none font-black px-4 py-1.5 rounded-full">
-                {selectedBatch.status}
-            </Badge>
+
+            <div className="flex items-center gap-4">
+               {/* 🔒 Quick Finish Action inside the Batch */}
+               {selectedBatch.status !== 'closed' && (
+                  <Button 
+                    onClick={() => statusMutation.mutate(selectedBatch.id)}
+                    disabled={statusMutation.isPending}
+                    className="bg-emerald-500 hover:bg-emerald-600 text-white font-black text-[10px] uppercase px-6 h-12 rounded-2xl shadow-lg transition-all gap-2"
+                  >
+                    {statusMutation.isPending ? <Loader2 className="animate-spin" /> : <Lock size={14} />}
+                    Force Complete Batch
+                  </Button>
+               )}
+               <Badge className={`px-6 py-2 rounded-full font-black text-xs uppercase border-none ${
+                 selectedBatch.status === 'closed' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-indigo-500 text-white'
+               }`}>
+                  {selectedBatch.status}
+               </Badge>
+            </div>
         </div>
 
         <DispatchManifestManager 
             dispatchId={selectedBatch.id} 
             dispatchNo={selectedBatch.dispatch_no} 
-            onRefresh={() => {
-                refetch();
-                // We keep the view open after refresh
-            }}
+            onRefresh={() => refetch()}
         />
       </div>
     );
   }
 
-  // 📋 LIST VIEW: Table of all batches
+  // 📋 LIST VIEW
   return (
-    <div className="border rounded-[2.5rem] bg-white overflow-hidden shadow-sm animate-in fade-in duration-500">
+    <div className="border-4 border-slate-50 rounded-[3rem] bg-white overflow-hidden shadow-xl animate-in fade-in duration-500">
       <Table>
-        <TableHeader className="bg-slate-50/50">
-          <TableRow className="h-16">
-            <TableHead className="pl-8 text-[10px] font-black uppercase text-slate-400 tracking-widest">Dispatch / Plan Name</TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400 text-center tracking-widest">Process Status</TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400 text-center tracking-widest">SKU Load</TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400 text-center tracking-widest">Created At</TableHead>
-            <TableHead className="text-right pr-8"></TableHead>
+        <TableHeader className="bg-slate-900">
+          <TableRow className="h-20 border-none hover:bg-slate-900">
+            <TableHead className="pl-10 text-[10px] font-black uppercase text-slate-400 tracking-widest">Dispatch / Batch Name</TableHead>
+            <TableHead className="text-[10px] font-black uppercase text-slate-400 text-center tracking-widest">Operation Status</TableHead>
+            <TableHead className="text-[10px] font-black uppercase text-slate-400 text-center tracking-widest">SKU Count</TableHead>
+            <TableHead className="text-[10px] font-black uppercase text-slate-400 text-center tracking-widest">Timestamp</TableHead>
+            <TableHead className="text-right pr-10"></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {batches.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={5} className="h-64 text-center">
-                <p className="text-[10px] font-black text-slate-300 uppercase tracking-[0.3em]">No production logs found for this plan</p>
+          {batches.map((batch) => (
+            <TableRow key={batch.id} className="h-28 hover:bg-slate-50/80 transition-all border-b border-slate-50 group">
+              <TableCell className="pl-10">
+                <div className="flex flex-col gap-1">
+                  <span className="font-mono text-[10px] font-black text-indigo-500 uppercase tracking-tighter">
+                   Batch-No {batch.id}
+                  </span>
+                  <span className="text-lg font-black text-slate-800 uppercase italic leading-none group-hover:text-indigo-600 transition-colors">
+                    {batch.daily_plan_name}
+                  </span>
+                </div>
+              </TableCell>
+
+              <TableCell className="text-center">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button className="outline-none">
+                      <Badge className={`uppercase text-[9px] font-black rounded-full px-5 py-2 border-2 cursor-pointer transition-all hover:scale-105 ${
+                        batch.status === 'closed' 
+                          ? 'bg-emerald-50 text-emerald-600 border-emerald-200' 
+                          : 'bg-indigo-50 text-indigo-600 border-indigo-200'
+                      }`}>
+                        {batch.status.replace('_', ' ')}
+                      </Badge>
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="center" className="rounded-2xl p-2 border-2 shadow-2xl">
+                    <DropdownMenuItem 
+                      className="flex gap-2 font-bold text-xs uppercase p-3 rounded-xl cursor-pointer text-emerald-600 hover:bg-emerald-50"
+                      onClick={() => statusMutation.mutate(batch.id)}
+                    >
+                      <CheckCircle2 size={16} /> Mark as Completed
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="flex gap-2 font-bold text-xs uppercase p-3 rounded-xl cursor-pointer text-slate-400">
+                       <AlertCircle size={16} /> Raise Issue
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </TableCell>
+
+              <TableCell className="text-center">
+                 <div className="inline-flex flex-col items-center bg-slate-50 px-4 py-2 rounded-2xl border border-slate-100">
+                    <span className="text-xl font-black text-slate-900 leading-none">{batch.sku_count}</span>
+                    <span className="text-[9px] font-black text-slate-400 uppercase mt-1 tracking-tighter">Variants</span>
+                 </div>
+              </TableCell>
+
+              <TableCell className="text-center">
+                <div className="inline-flex items-center gap-2 text-slate-500 font-bold text-[11px] bg-slate-100 px-4 py-2 rounded-2xl">
+                  <Calendar size={14} className="text-slate-400" />
+                  {batch.created_at}
+                </div>
+              </TableCell>
+
+              <TableCell className="text-right pr-10">
+                <Button 
+                  onClick={() => setSelectedBatch(batch)}
+                  className="bg-slate-900 hover:bg-indigo-600 text-white rounded-[1.5rem] h-14 px-8 font-black uppercase text-[10px] tracking-widest transition-all group shadow-xl shadow-slate-200"
+                >
+                  Manage Batch <ChevronRight size={16} className="ml-2 group-hover:translate-x-1 transition-transform" />
+                </Button>
               </TableCell>
             </TableRow>
-          ) : (
-            batches.map((batch) => (
-              <TableRow key={batch.id} className="h-24 hover:bg-indigo-50/30 transition-all border-slate-50">
-                <TableCell className="pl-8">
-                  <div className="flex flex-col">
-                    <div className="flex items-center gap-2 mb-1">
-                        <span className="font-mono text-[10px] font-black text-indigo-500 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100 uppercase">
-                           {batch.dispatch_no}
-                        </span>
-                    </div>
-                    <span className="text-base font-black text-slate-700 uppercase tracking-tight italic">
-                        {batch.daily_plan_name}
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell className="text-center">
-                  <Badge className={`uppercase text-[9px] font-black rounded-full px-4 py-1 border-2 ${
-                    batch.status === 'draft' 
-                        ? 'bg-amber-50 text-amber-600 border-amber-100' 
-                        : 'bg-emerald-50 text-emerald-600 border-emerald-100'
-                  }`}>
-                    {batch.status}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-center">
-                   <div className="flex flex-col items-center">
-                      <span className="text-lg font-black text-slate-700">{batch.sku_count}</span>
-                      <span className="text-[8px] font-black text-slate-400 uppercase tracking-[0.2em]">Variants</span>
-                   </div>
-                </TableCell>
-                <TableCell className="text-center">
-                  <div className="inline-flex items-center gap-2 text-slate-500 font-bold text-[11px] bg-slate-100 px-3 py-1.5 rounded-xl">
-                    <Calendar size={12} className="text-slate-400" />
-                    {batch.created_at}
-                  </div>
-                </TableCell>
-                <TableCell className="text-right pr-8">
-                  <Button 
-                    onClick={() => setSelectedBatch(batch)}
-                    className="bg-white text-slate-900 border-2 border-slate-100 hover:border-indigo-600 hover:bg-slate-900 hover:text-white rounded-[1.2rem] h-12 px-6 font-black uppercase text-[10px] tracking-widest transition-all group"
-                  >
-                    Details <ChevronRight size={14} className="ml-2 group-hover:translate-x-1 transition-transform" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))
-          )}
+          ))}
         </TableBody>
       </Table>
     </div>

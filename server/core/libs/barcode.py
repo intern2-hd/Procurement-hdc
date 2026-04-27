@@ -9,10 +9,11 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 
 
 
+
 def mm_to_points(mm_value):
     return mm_value * mm
 
-# this demo label processing work........ 
+# this demo label processing work Rs added ........... 
 # def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
 #     """
 #     General label drawing with proper left/right margins.
@@ -79,6 +80,7 @@ def mm_to_points(mm_value):
 
 #         c.showPage()
 
+#  current demo lebel and all ...
 
 def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
     """
@@ -139,6 +141,80 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 
         c.showPage()
 
+
+
+
+
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
+#     """
+#     Minimal Label with adjusted barcode text spacing.
+#     Increases the gap between the bars and the human-readable digits.
+#     """
+#     for _ in range(int(copies)):
+#         # 1. TOP ROW - Keep this at the top
+#         top_y = height - y_offset - 10 
+        
+#         c.setFont("Helvetica-Bold", 10)
+#         c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}/-")
+        
+#         c.setFont("Helvetica", 7)
+#         c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
+        
+#         c.setFont("Helvetica-Bold", 9)
+#         c.drawRightString(width - x_offset, top_y, f"{sku}")
+
+#         # 2. BARCODE SECTION
+#         # barHeight=30 ensures it stays within the label height
+#         barcode = code128.Code128(barcode_data, barHeight=30, barWidth=1.1)
+        
+#         bc_x = (width - barcode.width) / 2
+#         # Bars start 38 points below the top text line
+#         bc_y = top_y - 38  
+        
+#         barcode.drawOn(c, bc_x, bc_y)
+
+#         # 3. BARCODE TEXT (Human readable)
+#         c.setFont("Helvetica-Bold", 12)
+#         # CHANGED: Increased offset to -15 to move text more below the bars
+#         c.drawCentredString(width / 2, bc_y - 15, str(barcode_data))
+
+#         c.showPage()
+
+# custom draw label set-0348
+
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies, batch_no, mfg_date, x_offset, y_offset):
+#     for _ in range(int(copies)):
+#         # Left margin for text
+#         left_text_x = x_offset + 5
+#         # Top starting position
+#         top_y = height - y_offset
+        
+#         # --- 1. Draw Text (Left Side) ---
+#         c.setFont("Helvetica-Bold", 12)
+#         c.drawString(left_text_x, top_y - 15, f"{mrp}") # Price
+        
+#         c.setFont("Helvetica", 10)
+#         c.drawString(left_text_x, top_y - 35, f"{batch_no}") # Batch
+#         c.drawString(left_text_x, top_y - 55, f"{mfg_date}") # MFG Date
+
+#         # --- 2. Draw Barcode (Right Side) ---
+#         # barWidth=1.0 makes the barcode narrower to avoid overlapping
+#         # barHeight=40 gives it good scan-ability
+#         bc = code128.Code128(barcode_data, barHeight=40, barWidth=1.0)
+        
+#         # Position barcode on the right half of the label
+#         # This ensures it never touches the text on the left
+#         barcode_x = width - bc.width - x_offset - 5
+#         barcode_y = y_offset + 12
+#         bc.drawOn(c, barcode_x, barcode_y)
+
+#         # --- 3. Draw EAN Number (Below Barcode) ---
+#         c.setFont("Helvetica", 8)
+#         # Center the EAN number specifically under the barcode
+#         ean_center_x = barcode_x + (bc.width / 2)
+#         c.drawCentredString(ean_center_x, y_offset + 2, str(barcode_data))
+
+#         c.showPage()
 
 # def draw_Demo_label(c, width, height, copies=1, x_offset=8, y_offset=6):
 
@@ -207,7 +283,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 
 
 def draw_Demo_label(c, width, height, copies=1, x_offset=6, y_offset=4):
-    from reportlab.pdfbase.pdfmetrics import stringWidth
+    
 
     for _ in range(copies):
         usable_width = width - (x_offset * 2)

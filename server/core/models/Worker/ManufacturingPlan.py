@@ -14,7 +14,7 @@ class ManufacturingPlan(db.Model):
     plan_month = db.Column(db.Integer, nullable=True) # 1-12
     plan_year = db.Column(db.Integer, nullable=True) # e.g., 2026
     
-    status = db.Column(db.String(50), default="draft") # Open, Closed, mra_received, closed
+    status = db.Column(db.String(50), default="Open") # Open, Closed, mra_received, closed
     
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
     created_by = db.Column(db.Integer, db.ForeignKey("users.id"))

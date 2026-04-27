@@ -37,6 +37,17 @@ export class ManufacturingPlanService {
         });
     }
 
+
+    public static listOpenPlans(): CancelablePromise<Array<any>> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/list-open-plans",
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
     /**
      * Get details of a specific plan including SKU-wise batch adjustment.
      * @param id The Plan ID
@@ -293,4 +304,29 @@ public static scanAndIssueMaterial(barcode: string, manifestId: number): Cancela
     });
 }
 
+public static getMfgPlanLedger(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/manufacturing-plan/ledgers", // 👈 Make sure to create this backend route
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static updateManifestStatus(manifestId: number, status: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: "/worker/manufacturing-plan/update-manifest-status",
+        body: { manifest_id: manifestId, status: status },
+    });
+}
+
+public static forceComplete(payload: { id: number, level: 'plan' | 'batch' | 'manifest' }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "PUT",
+        url: "/worker/manufacturing-plan/force-complete-production",
+        body: payload,
+    });
+}
 }
