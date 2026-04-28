@@ -1,8 +1,10 @@
+from datetime import timedelta
+
 from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket, TicketAttachment
 from flask import Response
-
+import math #
 # from core.__init__ import socketio
 import logging
 
@@ -3339,3 +3341,73 @@ def ticket_overview(user_id, user_role):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+
+
+
+
+@ticket_resources.route("/cron/deadline-summary", methods=["POST"])
+def cron_deadline_summary():
+    # 1. Security Check for cron-job.org
+    auth_token = request.headers.get('Authorization')
+    if auth_token != "Bearer HAIRDRAMA_CRON_SECRET_123": # Use your secret key
+        return {"message": "Unauthorized"}, 403
+
+    today = datetime.now().date()
+    tomorrow = today + timedelta(days=1)
+
+    # 2. Fetch all relevant pending tickets
+    # We fetch tickets due tomorrow, today, or already passed
+    active_tickets = Ticket.query.filter(
+        Ticket.status != 'Completed',
+        Ticket.status != 'Cancelled',
+        Ticket.deadline_date <= tomorrow 
+    ).all()
+
+    # 3. Group tickets by Owner
+    owner_buckets = {}
+
+    for t in active_tickets:
+        if t.owner_id not in owner_buckets:
+            owner_buckets[t.owner_id] = {
+                "overdue": [],
+                "today": [],
+                "tomorrow": []
+            }
+        
+        # Categorize
+        if t.deadline_date < today:
+            owner_buckets[t.owner_id]["overdue"].append(t)
+        elif t.deadline_date == today:
+            owner_buckets[t.owner_id]["today"].append(t)
+        elif t.deadline_date == tomorrow:
+            owner_buckets[t.owner_id]["tomorrow"].append(t)
+
+    # 4. Generate and Send Emails
+    emails_sent = 0
+    for owner_id, buckets in owner_buckets.items():
+        owner = User.query.get(owner_id)
+        if not owner or not owner.email:
+            continue
+
+        # Check if they actually have any tickets in the buckets
+        if not any(buckets.values()):
+            continue
+
+        # Construct Email Data
+        subject = f"📅 Hairdrama Ticket Summary: {today.strftime('%d %b')}"
+        html_content = helpers.generate_summary_html(owner.email, buckets)
+        
+        # Using your existing async mailer
+        # CCing the standard list you used in ticket_creation
+        recipients = ["utsav@hairdramacompany.com",owner.email,]
+        
+        send_ticket_email_async(
+            subject=subject,
+            recipients=recipients,
+            html=html_content
+        )
+        emails_sent += 1
+
+    return {"status": "success", "emails_sent": emails_sent}, 200
