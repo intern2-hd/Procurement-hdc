@@ -796,3 +796,380 @@ def get_reviewed_items(user_id, user_role):
             )
 
     return APIResponse.respond(result_items, 200)
+
+
+@purchase_list_resources.route(
+    "/list/<int:id>/lifecycle", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def get_lifecycle(user_id, user_role, id):
+    """
+    Returns full end-to-end lifecycle tracking per SKU for a purchase list.
+
+    Two paths based on vendor type:
+      - Registered vendor:   Shopping → Review → PR → RFQ → MR (PO) → Advance → PO Released
+                             → Gate Entry → QC → GRN → Purchase Booking
+      - Provisional vendor:  Shopping → Review → Direct Inward (Gate Entry)
+                             → QC → GRN → Purchase Booking
+    """
+    from core.models.procurement.gate_entry_point import GateEntry
+    from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+    from core.models.procurement.po_invoice import PoInvoice
+    from core.models.procurement.mr import MR
+    from core.models.procurement.rfq import RFQ
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.payment import Payment
+    from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+    from core.libs.helpers import get_view_timestamp, get_view_date
+
+    try:
+        purchase_list = PurchaseList.query.get(id)
+        if not purchase_list:
+            return APIResponse.respond({"message": "List not found"}, 404)
+
+        # --- Load all transactions for this list (with their items) ---
+        transactions = (
+            PurchaseListTransaction.query.filter_by(purchase_list_id=id)
+            .options(
+                selectinload(PurchaseListTransaction.details)
+                .joinedload(PurchaseListTransactionItem.purchase_list_item)
+                .joinedload(PurchaseListItem.product)
+            )
+            .all()
+        )
+
+        # --- Resolve vendor names ---
+        registered_vendor_ids = [
+            t.vendor_id for t in transactions if not t.is_provisional_vendor
+        ]
+        provisional_vendor_ids = [
+            t.vendor_id for t in transactions if t.is_provisional_vendor
+        ]
+
+        reg_vendor_map = {}
+        if registered_vendor_ids:
+            for u in User.query.filter(User.id.in_(registered_vendor_ids)).all():
+                reg_vendor_map[u.id] = u.name or u.email
+
+        prov_vendor_map = {}
+        if provisional_vendor_ids:
+            for pv in ProvisionalVendor.query.filter(
+                ProvisionalVendor.id.in_(provisional_vendor_ids)
+            ).all():
+                prov_vendor_map[pv.id] = pv.name
+
+        # --- Group transactions by purchase_list_item_id ---
+        # item_id → list of tracks
+        item_tracks: dict = {}
+        for txn in transactions:
+            for detail in txn.details:
+                item_id = detail.purchase_list_item_id
+                if item_id not in item_tracks:
+                    item_tracks[item_id] = []
+                item_tracks[item_id].append((txn, detail))
+
+        # --- Collect all PR ids to fetch downstream data ---
+        all_pr_ids = list({t.pr_id for t in transactions if t.pr_id is not None})
+
+        # Build maps: pr_id → SkuPRBifurcation rows (keyed by skuid)
+        pr_bif_map: dict = {}  # pr_id → {skuid: SkuPRBifurcation}
+        if all_pr_ids:
+            bifs = SkuPRBifurcation.query.filter(
+                SkuPRBifurcation.prid.in_(all_pr_ids)
+            ).all()
+            for bif in bifs:
+                pr_bif_map.setdefault(bif.prid, {})[bif.skuid] = bif
+
+        # Build map: pr_id → PR
+        pr_map: dict = {}
+        if all_pr_ids:
+            for pr in PR.query.filter(PR.id.in_(all_pr_ids)).all():
+                pr_map[pr.id] = pr
+
+        # Collect all MR ids
+        all_mr_ids = []
+        for bif_by_sku in pr_bif_map.values():
+            for bif in bif_by_sku.values():
+                if bif.mrid:
+                    all_mr_ids.append(bif.mrid)
+        all_mr_ids = list(set(all_mr_ids))
+
+        mr_map: dict = {}
+        if all_mr_ids:
+            for mr in MR.query.filter(MR.id.in_(all_mr_ids)).all():
+                mr_map[mr.id] = mr
+
+        # Collect all RFQ ids
+        all_rfq_ids = []
+        for bif_by_sku in pr_bif_map.values():
+            for bif in bif_by_sku.values():
+                if bif.rfqid:
+                    all_rfq_ids.append(bif.rfqid)
+        all_rfq_ids = list(set(all_rfq_ids))
+
+        rfq_map: dict = {}
+        if all_rfq_ids:
+            for rfq in RFQ.query.filter(RFQ.id.in_(all_rfq_ids)).all():
+                rfq_map[rfq.id] = rfq
+
+        # Collect all PO numbers (registered vendor path)
+        all_po_numbers = list({mr.po_number for mr in mr_map.values() if mr.po_number})
+
+        # Gate entries by PO number (registered vendors)
+        ge_by_po: dict = {}
+        if all_po_numbers:
+            for ge in GateEntry.query.filter(
+                GateEntry.po_number.in_(all_po_numbers)
+            ).all():
+                ge_by_po.setdefault(ge.po_number, []).append(ge)
+
+        # Gate entries by purchase_list_id + provisional_vendor_id (provisional vendors)
+        ge_by_prov: dict = {}
+        if provisional_vendor_ids:
+            for ge in GateEntry.query.filter(
+                GateEntry.purchase_list_id == id,
+                GateEntry.is_provisional_vendor == True,
+            ).all():
+                key = ge.provisional_vendor_id
+                ge_by_prov.setdefault(key, []).append(ge)
+
+        # Collect all gate entry ids for downstream QC + invoices
+        all_ge_ids = []
+        for ges in ge_by_po.values():
+            all_ge_ids.extend([ge.id for ge in ges])
+        for ges in ge_by_prov.values():
+            all_ge_ids.extend([ge.id for ge in ges])
+        all_ge_ids = list(set(all_ge_ids))
+
+        # QC Batches by gate_entry_id
+        qc_by_ge: dict = {}
+        if all_ge_ids:
+            batches = (
+                QCBatch.query.filter(QCBatch.gate_entry_id.in_(all_ge_ids))
+                .options(selectinload(QCBatch.items))
+                .all()
+            )
+            for batch in batches:
+                qc_by_ge.setdefault(batch.gate_entry_id, []).append(batch)
+
+        # PoInvoices by gate_entry_id
+        inv_by_ge: dict = {}
+        if all_ge_ids:
+            for inv in PoInvoice.query.filter(
+                PoInvoice.gate_entry_id.in_(all_ge_ids)
+            ).all():
+                # One invoice per GE (take latest)
+                existing = inv_by_ge.get(inv.gate_entry_id)
+                if not existing or inv.id > existing.id:
+                    inv_by_ge[inv.gate_entry_id] = inv
+
+        # Advance payments by PO number
+        adv_by_po: dict = {}
+        if all_po_numbers:
+            for adv in Payment.query.filter(
+                Payment.po_number.in_(all_po_numbers),
+                Payment.payment_type == "Advance",
+            ).all():
+                adv_by_po.setdefault(adv.po_number, []).append(adv)
+
+        # Open PO status (composite PK: one row per item per PO, is_open is same for all rows of same PO)
+        po_open_map: dict = {}
+        if all_po_numbers:
+            for opo in (
+                db.session.query(
+                    OpenPurchaseOrder.order_number, OpenPurchaseOrder.is_open
+                )
+                .filter(OpenPurchaseOrder.order_number.in_(all_po_numbers))
+                .distinct(OpenPurchaseOrder.order_number)
+                .all()
+            ):
+                po_open_map[opo.order_number] = opo.is_open
+
+        # ---- Helper: build gate-entry branches ----
+        def build_ge_branches(gate_entries):
+            branches = []
+            for ge in gate_entries:
+                inv = inv_by_ge.get(ge.id)
+                batches = qc_by_ge.get(ge.id, [])
+                qc_summary = []
+                for b in batches:
+                    total_received = sum(i.received_qty for i in b.items)
+                    total_passed = sum(i.passed_qty for i in b.items)
+                    total_failed = sum(i.failed_qty for i in b.items)
+                    qc_summary.append(
+                        {
+                            "batch_no": b.batch_no,
+                            "status": b.status,
+                            "received_qty": total_received,
+                            "passed_qty": total_passed,
+                            "failed_qty": total_failed,
+                        }
+                    )
+                branches.append(
+                    {
+                        "ge_no": ge.gate_entry_no,
+                        "ge_id": ge.id,
+                        "ge_date": (
+                            get_view_timestamp(ge.in_time) if ge.in_time else None
+                        ),
+                        "qc_required": ge.is_qc_required,
+                        "qc_completed": ge.qc_completed,
+                        "qc_batches": qc_summary,
+                        "grn": inv.grn_number if inv else None,
+                        "grn_date": (
+                            get_view_date(inv.grn_date)
+                            if (inv and inv.grn_date)
+                            else None
+                        ),
+                        "pb": inv.purchase_booking_number if inv else None,
+                        "pb_date": (
+                            get_view_date(inv.purchase_booking_date)
+                            if (inv and inv.purchase_booking_date)
+                            else None
+                        ),
+                    }
+                )
+            return branches
+
+        # ---- Build response per requested item ----
+        result_items = []
+        for pl_item in purchase_list.items:
+            product = pl_item.product
+            tracks_for_item = item_tracks.get(pl_item.id, [])
+
+            tracks = []
+            for txn, detail in tracks_for_item:
+                is_prov = txn.is_provisional_vendor
+
+                vendor_name = (
+                    prov_vendor_map.get(txn.vendor_id, f"Provisional #{txn.vendor_id}")
+                    if is_prov
+                    else reg_vendor_map.get(txn.vendor_id, f"Vendor #{txn.vendor_id}")
+                )
+
+                track = {
+                    "transaction_id": txn.id,
+                    "vendor_name": vendor_name,
+                    "is_provisional": is_prov,
+                    "transaction_date": (
+                        get_view_timestamp(txn.transaction_date)
+                        if txn.transaction_date
+                        else None
+                    ),
+                    "transaction_status": txn.status.value if txn.status else None,
+                    "quoted_qty": detail.qty,
+                    "vendor_uom": detail.vendor_uom,
+                    "rate": float(detail.rate) if detail.rate else None,
+                    "base_qty": float(detail.base_qty) if detail.base_qty else None,
+                    "base_rate": float(detail.base_rate) if detail.base_rate else None,
+                }
+
+                if is_prov:
+                    # --- PROVISIONAL PATH: Direct Gate Entry ---
+                    gate_entries = ge_by_prov.get(txn.vendor_id, [])
+                    track["gate_entries"] = build_ge_branches(gate_entries)
+                else:
+                    # --- REGISTERED PATH: Full PR → MR → PO → GE ---
+                    pr = pr_map.get(txn.pr_id) if txn.pr_id else None
+                    bif = None
+                    rfq = None
+                    mr = None
+
+                    if pr:
+                        bif_by_sku = pr_bif_map.get(pr.id, {})
+                        bif = bif_by_sku.get(product.id)
+                        if bif:
+                            rfq = rfq_map.get(bif.rfqid) if bif.rfqid else None
+                            mr = mr_map.get(bif.mrid) if bif.mrid else None
+
+                    # PR stage
+                    track["pr"] = (
+                        {
+                            "id": pr.id if pr else None,
+                            "created_at": (get_view_date(pr.date) if pr else None),
+                            "reviewed_at": (
+                                get_view_timestamp(pr.pr_reviewed_date)
+                                if (pr and pr.pr_reviewed_date)
+                                else None
+                            ),
+                            "approved_at": (
+                                get_view_timestamp(pr.pr_approved_date)
+                                if (pr and pr.pr_approved_date)
+                                else None
+                            ),
+                        }
+                        if pr
+                        else None
+                    )
+
+                    # RFQ stage
+                    track["rfq"] = (
+                        {
+                            "id": rfq.id if rfq else None,
+                            "date": (
+                                get_view_timestamp(rfq.created_at)
+                                if (rfq and rfq.created_at)
+                                else None
+                            ),
+                        }
+                        if rfq
+                        else None
+                    )
+
+                    # MR / PO stage
+                    if mr:
+                        po_number = mr.po_number
+                        advances = adv_by_po.get(po_number, []) if po_number else []
+                        adv = advances[0] if advances else None
+                        gate_entries = ge_by_po.get(po_number, []) if po_number else []
+
+                        track["mr"] = {
+                            "id": mr.id,
+                            "date": get_view_date(mr.date) if mr.date else None,
+                            "po_number": po_number,
+                            "po_released": bool(mr.po_drive_id),
+                            "po_date": (
+                                get_view_timestamp(mr.po_created_date)
+                                if mr.po_created_date
+                                else None
+                            ),
+                            "is_open": (
+                                po_open_map.get(po_number, True) if po_number else None
+                            ),
+                        }
+                        track["advance"] = (
+                            {
+                                "status": adv.status if adv else None,
+                                "amount": float(adv.amount) if adv else None,
+                                "date": get_view_date(adv.date) if adv else None,
+                            }
+                            if adv
+                            else None
+                        )
+                        track["gate_entries"] = build_ge_branches(gate_entries)
+                    else:
+                        track["mr"] = None
+                        track["advance"] = None
+                        track["gate_entries"] = []
+
+                tracks.append(track)
+
+            result_items.append(
+                {
+                    "item_id": pl_item.id,
+                    "sku": product.sku,
+                    "product_name": product.name,
+                    "image_url": product.image_url,
+                    "requested_qty": pl_item.requested_qty,
+                    "purchased_qty": pl_item.purchased_qty,
+                    "uom": product.unit_of_measure or "PCS",
+                    "tracks": tracks,
+                }
+            )
+
+        return APIResponse.respond({"purchase_list_id": id, "items": result_items}, 200)
+
+    except Exception as e:
+        logging.error(f"Error fetching lifecycle for PL #{id}: {e}")
+        return APIResponse.respond({"message": str(e)}, 500)

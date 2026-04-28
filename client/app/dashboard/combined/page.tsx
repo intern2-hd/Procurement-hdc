@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState, useRef } from "react";
-import { format } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
 import { Calendar as CalendarIcon } from "lucide-react";
 import {
   DashboardService,
@@ -9,6 +9,8 @@ import {
   ProcurementTypesService,
   CombinedDashboardData,
 } from "../../../middleware";
+import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
 import { ProductTag } from "../../../middleware/models/product-master/ProductTag";
 import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
 import { CombinedDashboardTable } from "../../../components/CombinedDashboardTable";
@@ -88,6 +90,8 @@ const CombinedDashboardPage = () => {
   const [owners, setOwners] = useState<string[]>([]);
   const [collections, setCollections] = useState<ProductTag[]>([]);
   const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
+  const [lastTallySyncTime, setLastTallySyncTime] = useState<string | null>(null);
+  const [lastStockSyncTime, setLastStockSyncTime] = useState<string | null>(null);
 
   const handleFilterChange = (
     field: keyof typeof filterSelections,
@@ -136,17 +140,27 @@ const CombinedDashboardPage = () => {
   useEffect(() => {
     const fetchDropdownData = async () => {
       try {
-        const [types, ownerList, allCollections, procurementTypesData] =
-          await Promise.all([
-            ProductTagsService.getProductTypes(),
-            ProductTagsService.getAllOwners(),
-            ProductTagsService.getProductTags(),
-            ProcurementTypesService.getProcurementTypes(),
-          ]);
+        const [
+          types,
+          ownerList,
+          allCollections,
+          procurementTypesData,
+          tallySyncResult,
+          stockSyncResult,
+        ] = await Promise.all([
+          ProductTagsService.getProductTypes(),
+          ProductTagsService.getAllOwners(),
+          ProductTagsService.getProductTags(),
+          ProcurementTypesService.getProcurementTypes(),
+          InventoryService.getLastUploadTime(),
+          OrderSkuService.getLastStockUploadTime(),
+        ]);
         setProductTypes(types);
         setOwners(ownerList);
         setCollections(allCollections.tags);
         setProcurementTypes(procurementTypesData);
+        setLastTallySyncTime(tallySyncResult.last_upload_time);
+        setLastStockSyncTime(stockSyncResult.last_stock_upload_time);
       } catch (error) {
         console.error("Failed to fetch filter data:", error);
       } finally {
@@ -321,7 +335,27 @@ const CombinedDashboardPage = () => {
 
   return (
     <div className="p-3">
-      <h1 className="text-2xl font-bold mb-4">Operations Dashboard Overview</h1>
+      <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+        <h1 className="text-2xl font-bold">Operations Dashboard Overview</h1>
+        <div className="flex items-center gap-x-6 text-sm italic text-muted-foreground">
+          {lastTallySyncTime && (
+            <span>
+              Tally Updated:{" "}
+              {formatDistanceToNow(new Date(lastTallySyncTime), {
+                addSuffix: true,
+              })}
+            </span>
+          )}
+          {lastStockSyncTime && (
+            <span>
+              Vinculum Synced:{" "}
+              {formatDistanceToNow(new Date(lastStockSyncTime), {
+                addSuffix: true,
+              })}
+            </span>
+          )}
+        </div>
+      </div>
       <form
         onSubmit={handleApplyFilters}
         className="flex items-end flex-wrap gap-4 mb-4 p-4 border rounded-lg bg-card"
