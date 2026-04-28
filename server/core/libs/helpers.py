@@ -2929,3 +2929,56 @@ def send_rm_request_email(worker_name, tasks_payload):
 #             db.session.add(link)
 
 #     db.session.commit()
+
+
+
+def generate_summary_html(owner_name, buckets):
+    """Helper to build a clean HTML table for the email"""
+    sections = ""
+    
+    titles = {
+        "overdue": ("🔴 OVERDUE", "#ffebee", "#c62828"),
+        "today": ("🟠 DUE TODAY", "#fff3e0", "#ef6c00"),
+        "tomorrow": ("🔵 DUE TOMORROW", "#e3f2fd", "#1565c0")
+    }
+
+    for key, (title, bg, text_color) in titles.items():
+        if not buckets[key]: continue
+        
+        rows = ""
+        for t in buckets[key]:
+            formatted_date = t.deadline_date.strftime('%d-%m-%Y') if t.deadline_date else "N/A"
+            rows += f"""
+                <tr>
+                    <td style="padding:8px; border:1px solid #ddd;">#{t.project_id}</td>
+                    <td style="padding:8px; border:1px solid #ddd;">{t.project_name}</td>
+                    <td style="padding:8px; border:1px solid #ddd;">{formatted_date}</td>
+                    <td style="padding:8px; border:1px solid #ddd;">{t.status}</td>
+                </tr>
+            """
+        
+        sections += f"""
+            <h3 style="color:{text_color}; background:{bg}; padding:10px;">{title}</h3>
+            <table style="width:100%; border-collapse: collapse; margin-bottom:20px;">
+                <thead>
+                    <tr style="background:#f2f2f2;">
+                        <th style="padding:8px; border:1px solid #ddd; text-align:left;">Ticket-Id</th>
+                        <th style="padding:8px; border:1px solid #ddd; text-align:left;">Project</th>
+                        <th style="padding:8px; border:1px solid #ddd; text-align:left;">Deadline</th>
+                        <th style="padding:8px; border:1px solid #ddd; text-align:left;">Status</th>
+                    </tr>
+                </thead>
+                <tbody>{rows}</tbody>
+            </table>
+        """
+
+    return f"""
+    <html>
+        <body style="font-family: Arial, sans-serif;">
+            <h2>Hello {owner_name},</h2>
+            <p>Here is your daily task summary for Hairdrama Company:</p>
+            {sections}
+            <p>Please update the status of these tickets in the portal once completed.</p>
+        </body>
+    </html>
+    """
