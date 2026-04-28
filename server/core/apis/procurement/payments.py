@@ -795,6 +795,11 @@ def upload_payments_confirm(user_id, user_role):
         new_entries = data.get("new_entries", [])
         updates = data.get("updates", [])
 
+        user = User.query.get(user_id)
+        user_email = user.email if user else f"User {user_id}"
+        timestamp = helpers.get_ist_now()
+        init_log = f"[{timestamp}] Created via sheet upload (by {user_email})"
+
         # Insert new entries
         if new_entries:
             for entry in new_entries:
@@ -806,6 +811,10 @@ def upload_payments_confirm(user_id, user_role):
                     entry["due_by_days"] = delta.days
                 else:
                     entry["due_by_days"] = 0
+
+                # Add initial log
+                entry["activity_log"] = init_log
+
             db.session.bulk_insert_mappings(Payment, new_entries)
 
         # Perform updates
@@ -839,9 +848,6 @@ def upload_payments_confirm(user_id, user_role):
                         changes.append(f"Due {old_due}->{new_due}")
 
                     if changes:
-                        # Fetch user email for logging
-                        user = User.query.get(user_id)
-                        user_email = user.email if user else f"User {user_id}"
                         update_msg = (
                             f"Data updated from sheet upload: {', '.join(changes)}"
                         )

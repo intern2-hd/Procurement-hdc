@@ -49,7 +49,9 @@ import {
   ChevronRight,
   ListRestart,
   CheckCircle2,
+  GitBranch,
 } from "lucide-react";
+import { PurchaseListLifecycleTab } from "@/components/PurchaseListLifecycleTab";
 import { toast } from "sonner";
 import { formatCustomDate, formatDateOnly } from "@/lib/utils";
 import {
@@ -891,6 +893,11 @@ function PurchaseListDetailPage() {
                 <FileCheck2 className="h-4 w-4" /> Transactions Review
               </TabsTrigger>
             )}
+            {list.status !== "PENDING" && (
+              <TabsTrigger value="lifecycle" className="gap-2">
+                <GitBranch className="h-4 w-4" /> Lifecycle
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="items" className="space-y-6 m-0">
@@ -1443,6 +1450,10 @@ function PurchaseListDetailPage() {
                 </div>
               )}
             </div>
+          </TabsContent>
+
+          <TabsContent value="lifecycle" className="m-0">
+            <PurchaseListLifecycleTab purchaseListId={purchaseListId} />
           </TabsContent>
         </Tabs>
 
