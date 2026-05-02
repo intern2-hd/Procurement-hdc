@@ -3,65 +3,81 @@ import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 import { GateEntryBifurcation } from "@/middleware/models/procurement/GateEntryBifurcation";
 
+export class GateEntryPointService {
+  public static createGateEntry(
+    body: GateEntryBifurcation,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/gate-entry/create",
+      body: body,
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 
-export class GateEntryPointService{
-    public static createGateEntry(body:GateEntryBifurcation):CancelablePromise<any>{
-        return __request(OpenAPI,{
-            method:"POST",
-            url:"/procurement/gate-entry/create",
-            body: body,
-            errors: {
-                500: "Internal Server Error",
-              },
-        })
+  public static getGateEntryPoPending(
+    page: number,
+    limit: number,
+    search?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/list",
+      query: {
+        page,
+        limit,
+        ...(search ? { search } : {}),
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 
-    }
+  public static getGateEntryByInvoiceUpload(
+    page: number,
+    limit: number,
+    search?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/list/po-uploaded",
+      query: {
+        page,
+        limit,
+        ...(search ? { search } : {}),
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 
-    public static getGateEntryPoPending(page: number, limit: number, search?: string): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/procurement/gate-entry/list",
-    query: {
-      page,
-      limit,
-      ...(search ? { search } : {}),
-    },
-    errors: {
-      500: "Internal Server Error",
-    },
-  });
-}
-
-public static getGateEntryByInvoiceUpload(page: number, limit: number, search?: string): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/procurement/gate-entry/list/po-uploaded",
-    query: {
-      page,
-      limit,
-      ...(search ? { search } : {}),
-    },
-    errors: {
-      500: "Internal Server Error",
-    },
-  });
-}
-
-public static getGateEntryByQCPending(page: number, limit: number, search?: string): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/procurement/gate-entry/list/qc-pending",
-    query: {
-      page,
-      limit,
-      ...(search ? { search } : {}),
-    },
-    errors: {
-      500: "Internal Server Error",
-    },
-  });
-}
-public static getGateEntryByChallanUpload(page: number, limit: number, search?: string): CancelablePromise<any> {
+  public static getGateEntryByQCPending(
+    page: number,
+    limit: number,
+    search?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/list/qc-pending",
+      query: {
+        page,
+        limit,
+        ...(search ? { search } : {}),
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+  public static getGateEntryByChallanUpload(
+    page: number,
+    limit: number,
+    search?: string,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/gate-entry/list/challan-list",
@@ -74,38 +90,48 @@ public static getGateEntryByChallanUpload(page: number, limit: number, search?: 
         500: "Internal Server Error",
       },
     });
-}
+  }
 
-public static getGateEntryByGrnUpload(page: number, limit: number, search?: string): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/procurement/gate-entry/list/pb-uploaded",
-    query: {
-      page,
-      limit,
-      ...(search ? { search } : {}),
-    },
-    errors: {
-      500: "Internal Server Error",
-    },
-  });
-}
+  public static getGateEntryByGrnUpload(
+    page: number,
+    limit: number,
+    search?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/list/pb-uploaded",
+      query: {
+        page,
+        limit,
+        ...(search ? { search } : {}),
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 
-public static getGateEntryByClosed(page: number, limit: number, search?: string): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/procurement/gate-entry/list/process-closed",
-    query: {
-      page,
-      limit,
-      ...(search ? { search } : {}),
-    },
-    errors: {
-      500: "Internal Server Error",
-    },
-  });
-}
-  public static getGateEntryById(id: number): CancelablePromise<GateEntryBifurcation> {
+  public static getGateEntryByClosed(
+    page: number,
+    limit: number,
+    search?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/list/process-closed",
+      query: {
+        page,
+        limit,
+        ...(search ? { search } : {}),
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+  public static getGateEntryById(
+    id: number,
+  ): CancelablePromise<GateEntryBifurcation> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/procurement/gate-entry/detail/${id}`,
@@ -116,165 +142,186 @@ public static getGateEntryByClosed(page: number, limit: number, search?: string)
     });
   }
 
-  public static openPoList(): CancelablePromise<any>
-{
-    return __request(OpenAPI,{
-        method:"GET",
-        url:"/procurement/gate-entry/open-po/list",
-        errors:{
-            500:"Internal Server Error",
-        },
-    });
-}
-
-public static updateGateEntry(id:number,body:GateEntryBifurcation):CancelablePromise<any>{
-    return __request(OpenAPI,{
-        method:"PUT",
-        url:`/procurement/gate-entry/update-status/${id}`,
-        body: body,
-        errors: {
-            500: "Internal Server Error",
-          },
-    })
-}
-
-public static updateGateEntryExtra(id: number, body: any): CancelablePromise<any> {
+  public static openPoList(): CancelablePromise<any> {
     return __request(OpenAPI, {
-        method: "PUT",
-        url: `/procurement/gate-entry/update-extra/${id}`,
-        body: body,
-        errors: {
-            500: "Internal Server Error",
-        },
+      method: "GET",
+      url: "/procurement/gate-entry/open-po/list",
+      errors: {
+        500: "Internal Server Error",
+      },
     });
-}
+  }
 
-/**
- * Updates only the remarks for a specific gate entry.
- * @param id The ID of the gate entry
- * @param remarks The new remarks string
- * @returns CancelablePromise<any>
- */
-public static updateGateEntryRemarks(id: number, remarks: string): CancelablePromise<any> {
+  public static updateGateEntry(
+    id: number,
+    body: GateEntryBifurcation,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
-        method: "PUT",
-        url: `/procurement/gate-entry/update-remarks/${id}`,
-        body: { remarks: remarks },
-        errors: {
-            400: "Remarks field is required",
-            404: "Gate entry not found",
-            500: "Internal Server Error",
-        },
+      method: "PUT",
+      url: `/procurement/gate-entry/update-status/${id}`,
+      body: body,
+      errors: {
+        500: "Internal Server Error",
+      },
     });
-}
+  }
 
-/**
-     * Fetches SLA performance data for gate entries, including
-     * digitization, GRN, and Purchase Booking timestamps.
-     * @returns CancelablePromise<any>
-     */
-    public static getGateEntrySlaReport(): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: "GET",
-            url: "/procurement/gate-entry/admin/gate-entry-sla",
-            errors: {
-                403: "Forbidden",
-                500: "Internal Server Error",
-            },
-        });
-    }
-    public static getPoSkusForQc(poNumber: string): CancelablePromise<any>{
-       return __request(OpenAPI,{
-        method:"GET",
-        url:`/procurement/gate-entry/qc/get-po-skus/${poNumber}`,
-        errors:{
-            404:"PO not found",
-            500:"Internal Server Error",
-        },
-       })
-    }
-
-   
-    /**
-     * Creates a new QC Batch and starts the performance timer.
-     * @param data Object containing gate_entry_id and batch_no
-     */
-    public static createQcBatch(data: { gate_entry_id: number; batch_no: string }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: "POST",
-            url: "/procurement/gate-entry/qc/create-batch",
-            body: data,
-            errors: {
-                400: "Invalid data provided",
-                500: "Internal Server Error",
-            },
-        });
-    }
-
-    /**
-     * Saves the QC results (passed/failed quantities) for a specific batch.
-     * @param data Object containing batch_id and array of items
-     */
-    public static saveBatchItems(data: { 
-        batch_id: number; 
-        items: Array<{
-            vinculum_qty:number;
-            sku_id: number; 
-            qc_qty: number; 
-            passed: number; 
-            failed: number; 
-            remarks: string;
-        }> 
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: "POST",
-            url: "/procurement/gate-entry/qc/save-batch-items",
-            body: data,
-            errors: {
-                404: "Batch not found",
-                500: "Internal Server Error",
-            },
-        });
-    }
-
-    /**
-     * Deletes a QC Batch and its associated SKU results.
-     * @param batchId The primary key ID of the batch
-     */
-    public static deleteQcBatch(batchId: number): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: "DELETE",
-            url: `/procurement/gate-entry/qc/delete-batch/${batchId}`,
-            errors: {
-                404: "Batch not found",
-                500: "Internal Server Error",
-            },
-        });
-    }
-
-    /**
-     * Lists all existing QC batches for a specific Gate Entry.
-     * @param gateEntryId The ID of the Gate Entry
-     */
-    public static listEntryBatches(gateEntryId: number): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: "GET",
-            url: `/procurement/gate-entry/qc/list-batches/${gateEntryId}`,
-            errors: {
-                500: "Internal Server Error",
-            },
-        });
-    }
-
-    public static QcFinialedBatches(gateEntryId: number): CancelablePromise<any> {
+  public static updateGateEntryExtra(
+    id: number,
+    body: any,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
-        method: "POST", // 🚀 CHANGE THIS FROM "GET" TO "POST"
-        url: `/procurement/gate-entry/qc/finalize-gate-entry/${gateEntryId}`,
-        errors: {
-            400: "Incomplete Batches",
-            404: "Not Found",
-            500: "Internal Server Error",
-        },
+      method: "PUT",
+      url: `/procurement/gate-entry/update-extra/${id}`,
+      body: body,
+      errors: {
+        500: "Internal Server Error",
+      },
     });
-}
+  }
+
+  /**
+   * Updates only the remarks for a specific gate entry.
+   * @param id The ID of the gate entry
+   * @param remarks The new remarks string
+   * @returns CancelablePromise<any>
+   */
+  public static updateGateEntryRemarks(
+    id: number,
+    remarks: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/procurement/gate-entry/update-remarks/${id}`,
+      body: { remarks: remarks },
+      errors: {
+        400: "Remarks field is required",
+        404: "Gate entry not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Fetches SLA performance data for gate entries, including
+   * digitization, GRN, and Purchase Booking timestamps.
+   * @returns CancelablePromise<any>
+   */
+  public static getGateEntrySlaReport(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/admin/gate-entry-sla",
+      errors: {
+        403: "Forbidden",
+        500: "Internal Server Error",
+      },
+    });
+  }
+  public static getPoSkusForQc(poNumber: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/gate-entry/qc/get-po-skus/${poNumber}`,
+      errors: {
+        404: "PO not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getInwardSkusForPo(poNumber: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/gate-entry/inward-skus/${poNumber}`,
+      errors: {
+        404: "PO / MR not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Creates a new QC Batch and starts the performance timer.
+   * @param data Object containing gate_entry_id and batch_no
+   */
+  public static createQcBatch(data: {
+    gate_entry_id: number;
+    batch_no: string;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/gate-entry/qc/create-batch",
+      body: data,
+      errors: {
+        400: "Invalid data provided",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Saves the QC results (passed/failed quantities) for a specific batch.
+   * @param data Object containing batch_id and array of items
+   */
+  public static saveBatchItems(data: {
+    batch_id: number;
+    items: Array<{
+      vinculum_qty: number;
+      sku_id: number;
+      qc_qty: number;
+      passed: number;
+      failed: number;
+      remarks: string;
+    }>;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/gate-entry/qc/save-batch-items",
+      body: data,
+      errors: {
+        404: "Batch not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Deletes a QC Batch and its associated SKU results.
+   * @param batchId The primary key ID of the batch
+   */
+  public static deleteQcBatch(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/procurement/gate-entry/qc/delete-batch/${batchId}`,
+      errors: {
+        404: "Batch not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Lists all existing QC batches for a specific Gate Entry.
+   * @param gateEntryId The ID of the Gate Entry
+   */
+  public static listEntryBatches(gateEntryId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/gate-entry/qc/list-batches/${gateEntryId}`,
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static QcFinialedBatches(gateEntryId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST", // 🚀 CHANGE THIS FROM "GET" TO "POST"
+      url: `/procurement/gate-entry/qc/finalize-gate-entry/${gateEntryId}`,
+      errors: {
+        400: "Incomplete Batches",
+        404: "Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

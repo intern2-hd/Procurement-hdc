@@ -205,7 +205,11 @@ export function PRLifecycleDialog({ prId, open, onOpenChange }: any) {
                         <Node
                           label="Received"
                           done={true}
-                          subtext={branch.ge_no}
+                          subtext={`${branch.ge_no}${
+                            branch.received_qty != null
+                              ? ` (${branch.received_qty})`
+                              : ""
+                          }`}
                           date={branch.ge_date}
                           path={`/procurement/process/${branch.ge_id}`}
                           isBranch

@@ -1221,6 +1221,12 @@ def update_gate_entry_status(user_id, user_role, id):
                 entry.po_number = po_number
                 entry.is_provisional_vendor = False
 
+                # 🆕 Save identified_items for purchase_goods / job_work
+                # This is the SKU-level "what actually arrived" data captured at gate
+                incoming_identified = gate_data.get("identified_items")
+                if incoming_identified is not None:
+                    entry.identified_items = incoming_identified
+
             entry.process_type = process_type
             entry.vendor_name = vendor_name or ""
             entry.grn_number = grn_number
@@ -1722,6 +1728,286 @@ def get_po_skus_for_qc(user_id, user_role, po_number):
     except Exception as e:
         db.session.rollback()
         print("Error fetching SKUs:", e)
+        return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+@gate_entry_resource.route(
+    "/inward-skus/<path:po_number>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def get_inward_skus_for_po(user_id, user_role, po_number):
+    """
+    Returns SKU-level items expected for a PO (purchase_goods or job_work gate entry).
+
+    Flow:
+      1. Look up the MR by po_number.
+      2. For each SKU in SkuBifurcation for that MR:
+         - If SKU starts with 'HDC' → expand via JobWork table (actual finish goods SKUs).
+         - Otherwise → use the SkuBifurcation SKU directly.
+      3. Enrich each item with balance_quantity from OpenPurchaseOrder.
+    """
+    try:
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.job_work import JobWork
+        from core.models.procurement.payment import Payment
+
+        mr_record = MR.query.filter_by(po_number=po_number).first()
+        if not mr_record:
+            return APIResponse.respond(
+                {"message": f"MR record for PO {po_number} not found"}, 404
+            )
+
+        target_mrid = mr_record.id
+
+        # 1. Fetch all expected SKUs from MR as a lookup pool
+        skus_with_details = (
+            db.session.query(
+                SkuBifurcation,
+                Product.sku,
+                Product.name,
+                Product.image_url,
+                Product.unit_of_measure,
+            )
+            .join(Product, SkuBifurcation.skuid == Product.id)
+            .filter(SkuBifurcation.mrid == target_mrid)
+            .all()
+        )
+
+        # 2. Pre-fetch all JobWork items for this MR just in case
+        job_work_items = []
+        for s_record, sku_code, product_name, img, uom in skus_with_details:
+            sku_code_str = (sku_code or "").strip().upper()
+            if sku_code_str.startswith("HDC"):
+                pr_link = SkuPRBifurcation.query.filter_by(
+                    mrid=target_mrid, skuid=s_record.skuid
+                ).first()
+                if pr_link:
+                    j_items = (
+                        db.session.query(
+                            JobWork,
+                            Product.sku,
+                            Product.name,
+                            Product.image_url,
+                            Product.unit_of_measure,
+                        )
+                        .join(Product, JobWork.skuid == Product.id)
+                        .filter(JobWork.prid == pr_link.prid)
+                        .all()
+                    )
+                    job_work_items.extend(
+                        [
+                            (j, s, n, i, sku_code_str, uom_j)
+                            for j, s, n, i, uom_j in j_items
+                        ]
+                    )
+
+        result = []
+        po_balance_amount = 0
+        previously_received_amount = 0
+        is_job_work_po = len(job_work_items) > 0
+
+        # Calculate Advance Paid from Payments table (Only 'Advance' type)
+        payments = Payment.query.filter_by(
+            po_number=po_number, payment_type="Advance"
+        ).all()
+        advance_paid = sum([float(p.amount) for p in payments if p.amount])
+
+        total_po_amount = 0
+        total_received_amount = 0
+
+        # Calculate total received from previous Gate Entries and track by SKU
+        # Only include Inward gate entries (ignore Outward)
+        previous_ges = GateEntry.query.filter_by(
+            po_number=po_number, is_inward=True
+        ).all()
+        received_qty_by_sku = {}
+        for ge in previous_ges:
+            if ge.identified_items:
+                for item in ge.identified_items:
+                    r_qty = item.get("received_qty") or item.get("qty") or 0
+                    r_rate = item.get("rate") or 0
+                    total_received_amount += float(r_qty) * float(r_rate)
+
+                    sku_key = item.get("sku")
+                    if sku_key:
+                        received_qty_by_sku[sku_key] = received_qty_by_sku.get(
+                            sku_key, 0
+                        ) + float(r_qty)
+
+        if is_job_work_po:
+
+            previously_received_amount = total_received_amount
+
+            # Job Work: Iterate over the JobWork child items directly
+            for j_record, j_sku, j_name, j_img, parent_sku, uom_j in job_work_items:
+                qty = j_record.qty or 0
+                rate = j_record.Vendor_rate or 0
+                total_po_amount += qty * rate
+
+                # Calculate per-SKU balance
+                prev_received = received_qty_by_sku.get(j_sku, 0)
+                balance = qty - prev_received
+
+                result.append(
+                    {
+                        "skuid": j_record.skuid,
+                        "sku": j_sku,
+                        "product_name": j_name,
+                        "image_url": j_img,
+                        "expected_qty": qty,
+                        "received_qty": balance,  # Default to remaining balance
+                        "rate": rate,
+                        "balance_qty": balance,
+                        "is_job_work": True,
+                        "parent_sku": parent_sku,
+                        "is_other_charge": False,
+                        "uom": uom_j,
+                    }
+                )
+
+            po_balance_amount = total_po_amount - total_received_amount
+
+        else:
+            # 3. Fetch actual pending items from Tally (OpenPurchaseOrder)
+            opo_rows = OpenPurchaseOrder.query.filter_by(order_number=po_number).all()
+            total_po_amount = 0
+
+            # OPTIMIZATION: Pre-fetch fallback products in one query to avoid N+1 queries in the loop
+            opo_item_names = [opo.item_name for opo in opo_rows if opo.item_name]
+            fallback_products_map = {}
+            if opo_item_names:
+                fallback_prods = (
+                    db.session.query(
+                        Product.id,
+                        Product.sku,
+                        Product.name,
+                        Product.image_url,
+                        Product.unit_of_measure,
+                    )
+                    .filter(
+                        (Product.sku.in_(opo_item_names))
+                        | (Product.name.in_(opo_item_names))
+                    )
+                    .all()
+                )
+                for p_id, p_sku, p_name, p_img, p_uom in fallback_prods:
+                    prod_data = {"id": p_id, "uom": p_uom, "img": p_img}
+                    if p_sku:
+                        fallback_products_map[p_sku.strip().lower()] = prod_data
+                    if p_name:
+                        fallback_products_map[p_name.strip().lower()] = prod_data
+
+            for opo in opo_rows:
+                item_name_clean = (opo.item_name or "").strip().lower()
+
+                matched_sku = None
+                matched_name = opo.item_name
+                matched_img = None
+                matched_skuid = None
+                matched_uom = None
+
+                # Helper to check match
+                def is_match(db_name, db_sku):
+                    n = (db_name or "").strip().lower()
+                    s = (db_sku or "").strip().lower()
+                    if n == item_name_clean or s == item_name_clean:
+                        return True
+                    # Fallback substring match
+                    if len(n) > 4 and (n in item_name_clean or item_name_clean in n):
+                        return True
+                    return False
+
+                # Search in standard SKUs if not found
+                for s_record, sku_code, product_name, img, uom_s in skus_with_details:
+                    if is_match(product_name, sku_code):
+                        matched_sku = sku_code
+                        matched_name = product_name
+                        matched_img = img
+                        matched_skuid = s_record.skuid
+                        matched_uom = uom_s
+                        break
+
+                # If still not found, it might be an extra charge (Freight, etc) or unknown product
+                if not matched_sku:
+                    matched_sku = opo.item_name
+
+                # Check if it looks like an extra charge to flag it for the frontend
+                is_other = False
+                if any(
+                    x in item_name_clean
+                    for x in [
+                        "freight",
+                        "shipping",
+                        "cgst",
+                        "sgst",
+                        "igst",
+                        "tax",
+                        "discount",
+                    ]
+                ):
+                    is_other = True
+
+                # Attempt a direct match against the pre-fetched Product DB map if UOM is still missing
+                if not matched_uom and not is_other:
+                    search_term = (matched_sku or matched_name or "").strip().lower()
+                    if search_term in fallback_products_map:
+                        prod_data = fallback_products_map[search_term]
+                        matched_uom = prod_data["uom"]
+                        if not matched_skuid:
+                            matched_skuid = prod_data["id"]
+                        if not matched_img:
+                            matched_img = prod_data["img"]
+
+                ordered_qty = (
+                    opo.ordered_quantity if opo.ordered_quantity is not None else 0
+                )
+                item_rate = opo.rate or 0
+
+                # Use strictly the historical identified json sums (bypassing Tally sync delays)
+                prev_received_qty = received_qty_by_sku.get(matched_sku, 0)
+
+                # Default received is what's left
+                default_received = ordered_qty - prev_received_qty
+
+                # Add to total PO balance amount and total PO amount
+                po_balance_amount += default_received * item_rate
+                total_po_amount += ordered_qty * item_rate
+                previously_received_amount += prev_received_qty * item_rate
+
+                result.append(
+                    {
+                        "skuid": matched_skuid,
+                        "sku": matched_sku,
+                        "product_name": matched_name,
+                        "image_url": matched_img,
+                        "expected_qty": ordered_qty,
+                        "received_qty": default_received,
+                        "rate": item_rate,
+                        "balance_qty": default_received,
+                        "is_job_work": False,
+                        "parent_sku": None,
+                        "is_other_charge": is_other,
+                        "uom": matched_uom,
+                    }
+                )
+
+        return APIResponse.respond(
+            {
+                "items": result,
+                "po_balance_amount": po_balance_amount,
+                "total_po_amount": total_po_amount,
+                "advance_paid": advance_paid,
+                "previously_received_amount": previously_received_amount,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+
+        traceback.print_exc()
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 

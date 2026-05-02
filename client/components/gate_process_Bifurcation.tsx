@@ -120,22 +120,51 @@ const VendorSelect = ({ vendors, selectedVendor, setSelectedVendor, isLocked }) 
   );
 };
 
-// 2. PO Selection Popover Component (Unchanged)
+// 2. PO Selection Popover Component — shows unique PO numbers, grouped from item-level rows
 const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) => {
   const [poSearch, setPoSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
 
-  const filteredPO = useMemo(() => {
-    return poList.filter((p) => {
-      if (p.party_name?.toLowerCase() !== selectedVendor?.toLowerCase())
-        return false;
-
-      const s = poSearch.toLowerCase();
-      return (
-        p.order_number.toLowerCase().includes(s) ||
-        p.item_name.toLowerCase().includes(s)
-      );
-    });
+  // Deduplicate: group item-level rows into unique PO entries
+  const uniquePOs = useMemo(() => {
+    const vendorRows = poList.filter(
+      (p) => p.party_name?.toLowerCase() === selectedVendor?.toLowerCase(),
+    );
+    // Group by order_number
+    const grouped: Record<
+      string,
+      {
+        order_number: string;
+        party_name: string;
+        item_count: number;
+        due_on: string | null;
+        overdue: boolean;
+      }
+    > = {};
+    for (const row of vendorRows) {
+      if (!grouped[row.order_number]) {
+        grouped[row.order_number] = {
+          order_number: row.order_number,
+          party_name: row.party_name,
+          item_count: 0,
+          due_on: row.due_on,
+          overdue: row.overdue,
+        };
+      }
+      grouped[row.order_number].item_count += 1;
+      // Use the earliest due_on
+      if (
+        row.due_on &&
+        (!grouped[row.order_number].due_on ||
+          row.due_on < grouped[row.order_number].due_on!)
+      ) {
+        grouped[row.order_number].due_on = row.due_on;
+      }
+      if (row.overdue) grouped[row.order_number].overdue = true;
+    }
+    const list = Object.values(grouped);
+    const s = poSearch.toLowerCase();
+    return s ? list.filter((p) => p.order_number.toLowerCase().includes(s)) : list;
   }, [poList, selectedVendor, poSearch]);
 
   const handleSelect = (orderNumber) => {
@@ -161,7 +190,7 @@ const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) =
         align="start"
       >
         <Input
-          placeholder="Search PO (Number or Item)..."
+          placeholder="Search PO number..."
           value={poSearch}
           onChange={(e) => setPoSearch(e.target.value)}
           className="dark:bg-gray-800 dark:border-gray-700"
@@ -170,10 +199,10 @@ const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) =
           <div className="border-t dark:border-gray-700">
             {poLoading ? (
               <p className="p-3 text-sm text-center">Loading POs...</p>
-            ) : filteredPO.length === 0 ? (
+            ) : uniquePOs.length === 0 ? (
               <p className="p-3 text-sm text-center">No PO found for this vendor</p>
             ) : (
-              filteredPO.map((po) => (
+              uniquePOs.map((po) => (
                 <div
                   key={po.order_number}
                   className={`p-3 cursor-pointer text-sm transition-colors ${
@@ -183,9 +212,17 @@ const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) =
                   }`}
                   onClick={() => handleSelect(po.order_number)}
                 >
-                  <p className="font-semibold">{po.order_number}</p>
+                  <div className="flex items-center justify-between">
+                    <p className="font-semibold">{po.order_number}</p>
+                    {po.overdue && (
+                      <span className="text-[10px] bg-red-100 text-red-600 border border-red-200 px-1.5 py-0.5 rounded-full font-bold">
+                        Overdue
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {po.item_name} — Qty: {po.balance_quantity}
+                    {po.item_count} item{po.item_count !== 1 ? "s" : ""}
+                    {po.due_on ? ` · Due ${po.due_on}` : ""}
                   </p>
                 </div>
               ))
@@ -540,9 +577,24 @@ export default function GateEntryBifurcation({ entry }) {
     entry?.purchase_list_id || null,
   );
 
+  const initialIdentifiedItems = entry?.identified_items || [];
+  const initItems = initialIdentifiedItems.filter((i: any) => !i.__snapshot__);
+  const initSnapshot = initialIdentifiedItems.find((i: any) => i.__snapshot__)
+    ?.__snapshot__;
+
   // 🆕 Receipt Verification states
-  const [verifiedItems, setVerifiedItems] = useState<any[]>(
-    entry?.identified_items || [],
+  const [verifiedItems, setVerifiedItems] = useState<any[]>(initItems);
+  const [poBalanceAmount, setPoBalanceAmount] = useState<number>(
+    initSnapshot?.poBalanceAmount || 0,
+  );
+  const [totalPoAmount, setTotalPoAmount] = useState<number>(
+    initSnapshot?.totalPoAmount || 0,
+  );
+  const [advancePaid, setAdvancePaid] = useState<number>(
+    initSnapshot?.advancePaid || 0,
+  );
+  const [previouslyReceivedAmount, setPreviouslyReceivedAmount] = useState<number>(
+    initSnapshot?.previouslyReceivedAmount || 0,
   );
   const [isFetchingReceipt, setIsFetchingReceipt] = useState(false);
   const [otherChargeReason, setOtherChargeReason] = useState("");
@@ -722,11 +774,10 @@ export default function GateEntryBifurcation({ entry }) {
     }
   }, [processType, fetchProData]);
 
-  // 🆕 Load Reviewed items for verification form
+  // 🆕 Load Reviewed items for verification form (cash_purchase)
   useEffect(() => {
     const fetchReviewed = async () => {
       // If we already have items saved for this list in the entry, don't re-fetch!
-      // This prevents overwriting with an empty array if the backend items are moved out of "Reviewed" status.
       if (
         entry?.identified_items?.length > 0 &&
         selectedPurchaseListId === entry?.purchase_list_id
@@ -757,6 +808,112 @@ export default function GateEntryBifurcation({ entry }) {
     };
     fetchReviewed();
   }, [processType, selectedProVendorId, selectedPurchaseListId, isLocked, entry]);
+
+  // 🆕 Load inward SKUs for purchase_goods / job_work when PO is selected
+  useEffect(() => {
+    const fetchInwardSkus = async () => {
+      const isCorrectType =
+        (processType === "purchase_goods" || processType === "job_work") &&
+        entry?.is_inward !== false;
+      const hasSavedItems =
+        entry?.identified_items?.length > 0 && form.po_number === entry?.po_number;
+
+      // Always restore from entry if available
+      if (hasSavedItems) {
+        setVerifiedItems(
+          entry.identified_items.filter((i: any) => !i.__snapshot__),
+        );
+      }
+
+      // Fetch from backend to get PO balance (and fresh items if not saved)
+      if (isCorrectType && form.po_number) {
+        try {
+          setIsFetchingReceipt(true);
+          const res = await GateEntryPointService.getInwardSkusForPo(
+            form.po_number,
+          );
+          const skus = res?.items || res || [];
+          const snapshot = entry?.identified_items?.find((i: any) => i.__snapshot__)
+            ?.__snapshot__;
+          const useSnapshot = hasSavedItems && snapshot;
+
+          const balanceAmt = useSnapshot
+            ? snapshot.poBalanceAmount
+            : res?.po_balance_amount || 0;
+          const totalAmt = useSnapshot
+            ? snapshot.totalPoAmount
+            : res?.total_po_amount || 0;
+          const advPaid = useSnapshot
+            ? snapshot.advancePaid
+            : res?.advance_paid || 0;
+          const prevRec = useSnapshot
+            ? snapshot.previouslyReceivedAmount
+            : res?.previously_received_amount || 0;
+
+          setPoBalanceAmount(balanceAmt);
+          setTotalPoAmount(totalAmt);
+          setAdvancePaid(advPaid);
+          setPreviouslyReceivedAmount(prevRec);
+
+          if (!hasSavedItems && !isLocked) {
+            // Map to verifiedItems shape for new entries
+            const mapped = skus.map((s: any) => ({
+              skuid: s.skuid,
+              sku: s.sku,
+              product_name: s.product_name,
+              image_url: s.image_url,
+              qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+              received_qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+              expected_qty: s.expected_qty ?? 0,
+              balance_qty: s.balance_qty,
+              uom: s.uom || "unit", // Fallback to unit
+              rate: s.rate,
+              total_amount:
+                Math.max(0, s.received_qty ?? s.expected_qty ?? 0) * (s.rate ?? 0),
+              is_job_work: s.is_job_work,
+              parent_sku: s.parent_sku,
+              is_other_charge: s.is_other_charge,
+            }));
+            setVerifiedItems(mapped);
+          } else if (hasSavedItems) {
+            // Enrich existing saved items with UOM from the fresh API fetch
+            // because old gate entries didn't save the UOM in their JSON.
+            const enriched = entry.identified_items
+              .filter((savedItem: any) => !savedItem.__snapshot__)
+              .map((savedItem: any) => {
+                const fresh = skus.find(
+                  (skuItem: any) =>
+                    skuItem.sku === savedItem.sku ||
+                    skuItem.skuid === savedItem.skuid,
+                );
+                return {
+                  ...savedItem,
+                  uom: fresh?.uom || savedItem.uom || "unit", // Fallback to unit
+                };
+              });
+            setVerifiedItems(enriched);
+          }
+        } catch (err) {
+          console.error("Error fetching inward SKUs:", err);
+          if (!hasSavedItems) setVerifiedItems([]);
+        } finally {
+          setIsFetchingReceipt(false);
+        }
+      } else if (
+        processType !== "purchase_goods" &&
+        processType !== "job_work" &&
+        processType !== "cash_purchase_unregistered"
+      ) {
+        // Clear when switching away
+        setVerifiedItems([]);
+        setPoBalanceAmount(0);
+        setTotalPoAmount(0);
+        setAdvancePaid(0);
+        setPreviouslyReceivedAmount(0);
+      }
+    };
+    fetchInwardSkus();
+  }, [processType, form.po_number, isLocked, entry]);
 
   // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
@@ -858,7 +1015,17 @@ export default function GateEntryBifurcation({ entry }) {
       // 🆕 New fields for cash purchase
       provisional_vendor_id: selectedProVendorId,
       purchase_list_id: selectedPurchaseListId,
-      identified_items: verifiedItems,
+      identified_items: [
+        ...verifiedItems.filter((i: any) => !i.__snapshot__),
+        {
+          __snapshot__: {
+            totalPoAmount,
+            advancePaid,
+            previouslyReceivedAmount,
+            poBalanceAmount,
+          },
+        },
+      ],
 
       // 🆕 Imprest fields
       is_imprest_paid: isImprestPaid,
@@ -1305,6 +1472,402 @@ export default function GateEntryBifurcation({ entry }) {
               disabled={isLocked}
             />{" "}
           </div>
+
+          {/* 🆕 Identified Items section for purchase_goods / job_work */}
+          {form.po_number && entry?.is_inward !== false && (
+            <div className="mt-6 space-y-4 border-t pt-4 border-slate-100 dark:border-slate-800">
+              <section className="bg-emerald-50/20 dark:bg-emerald-900/10 border border-emerald-100 dark:border-emerald-800/50 rounded-xl overflow-hidden shadow-sm">
+                <Accordion
+                  type="single"
+                  collapsible
+                  defaultValue={!isLocked ? "inward-receipt" : ""}
+                  className="w-full"
+                >
+                  <AccordionItem value="inward-receipt" className="border-none">
+                    <AccordionTrigger className="px-5 py-4 hover:no-underline hover:bg-emerald-50/40 transition-colors group">
+                      <div className="flex items-center gap-3 w-full">
+                        <div className="bg-emerald-100 dark:bg-emerald-900/40 p-2 rounded-lg group-hover:scale-110 transition-transform">
+                          <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                        </div>
+                        <div className="text-left flex-1">
+                          <span className="block font-bold text-slate-800 dark:text-slate-100 text-sm">
+                            Received Items Verification
+                            {!isLocked && !(entry?.identified_items?.length > 0)
+                              ? " (Edit Mode)"
+                              : " (View)"}
+                          </span>
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-500 font-medium">
+                            {isFetchingReceipt
+                              ? "Loading from PO..."
+                              : `${
+                                  (verifiedItems || []).filter(
+                                    (i: any) => !i.is_other_charge,
+                                  ).length
+                                } SKUs from PO`}
+                          </span>
+                        </div>
+                        <div className="flex gap-4 mr-4">
+                          {(() => {
+                            const currentReceivedAmt = (verifiedItems || [])
+                              .filter((i: any) => !i.is_other_charge)
+                              .reduce(
+                                (sum: number, i: any) =>
+                                  sum +
+                                  (i.received_qty ?? i.qty ?? 0) * (i.rate ?? 0),
+                                0,
+                              );
+
+                            // If we have a snapshot, `previouslyReceivedAmount` is already the true historical previous!
+                            // If we DON'T have a snapshot (a legacy saved entry before this update),
+                            // we must still do the math to rewind Tally's live state.
+                            const hasSavedItems =
+                              entry?.identified_items?.length > 0 &&
+                              form.po_number === entry?.po_number;
+                            const hasSnapshot = entry?.identified_items?.some(
+                              (i: any) => i.__snapshot__,
+                            );
+                            const isLegacyReadMode =
+                              isLocked && hasSavedItems && !hasSnapshot;
+
+                            const displayPrevReceived = isLegacyReadMode
+                              ? Math.max(
+                                  0,
+                                  previouslyReceivedAmount - currentReceivedAmt,
+                                )
+                              : previouslyReceivedAmount;
+
+                            return (
+                              <>
+                                <div className="flex flex-col items-end justify-center">
+                                  <span className="text-[9px] uppercase font-bold text-slate-500 tracking-wider">
+                                    Total PO Amt
+                                  </span>
+                                  <span className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300">
+                                    ₹
+                                    {totalPoAmount.toLocaleString("en-IN", {
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                </div>
+
+                                <div className="w-px bg-slate-200 dark:bg-slate-700 h-8 self-center" />
+
+                                <div className="flex flex-col items-end justify-center">
+                                  <span className="text-[9px] uppercase font-bold text-slate-500 tracking-wider">
+                                    Advance Paid
+                                  </span>
+                                  <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+                                    ₹
+                                    {advancePaid.toLocaleString("en-IN", {
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                </div>
+
+                                <div className="w-px bg-slate-200 dark:bg-slate-700 h-8 self-center" />
+
+                                <div className="flex flex-col items-end justify-center">
+                                  <span className="text-[9px] uppercase font-bold text-slate-500 tracking-wider">
+                                    Prev Received
+                                  </span>
+                                  <span className="font-mono text-xs font-bold text-purple-600 dark:text-purple-400">
+                                    ₹
+                                    {displayPrevReceived.toLocaleString("en-IN", {
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                </div>
+
+                                <div className="w-px bg-slate-200 dark:bg-slate-700 h-8 self-center" />
+
+                                <div className="flex flex-col items-end justify-center">
+                                  <span className="text-[9px] uppercase font-bold text-slate-500 tracking-wider">
+                                    Balance Amt
+                                  </span>
+                                  <span className="font-mono text-xs font-bold text-orange-600 dark:text-orange-400">
+                                    ₹
+                                    {poBalanceAmount.toLocaleString("en-IN", {
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                </div>
+
+                                <div className="w-px bg-slate-200 dark:bg-slate-700 h-8 self-center" />
+
+                                <div className="flex flex-col items-end justify-center">
+                                  <span className="text-[9px] uppercase font-bold text-slate-500 tracking-wider">
+                                    Current Received
+                                  </span>
+                                  <span className="font-mono text-[13px] font-black text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/40 px-1.5 py-0.5 rounded">
+                                    ₹
+                                    {currentReceivedAmt.toLocaleString("en-IN", {
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                </div>
+                              </>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    </AccordionTrigger>
+                    <AccordionContent className="px-5 pb-5">
+                      {isFetchingReceipt ? (
+                        <div className="flex justify-center p-8 bg-slate-50/50 rounded-xl border border-dashed text-slate-400 items-center gap-2">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                          <span>Fetching SKUs from PO...</span>
+                        </div>
+                      ) : (verifiedItems || []).filter(
+                          (i: any) => !i.is_other_charge,
+                        ).length === 0 ? (
+                        <div className="p-10 text-center border-2 border-dashed rounded-xl bg-slate-50/30 flex flex-col items-center gap-2">
+                          <Search className="h-8 w-8 text-slate-300" />
+                          <p className="text-sm text-slate-500 italic max-w-[240px]">
+                            No SKUs found for this PO. Ensure MR is linked
+                            correctly.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="overflow-hidden border rounded-lg bg-white dark:bg-slate-950 mt-1">
+                          <Table>
+                            <TableHeader className="bg-slate-50 dark:bg-slate-900 font-sans">
+                              <TableRow>
+                                <TableHead className="w-[56px] text-[10px] uppercase font-bold py-2">
+                                  Img
+                                </TableHead>
+                                <TableHead className="text-[10px] uppercase font-bold py-2">
+                                  SKU / Product
+                                </TableHead>
+                                <TableHead className="text-center text-[10px] uppercase font-bold">
+                                  Ordered
+                                </TableHead>
+                                {!(
+                                  isLocked || entry?.identified_items?.length > 0
+                                ) && (
+                                  <TableHead className="text-center text-[10px] uppercase font-bold">
+                                    Bal. Qty
+                                  </TableHead>
+                                )}
+                                <TableHead className="text-center text-[10px] uppercase font-bold">
+                                  Received
+                                </TableHead>
+                                <TableHead className="text-center text-[10px] uppercase font-bold">
+                                  Rate
+                                </TableHead>
+                                <TableHead className="text-center text-[10px] uppercase font-bold">
+                                  Value
+                                </TableHead>
+                                {!isLocked &&
+                                  !(entry?.identified_items?.length > 0) && (
+                                    <TableHead className="w-[50px]"></TableHead>
+                                  )}
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody className="font-sans">
+                              {verifiedItems
+                                .filter((i: any) => !i.is_other_charge)
+                                .map((item: any, idx: number) => (
+                                  <TableRow
+                                    key={idx}
+                                    className="h-12 border-slate-50 dark:border-slate-900"
+                                  >
+                                    {/* Image */}
+                                    <TableCell className="py-2">
+                                      {item.image_url ? (
+                                        <Popover>
+                                          <PopoverTrigger asChild>
+                                            <div className="relative w-11 h-11 border rounded-lg overflow-hidden cursor-zoom-in hover:border-emerald-500 transition-colors bg-slate-50">
+                                              <img
+                                                src={item.image_url}
+                                                alt={item.product_name}
+                                                className="w-full h-full object-cover"
+                                              />
+                                            </div>
+                                          </PopoverTrigger>
+                                          <PopoverContent className="w-72 p-0 border-none bg-transparent shadow-none">
+                                            <div className="bg-white dark:bg-slate-900 p-2 rounded-xl border-4 border-emerald-500/20 shadow-2xl flex flex-col items-center">
+                                              <div className="w-full aspect-square bg-slate-50 rounded-lg flex items-center justify-center overflow-hidden">
+                                                <img
+                                                  src={item.image_url}
+                                                  alt={item.product_name}
+                                                  className="max-w-full max-h-full object-contain"
+                                                />
+                                              </div>
+                                              <p className="mt-2 text-[10px] text-muted-foreground font-bold pb-1 uppercase tracking-wider">
+                                                {item.sku}
+                                              </p>
+                                            </div>
+                                          </PopoverContent>
+                                        </Popover>
+                                      ) : (
+                                        <div className="w-11 h-11 bg-slate-100 rounded-lg flex items-center justify-center border border-dashed">
+                                          <Search className="h-4 w-4 text-slate-300" />
+                                        </div>
+                                      )}
+                                    </TableCell>
+                                    {/* SKU / Product info */}
+                                    <TableCell className="py-2">
+                                      <div className="flex flex-col">
+                                        <span className="font-black text-[12px] font-mono line-clamp-1 text-slate-800 dark:text-slate-200">
+                                          {item.sku}
+                                        </span>
+                                        <span className="text-[10px] text-muted-foreground line-clamp-1">
+                                          {item.product_name}
+                                        </span>
+                                        {item.is_job_work && (
+                                          <span className="text-[8px] bg-purple-100 text-purple-700 rounded px-1 w-fit">
+                                            Job Work ← {item.parent_sku}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </TableCell>
+                                    {/* Ordered qty */}
+                                    <TableCell className="text-center">
+                                      <span className="text-[11px] font-mono font-medium text-slate-600 dark:text-slate-400">
+                                        {item.expected_qty != null
+                                          ? item.expected_qty
+                                          : "—"}
+                                        {item.uom && (
+                                          <span className="text-[9px] opacity-60 ml-0.5">
+                                            {item.uom}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </TableCell>
+                                    {/* Balance qty from OPO (only show if not locked/identified) */}
+                                    {!(
+                                      isLocked ||
+                                      entry?.identified_items?.length > 0
+                                    ) && (
+                                      <TableCell className="text-center">
+                                        <span
+                                          className={`text-[11px] font-mono font-bold ${
+                                            item.balance_qty != null &&
+                                            item.balance_qty <= 0
+                                              ? "text-red-500"
+                                              : "text-slate-500"
+                                          }`}
+                                        >
+                                          {item.balance_qty != null
+                                            ? item.balance_qty
+                                            : "—"}
+                                          {item.uom && (
+                                            <span className="text-[9px] opacity-60 ml-0.5">
+                                              {item.uom}
+                                            </span>
+                                          )}
+                                        </span>
+                                      </TableCell>
+                                    )}
+                                    {/* Received qty — editable */}
+                                    <TableCell className="text-center">
+                                      {!isLocked &&
+                                      !(entry?.identified_items?.length > 0) ? (
+                                        <div className="flex items-center justify-center gap-1">
+                                          <Input
+                                            type="number"
+                                            min={0}
+                                            value={
+                                              item.received_qty ?? item.qty ?? ""
+                                            }
+                                            onChange={(e) => {
+                                              const newQty =
+                                                parseFloat(e.target.value) || 0;
+                                              setVerifiedItems((prev: any[]) =>
+                                                prev.map((pi: any, i: number) =>
+                                                  i === idx
+                                                    ? {
+                                                        ...pi,
+                                                        received_qty: newQty,
+                                                        qty: newQty,
+                                                        total_amount:
+                                                          newQty * (pi.rate ?? 0),
+                                                      }
+                                                    : pi,
+                                                ),
+                                              );
+                                            }}
+                                            className="h-8 w-20 text-center text-xs font-mono"
+                                          />
+                                          {item.uom && (
+                                            <span className="text-[10px] text-slate-500 font-medium w-8 text-left">
+                                              {item.uom}
+                                            </span>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="font-mono text-xs font-bold text-emerald-700">
+                                          {item.received_qty ?? item.qty ?? "—"}
+                                          {item.uom && (
+                                            <span className="text-[9px] opacity-60 ml-0.5">
+                                              {item.uom}
+                                            </span>
+                                          )}
+                                        </span>
+                                      )}
+                                    </TableCell>
+                                    {/* Rate */}
+                                    <TableCell className="text-center">
+                                      <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                                        {item.rate != null
+                                          ? `₹${Number(item.rate).toLocaleString(
+                                              "en-IN",
+                                            )}`
+                                          : "—"}
+                                      </span>
+                                    </TableCell>
+                                    {/* Value = received_qty * rate */}
+                                    <TableCell className="text-center">
+                                      <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                        {item.rate != null
+                                          ? `₹${(
+                                              (item.received_qty ?? item.qty ?? 0) *
+                                              item.rate
+                                            ).toLocaleString("en-IN")}`
+                                          : "—"}
+                                      </span>
+                                    </TableCell>
+                                    {/* Remove */}
+                                    {!isLocked &&
+                                      !(entry?.identified_items?.length > 0) && (
+                                        <TableCell className="text-right">
+                                          <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() =>
+                                              setVerifiedItems((prev: any[]) =>
+                                                prev.filter(
+                                                  (_: any, i: number) => i !== idx,
+                                                ),
+                                              )
+                                            }
+                                            className="text-slate-400 hover:text-red-500 hover:bg-red-50 h-8 w-8 p-0"
+                                          >
+                                            <X className="h-4 w-4" />
+                                          </Button>
+                                        </TableCell>
+                                      )}
+                                  </TableRow>
+                                ))}
+                            </TableBody>
+                          </Table>
+                        </div>
+                      )}
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+                {!isLocked && !(entry?.identified_items?.length > 0) && (
+                  <div className="bg-amber-50/50 dark:bg-amber-900/10 p-3 border-t border-amber-100/50 flex gap-2 items-start">
+                    <Info className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
+                    <p className="text-[10px] text-amber-800 dark:text-amber-400 leading-normal">
+                      <b>Verification:</b> Remove SKUs not physically present in the
+                      parcel. Edit received qty if this is a partial delivery.
+                    </p>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
         </section>
       )}
       {/* CASH PURCHASE UNREGISTERED FLOW (NEW) */}

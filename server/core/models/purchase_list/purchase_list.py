@@ -53,6 +53,7 @@ class PurchaseList(db.Model):
 
     created_by_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     approved_by_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    approved_at = db.Column(db.DateTime(), nullable=True)
 
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now_datetime)
     updated_at = db.Column(
