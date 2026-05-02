@@ -225,4 +225,15 @@ export class PurchaseListService {
       },
     });
   }
+
+  public static getSLA(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/purchase-list/list/${id}/sla`,
+      errors: {
+        404: "List Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

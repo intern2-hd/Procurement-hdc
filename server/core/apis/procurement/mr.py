@@ -789,6 +789,18 @@ def po_create(user_id, user_role, mrid):
             {"message": f"MR with ID {mrid} is not yet reviewed"}, 403
         )
 
+    # 🆕 Prevent duplicate PO numbers across different MRs
+    if po_number:
+        po_number = str(po_number).strip()
+        existing_mr = MR.query.filter(MR.po_number == po_number, MR.id != mrid).first()
+        if existing_mr:
+            return APIResponse.respond(
+                {
+                    "message": f"PO number '{po_number}' already assigned to PO #{existing_mr.id}."
+                },
+                400,
+            )
+
     try:
         update_values = {
             "po_number": po_number,
@@ -913,7 +925,7 @@ def po_approve(user_id, user_role, mrid):
                     except Exception as err:
                         pass  # keep it None if calculation fails
 
-                now_dt = helpers.get_ist_now_datetime()
+                now_dt = get_ist_now_datetime()
                 payment = Payment(
                     date=today_str,
                     ref_no=None,
