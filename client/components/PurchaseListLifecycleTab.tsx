@@ -238,7 +238,7 @@ function VendorTrack({
   track: any;
   onPODownload: (id: number) => void;
 }) {
-  const [collapsed, setCollapsed] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
   const [expandedQC, setExpandedQC] = useState<Record<number, boolean>>({});
   const toggleQC = (idx: number) =>
     setExpandedQC((p) => ({ ...p, [idx]: !p[idx] }));
@@ -421,6 +421,11 @@ function VendorTrack({
                                 </p>
                                 <p className="text-[10px] font-bold text-foreground">
                                   {branch.ge_no}
+                                  {branch.received_qty != null && (
+                                    <span className="text-primary ml-1 font-black">
+                                      ({branch.received_qty})
+                                    </span>
+                                  )}
                                 </p>
                                 {branch.ge_date && (
                                   <p className="text-[8px] italic text-muted-foreground">
@@ -530,6 +535,11 @@ function VendorTrack({
                                 </p>
                                 <p className="text-[10px] font-bold text-foreground">
                                   {branch.ge_no}
+                                  {branch.received_qty != null && (
+                                    <span className="text-primary ml-1 font-black">
+                                      ({branch.received_qty})
+                                    </span>
+                                  )}
                                 </p>
                                 {branch.ge_date && (
                                   <p className="text-[8px] italic text-muted-foreground">
@@ -601,7 +611,7 @@ function SkuCard({
   item: any;
   onPODownload: (id: number) => void;
 }) {
-  const [collapsed, setCollapsed] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
   const pct =
     item.requested_qty > 0
       ? Math.min(100, Math.round((item.purchased_qty / item.requested_qty) * 100))

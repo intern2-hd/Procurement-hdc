@@ -869,6 +869,24 @@ def trace_pr_lifecycle(user_id, user_role, prid):
             sku_ges = [ge for ge in all_ge if ge.po_number == line.po_number]
 
             for ge in sku_ges:
+                received_qty = None
+                # 🆕 Filter by identified_items if present
+                if ge.identified_items:
+                    found_item = next(
+                        (
+                            i
+                            for i in ge.identified_items
+                            if (i.get("sku") or "").strip().upper()
+                            == line.sku.strip().upper()
+                        ),
+                        None,
+                    )
+                    if not found_item:
+                        continue
+                    received_qty = found_item.get("qty") or found_item.get(
+                        "received_qty"
+                    )
+
                 matched_inv = next(
                     (inv for inv in all_inv if inv.gate_entry_id == ge.id), None
                 )
@@ -877,6 +895,7 @@ def trace_pr_lifecycle(user_id, user_role, prid):
                         "ge_no": ge.gate_entry_no,
                         "ge_id": ge.id,
                         "ge_date": get_view_timestamp(ge.in_time),
+                        "received_qty": received_qty,
                         "grn": matched_inv.grn_number if matched_inv else None,
                         "grn_date": (
                             get_view_timestamp(matched_inv.grn_date)

@@ -50,8 +50,10 @@ import {
   ListRestart,
   CheckCircle2,
   GitBranch,
+  AlertTriangle,
 } from "lucide-react";
 import { PurchaseListLifecycleTab } from "@/components/PurchaseListLifecycleTab";
+import { PurchaseListSLATab } from "@/components/PurchaseListSLATab";
 import { toast } from "sonner";
 import { formatCustomDate, formatDateOnly } from "@/lib/utils";
 import {
@@ -898,6 +900,11 @@ function PurchaseListDetailPage() {
                 <GitBranch className="h-4 w-4" /> Lifecycle
               </TabsTrigger>
             )}
+            {list.status !== "PENDING" && (
+              <TabsTrigger value="sla" className="gap-2">
+                <AlertTriangle className="h-4 w-4" /> SLA Track
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="items" className="space-y-6 m-0">
@@ -1454,6 +1461,10 @@ function PurchaseListDetailPage() {
 
           <TabsContent value="lifecycle" className="m-0">
             <PurchaseListLifecycleTab purchaseListId={purchaseListId} />
+          </TabsContent>
+
+          <TabsContent value="sla" className="m-0">
+            <PurchaseListSLATab purchaseListId={purchaseListId} />
           </TabsContent>
         </Tabs>
 

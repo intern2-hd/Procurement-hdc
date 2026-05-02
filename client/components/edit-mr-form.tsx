@@ -447,7 +447,16 @@ export default function EditMRForm({
         toast.success("PO and Jobwork details updated!");
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error(err))
+      .catch((err) => {
+        console.error(err);
+        const errorMsg =
+          err?.body?.data?.message ||
+          err?.body?.message ||
+          err?.response?.data?.message ||
+          err?.message ||
+          "Failed to update PO details";
+        toast.error(errorMsg);
+      })
       .finally(() => setIsSubmitting(false));
   }
 

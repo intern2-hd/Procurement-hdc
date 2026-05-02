@@ -161,6 +161,9 @@ def approve_list(user_id, user_role, id):
 
     purchase_list.status = PurchaseListStatusEnum.APPROVED
     purchase_list.approved_by_id = user_id
+    from core.libs.helpers import get_ist_now_datetime
+
+    purchase_list.approved_at = get_ist_now_datetime()
     db.session.commit()
 
     # Send Approval Email
@@ -322,22 +325,30 @@ def generate_token(user_id, user_role, id):
 
     token_entry = PurchaseListAccessToken.query.filter_by(purchase_list_id=id).first()
 
-    mask_token = str(uuid.uuid4())
-    expires_at = get_ist_now_datetime() + timedelta(hours=72)
+    now = get_ist_now_datetime()
 
-    if token_entry and token_entry.expires_at > get_ist_now_datetime():
-        # Valid token exists, we just use it
-        pass
-    elif token_entry:
-        # Token exists but expired, renew it
-        token_entry.token = mask_token
-        token_entry.expires_at = expires_at
+    if purchase_list.deadline:
+        deadline_end_of_day = datetime.combine(
+            purchase_list.deadline, datetime.max.time()
+        )
     else:
-        # No token at all, create new
+        deadline_end_of_day = now + timedelta(days=3)
+
+    if token_entry:
+        if deadline_end_of_day > now:
+            token_entry.expires_at = deadline_end_of_day
+        else:
+            token_entry.expires_at = token_entry.expires_at + timedelta(days=3)
+    else:
+        mask_token = str(uuid.uuid4())
         token_entry = PurchaseListAccessToken(
             purchase_list_id=id,
             token=mask_token,
-            expires_at=expires_at,
+            expires_at=(
+                deadline_end_of_day
+                if deadline_end_of_day > now
+                else (now + timedelta(days=3))
+            ),
         )
         db.session.add(token_entry)
 
@@ -987,9 +998,28 @@ def get_lifecycle(user_id, user_role, id):
                 po_open_map[opo.order_number] = opo.is_open
 
         # ---- Helper: build gate-entry branches ----
-        def build_ge_branches(gate_entries):
+        def build_ge_branches(gate_entries, target_sku=None):
             branches = []
             for ge in gate_entries:
+                received_qty = None
+
+                # 🆕 SKU-level filtering via identified_items
+                if ge.identified_items:
+                    found_item = None
+                    sku_upper = target_sku.strip().upper() if target_sku else None
+                    for item in ge.identified_items:
+                        if (item.get("sku") or "").strip().upper() == sku_upper:
+                            found_item = item
+                            break
+
+                    if not found_item:
+                        # This GE doesn't contain this SKU
+                        continue
+
+                    received_qty = found_item.get("qty") or found_item.get(
+                        "received_qty"
+                    )
+
                 inv = inv_by_ge.get(ge.id)
                 batches = qc_by_ge.get(ge.id, [])
                 qc_summary = []
@@ -1013,6 +1043,7 @@ def get_lifecycle(user_id, user_role, id):
                         "ge_date": (
                             get_view_timestamp(ge.in_time) if ge.in_time else None
                         ),
+                        "received_qty": received_qty,
                         "qc_required": ge.is_qc_required,
                         "qc_completed": ge.qc_completed,
                         "qc_batches": qc_summary,
@@ -1068,7 +1099,9 @@ def get_lifecycle(user_id, user_role, id):
                 if is_prov:
                     # --- PROVISIONAL PATH: Direct Gate Entry ---
                     gate_entries = ge_by_prov.get(txn.vendor_id, [])
-                    track["gate_entries"] = build_ge_branches(gate_entries)
+                    track["gate_entries"] = build_ge_branches(
+                        gate_entries, target_sku=product.sku
+                    )
                 else:
                     # --- REGISTERED PATH: Full PR → MR → PO → GE ---
                     pr = pr_map.get(txn.pr_id) if txn.pr_id else None
@@ -1147,7 +1180,9 @@ def get_lifecycle(user_id, user_role, id):
                             if adv
                             else None
                         )
-                        track["gate_entries"] = build_ge_branches(gate_entries)
+                        track["gate_entries"] = build_ge_branches(
+                            gate_entries, target_sku=product.sku
+                        )
                     else:
                         track["mr"] = None
                         track["advance"] = None
@@ -1172,4 +1207,450 @@ def get_lifecycle(user_id, user_role, id):
 
     except Exception as e:
         logging.error(f"Error fetching lifecycle for PL #{id}: {e}")
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+# ─── SLA Tracking ─────────────────────────────────────────────────────────────
+@purchase_list_resources.route(
+    "/list/<int:id>/sla", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def get_sla(user_id, user_role, id):
+    """
+    Returns SLA breach data per SKU for a purchase list.
+
+    Rules:
+      - Not Purchased Yet: only raw_materials type, SLA = deadline
+      - PR Not Raised    : transaction reviewed but no PR, SLA = txn_date + 1d
+      - PO Not Released  : PR raised but no PO (po_drive_id null), SLA = pr.date + 2d
+      - No Gate Entry    : PO released but no GE, SLA = mr.po_due_date
+      - GRN Not Done     : GE exists but grn_number null, SLA = ge.in_time + 2d
+
+    Only returns stages that are BOTH pending AND SLA-breached (overdue).
+    """
+    from datetime import date, timedelta
+    from core.models.procurement.gate_entry_point import GateEntry
+    from core.models.procurement.po_invoice import PoInvoice
+    from core.models.procurement.mr import MR
+    from core.models.procurement.rfq import RFQ
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.libs.helpers import get_view_date, get_view_timestamp
+
+    try:
+        today = date.today()
+
+        purchase_list = PurchaseList.query.options(
+            db.joinedload(PurchaseList.type)
+        ).get(id)
+        if not purchase_list:
+            return APIResponse.respond({"message": "List not found"}, 404)
+
+        list_type_name = (
+            (purchase_list.type.name or "").lower() if purchase_list.type else ""
+        )
+        is_raw_materials = "raw" in list_type_name
+        deadline = purchase_list.deadline  # date or None
+
+        # SLA base date for PR Not Raised on non-raw-materials:
+        # prefer approved_at, fall back to created_at
+        if getattr(purchase_list, "approved_at", None):
+            pl_approval_date = purchase_list.approved_at.date()
+        elif purchase_list.created_at:
+            pl_approval_date = purchase_list.created_at.date()
+        else:
+            pl_approval_date = None
+
+        # ── Load transactions ──────────────────────────────────────────────────
+        transactions = (
+            PurchaseListTransaction.query.filter_by(purchase_list_id=id)
+            .options(
+                selectinload(PurchaseListTransaction.details)
+                .joinedload(PurchaseListTransactionItem.purchase_list_item)
+                .joinedload(PurchaseListItem.product)
+            )
+            .all()
+        )
+
+        # ── Vendor name maps ───────────────────────────────────────────────────
+        reg_ids = [t.vendor_id for t in transactions if not t.is_provisional_vendor]
+        prov_ids = [t.vendor_id for t in transactions if t.is_provisional_vendor]
+        reg_vendor_map = (
+            {
+                u.id: (u.name or u.email)
+                for u in User.query.filter(User.id.in_(reg_ids)).all()
+            }
+            if reg_ids
+            else {}
+        )
+        prov_vendor_map = (
+            {
+                pv.id: pv.name
+                for pv in ProvisionalVendor.query.filter(
+                    ProvisionalVendor.id.in_(prov_ids)
+                ).all()
+            }
+            if prov_ids
+            else {}
+        )
+
+        # ── PR / RFQ / MR maps ─────────────────────────────────────────────────
+        all_pr_ids = list({t.pr_id for t in transactions if t.pr_id})
+        pr_map: dict = {}
+        bif_map: dict = {}
+        rfq_map: dict = {}
+        mr_map: dict = {}
+
+        if all_pr_ids:
+            from core.models.procurement.pr import PR
+
+            for pr in PR.query.filter(PR.id.in_(all_pr_ids)).all():
+                pr_map[pr.id] = pr
+            for bif in SkuPRBifurcation.query.filter(
+                SkuPRBifurcation.prid.in_(all_pr_ids)
+            ).all():
+                bif_map.setdefault(bif.prid, {})[bif.skuid] = bif
+            rfq_ids_from_bifs = list(
+                {
+                    bif.rfqid
+                    for bifs in bif_map.values()
+                    for bif in bifs.values()
+                    if bif.rfqid
+                }
+            )
+            if rfq_ids_from_bifs:
+                for rfq in RFQ.query.filter(RFQ.id.in_(rfq_ids_from_bifs)).all():
+                    rfq_map[rfq.id] = rfq
+            mr_ids = list(
+                {
+                    bif.mrid
+                    for bifs in bif_map.values()
+                    for bif in bifs.values()
+                    if bif.mrid
+                }
+            )
+            if mr_ids:
+                for mr in MR.query.filter(MR.id.in_(mr_ids)).all():
+                    mr_map[mr.id] = mr
+
+        # ── Gate entries ───────────────────────────────────────────────────────
+        all_po_numbers = list({mr.po_number for mr in mr_map.values() if mr.po_number})
+        ge_by_po: dict = {}
+        ge_by_prov: dict = {}
+        if all_po_numbers:
+            for ge in GateEntry.query.filter(
+                GateEntry.po_number.in_(all_po_numbers)
+            ).all():
+                ge_by_po.setdefault(ge.po_number, []).append(ge)
+        if prov_ids:
+            for ge in GateEntry.query.filter(
+                GateEntry.purchase_list_id == id,
+                GateEntry.is_provisional_vendor == True,
+            ).all():
+                ge_by_prov.setdefault(ge.provisional_vendor_id, []).append(ge)
+
+        all_ge_ids = list(
+            set(
+                [ge.id for ges in ge_by_po.values() for ge in ges]
+                + [ge.id for ges in ge_by_prov.values() for ge in ges]
+            )
+        )
+        inv_by_ge: dict = {}
+        if all_ge_ids:
+            for inv in PoInvoice.query.filter(
+                PoInvoice.gate_entry_id.in_(all_ge_ids)
+            ).all():
+                existing = inv_by_ge.get(inv.gate_entry_id)
+                if not existing or inv.id > existing.id:
+                    inv_by_ge[inv.gate_entry_id] = inv
+
+        # ── Build item tracks map  ──────────────────────────────────────────────
+        item_tracks: dict = {}  # pl_item.id → [(txn, detail)]
+        for txn in transactions:
+            for detail in txn.details:
+                item_tracks.setdefault(detail.purchase_list_item_id, []).append(
+                    (txn, detail)
+                )
+
+        # ── Compute SLA per item ────────────────────────────────────────────────
+        stages = {
+            "not_purchased": [],
+            "pr_not_raised": [],
+            "po_not_released": [],
+            "no_gate_entry": [],
+            "grn_not_done": [],
+        }
+
+        for pl_item in purchase_list.items:
+            product = pl_item.product
+            item_base = {
+                "item_id": pl_item.id,
+                "sku": product.sku,
+                "product_name": product.name,
+                "image_url": product.image_url,
+                "uom": product.unit_of_measure or "PCS",
+                "requested_qty": pl_item.requested_qty,
+                "purchased_qty": pl_item.purchased_qty,
+            }
+
+            # ── Stage 1: Not Purchased Yet (raw_materials only) ─────────────────────
+            if is_raw_materials and deadline and today > deadline:
+                purchased = float(pl_item.purchased_qty or 0)
+                requested = float(pl_item.requested_qty or 0)
+                if purchased < requested:
+                    pending_qty = requested - purchased
+                    overdue = (today - deadline).days
+                    # Detect in-process qty via transactions that have gate entries
+                    in_process_qty = 0.0
+                    for txn2, detail2 in item_tracks.get(pl_item.id, []):
+                        has_ge = (
+                            bool(ge_by_prov.get(txn2.vendor_id))
+                            if txn2.is_provisional_vendor
+                            else any(
+                                bool(ge_by_po.get(mr_map.get(bif.mrid).po_number))
+                                for bif in bif_map.get(txn2.pr_id or 0, {}).values()
+                                if bif.mrid and bif.skuid == product.id
+                            )
+                        )
+                        if has_ge:
+                            in_process_qty += float(detail2.qty or 0)
+                    if in_process_qty > 0:
+                        ctx = (
+                            f"{purchased}/{requested} {product.unit_of_measure or 'PCS'} purchased — "
+                            f"{pending_qty} still pending ({in_process_qty} in-process at gate/GRN)"
+                        )
+                    else:
+                        ctx = (
+                            f"{purchased}/{requested} {product.unit_of_measure or 'PCS'} purchased — "
+                            f"{pending_qty} not yet sourced"
+                        )
+                    stages["not_purchased"].append(
+                        {
+                            **item_base,
+                            "overdue_days": overdue,
+                            "due_date": get_view_date(deadline),
+                            "context": ctx,
+                            "pending_qty": pending_qty,
+                            "vendor_name": None,
+                            "transaction_id": None,
+                        }
+                    )
+
+            # ── Per-track stages ────────────────────────────────────────────────
+            tracks = item_tracks.get(pl_item.id, [])
+            for txn, detail in tracks:
+                vendor_name = (
+                    prov_vendor_map.get(txn.vendor_id, f"Provisional #{txn.vendor_id}")
+                    if txn.is_provisional_vendor
+                    else reg_vendor_map.get(txn.vendor_id, f"Vendor #{txn.vendor_id}")
+                )
+                txn_date = txn.transaction_date.date() if txn.transaction_date else None
+                track_base = {
+                    **item_base,
+                    "vendor_name": vendor_name,
+                    "transaction_id": txn.id,
+                    "is_provisional": txn.is_provisional_vendor,
+                }
+
+                if txn.is_provisional_vendor:
+                    # Provisional: Shopping → (Direct GE) → GRN
+                    gate_entries = ge_by_prov.get(txn.vendor_id, [])
+                    for ge in gate_entries:
+                        # 🆕 SKU-level check
+                        if ge.identified_items:
+                            found = any(
+                                (i.get("sku") or "").strip().upper()
+                                == product.sku.strip().upper()
+                                for i in ge.identified_items
+                            )
+                            if not found:
+                                continue
+
+                        inv = inv_by_ge.get(ge.id)
+                        if not inv or not inv.grn_number:
+                            ge_date = ge.in_time.date() if ge.in_time else None
+                            if ge_date:
+                                sla_date = ge_date + timedelta(days=2)
+                                if today > sla_date:
+                                    stages["grn_not_done"].append(
+                                        {
+                                            **track_base,
+                                            "overdue_days": (today - sla_date).days,
+                                            "due_date": get_view_date(sla_date),
+                                            "context": f"Gate Entry {ge.gate_entry_no} on {get_view_date(ge_date)}",
+                                            "ge_no": ge.gate_entry_no,
+                                            "ge_id": ge.id,
+                                        }
+                                    )
+                else:
+                    # Registered: Shopping → PR → PO → GE → GRN
+                    pr = pr_map.get(txn.pr_id) if txn.pr_id else None
+
+                    # Stage 2: PR Not Raised
+                    # SLA base: raw_materials → txn_date+1d; other types → approved_at / created_at + 1d
+                    if not pr:
+                        if is_raw_materials:
+                            pr_sla_base = txn_date
+                            sla_label = (
+                                f"Reviewed on {get_view_date(txn_date)}"
+                                if txn_date
+                                else ""
+                            )
+                        else:
+                            pr_sla_base = pl_approval_date
+                            sla_label = (
+                                f"List approved {get_view_date(pl_approval_date)}"
+                                if pl_approval_date
+                                else ""
+                            )
+                        if pr_sla_base:
+                            sla_date = pr_sla_base + timedelta(days=1)
+                            if today > sla_date:
+                                stages["pr_not_raised"].append(
+                                    {
+                                        **track_base,
+                                        "overdue_days": (today - sla_date).days,
+                                        "due_date": get_view_date(sla_date),
+                                        "context": sla_label,
+                                    }
+                                )
+
+                    if pr:
+                        bif_by_sku = bif_map.get(pr.id, {})
+                        bif = bif_by_sku.get(product.id)
+                        rfq = rfq_map.get(bif.rfqid) if bif and bif.rfqid else None
+                        mr = mr_map.get(bif.mrid) if bif and bif.mrid else None
+
+                        # Stage 3: PO Not Released
+                        po_released = bool(mr and mr.po_drive_id)
+                        if not po_released and pr.date:
+                            pr_date = (
+                                pr.date if isinstance(pr.date, date) else pr.date.date()
+                            )
+                            sla_date = pr_date + timedelta(days=2)
+                            if today > sla_date:
+                                stages["po_not_released"].append(
+                                    {
+                                        **track_base,
+                                        "overdue_days": (today - sla_date).days,
+                                        "due_date": get_view_date(sla_date),
+                                        "context": f"PR #{pr.id} raised on {get_view_date(pr.date)}",
+                                        "pr_id": pr.id,
+                                    }
+                                )
+
+                        if mr and po_released:
+                            po_number = mr.po_number
+                            gate_entries = (
+                                ge_by_po.get(po_number, []) if po_number else []
+                            )
+
+                            # Stage 4: No Gate Entry
+                            # If we have GEs for this PO, check if OUR sku is in them
+                            ge_for_sku = []
+                            for ge in gate_entries:
+                                if ge.identified_items:
+                                    found = any(
+                                        (i.get("sku") or "").strip().upper()
+                                        == product.sku.strip().upper()
+                                        for i in ge.identified_items
+                                    )
+                                    if found:
+                                        ge_for_sku.append(ge)
+                                else:
+                                    # Fallback for old GEs that don't have identified_items
+                                    ge_for_sku.append(ge)
+
+                            if not ge_for_sku and mr.po_due_date:
+                                due = (
+                                    mr.po_due_date
+                                    if isinstance(mr.po_due_date, date)
+                                    else mr.po_due_date.date()
+                                )
+                                if today > due:
+                                    stages["no_gate_entry"].append(
+                                        {
+                                            **track_base,
+                                            "overdue_days": (today - due).days,
+                                            "due_date": get_view_date(due),
+                                            "context": f"PO {po_number} — due {get_view_date(due)}",
+                                            "po_number": po_number,
+                                            "mr_id": mr.id,
+                                        }
+                                    )
+
+                            # Stage 5: GRN Not Done (per gate entry that contains this SKU)
+                            for ge in ge_for_sku:
+                                # Skip if GE has identified_items but NOT our sku (redundant due to ge_for_sku but safe)
+                                if ge.identified_items:
+                                    found_item = next(
+                                        (
+                                            i
+                                            for i in ge.identified_items
+                                            if (i.get("sku") or "").strip().upper()
+                                            == product.sku.strip().upper()
+                                        ),
+                                        None,
+                                    )
+                                    if not found_item:
+                                        continue
+                                    ge_qty_label = f" ({found_item.get('qty') or found_item.get('received_qty')} {product.unit_of_measure or 'PCS'})"
+                                else:
+                                    ge_qty_label = ""
+
+                                inv = inv_by_ge.get(ge.id)
+                                if not inv or not inv.grn_number:
+                                    ge_date = ge.in_time.date() if ge.in_time else None
+                                    if ge_date:
+                                        sla_date = ge_date + timedelta(days=2)
+                                        if today > sla_date:
+                                            stages["grn_not_done"].append(
+                                                {
+                                                    **track_base,
+                                                    "overdue_days": (
+                                                        today - sla_date
+                                                    ).days,
+                                                    "due_date": get_view_date(sla_date),
+                                                    "context": f"Gate Entry {ge.gate_entry_no}{ge_qty_label} on {get_view_date(ge_date)}",
+                                                    "ge_no": ge.gate_entry_no,
+                                                    "ge_id": ge.id,
+                                                }
+                                            )
+
+        # ── De-duplicate stages ────────────────────────────────────────────────
+        # grn_not_done: same GE can appear once per transaction for provisional vendors
+        seen_ge: set = set()
+        deduped_grn = []
+        for entry in stages["grn_not_done"]:
+            ge_id = entry.get("ge_id")
+            if ge_id is None or ge_id not in seen_ge:
+                deduped_grn.append(entry)
+                if ge_id is not None:
+                    seen_ge.add(ge_id)
+        stages["grn_not_done"] = deduped_grn
+
+        # no_gate_entry: same MR/PO can appear once per transaction for registered vendors
+        seen_mr: set = set()
+        deduped_nge = []
+        for entry in stages["no_gate_entry"]:
+            mr_id = entry.get("mr_id")
+            if mr_id is None or mr_id not in seen_mr:
+                deduped_nge.append(entry)
+                if mr_id is not None:
+                    seen_mr.add(mr_id)
+        stages["no_gate_entry"] = deduped_nge
+
+        return APIResponse.respond(
+            {
+                "purchase_list_id": id,
+                "list_type": list_type_name,
+                "is_raw_materials": is_raw_materials,
+                "deadline": get_view_date(deadline) if deadline else None,
+                "stages": stages,
+            },
+            200,
+        )
+
+    except Exception as e:
+        logging.error(f"Error fetching SLA for PL #{id}: {e}")
         return APIResponse.respond({"message": str(e)}, 500)
