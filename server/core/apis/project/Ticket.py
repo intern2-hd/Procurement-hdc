@@ -250,6 +250,12 @@ def ticket_creation(user_id, user_role):
             shipped_to_state_id = (
                 clean_val("shipped_to_state_id") if is_state_required else None
             )
+            shipped_to_country = (
+                clean_val("shipped_to_country") if is_state_required else None
+            )
+            shipped_to_state_name = (
+                clean_val("shipped_to_state_name") if is_state_required else None
+            )
             shipped_to_city = (
                 clean_val("shipped_to_city") if is_state_required else None
             )
@@ -262,6 +268,7 @@ def ticket_creation(user_id, user_role):
 
             # Customer Info (for PMN and Customization)
             customer_name = data.get("customer_name")
+            company_name = data.get("company_name")
             customer_address = data.get("customer_address")
             customer_pincode = data.get("customer_pincode")
             customer_phone = data.get("customer_phone")
@@ -272,6 +279,8 @@ def ticket_creation(user_id, user_role):
                 )
 
             # Create the Ticket Object
+            # Note: Removed unmigrated fields (currency, shipped_to_country, shipped_to_state_name) 
+            # to prevent UndefinedColumn errors, as they are now securely stored in ExportOrderFile instead.
             ticket = Ticket(
                 requester_id=user_id,
                 created_by=user_id,
@@ -284,7 +293,6 @@ def ticket_creation(user_id, user_role):
                 remarks=remarks,
                 assigned_department=assigned_department,
                 channel=channel,
-                currency=currency,
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
                 hamleys_store_id=hamleys_store_id,
@@ -296,6 +304,65 @@ def ticket_creation(user_id, user_role):
 
             db.session.add(ticket)
             db.session.flush()  # 🔥 Flush here to get ticket.project_id
+
+            # --- AUTO-CREATE EXPORT ORDER FILE IF EXPORT CHANNEL ---
+            if channel in ["Export-orders", "Amazon-exports"]:
+                from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileItem
+                ext_order_num = ExportOrderFile.generate_Export_ext_no()
+                
+                courier_charges = data.get("courier_charges")
+                courier_charges = float(courier_charges) if courier_charges else None
+
+                export_file = ExportOrderFile(
+                    ticket_id=ticket.project_id,
+                    file_path_url="", # Bypass NOT NULL constraint if DB migration isn't run
+                    external_order_number=ext_order_num,
+                    currency=currency or "USD",
+                    courier_charges=courier_charges,
+                    buyer_name=customer_name,
+                    bill_email=data.get("customer_email"),
+                    bill_phone=customer_phone,
+                    bill_address=customer_address,
+                    bill_city=shipped_to_city,
+                    bill_state=shipped_to_state_name or shipped_to_state_id,
+                    bill_pincode=customer_pincode,
+                    bill_country=shipped_to_country,
+                    ship_name=company_name or customer_name, # Mapped ship_name to company_name
+                    ship_address=customer_address,
+                    ship_city=shipped_to_city,
+                    ship_state=shipped_to_state_name or shipped_to_state_id,
+                    ship_pincode=customer_pincode,
+                    ship_country=shipped_to_country,
+                    ship_phone=customer_phone,
+                    uploaded_by=user_id,
+                )
+                db.session.add(export_file)
+                db.session.flush()
+
+                # Add Export Items
+                export_items_data = data.get("export_items") or []
+                for item_data in export_items_data:
+                    sku_id = item_data.get("sku_id")
+                    qty = item_data.get("quantity")
+                    rate = item_data.get("price")
+                    
+                    if sku_id and qty:
+                        item = ExportOrderFileItem(
+                            export_file_id=export_file.id,
+                            sku_id=sku_id,
+                            qty=qty,
+                            rate=float(rate) if rate else 0.0,
+                            amount=(float(qty) * float(rate)) if (qty and rate) else 0.0
+                        )
+                        db.session.add(item)
+
+                        # ✅ Also add to TicketSku for global visibility (metrics/previews)
+                        ticket_sku = TicketSku(
+                            ticket_id=ticket.project_id,
+                            sku_id=sku_id,
+                            qty=qty
+                        )
+                        db.session.add(ticket_sku)
 
             # --- HANDLE ATTACHMENTS (Images) ---
             image_files = request.files.getlist(f"images_{index}")
@@ -446,6 +513,7 @@ def list_all(user_id, user_role):
                 "remarks": t.remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
+                "currency": t.currency,
                 "shipped_to_state_id": t.shipped_to_state_id,
                 "state": t.state,
                 "status": t.status,

@@ -5,10 +5,12 @@ import {
     ExternalLink, Loader2, 
     CheckCircle2, AlertCircle, 
     X, Info, Image as ImageIcon, Mic,
-    Play, Download, FileDown, RefreshCcw
+    Play, Download, FileDown, RefreshCcw,
+    ShieldCheck, Lock, Hash
 } from "lucide-react";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { PmnFileServices } from "@/middleware/services/project-house/PmnService";
+import useStore from "@/stores/authStore";
 
 // --- Toast Component ---
 const Toast = ({ message, type, onClose }: { message: string, type: 'success' | 'error', onClose: () => void }) => (
@@ -42,14 +44,15 @@ interface CustomizationSectionProps {
 export default function CustomizationSection({ ticketId, allSkus = [], ticketDeadline }: CustomizationSectionProps) {
     const [loading, setLoading] = useState(true);
     const [generating, setGenerating] = useState(false);
+    const [isApproving, setIsApproving] = useState(false);
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
     const [attachments, setAttachments] = useState<Attachment[]>([]);
     
-    // State for the generated Excel file (similar to PMN)
-    const [fileData, setFileData] = useState<{ 
-        generatedUrl?: string; 
-        external_no?: string;
-    } | null>(null);
+    // State for approval & file data
+    const [fileData, setFileData] = useState<any>(null);
+
+    // Get current user from auth store
+    const user = useStore((state) => state.user);
 
     const showToast = (message: string, type: 'success' | 'error') => {
         setToast({ message, type });
@@ -59,19 +62,20 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
     useEffect(() => {
     const fetchData = async () => {
         try {
-            // ✅ Calling the unified API that returns both file_info and attachments
             const response = await PmnFileServices.getCustomizationDetails(ticketId.toString());
             
-            // Set attachments for the media grid
             if (response?.attachments) {
                 setAttachments(response.attachments);
             }
 
-            // Set file data for the Excel generation status
             if (response?.file_info) {
                 setFileData({
+                    id: response.file_info.id,
                     generatedUrl: response.file_info.generated_excel_url,
                     external_no: response.file_info.external_no,
+                    is_approved: response.file_info.is_approved || false,
+                    approved_at: response.file_info.approved_at,
+                    approved_by: response.file_info.approved_by,
                 });
             }
         } catch (error) {
@@ -84,6 +88,27 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
     fetchData();
 }, [ticketId]);
 
+    const handleApprove = async () => {
+        setIsApproving(true);
+        try {
+            const response = await PmnFileServices.approvePmnByTicket(ticketId.toString());
+            
+            showToast("Approved! Excel generation unlocked.", "success");
+            
+            // Update fileData with approved state
+            setFileData((prev: any) => ({
+                ...prev,
+                ...response.file_info,
+                is_approved: true,
+            }));
+        } catch (error: any) {
+            const errorMsg = error?.body?.data?.message || error?.message || "Approval failed.";
+            showToast(errorMsg, "error");
+        } finally {
+            setIsApproving(false);
+        }
+    };
+
     const handleGenerateExcel = async () => {
         if (allSkus.length === 0) {
             showToast("Cannot generate: No SKUs added to this ticket.", "error");
@@ -92,15 +117,16 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
 
         setGenerating(true);
         try {
-            // This calls your backend route that creates the PmnFile record and Excel for this ticket
             const response = await PmnFileServices.generateCustomizationExcel(ticketId.toString());
             
             showToast("Order Excel generated successfully!", "success");
             
-            setFileData({
+            setFileData((prev: any) => ({
+                ...prev,
                 generatedUrl: response.excel_url,
                 external_no: response.external_no,
-            });
+                is_approved: true,
+            }));
 
             window.open(response.excel_url, "_blank");
         } catch (error: any) {
@@ -118,22 +144,17 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
 
     const images = attachments.filter(a => a.attachment_type === 'image');
     const voiceNotes = attachments.filter(a => a.attachment_type === 'voice_message');
+    const isApproved = fileData?.is_approved === true;
 
     const getDirectAttachmentUrl = (url: string) => {
     if (!url) return "";
     
-    // 1. Convert Guest link to Preview/Direct link
-    // Replace standard guest identifier with the preview one
-    let directUrl = url
-
-    // 2. Add download=1 to force raw data stream
+    let directUrl = url;
     const separator = directUrl.includes("?") ? "&" : "?";
     
-    // Only append if it's not already there
     if (!directUrl.includes("download=1")) {
         directUrl = `${directUrl}${separator}download=1`;
     }
-    console.log("Direct Attachment URL:", directUrl);
     
     return directUrl;
 };
@@ -147,22 +168,26 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
                 {/* Header Section */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
                     <div className="flex items-start gap-3">
-                        <div className="p-3 bg-purple-100 dark:bg-purple-900/30 rounded-xl">
-                            <ImageIcon className="w-6 h-6 text-purple-600 dark:text-purple-400" />
+                        <div className={`p-3 rounded-xl ${isApproved ? 'bg-green-100 dark:bg-green-900/30' : 'bg-amber-100 dark:bg-amber-900/30'}`}>
+                            <ImageIcon className={`w-6 h-6 ${isApproved ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'}`} />
                         </div>
                         <div>
-                            <h3 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+                            <h3 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                                 Customization Details
+                                {isApproved && <ShieldCheck className="w-4 h-4 text-green-500" />}
                             </h3>
-                            
+                            <p className="text-sm text-zinc-500">
+                                {isApproved ? "Approved & Unlocked — Ready for Excel generation" : "Locked: Requires Admin / Ticket Creator Approval"}
+                            </p>
                         </div>
                     </div>
 
                     <div className="flex flex-col items-end gap-2">
-                         {fileData?.external_no && (
-                            <span className="text-xs font-mono font-bold bg-zinc-100 dark:bg-zinc-900 px-2 py-1 rounded border border-zinc-200 dark:border-zinc-800">
-                                ID: {fileData.external_no}
-                            </span>
+                         {fileData?.external_no && fileData.external_no !== "Not Generated" && (
+                            <div className="flex items-center gap-2 px-3 py-1.5 bg-zinc-100 dark:bg-zinc-900 rounded-lg border border-zinc-200 dark:border-zinc-800">
+                                <Hash className="w-4 h-4 text-zinc-400" />
+                                <span className="text-sm font-mono font-bold">{fileData.external_no}</span>
+                            </div>
                         )}
                         {ticketDeadline && (
                              <span className="text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-900/20 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
@@ -186,7 +211,6 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
             alt={img.file_name} 
             className="w-full h-full object-cover group-hover:scale-105 transition-transform" 
             onError={(e) => {
-                // If it still fails, show a standard icon instead of a broken URL
                 e.currentTarget.style.display = 'none'; 
                 const parent = e.currentTarget.parentElement;
                 if (parent) parent.innerHTML += '<div class="flex items-center justify-center h-full text-zinc-400 text-xs">Preview Unavailable</div>';
@@ -233,41 +257,64 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
 
                 <hr className="my-8 border-zinc-100 dark:border-zinc-800" />
 
-                {/* --- GENERATION ACTION SECTION --- */}
+                {/* --- APPROVAL & GENERATION ACTION SECTION --- */}
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
                     
 
-                    <div className="flex items-center gap-3">
-                        {/* Generate Button */}
-                        <button 
-                            onClick={handleGenerateExcel} 
-                            disabled={generating} 
-                            className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold transition-all active:scale-95 ${
-                                generating 
-                                ? "bg-zinc-100 text-zinc-400 cursor-not-allowed" 
-                                : "bg-green-600 text-white hover:bg-green-700 shadow-lg shadow-green-500/20"
-                            }`}
-                        >
-                            {generating ? (
-                                <Loader2 className="w-5 h-5 animate-spin" />
-                            ) : fileData?.generatedUrl ? (
-                                <RefreshCcw className="w-5 h-5" />
-                            ) : (
-                                <FileDown className="w-5 h-5" />
-                            )}
-                            {generating ? "Processing..." : fileData?.generatedUrl ? "Regenerate Sheet" : "Generate Processing Sheet"}
-                        </button>
-
-                        {/* View Download Link */}
-                        {fileData?.generatedUrl && (
-                            <a 
-                                href={fileData.generatedUrl} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="p-2.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-900 transition-all"
+                    <div className="flex items-center gap-3 w-full sm:w-auto">
+                        {!isApproved ? (
+                            /* Show Approve Button when not yet approved */
+                            <button 
+                                onClick={handleApprove} 
+                                disabled={isApproving} 
+                                className={`flex items-center justify-center gap-2 px-8 py-3 rounded-xl font-bold transition-all active:scale-95 shadow-lg w-full sm:w-auto ${
+                                    isApproving 
+                                    ? "bg-zinc-100 text-zinc-400 cursor-not-allowed" 
+                                    : "bg-blue-600 text-white hover:bg-blue-700 shadow-blue-500/20"
+                                }`}
                             >
-                                <ExternalLink className="w-5 h-5" />
-                            </a>
+                                {isApproving ? (
+                                    <Loader2 className="w-5 h-5 animate-spin" />
+                                ) : (
+                                    <Lock className="w-5 h-5" />
+                                )}
+                                {isApproving ? "Processing..." : "Unlock & Approve"}
+                            </button>
+                        ) : (
+                            /* Show Generate Excel after approval */
+                            <>
+                                <button 
+                                    onClick={handleGenerateExcel} 
+                                    disabled={generating} 
+                                    className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold transition-all active:scale-95 ${
+                                        generating 
+                                        ? "bg-zinc-100 text-zinc-400 cursor-not-allowed" 
+                                        : "bg-green-600 text-white hover:bg-green-700 shadow-lg shadow-green-500/20"
+                                    }`}
+                                >
+                                    {generating ? (
+                                        <Loader2 className="w-5 h-5 animate-spin" />
+                                    ) : fileData?.generatedUrl ? (
+                                        <RefreshCcw className="w-5 h-5" />
+                                    ) : (
+                                        <FileDown className="w-5 h-5" />
+                                    )}
+                                    {generating ? "Processing..." : fileData?.generatedUrl ? "Regenerate Sheet" : "Generate Processing Sheet"}
+                                </button>
+
+                                {/* View Download Link */}
+                                {fileData?.generatedUrl && (
+                                    <a 
+                                        href={fileData.generatedUrl} 
+                                        target="_blank" 
+                                        rel="noopener noreferrer"
+                                        className="flex items-center justify-center gap-2 px-6 py-2.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-700 dark:text-zinc-400 font-bold hover:bg-zinc-50 dark:hover:bg-zinc-900 transition-all"
+                                    >
+                                        <Download className="w-5 h-5" />
+                                        Download Last Generated
+                                    </a>
+                                )}
+                            </>
                         )}
                     </div>
                 </div>

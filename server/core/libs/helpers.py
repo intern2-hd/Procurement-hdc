@@ -1852,12 +1852,22 @@ def extract_pmn_rows(file_source):
         else:
             df = pd.read_excel(file_source)
 
-        df.columns = [str(c).strip() for c in df.columns]
+        # Fix any inner newlines or extra spaces in columns
+        df.columns = [" ".join(str(c).split()).strip() for c in df.columns]
+
+        def safe_get(r_obj, possible_names):
+            for name in possible_names:
+                target = " ".join(name.split()).lower()
+                for k in r_obj.keys():
+                    k_str = " ".join(str(k).split()).lower()
+                    if k_str == target and pd.notna(r_obj[k]):
+                        return str(r_obj[k])
+            return None
 
         rows = []
         # Trackers for the "Order Level" data
         current_name, current_addr, current_phone = None, None, None
-        current_city, current_state = None, None
+        current_city, current_state, current_pincode = None, None, None
         current_deadline, current_remarks = None, None
 
         for _, r in df.iterrows():
@@ -1874,10 +1884,18 @@ def extract_pmn_rows(file_source):
                 current_addr = str(r.get("Address")).strip()
             if pd.notna(r.get("Phone No")):
                 current_phone = str(r.get("Phone No")).replace(".0", "").strip()
-            if pd.notna(r.get("City")):
-                current_city = str(r.get("City")).strip()
-            if pd.notna(r.get("State")):
-                current_state = str(r.get("State")).strip()
+            
+            val_city = safe_get(r, ["CITY OF FINAL DESTINATION", "City", "CITY"])
+            if val_city is not None:
+                current_city = val_city.strip()
+
+            val_state = safe_get(r, ["STATE OF FINAL DESTINATION", "State", "STATE"])
+            if val_state is not None:
+                current_state = val_state.strip()
+
+            val_pincode = safe_get(r, ["PINCODE OF FINAL DESTINATION", "Pincode", "PINCODE", "Zip", "Postal"])
+            if val_pincode is not None:
+                current_pincode = val_pincode.replace(".0", "").strip()
 
             # New trackers for Deadline and Remarks
             if pd.notna(r.get("Deadline")):
@@ -1901,6 +1919,7 @@ def extract_pmn_rows(file_source):
                     "address": current_addr,
                     "city": current_city,
                     "state": current_state,
+                    "pincode": current_pincode,
                     "deadline": current_deadline,  # Pass this to the API
                     "remarks": current_remarks,  # Pass this to the API
                 }
@@ -2504,15 +2523,57 @@ def extract_export_order_data(download_url: str):
 
 
         # Country & State Logic (State defaults to Country)
-        if "COUNTRY" in row_text or "DESTINATION" in row_text:
+        if ("COUNTRY" in row_text or "DESTINATION" in row_text) and "FINAL DESTINATION" not in row_text:
             country = get_value_after_keyword(
                 row_list, "DESTINATION"
             ) or get_value_after_keyword(row_list, "COUNTRY")
             if country:
-                header_data["ship_country"] = country
-                header_data["bill_country"] = country
-                header_data["ship_state"] = country
-                header_data["bill_state"] = country
+                if "ship_country" not in header_data:
+                    header_data["ship_country"] = country
+                    header_data["bill_country"] = country
+                if "ship_state" not in header_data:
+                    header_data["ship_state"] = country
+                    header_data["bill_state"] = country
+
+        if "COUNTRY OF FINAL DESTINATION" in row_text:
+            country_val = get_value_after_keyword(row_list, "COUNTRY OF FINAL DESTINATION")
+            if country_val:
+                print(f"DEBUG EXPORT: Extracted COUNTRY from COUNTRY OF FINAL DESTINATION -> {country_val}")
+                header_data["ship_country"] = country_val
+                header_data["bill_country"] = country_val
+                if "ship_state" not in header_data:
+                    header_data["ship_state"] = country_val
+                    header_data["bill_state"] = country_val
+            else:
+                print("DEBUG EXPORT: Found 'COUNTRY OF FINAL DESTINATION' but value was empty.")
+
+        if "STATE OF FINAL DESTINATION" in row_text:
+            state_val = get_value_after_keyword(row_list, "STATE OF FINAL DESTINATION")
+            if state_val:
+                print(f"DEBUG EXPORT: Extracted STATE from STATE OF FINAL DESTINATION -> {state_val}")
+                # Overwrite anything previously set by weak fallbacks
+                header_data["ship_state"] = state_val
+                header_data["bill_state"] = state_val
+            else:
+                print("DEBUG EXPORT: Found 'STATE OF FINAL DESTINATION' but value was empty.")
+
+        if "CITY OF FINAL DESTINATION" in row_text:
+            city_val = get_value_after_keyword(row_list, "CITY OF FINAL DESTINATION")
+            if city_val:
+                print(f"DEBUG EXPORT: Extracted CITY from CITY OF FINAL DESTINATION -> {city_val}")
+                header_data["ship_city"] = city_val
+                header_data["bill_city"] = city_val
+            else:
+                print("DEBUG EXPORT: Found 'CITY OF FINAL DESTINATION' but value was empty.")
+
+        if "PINCODE OF FINAL DESTINATION" in row_text:
+            pin_val = get_value_after_keyword(row_list, "PINCODE OF FINAL DESTINATION")
+            if pin_val:
+                print(f"DEBUG EXPORT: Extracted PINCODE from PINCODE OF FINAL DESTINATION -> {pin_val}")
+                header_data["ship_pincode"] = pin_val
+                header_data["bill_pincode"] = pin_val
+            else:
+                print("DEBUG EXPORT: Found 'PINCODE OF FINAL DESTINATION' but value was empty.")
 
         # Address Extraction
         if "INVOICE ADDRESS" in row_text:
@@ -2525,11 +2586,22 @@ def extract_export_order_data(download_url: str):
             header_data["ship_address"] = ship_addr
             if ship_addr:
                 pin, city = extract_pincode_and_city(ship_addr)
-                header_data["ship_pincode"] = pin
-                # Fallback city to country if city extraction fails
-                header_data["ship_city"] = (
-                    city if city else header_data.get("ship_country")
-                )
+                print(f"DEBUG EXPORT: Extracted from DELIVERY ADDRESS -> Pincode: '{pin}', City: '{city}'")
+                
+                if not header_data.get("ship_pincode"):
+                    if pin:
+                        print(f"DEBUG EXPORT: Fallback applying Delivery Address Pincode -> {pin}")
+                        header_data["ship_pincode"] = pin
+                else:
+                    print(f"DEBUG EXPORT: Skipping Delivery Address Pincode fallback because already set -> {header_data.get('ship_pincode')}")
+
+                if not header_data.get("ship_city"):
+                    # Fallback city to country if city extraction fails
+                    fallback_city = city if city else header_data.get("ship_country")
+                    print(f"DEBUG EXPORT: Fallback applying Delivery Address City -> {fallback_city}")
+                    header_data["ship_city"] = fallback_city
+                else:
+                    print(f"DEBUG EXPORT: Skipping Delivery Address City fallback because already set -> {header_data.get('ship_city')}")
 
         # Contact Exclusions
         if "PHONE" in row_text or "MOB" in row_text or "CONTACT" in row_text:
@@ -2556,8 +2628,11 @@ def extract_export_order_data(download_url: str):
     if not header_data.get("bill_address") and header_data.get("ship_address"):
         header_data["bill_address"] = header_data.get("ship_address")
 
-    header_data["bill_city"] = header_data.get("ship_city")
-    header_data["bill_pincode"] = header_data.get("ship_pincode")
+    if not header_data.get("bill_city"):
+        header_data["bill_city"] = header_data.get("ship_city")
+    
+    if not header_data.get("bill_pincode"):
+        header_data["bill_pincode"] = header_data.get("ship_pincode")
 
     # 2. DYNAMIC ITEM COLUMN MAPPING (FUZZY LOGIC)
     item_header_idx = None

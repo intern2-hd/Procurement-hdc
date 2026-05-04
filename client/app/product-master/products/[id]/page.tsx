@@ -109,6 +109,9 @@ const productSchema = z.object({
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
   rm_category_id: z.number().nullable().optional(),
+  rm_type: z.string().nullable().optional(),
+  rm_shape: z.string().nullable().optional(),
+  rm_bin: z.string().nullable().optional(),
   size: z.number().nullable().optional(),
   hsn: z.number().nullable().optional(),
   classification: z.number().nullable().optional(),
@@ -194,6 +197,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     category: 0,
     sub_category: 0,
     rm_category_id: null,
+    rm_type: "",
+    rm_shape: "",
+    rm_bin: "",
     barcode: "",
     asin: "",
     blinkit_item_code: "",
@@ -445,6 +451,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       options: ["Grms", "kg", "Mtr", "Nos", "PCS", "Set"],
     },
     { name: "material", label: "Material", type: "text" },
+    { name: "rm_type", label: "RM Type", type: "text" },
+    { name: "rm_shape", label: "RM Shape", type: "text" },
+    { name: "rm_bin", label: "RM Bin", type: "text" },
     { name: "weight", label: "Weight", type: "number" },
     { name: "height_dimension", label: "Height", type: "number" },
     { name: "width_dimension", label: "Width", type: "number" },
@@ -1079,6 +1088,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         // 1. Create a single, complete state object first.
         const initialFormState = {
           ...productData, // Spread all properties from the fetched data
+          rm_type: productData.rawmaterial_type || null,
+          rm_shape: productData.shape_design || null,
           // 2. Map the vendor objects to an array of IDs for the form state.
           preferred_vendor_ids:
             productData.preferred_vendors?.map((vendor: any) => vendor.id) || [],
@@ -1187,9 +1198,99 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     try {
       setEditSaving(true);
 
+      let autoUpdatedName = formState.name || "";
+
+      if (product && autoUpdatedName) {
+        // Check if explicitly monitored RM fields changed
+        const rmFields = ["color", "rm_type", "rm_shape", "rm_category_id", "size"];
+        let hasRMFieldChanged = false;
+        
+        rmFields.forEach((field) => {
+          if (product[field] !== formState[field as keyof ProductForm]) {
+            hasRMFieldChanged = true;
+          }
+        });
+
+        // 1. Strictly rebuild the name if it's RM and those specific fields modified
+        if (
+             hasRMFieldChanged && 
+             (autoUpdatedName.toUpperCase().includes("RM-") || 
+              formState.type === "Raw Material" || 
+              formState.type === "raw_material")
+           ) {
+            
+            const colorStr = formState.color ? String(formState.color).trim().toUpperCase() : "";
+            const rmTypeStr = formState.rm_type ? String(formState.rm_type).trim().toUpperCase() : "";
+            const rmShapeStr = formState.rm_shape ? String(formState.rm_shape).trim().toUpperCase() : "";
+            
+            const rmCatObj = rawMaterialCategories?.find((rm: any) => rm.id === formState.rm_category_id);
+            const rmCatStr = rmCatObj ? String(rmCatObj.code || rmCatObj.name || "").trim().toUpperCase() : "";
+            
+            const sizeObj = sizes?.find((s: any) => s.id === formState.size);
+            const sizeStr = sizeObj ? String(sizeObj.name || "").trim().toUpperCase() : "";
+
+            const parts = [
+              "RM",
+              colorStr,
+              rmTypeStr,
+              rmShapeStr,
+              rmCatStr,
+              sizeStr
+            ].filter((part) => part !== null && part !== undefined && part !== "");
+
+            autoUpdatedName = parts.join("-");
+            
+        } else {
+            // 2. Fallback smart replacer for non-RM products (like Finished Goods)
+            const textReplacements: { oldStr: string; newStr: string }[] = [];
+
+            const textFields = ["rm_type", "rm_shape", "color", "material", "rm_bin", "unit_of_measure", "sku"];
+            textFields.forEach((field) => {
+              const oldVal = product[field];
+              const newVal = formState[field as keyof ProductForm];
+              if (oldVal && newVal && oldVal !== newVal) {
+                textReplacements.push({ oldStr: String(oldVal).trim(), newStr: String(newVal).trim() });
+              }
+            });
+
+            if (product.size !== formState.size) {
+              const oldSizeObj = sizes?.find((s: any) => s.id === product.size);
+              const newSizeObj = sizes?.find((s: any) => s.id === formState.size);
+              if (oldSizeObj?.name && newSizeObj?.name) {
+                textReplacements.push({ oldStr: oldSizeObj.name, newStr: newSizeObj.name });
+              }
+            }
+
+            textReplacements.forEach(({ oldStr, newStr }) => {
+              if (oldStr && newStr) {
+                const escapedOldVal = oldStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const wordRegex = new RegExp(`\\b${escapedOldVal}\\b`, 'i');
+                
+                const replaceFunc = (match: string) => {
+                  if (match === match.toUpperCase()) return newStr.toUpperCase();
+                  if (match === match.toLowerCase()) return newStr.toLowerCase();
+                  return newStr;
+                };
+
+                if (wordRegex.test(autoUpdatedName)) {
+                  autoUpdatedName = autoUpdatedName.replace(wordRegex, replaceFunc);
+                } else {
+                  const fallbackRegex = new RegExp(escapedOldVal, 'i');
+                  if (fallbackRegex.test(autoUpdatedName)) {
+                    autoUpdatedName = autoUpdatedName.replace(fallbackRegex, replaceFunc);
+                  }
+                }
+              }
+            });
+        }
+      }
+
       const sanitizedFormState = {
         ...formState,
-        name: formState.name || "",
+        name: autoUpdatedName,
+        color: typeof formState.color === "string" ? formState.color.toUpperCase() : formState.color,
+        rm_type: typeof formState.rm_type === "string" ? formState.rm_type.toUpperCase() : formState.rm_type,
+        rm_shape: typeof formState.rm_shape === "string" ? formState.rm_shape.toUpperCase() : formState.rm_shape,
         mrp: formState.mrp ?? 0,
         cop: formState.cop ?? 0,
         asp: formState.asp ?? 0,
@@ -1203,17 +1304,18 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       const parsedForm = productSchema.parse(sanitizedFormState);
 
       const adjustedForm = {
+        id: Number(id),
         ...parsedForm,
-        brand: String(parsedForm.brand),
-        category: String(parsedForm.category),
-        sub_category: String(parsedForm.sub_category),
-        rm_category_id: String(parsedForm.rm_category_id),
-        hsn: String(parsedForm.hsn),
-        classification: String(parsedForm.classification),
-        size: String(parsedForm.size),
-        status: String(parsedForm.status),
-        type: String(parsedForm.type),
-        priority: String(parsedForm.priority),
+        brand: parsedForm.brand ? String(parsedForm.brand) : null,
+        category: parsedForm.category ? String(parsedForm.category) : null,
+        sub_category: parsedForm.sub_category ? String(parsedForm.sub_category) : null,
+        rm_category_id: parsedForm.rm_category_id ? String(parsedForm.rm_category_id) : null,
+        hsn: parsedForm.hsn ? String(parsedForm.hsn) : null,
+        classification: parsedForm.classification ? String(parsedForm.classification) : null,
+        size: parsedForm.size ? String(parsedForm.size) : null,
+        status: parsedForm.status ? String(parsedForm.status) : null,
+        type: parsedForm.type ? String(parsedForm.type) : null,
+        priority: parsedForm.priority ? String(parsedForm.priority) : null,
         imageUrls: productImages,
         is_bundle: formState.is_bundle,
 
@@ -1236,9 +1338,19 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       await loadProductTags(id);
       await loadProductBombingData(id); // Reload BOM table
 
+      const newFormState = {
+        ...reloadedProduct,
+        rm_type: reloadedProduct.rawmaterial_type || null,
+        rm_shape: reloadedProduct.shape_design || null,
+        preferred_vendor_ids:
+          reloadedProduct.preferred_vendors?.map((vendor: any) => vendor.id) || [],
+        procurement_type_ids:
+          reloadedProduct.procurement_types?.map((type: any) => type.id) || [],
+      };
+
       // 🌟 FIX 1B: Use the fresh data to update both states 🌟
-      setProduct(reloadedProduct as any);
-      setFormState(reloadedProduct as any); // This contains the fresh, saved is_bundle status
+      setProduct(newFormState as any);
+      setFormState(newFormState as any); // This contains the fresh, saved is_bundle status
 
       setIsEditing(false);
       toast.success("Product and BOM saved successfully");
@@ -1373,46 +1485,56 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         <div className="flex flex-col lg:flex-row gap-6 px-6 pb-6">
           {/* Left Side: Product Details */}
           <div className="flex-1 space-y-4">
-            {formFieldConfigs?.map((field) => (
-              <div key={field.name} className="space-y-2">
-                <Label className="font-semibold">{field.label}:</Label>
-                {isEditing ? (
-                  // CHECK FOR SELECT TYPE HERE
-                  field.type === "select" ? (
-                    <Combobox
-                      options={(field as any).options.map((opt: string) => ({
-                        label: opt,
-                        value: opt,
-                      }))}
-                      value={formState?.[field.name as keyof ProductForm] || ""}
-                      onChange={(value) =>
-                        handleChange(field.name as keyof ProductForm, value)
-                      }
-                      placeholder={`Select ${field.label}`}
-                    />
+            {formFieldConfigs
+              ?.filter((field) => {
+                if (
+                  ["rm_type", "rm_shape", "rm_bin"].includes(field.name) &&
+                  formState.type !== "raw_material"
+                ) {
+                  return false;
+                }
+                return true;
+              })
+              .map((field) => (
+                <div key={field.name} className="space-y-2">
+                  <Label className="font-semibold">{field.label}:</Label>
+                  {isEditing ? (
+                    // CHECK FOR SELECT TYPE HERE
+                    field.type === "select" ? (
+                      <Combobox
+                        options={(field as any).options.map((opt: string) => ({
+                          label: opt,
+                          value: opt,
+                        }))}
+                        value={formState?.[field.name as keyof ProductForm] || ""}
+                        onChange={(value) =>
+                          handleChange(field.name as keyof ProductForm, value)
+                        }
+                        placeholder={`Select ${field.label}`}
+                      />
+                    ) : (
+                      <Input
+                        type={field.type}
+                        value={formState?.[field.name as keyof ProductForm] ?? ""}
+                        onChange={(e) =>
+                          handleChange(
+                            field.name as keyof ProductForm,
+                            field.type === "number"
+                              ? Number(e.target.value)
+                              : e.target.value,
+                          )
+                        }
+                      />
+                    )
                   ) : (
-                    <Input
-                      type={field.type}
-                      value={formState?.[field.name as keyof ProductForm] ?? ""}
-                      onChange={(e) =>
-                        handleChange(
-                          field.name as keyof ProductForm,
-                          field.type === "number"
-                            ? Number(e.target.value)
-                            : e.target.value,
-                        )
-                      }
-                    />
-                  )
-                ) : (
-                  <p className="text-muted-foreground">
-                    {product?.[field.name] !== "" && product?.[field.name] !== 0
-                      ? product?.[field.name]
-                      : "No data found"}
-                  </p>
-                )}
-              </div>
-            ))}
+                    <p className="text-muted-foreground">
+                      {product?.[field.name] !== "" && product?.[field.name] !== 0
+                        ? product?.[field.name]
+                        : "No data found"}
+                    </p>
+                  )}
+                </div>
+              ))}
             {product?.stock_updated_at && (
               <div className="space-y-2 pt-4 mt-4 border-t">
                 <Label className="font-semibold">Stock Levels Last Updated:</Label>
@@ -1538,25 +1660,25 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
               </div>
 
               <div className="space-y-2">
-  <Label className="font-semibold">HSN:</Label>
-  {isEditing ? (
-    <Combobox
-      options={hsnCodes?.map((hsn: any) => ({
-        label: `${hsn.code} - ${hsn.tax}%`,
-        value: String(hsn.id),
-      }))}
-      value={formState.hsn ? String(formState.hsn) : undefined}
-      onChange={(value) => handleChange("hsn", Number(value))}
-      placeholder="Select HSN code"
-    />
-  ) : (
-    <p className="text-muted-foreground">
-      {selectedHsn 
-        ? `${selectedHsn.code} - ${selectedHsn.tax}%` 
-        : "N/A"}
-    </p>
-  )}
-</div>
+                <Label className="font-semibold">HSN:</Label>
+                {isEditing ? (
+                  <Combobox
+                    options={hsnCodes?.map((hsn: any) => ({
+                      label: `${hsn.code} - ${hsn.tax}%`,
+                      value: String(hsn.id),
+                    }))}
+                    value={formState.hsn ? String(formState.hsn) : undefined}
+                    onChange={(value) => handleChange("hsn", Number(value))}
+                    placeholder="Select HSN code"
+                  />
+                ) : (
+                  <p className="text-muted-foreground">
+                    {selectedHsn
+                      ? `${selectedHsn.code} - ${selectedHsn.tax}%`
+                      : "N/A"}
+                  </p>
+                )}
+              </div>
 
               {/* Batch Quantity Field */}
               <div className="space-y-2">

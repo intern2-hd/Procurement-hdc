@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/dialog";
 import SkuQtyEditor from "./SkuQtyEditor";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { ExportOrderServices } from "@/middleware/services/project-house/ExportOrderServices";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 import { toast } from "sonner";
@@ -455,6 +456,10 @@ export default function SubProjectDetails({
     {},
   );
 
+  // ✅ Export Order Form Data state
+  const [exportOrderData, setExportOrderData] = useState<any>(null);
+  const [exportOrderLoading, setExportOrderLoading] = useState(false);
+
   const hasBlinkit =
     mainTicket.channel?.toLowerCase() === "blinkit" ||
     children.some((t) => t.channel?.toLowerCase() === "blinkit");
@@ -643,6 +648,21 @@ export default function SubProjectDetails({
   const getInventoryQty = (skuId: number): number => {
     return inventoryData.get(skuId) ?? 0;
   };
+
+  // ✅ Fetch export order form data when ticket is export-orders
+  useEffect(() => {
+    if (!hasExportsOrder || !mainTicket.project_id) return;
+    setExportOrderLoading(true);
+    ExportOrderServices.getExportOrderItems(mainTicket.project_id)
+      .then((res: any) => {
+        const data = res?.data || res;
+        setExportOrderData(data);
+      })
+      .catch((e: any) => {
+        console.error("Failed to load export order data", e);
+      })
+      .finally(() => setExportOrderLoading(false));
+  }, [hasExportsOrder, mainTicket.project_id]);
 
   return (
     <div className="p-6 space-y-8 bg-gray-50 dark:bg-gray-900 min-h-screen transition-colors duration-300">
@@ -1221,6 +1241,125 @@ export default function SubProjectDetails({
 
       {hasExportsOrder && (
         <div className="mt-10">
+          {/* ✅ Export Order Form Details Card */}
+          {exportOrderLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-orange-500"></div>
+            </div>
+          ) : exportOrderData && (exportOrderData.items?.length > 0 || exportOrderData.buyer_name) ? (
+            <Card className="shadow-lg border-l-4 border-l-orange-500 dark:bg-gray-800 rounded-2xl mb-6">
+              <CardHeader className="flex justify-between items-center">
+                <CardTitle className="text-xl text-orange-500 flex items-center gap-2">
+                  <Package className="h-5 w-5" />
+                  Export Order Details
+                </CardTitle>
+                {exportOrderData.external_order_number && (
+                  <Badge variant="outline" className="text-orange-600 border-orange-400">
+                    {exportOrderData.external_order_number}
+                  </Badge>
+                )}
+              </CardHeader>
+              <CardContent className="space-y-6">
+                {/* Customer / Address Info */}
+                {(exportOrderData.buyer_name || exportOrderData.bill_address) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="bg-gray-50 dark:bg-gray-900 rounded-xl p-4 border border-gray-100 dark:border-gray-700">
+                      <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Billing Details</h4>
+                      <div className="space-y-1 text-sm">
+                        {exportOrderData.buyer_name && <p className="font-semibold text-gray-900 dark:text-white">{exportOrderData.buyer_name}</p>}
+                        {exportOrderData.bill_address && <p className="text-gray-500">{exportOrderData.bill_address}</p>}
+                        {(exportOrderData.bill_city || exportOrderData.bill_state) && (
+                          <p className="text-gray-500">
+                            {[exportOrderData.bill_city, exportOrderData.bill_state, exportOrderData.bill_pincode].filter(Boolean).join(", ")}
+                          </p>
+                        )}
+                        {exportOrderData.bill_country && <p className="text-gray-500">{exportOrderData.bill_country}</p>}
+                        {exportOrderData.bill_phone && <p className="text-gray-400 text-xs">Phone: {exportOrderData.bill_phone}</p>}
+                        {exportOrderData.bill_email && <p className="text-gray-400 text-xs">Email: {exportOrderData.bill_email}</p>}
+                      </div>
+                    </div>
+                    <div className="bg-gray-50 dark:bg-gray-900 rounded-xl p-4 border border-gray-100 dark:border-gray-700">
+                      <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Shipping Details</h4>
+                      <div className="space-y-1 text-sm">
+                        {exportOrderData.ship_name && <p className="font-semibold text-gray-900 dark:text-white">{exportOrderData.ship_name}</p>}
+                        {exportOrderData.ship_address && <p className="text-gray-500">{exportOrderData.ship_address}</p>}
+                        {(exportOrderData.ship_city || exportOrderData.ship_state) && (
+                          <p className="text-gray-500">
+                            {[exportOrderData.ship_city, exportOrderData.ship_state].filter(Boolean).join(", ")}
+                          </p>
+                        )}
+                        {exportOrderData.ship_country && <p className="text-gray-500">{exportOrderData.ship_country}</p>}
+                        {exportOrderData.ship_phone && <p className="text-gray-400 text-xs">Phone: {exportOrderData.ship_phone}</p>}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* SKU Items Table */}
+                {exportOrderData.items?.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Order Items</h4>
+                    <div className="overflow-x-auto rounded-xl border dark:border-gray-700">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-orange-50 dark:bg-orange-900/20">
+                            <TableHead className="text-orange-700 dark:text-orange-300">SKU</TableHead>
+                            <TableHead className="text-orange-700 dark:text-orange-300">Product</TableHead>
+                            <TableHead className="text-center text-orange-700 dark:text-orange-300">Qty</TableHead>
+                            <TableHead className="text-right text-orange-700 dark:text-orange-300">Price ({exportOrderData.currency || "$"})</TableHead>
+                            <TableHead className="text-right text-orange-700 dark:text-orange-300">Amount</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {exportOrderData.items.map((item: any, idx: number) => (
+                            <TableRow key={idx} className="hover:bg-gray-50 dark:hover:bg-gray-800">
+                              <TableCell className="font-mono font-semibold text-sm">
+                                {item.sku_name || item.item_code || `SKU#${item.sku_id}`}
+                              </TableCell>
+                              <TableCell className="text-sm text-gray-500">{item.product_name || "—"}</TableCell>
+                              <TableCell className="text-center font-semibold">{item.qty}</TableCell>
+                              <TableCell className="text-right">{exportOrderData.currency || "$"}{(item.price || 0).toFixed(2)}</TableCell>
+                              <TableCell className="text-right font-bold">{exportOrderData.currency || "$"}{(item.amount || 0).toFixed(2)}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+
+                    {/* Summary */}
+                    <div className="mt-4 flex justify-end">
+                      <div className="bg-orange-50/50 dark:bg-orange-900/10 p-4 rounded-xl border border-orange-100 dark:border-orange-800 min-w-[280px]">
+                        <div className="flex justify-between text-xs text-gray-500 mb-1">
+                          <span>Items Subtotal:</span>
+                          <span className="font-semibold">
+                            {exportOrderData.currency || "$"}
+                            {exportOrderData.items.reduce((s: number, it: any) => s + (it.amount || 0), 0).toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-xs text-gray-500 mb-2">
+                          <span>Courier Charges:</span>
+                          <span className="font-semibold">
+                            {exportOrderData.currency || "$"}{(exportOrderData.courier_charges || 0).toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-sm font-black text-orange-700 dark:text-orange-400 border-t border-orange-100 dark:border-orange-800 pt-2">
+                          <span>GRAND TOTAL:</span>
+                          <span>
+                            {exportOrderData.currency || "$"}
+                            {(
+                              exportOrderData.items.reduce((s: number, it: any) => s + (it.amount || 0), 0) +
+                              (exportOrderData.courier_charges || 0)
+                            ).toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ) : null}
+
           <ExportsSection
             ticketId={mainTicket.project_id}
             allSkus={allSkus}

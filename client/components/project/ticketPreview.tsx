@@ -34,8 +34,10 @@ import {
 import { Button } from "@/components/ui/button";
 import SkuQtyEditor from "./SkuQtyEditor";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
+import ExportSkuPriceDialog from "./ExportSkuPriceDialog";
 import { Product, ProductsService, ProductCategoriesService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { ExportOrderServices } from "@/middleware/services/project-house/ExportOrderServices";
 import { toast } from "sonner";
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { set } from "date-fns";
@@ -195,6 +197,16 @@ export default function TicketPreview({
   );
 
   const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
+
+  // ✅ Export SKU Price Dialog state
+  const [exportPriceDialogOpen, setExportPriceDialogOpen] = useState(false);
+  const [exportPriceSkus, setExportPriceSkus] = useState<{ sku_id: number; qty: number }[]>([]);
+  const [exportPriceTicketId, setExportPriceTicketId] = useState<number | null>(null);
+  const [exportPriceCurrency, setExportPriceCurrency] = useState<string>("$");
+  const [existingExportItems, setExistingExportItems] = useState<{ sku_id: number; qty: number; price: number }[]>([]);
+  const [existingCourierCharges, setExistingCourierCharges] = useState<number>(0);
+  const [exportPriceLoading, setExportPriceLoading] = useState(false);
+
   const printableTypes = [
     "Inventory",
     "Pendency",
@@ -757,8 +769,33 @@ export default function TicketPreview({
         qty: s.qty || 0,
       }));
 
-      setEditingSkus(initialSkuData);
-      setSkuDialogOpen(true);
+      // ✅ If this is an Export-orders ticket, open price dialog directly
+      if (["Export-orders", "Amazon-Exports"].includes(ticket.channel || "")) {
+        setExportPriceSkus(initialSkuData);
+        setExportPriceTicketId(ticket.project_id);
+        setExportPriceCurrency(ticket.currency || "$");
+        setExportPriceLoading(true);
+        setExportPriceDialogOpen(true);
+
+        try {
+          const res = await ExportOrderServices.getExportOrderItems(ticket.project_id);
+          const data = res?.data || res;
+          setExistingExportItems(data?.items || []);
+          setExistingCourierCharges(data?.courier_charges || 0);
+          if (data?.currency) {
+            setExportPriceCurrency(data.currency);
+          }
+        } catch (e) {
+          console.error("Failed to fetch existing export items", e);
+          setExistingExportItems([]);
+          setExistingCourierCharges(0);
+        } finally {
+          setExportPriceLoading(false);
+        }
+      } else {
+        setEditingSkus(initialSkuData);
+        setSkuDialogOpen(true);
+      }
     } catch (error) {
       console.error("❌ Error fetching ticket details for SKUs:", error);
       alert(
@@ -786,6 +823,7 @@ export default function TicketPreview({
 
       toast.success(`SKUs updated`);
       setSkuDialogOpen(false);
+
       return true;
     } catch (error: any) {
       console.log("sku error ", error);
@@ -801,6 +839,37 @@ export default function TicketPreview({
       else {
         setSkuDialogError(backendData?.message || "Error saving SKUs");
       }
+      return false;
+    }
+  };
+
+  // ✅ Handler for saving export item prices + courier charges
+  const handleSaveExportPrices = async (
+    items: { sku_id: number; qty: number; price: number }[],
+    courierCharges: number
+  ) => {
+    if (!exportPriceTicketId) return false;
+    try {
+      // 1. Update the base SKUs for the ticket
+      const baseSkus = items.map((i) => ({ sku_id: i.sku_id, qty: i.qty }));
+      const skuRes = await TicketServices.updateTicketSkus(exportPriceTicketId, baseSkus);
+      const updatedSkus = skuRes.data?.data?.skus ?? baseSkus;
+
+      // 2. Update the export order file items
+      await ExportOrderServices.updateExportOrderItems(exportPriceTicketId, items, courierCharges);
+
+      // 3. Update UI
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === exportPriceTicketId ? { ...t, skus: updatedSkus } : t,
+        ),
+      );
+
+      toast.success("Export order items and prices saved!");
+      return true;
+    } catch (error: any) {
+      console.error("Failed to save export prices:", error);
+      toast.error(error?.message || "Failed to save export prices");
       return false;
     }
   };
@@ -1854,6 +1923,19 @@ export default function TicketPreview({
           initialValues={editingSkus}
           onSave={handleSaveSkus}
           errorMessage={skuDialogError} // ⬅ NEW PROP
+        />
+
+        {/* ✅ Export SKU Price Dialog — chains after SkuQtyEditor save */}
+        <ExportSkuPriceDialog
+          open={exportPriceDialogOpen}
+          onClose={() => setExportPriceDialogOpen(false)}
+          allSkus={allSkus}
+          skuItems={exportPriceSkus}
+          existingItems={existingExportItems}
+          existingCourierCharges={existingCourierCharges}
+          currency={exportPriceCurrency}
+          isLoading={exportPriceLoading}
+          onSave={handleSaveExportPrices}
         />
 
         {(() => {
