@@ -26,6 +26,11 @@ class PmnFile(db.Model):
     deadline = db.Column(db.DateTime(), default=helpers.get_ist_now,nullable=False)
     external_no = db.Column(db.String(100), nullable=True) # e.g. Customer Ref or Bill No
 
+    # Approval Fields
+    is_approved = db.Column(db.Boolean, default=False, nullable=True)
+    approved_at = db.Column(db.DateTime,default=helpers.get_ist_now, nullable=True)
+    approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+
     # Relationships
     # Note: changed backref to pmn_files to avoid conflict with Blinkit model
     ticket = db.relationship("Ticket", backref="pmn_files")
@@ -113,6 +118,7 @@ class PmnFileItem(db.Model):
     address = db.Column(db.Text, nullable=True)
     city = db.Column(db.String(200), nullable=True)
     state = db.Column(db.String(100), nullable=True)
+    
 
     # SKU / Product Logic
     sku = db.Column(db.String(100), nullable=True)         # Raw SKU string from Excel

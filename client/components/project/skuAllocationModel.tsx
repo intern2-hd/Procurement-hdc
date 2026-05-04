@@ -20,6 +20,8 @@ import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_pla
 import { useQuery } from "@tanstack/react-query";
 import { Label } from "recharts";
 
+
+
 // Interface definitions (assuming they are globally available or imported)
 interface AllocationSku {
     sku_id: number;
@@ -137,6 +139,8 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
     const [selectedPlanId, setSelectedPlanId] = useState<string>("");
     const [newPlanName, setNewPlanName] = useState("");
 
+    const [isSyncBarDismissed, setIsSyncBarDismissed] = useState(false);
+
     const toggleParent = (skuId: number) => {
         const next = new Set(expandedParents);
         if (next.has(skuId)) next.delete(skuId);
@@ -179,6 +183,9 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
 const [updateTick, setUpdateTick] = useState(0);
 
 const productionAllocations = useMemo(() => {
+
+    if (isSyncBarDismissed) return [];
+
     const list: { 
         sku_id: number; 
         qty: number; 
@@ -228,7 +235,7 @@ const productionAllocations = useMemo(() => {
         }
     });
     return list;
-}, [allocations, subTickets, data, bomMap, allSkus,updateTick]);
+}, [allocations, subTickets, data, bomMap, allSkus,updateTick,isSyncBarDismissed]);
 
 
 
@@ -585,18 +592,28 @@ const productionAllocations = useMemo(() => {
                     
                 </div>
 
-                {/* 🚀 FIXED ACTION BAR FOR PRODUCTION SYNC */}
-                {productionAllocations.length > 0 && (
-                    <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-[100] bg-slate-900 text-white px-10 py-5 rounded-3xl shadow-2xl flex items-center gap-8 border border-white/20">
-                        <div className="flex flex-col">
-                            <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Production Pipeline</span>
-                            <span className="text-sm font-bold">{productionAllocations.length} SKUs Identified</span>
-                        </div>
-                        <Button onClick={() => setIsSyncDialogOpen(true)} className="bg-indigo-600 hover:bg-indigo-500 rounded-xl px-6 h-12 font-black uppercase text-[10px] tracking-widest">
-                            Sync to Mfg Plan <Send className="ml-2 h-4 w-4" />
-                        </Button>
-                    </div>
-                )}
+               {/* 🚀 FIXED ACTION BAR FOR PRODUCTION SYNC */}
+{productionAllocations.length > 0 && (
+    <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-[100] bg-slate-900 text-white px-10 py-5 rounded-3xl shadow-2xl flex items-center gap-8 border border-white/20 animate-in fade-in slide-in-from-bottom-4 duration-300">
+        
+        {/* ❌ CLOSE BUTTON */}
+        <button 
+            onClick={() => setIsSyncBarDismissed(true)} 
+            className="absolute -top-2 -right-2 bg-slate-800 hover:bg-red-500 text-white rounded-full p-1.5 border border-white/10 shadow-lg transition-all hover:scale-110"
+        >
+            <X className="h-3 w-3" />
+        </button>
+
+        <div className="flex flex-col">
+            <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Production Pipeline</span>
+            <span className="text-sm font-bold">{productionAllocations.length} SKUs Identified</span>
+        </div>
+
+        <Button onClick={() => setIsSyncDialogOpen(true)} className="bg-indigo-600 hover:bg-indigo-500 rounded-xl px-6 h-12 font-black uppercase text-[10px] tracking-widest">
+            Sync to Mfg Plan <Send className="ml-2 h-4 w-4" />
+        </Button>
+    </div>
+)}
 
                 {/* 📋 SYNC DIALOG OVERLAY */}
                <Dialog open={isSyncDialogOpen} onOpenChange={setIsSyncDialogOpen}>

@@ -1,0 +1,379 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { 
+  Plus, Layers, Box, Edit3, X, 
+  PackagePlus, Loader2, ImageIcon, 
+  CheckCircle2, Save, Lock, AlertCircle
+} from 'lucide-react';
+import { ProductsService } from '@/middleware/services/product-master/ProductsService';
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { ManufacturingPlanService } from '@/middleware/services/mfg_plan/mfg_plan_services';
+import { toast } from "sonner";
+import { useRouter } from 'next/navigation';
+
+interface Props {
+  ticketLinkId: string;
+  mainSku: any;
+  scannedPool: any[];
+  bomTemplate: any[];
+}
+
+export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bomTemplate }: Props) {
+  const router = useRouter();
+
+  // --- 1. STATE MANAGEMENT ---
+  const [hierarchy, setHierarchy] = useState<any[]>([]); 
+  const [directMaterials, setDirectMaterials] = useState<any[]>([]); 
+  const [unallocated, setUnallocated] = useState<any[]>([]); 
+  
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // --- 2. INITIALIZATION & RECONCILIATION ---
+  useEffect(() => {
+    if (mainSku.is_approved) {
+      // STATE A: BOM IS APPROVED
+      // Map Level 2 WIPs from template
+      const wipNodes = bomTemplate.filter(item => item.level === 2).map(wip => ({
+        ...wip,
+        children: scannedPool.filter(s => s.parent_id === wip.component_id)
+      }));
+
+      // Map Level 1 Direct Materials from template
+      const direct = scannedPool.filter(s => s.parent_id === mainSku.id);
+
+      // Remaining items that Prahlad scanned but aren't in the official BOM
+      const templateIds = new Set(bomTemplate.map(t => t.component_id));
+      const extras = scannedPool.filter(s => !s.parent_id && !templateIds.has(s.component_id));
+
+      setHierarchy(wipNodes);
+      setDirectMaterials(direct);
+      setUnallocated(extras);
+    } else {
+      // STATE B: BOM NOT APPROVED
+      // Everything starts in Prahlad's pool
+      setHierarchy(bomTemplate.filter(item => item.level === 2).map(w => ({ ...w, children: [] })));
+      setUnallocated(scannedPool);
+      setDirectMaterials([]);
+    }
+  }, [scannedPool, bomTemplate, mainSku.id, mainSku.is_approved]);
+
+  // --- 3. SEARCH LOGIC ---
+  useEffect(() => {
+    const searchSubAssemblies = async () => {
+      if (searchQuery.trim().length > 1) {
+        setIsSearching(true);
+        try {
+          const response = await ProductsService.getAllProducts({ 
+            search: searchQuery,
+            type: 'semi_finished' 
+          });
+          const filtered = response.filter((p: any) => 
+            p.sku.toLowerCase().includes(searchQuery.toLowerCase()) && p.id !== mainSku.id
+          );
+          setSearchResults(filtered);
+        } catch (err) {
+          console.error("Search failed", err);
+        } finally {
+          setIsSearching(false);
+        }
+      } else {
+        setSearchResults([]);
+      }
+    };
+    const debounceId = setTimeout(searchSubAssemblies, 400);
+    return () => clearTimeout(debounceId);
+  }, [searchQuery, mainSku.id]);
+
+  // --- 4. BIFURCATION ACTIONS ---
+  const handleAllocate = (item: any, targetId: number) => {
+    const baseQty = item.actual_consumption || item.scanned_qty || 0;
+    const allocatedItem = { ...item, actual_consumption: baseQty };
+
+    setUnallocated(prev => prev.filter(i => i.line_id !== item.line_id));
+    if (targetId === mainSku.id) {
+      setDirectMaterials(prev => [...prev, allocatedItem]);
+    } else {
+      setHierarchy(prev => prev.map(node => {
+        if (node.component_id === targetId) {
+          return { ...node, children: [...(node.children || []), allocatedItem] };
+        }
+        return node;
+      }));
+    }
+  };
+
+  const handleDeallocate = (item: any, isDirect: boolean, parentId?: number) => {
+    if (isDirect) {
+      setDirectMaterials(prev => prev.filter(i => i.line_id !== item.line_id));
+    } else {
+      setHierarchy(prev => prev.map(node => {
+        if (node.component_id === parentId) {
+          return { ...node, children: (node.children || []).filter((c: any) => c.line_id !== item.line_id) };
+        }
+        return node;
+      }));
+    }
+    setUnallocated(prev => [...prev, item]);
+  };
+
+  const handleApproveBom = async () => {
+    setIsSubmitting(true);
+    try {
+      const payload = {
+        direct_materials: directMaterials.map(item => ({
+          line_id: item.line_id,
+          component_id: item.component_id,
+          qty_per_piece: (item.actual_consumption || item.scanned_qty) / (mainSku.batch_planned_qty || 1),
+          uom: item.uom
+        })),
+        hierarchy: hierarchy.map(wip => ({
+          component_id: wip.component_id,
+          sku: wip.sku,
+          qty_per_unit: wip.qty_per_unit || 1,
+          uom: wip.uom,
+          children: (wip.children || []).map((child: any) => ({
+            line_id: child.line_id,
+            component_id: child.component_id,
+            qty_per_piece: (child.actual_consumption || child.scanned_qty) / (mainSku.batch_planned_qty || 1),
+            uom: child.uom
+          }))
+        }))
+      };
+      await ManufacturingPlanService.approveBOMBifurcation(Number(ticketLinkId), payload);
+      toast.success("BOM Classification Saved!");
+      router.push('/worker-task-master/mfg_dashboard_sku');
+    } catch (error: any) {
+      toast.error(error?.body?.error || "Approval Failed");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+  
+
+  const [isTallySubmitting, setIsTallySubmitting] = useState(false);
+
+  const handleMarkTallyComplete = async () => {
+    setIsTallySubmitting(true);
+    try {
+      const response = await ManufacturingPlanService.approveTallyEntry(Number(ticketLinkId));
+      if (response) {
+        toast.success("Tally Entry Confirmed & Master Product Updated!");
+        router.push('/worker-task-master/mfg_dashboard_sku');
+      }
+    } catch (error: any) {
+        toast.error(error?.body?.error || "Failed to update Tally status");
+    } finally {
+        setIsTallySubmitting(false);
+    }
+  };
+
+  return (
+    <div className="p-6 flex flex-col gap-6 bg-[#f9fafb] min-h-screen">
+      
+      {/* HEADER */}
+      <header className="flex justify-between items-center bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-200">
+        <div className="flex items-center gap-6">
+          <div className="h-16 w-16 rounded-2xl overflow-hidden border bg-slate-50 flex-shrink-0 relative">
+            <img src={mainSku.image_url || undefined} alt="" className="h-full w-full object-cover" />
+            {mainSku.is_approved && (
+              <div className="absolute inset-0 bg-emerald-500/10 flex items-center justify-center">
+                <Lock size={20} className="text-emerald-600" />
+              </div>
+            )}
+          </div>
+          <div>
+            <div className="flex items-center gap-4">
+                <h1 className="text-2xl font-black text-slate-900 tracking-tight uppercase leading-none">
+                    {mainSku.sku} <span className="text-slate-400 font-medium text-lg">/ #{ticketLinkId}</span>
+                </h1>
+                {mainSku.is_approved && (
+                    <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 uppercase text-[10px] font-black px-3 py-1">Confirmed BOM</Badge>
+                )}
+            </div>
+            <p className="text-[11px] font-bold text-indigo-600 mt-2 uppercase tracking-widest">
+                Planned Qty: {mainSku.batch_planned_qty} {mainSku.uom}
+            </p>
+          </div>
+        </div>
+        <Button 
+          disabled={isSubmitting}
+          onClick={handleApproveBom}
+          className="bg-emerald-600 hover:bg-emerald-700 h-14 px-10 rounded-2xl font-black uppercase tracking-widest shadow-lg shadow-emerald-100 flex gap-2"
+        >
+          {isSubmitting ? <Loader2 className="animate-spin" /> : <Save size={20} />}
+          {isSubmitting ? "Processing..." : mainSku.is_approved ? "Update Bifurcation" : "Approve & Lock BOM"}
+        </Button>
+
+        {mainSku.is_approved && (
+          <Button 
+                    disabled={isTallySubmitting}
+                    onClick={handleMarkTallyComplete}
+                    className="bg-indigo-600 hover:bg-indigo-700 h-14 px-8 rounded-2xl font-black uppercase tracking-widest shadow-lg shadow-indigo-100 transition-all active:scale-95 flex gap-2"
+                >
+                    {isTallySubmitting ? <Loader2 className="animate-spin" /> : <Save size={18} />}
+                    {isTallySubmitting ? "Updating...": mainSku.is_apporved ? "Tally Bom Done": "Mark Tally Done"}
+          </Button>
+        )}
+      </header>
+
+      <main className="grid grid-cols-12 gap-8 h-[78vh]">
+        
+        {/* LEFT: POOL (PRAHLAD'S SIDE) */}
+        <section className="col-span-5 bg-slate-950 rounded-[2.5rem] p-8 shadow-2xl flex flex-col overflow-hidden border border-slate-800">
+          <div className="flex justify-between items-center mb-8">
+            <h3 className="text-[12px] font-black text-indigo-400 uppercase tracking-[0.2em]">Scanned Pool (Extras)</h3>
+            <Badge className="bg-indigo-600 text-white border-none">{unallocated.length} Items</Badge>
+          </div>
+          
+          <div className="flex-1 overflow-y-auto space-y-4 pr-2 custom-scrollbar">
+            {unallocated.map((item) => (
+              <div key={item.line_id} className="p-5 bg-slate-900 border border-slate-800 rounded-3xl flex flex-col gap-4 group">
+                <div className="flex gap-4">
+                  <div className="h-14 w-14 rounded-2xl bg-black border border-slate-800 overflow-hidden flex-shrink-0">
+                    <img src={item.image_url || undefined} alt="" className="h-full w-full object-cover opacity-80" />
+                  </div>
+                  <div>
+                    <p className="font-mono font-black text-white text-md tracking-tighter uppercase">{item.sku}</p>
+                    <p className="text-[14px] font-black text-indigo-400 mt-1">{item.scanned_qty} <span className="text-[10px] text-slate-500 uppercase">{item.uom}</span></p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 pt-2 border-t border-slate-800">
+                  <p className="text-[9px] font-black text-slate-600 uppercase tracking-widest ml-1">Assign to Target:</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button onClick={() => handleAllocate(item, mainSku.id)} className="flex-1 bg-slate-800 hover:bg-indigo-600 text-white text-[10px] font-black py-2 rounded-xl transition-colors border border-slate-700 uppercase">Main FG</button>
+                    {hierarchy.map(wip => (
+                      <button key={wip.component_id} onClick={() => handleAllocate(item, wip.component_id)} className="flex-1 bg-slate-800 hover:bg-emerald-600 text-white text-[10px] font-black py-2 rounded-xl transition-colors border border-slate-700 truncate px-2 uppercase">{wip.sku}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* RIGHT: STRUCTURE (MASTER BIFURCATION) */}
+        <section className="col-span-7 bg-white border border-slate-200 rounded-[2.5rem] p-8 shadow-sm flex flex-col overflow-hidden">
+          <div className="flex justify-between items-center mb-8">
+            <h3 className="text-[12px] font-black text-slate-400 uppercase tracking-[0.2em]">Target Structure</h3>
+            
+            <div className="relative w-80">
+                <PackagePlus className="absolute left-4 top-3.5 text-slate-400" size={18} />
+                <Input className="pl-12 h-12 rounded-2xl bg-slate-50 border-slate-200" placeholder="Add Sub-Assembly..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+                {isSearching && <Loader2 className="absolute right-4 top-3.5 animate-spin text-indigo-500" size={18} />}
+                {searchResults.length > 0 && (
+                    <div className="absolute z-50 w-full mt-3 bg-white border border-slate-100 rounded-3xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
+                        {searchResults.map(res => (
+                            <div key={res.id} className="p-4 hover:bg-indigo-50 cursor-pointer flex items-center gap-4 border-b last:border-0" onClick={() => {
+                                setHierarchy([...hierarchy, { component_id: res.id, sku: res.sku, image_url: res.image_url, qty_per_unit: 1, uom: res.unit_of_measure, level: 2, children: [] }]);
+                                setSearchQuery("");
+                                setSearchResults([]);
+                            }}>
+                                <div className="h-10 w-10 rounded-xl bg-slate-100 border"><img src={res.image_url || undefined} className="h-full w-full object-cover rounded-lg" /></div>
+                                <span className="font-black text-sm text-slate-800 uppercase">{res.sku}</span>
+                                <Plus size={16} className="ml-auto text-indigo-500" />
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pr-4 space-y-6 custom-scrollbar">
+            
+            {/* LEVEL 1: DIRECT TO MAIN */}
+            <div className="bg-indigo-50/30 border border-indigo-100 rounded-[2rem] p-6">
+                <h4 className="font-black text-indigo-900 text-[10px] uppercase tracking-widest mb-4 flex items-center gap-2"><Box size={14}/> Components in {mainSku.sku}</h4>
+                <div className="grid gap-2">
+                    {directMaterials.map((item) => (
+                        <StructureRow 
+                          key={item.line_id} 
+                          item={item} 
+                          isLocked={mainSku.is_approved}
+                          onRemove={() => handleDeallocate(item, true)} 
+                          onEdit={(val) => setDirectMaterials(prev => prev.map(m => m.line_id === item.line_id ? { ...m, actual_consumption: parseFloat(val) } : m))} 
+                        />
+                    ))}
+                </div>
+            </div>
+
+            {/* LEVEL 2: WIP SUB-ASSEMBLIES */}
+            {hierarchy.map((node) => (
+              <div key={node.component_id} className="border border-slate-100 rounded-[2rem] overflow-hidden bg-white shadow-sm hover:border-emerald-200 transition-all">
+                <div className="p-5 bg-slate-50/50 border-b border-slate-100 flex justify-between items-center">
+                    <div className="flex items-center gap-4">
+                        <div className="h-12 w-12 rounded-xl bg-white border overflow-hidden">
+                          <img src={node.image_url || undefined} className="h-full w-full object-cover" />
+                        </div>
+                        <div>
+                            <p className="font-black text-slate-800 text-md uppercase leading-none tracking-tight">{node.sku}</p>
+                            <span className="text-[9px] font-black text-emerald-600 uppercase mt-1 italic tracking-widest">WIP Sub-Assembly</span>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-4">
+                        <div className="flex items-center gap-2 bg-white px-3 py-1 rounded-full border border-slate-200">
+                           <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">Usage:</span>
+                           <input type="number" className="w-12 text-[12px] font-black text-emerald-600 outline-none" value={node.qty_per_piece
+} onChange={(e) => {
+                               const val = e.target.value;
+                               setHierarchy(prev => prev.map(h => h.component_id === node.component_id ? {...h, qty_per_unit: parseFloat(val) || 0} : h));
+                           }} />
+                        </div>
+                        <Button variant="ghost" size="icon" className="text-slate-300 hover:text-rose-500 rounded-full" onClick={() => setHierarchy(hierarchy.filter(h => h.component_id !== node.component_id))}><X size={16} /></Button>
+                    </div>
+                </div>
+                <div className="p-5 grid gap-2 bg-white">
+                    {(node.children || []).map((child: any) => (
+                         <StructureRow 
+                           key={child.line_id || child.component_id} 
+                           item={child} 
+                           isLocked={mainSku.is_approved}
+                           onRemove={() => handleDeallocate(child, false, node.component_id)} 
+                           onEdit={(val) => setHierarchy(prev => prev.map(h => h.component_id === node.component_id ? { ...h, children: h.children.map((c: any) => c.line_id === child.line_id ? { ...c, actual_consumption: parseFloat(val) } : c) } : h))} 
+                         />
+                    ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function StructureRow({ item, isLocked, onRemove, onEdit }: { item: any, isLocked: boolean, onRemove: () => void, onEdit: (v: string) => void }) {
+    return (
+        <div className="flex items-center justify-between p-4 bg-white border border-slate-100 rounded-2xl shadow-sm hover:shadow-md transition-all group/row animate-in fade-in slide-in-from-left-2">
+            <div className="flex items-center gap-4">
+                <div className="h-10 w-10 rounded-xl overflow-hidden border bg-slate-50 p-0.5 flex-shrink-0">
+                    <img src={item.image_url || undefined} className="h-full w-full object-cover" />
+                </div>
+                <div>
+                    <span className="text-[13px] font-black text-slate-800 uppercase tracking-tight leading-none">{item.sku}</span>
+                    {isLocked && <p className="text-[9px] font-bold text-slate-400 uppercase mt-1">Standard: {item.qty_per_piece || item.qty_per_unit} {item.uom}</p>}
+                </div>
+            </div>
+            
+            <div className="flex items-center gap-4">
+                <div className="flex items-center bg-slate-50 rounded-xl px-3 py-1 border focus-within:border-indigo-400 transition-all">
+                    <Edit3 size={12} className="text-slate-300 mr-2" />
+                    <input 
+                      type="number" 
+                      className="w-16 bg-transparent h-8 text-[13px] font-black text-slate-700 outline-none" 
+                      value={item.actual_consumption ?? item.scanned_qty} 
+                      onChange={(e) => onEdit(e.target.value)} 
+                    />
+                    <span className="text-[9px] font-bold text-slate-400 uppercase ml-1">{item.uom || 'PCS'}</span>
+                </div>
+                <Button onClick={onRemove} variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-rose-500 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"><X size={16} /></Button>
+            </div>
+        </div>
+    );
+}

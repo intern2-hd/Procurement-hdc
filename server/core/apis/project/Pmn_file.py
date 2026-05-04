@@ -159,6 +159,7 @@ def upload_pmn_file(user_id, user_role, ticket_id):
                 address=row.get("address"),
                 state=row.get("state"),
                 city=row.get("city"),
+                pincode=row.get("pincode"),
                 phone_no=row.get("phone_no"),
                 sku=product.sku,
                 sku_id=product.id,
@@ -219,35 +220,32 @@ def upload_pmn_file(user_id, user_role, ticket_id):
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_pmn_file_details(user_id, user_role, ticket_id):
     try:
-        # 1. Fetch the Ticket to ensure it exists
         ticket = Ticket.query.get(ticket_id)
         if not ticket:
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
-        # 2. Fetch the most recent PMN generation record for this ticket
         pmn_file = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
-
-        # 3. Fetch all Attachments (Images & Voice) — New Addition
         attachments = TicketAttachment.query.filter_by(ticket_id=ticket_id).all()
 
-        # 4. Prepare Response Data
         response_data = {
             "file_info": {
+                "id": pmn_file.id if pmn_file else None, # Added ID for frontend use
                 "external_no": pmn_file.external_no if pmn_file else "Not Generated",
                 "generated_excel_url": pmn_file.generated_excel_url if pmn_file else None,
-                "generated_excel_filename": pmn_file.generated_excel_filename if pmn_file else None
+                "generated_excel_filename": pmn_file.generated_excel_filename if pmn_file else None,
+                "is_approved": pmn_file.is_approved if pmn_file else False, # Added Approval Flag
+                "approved_at": pmn_file.approved_at.isoformat() if pmn_file and pmn_file.approved_at else None,
+                "approved_by": pmn_file.approved_by if pmn_file else None
             },
-            # Map attachments for your frontend PMN section
             "attachments": [
                 {
                     "id": att.id,
                     "file_url": att.file_url,
                     "file_name": att.file_name,
-                    "attachment_type": att.file_type, # Expects 'image' or 'voice_message'
+                    "attachment_type": att.file_type,
                     "uploaded_at": att.uploaded_at.isoformat() if att.uploaded_at else None
                 } for att in attachments
             ],
-            # Adding customer info since you added these fields to the PMN UI section
             "customer_info": {
                 "name": ticket.customer_name,
                 "phone": ticket.customer_phone,
@@ -261,7 +259,6 @@ def get_pmn_file_details(user_id, user_role, ticket_id):
         return APIResponse.respond(response_data, 200)
 
     except Exception as e:
-        # Log the error for debugging
         print(f"Error in get_pmn_file_details: {e}")
         return HDCoError.server_error(rollback_db=True, error=e)
 
@@ -278,23 +275,21 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
 
+        pmn_file = PmnFile.query.filter_by(ticket_id=ticket.project_id).order_by(PmnFile.id.desc()).first()
+        
+        if not pmn_file:
+            return APIResponse.respond({"message": "PMN Record not found. Please approve the report first."}, 400)
+        
+        if not pmn_file.is_approved:
+            return APIResponse.respond({"message": "This report has not been approved yet."}, 403)
+
         ticket_skus = TicketSku.query.filter_by(ticket_id=ticket_id).all()
         if not ticket_skus:
-            return APIResponse.respond({"message": "No SKUs found for this ticket"}, 400)    
+            return APIResponse.respond({"message": "No SKUs found for this ticket"}, 400)
 
         # 2. Create the PmnFile record "On the Fly" to get an External No
         # This acts as our 'Header' for the Excel generation
-        new_pmn_file = PmnFile(
-            ticket_id=ticket.project_id,
-            file_path="GENERATED_FROM_TICKET", # Placeholder
-            original_filename=f"Ticket_{ticket.project_id}_Export.xlsx",
-            uploaded_by=user_id,
-            external_no=PmnFile.generate_next_external_no(), # Your existing logic runs here
-            remarks=ticket.remarks
-        )
-        db.session.add(new_pmn_file)
-        db.session.flush() # Flush to get the new_pmn_file.id
-
+       
         # 2. Excel Setup
         wb = Workbook()
         ws = wb.active
@@ -338,8 +333,22 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
             # ts.sku is the relationship to the Product model
             product = ts.sku
 
+            # Determine row-specific address details
+            item_city = ticket.shipped_to_city or ""
+            item_state_name = state_name or ""
+            item_pincode = ticket.customer_pincode or ""
+            
+            pmn_item = PmnFileItem.query.filter_by(file_id=pmn_file.id, sku_id=ts.sku_id).first()
+            if pmn_item:
+                if pmn_item.city:
+                    item_city = pmn_item.city
+                if pmn_item.state:
+                    item_state_name = pmn_item.state
+                if pmn_item.pincode:
+                    item_pincode = pmn_item.pincode
+
             ws.append([
-                new_pmn_file.external_no or "",           # External Order Number
+                pmn_file.external_no or "",           # External Order Number
                 "Prepaid",                                 # Order Type
                 "HAIR",                                    # Order Owner
                 "INR",                                     # Order Currency
@@ -353,13 +362,13 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
                 ticket.customer_phone or "7299032443",                                # Ship Phone1
                 "mitva.shah@hairdramacompany.com",                                        # Ship Email1
                 "India",                                   # Ship Country
-                state_name or "",                 # Ship State
-                ticket.shipped_to_city or "",                  # Ship City
-                ticket.customer_pincode or "",                               # Ship Pincode
-                "YES", "", "", "", "",                      # Bill related and empty fields
-                "", "", "", "", "", "", "", "", "", "", "",
-                 "","","","",""
-                "Confirmed",                               # Status
+                item_state_name,                 # Ship State
+                item_city,                  # Ship City
+                item_pincode,                               # Ship Pincode
+                "YES", "", "", "", "",
+                "", "", item_state_name, item_city, "", "",
+                "", "", "", "", "", "", "", "", "",
+                "Confirmed",
                 order_date,                                # Order Date
                 product.sku if product else "N/A",                                       # SKU
                 "",                                        # Alternate SKU Code
@@ -376,7 +385,8 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
         # 4. Save and Upload
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
-        excel_name = f"PMN_T{ticket.project_id}_{new_pmn_file.id}.xlsx"
+        # Unique filename using existing PmnFile ID
+        excel_name = f"PMN_T{ticket.project_id}_F{pmn_file.id}.xlsx"
         excel_path = os.path.join(temp_dir, excel_name)
         wb.save(excel_path)
 
@@ -386,29 +396,39 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
         item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
         excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
         
-        # 5. Cleanup and DB Update
+        # 6. Cleanup and Update the EXISTING pmn_file record
         os.remove(excel_path)
-        new_pmn_file.generated_excel_url = excel_url
-        new_pmn_file.generated_excel_filename = excel_name
+        pmn_file.generated_excel_url = excel_url
+        pmn_file.generated_excel_filename = excel_name
+        pmn_file.file_path = f"onedrive://{item_id}" # Update placeholder to real path
+        
+        # 6.5. Update sub-tickets mapped via parent_id to Completed
+        db.session.query(Ticket).filter(Ticket.parent_id == ticket.project_id).update(
+            {"status": "Completed", "state": "completed"}, 
+            synchronize_session=False
+        )
+        
         db.session.commit()
 
+        # 7. Mail Notification
         try:
             trigger_pmn_upload_mail(
                 ticket_id=ticket_id,
                 project_name=ticket.project_name,
                 remarks=ticket.remarks,
                 recipient_emails=["banshi.makadiya@hairdramacompany.com", "sabina.shaikh@hairdramacompany.com","kusum.chauhan@hairdramacompany.com","nagji@hairdramacompany.com"]
-                # recipient_emails=["modiutsav2003@gmail.com","utsavmodi281@gmail.com"]
             )
         except Exception as mail_err:
             print(f"Mail failed: {mail_err}")
 
         return APIResponse.respond({
             "message": "PMN Excel generated successfully",
-            "excel_url": excel_url
+            "excel_url": excel_url,
+            "external_no": pmn_file.external_no
         }, 200)
 
     except Exception as e:
+        print(f"Error in generate_pmn_excel: {e}")
         return HDCoError.server_error(rollback_db=True, error=e)
     
 
@@ -428,11 +448,11 @@ def generate_customization_excel(user_id, user_role, ticket_id):
 
         is_offline_order = channel == "Offline-Order"
         is_promotional = channel == "Promotional"
-    
 
-        # Ensure we only process customization tickets if needed
-        # if ticket.ticket_type != "Customization":
-        #     return APIResponse.respond({"message": "This ticket is not a customization type"}, 400)
+        # Approval Gate: Check if ticket has been approved before allowing Excel generation
+        existing_pmn = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
+        if not existing_pmn or not existing_pmn.is_approved:
+            return APIResponse.respond({"message": "This ticket has not been approved yet. Please get approval before generating Excel."}, 403)
 
         # Fetch SKUs associated via TicketSku
         ticket_skus = TicketSku.query.filter_by(ticket_id=ticket_id).all()
@@ -450,7 +470,10 @@ def generate_customization_excel(user_id, user_role, ticket_id):
     if is_offline_order
     else PmnFile.generate_next_external_no()
 ), 
-            remarks=ticket.remarks
+            remarks=ticket.remarks,
+            is_approved=True,
+            approved_by=existing_pmn.approved_by,
+            approved_at=existing_pmn.approved_at
         )
         db.session.add(new_file_record)
         db.session.flush() 
@@ -524,9 +547,9 @@ def generate_customization_excel(user_id, user_role, ticket_id):
                 state_name or "",                            
                 ticket.shipped_to_city or "",                
                 ticket.customer_pincode or "",               
-                "YES", "", "", "", "",                       
-                "", "", "", "", "", "", "", "", "", "", "",
-                "", "", "", "", ""
+                "YES", "", "", "", "",
+                "", "", state_name or "", ticket.shipped_to_city or "", "", "",
+                "", "", "", "", "", "", "", "", "",
                 "Confirmed",                                 
                 order_date,                                  
                 product.sku if product else "N/A",           
@@ -558,6 +581,15 @@ def generate_customization_excel(user_id, user_role, ticket_id):
         os.remove(excel_path)
         new_file_record.generated_excel_url = excel_url
         new_file_record.generated_excel_filename = excel_name
+
+        # 6.5. Update all sub-tickets of this ticket to Completed
+        print(f"[DEBUG] Updating sub-tickets where parent_id = {ticket.project_id}")
+        updated_count = db.session.query(Ticket).filter(Ticket.parent_id == ticket.project_id).update(
+            {"status": "Completed", "state": "completed"}, 
+            synchronize_session=False
+        )
+        print(f"[DEBUG] Sub-tickets updated: {updated_count}")
+
         db.session.commit()
 
         # 7. Trigger Customization Specific Email
@@ -594,9 +626,13 @@ def get_customization_details(user_id, user_role, ticket_id):
         # 4. Prepare Response
         response_data = {
             "file_info": {
+                "id": pmn_file.id if pmn_file else None,
                 "external_no": pmn_file.external_no if pmn_file else "Not Generated",
                 "generated_excel_url": pmn_file.generated_excel_url if pmn_file else None,
-                "generated_excel_filename": pmn_file.generated_excel_filename if pmn_file else None
+                "generated_excel_filename": pmn_file.generated_excel_filename if pmn_file else None,
+                "is_approved": pmn_file.is_approved if pmn_file else False,
+                "approved_at": pmn_file.approved_at.isoformat() if pmn_file and pmn_file.approved_at else None,
+                "approved_by": pmn_file.approved_by if pmn_file else None
             },
             # Map attachments to the format your CustomizationSection.tsx expects
             "attachments": [
@@ -685,6 +721,60 @@ def bulk_update_cogs(user_id, user_role):
     finally:
         if os.path.exists(temp_path):
             os.remove(temp_path)
+
+
+
+@Pmn_file_processing_resources.route("/approve-by-ticket/<int:ticket_id>", methods=["POST"])
+@check_jwt
+def approve_pmn_by_ticket(user_id, user_role, ticket_id):
+    try:
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        # Check Authorization: Only Admin/Owner or Ticket Creator
+        if not (user_role in [1, 2] or ticket.created_by == user_id):
+            return APIResponse.respond({"message": "Unauthorized: Only Admin or Ticket Owner can approve."}, 403)
+
+        # Look for existing records and approve ALL of them
+        existing_count = PmnFile.query.filter_by(ticket_id=ticket_id).count()
+        
+        if existing_count == 0:
+            pmn_file = PmnFile(
+                ticket_id=ticket_id,
+                uploaded_by=user_id,
+                file_path="draft",
+                is_approved=True,
+                approved_by=user_id,
+                approved_at=helpers.get_ist_now()
+            )
+            db.session.add(pmn_file)
+        else:
+            # Bulk-update ALL PmnFile records for this ticket
+            PmnFile.query.filter_by(ticket_id=ticket_id).update({
+                "is_approved": True,
+                "approved_by": user_id,
+                "approved_at": helpers.get_ist_now()
+            }, synchronize_session=False)
+
+        db.session.commit()
+
+        # Fetch the latest record to return in the response
+        pmn_file = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
+
+        return APIResponse.respond({
+            "message": "Approved successfully",
+            "file_info": {
+                "id": pmn_file.id,
+                "is_approved": True,
+                "external_no": pmn_file.external_no or "Pending Generation"
+            }
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
 
 
 

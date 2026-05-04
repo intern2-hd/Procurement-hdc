@@ -38,6 +38,8 @@ export type TicketBifurcation = {
   completion_date?: string;
   status_remarks?: string;
   assigned_department?: string;
+  channel?: string;
+  currency?: string;
   sub_ticket_count: number;
   tally_voucher_no?: string | null;
   revised_deadline?: string | null;

@@ -84,6 +84,16 @@ def create(user_id, user_role):
             min_batch_qty=payload.get("min_batch_qty", 1)
         )
 
+        # Map frontend field names to DB column names
+        field_alias_map = {
+            "rm_type": "rawmaterial_type",
+            "rm_shape": "shape_design",
+        }
+
+        for frontend_key, db_key in field_alias_map.items():
+            if frontend_key in payload:
+                payload[db_key] = payload.pop(frontend_key)
+
         # Dynamically set all other allowed fields from payload
         for key, value in payload.items():
             if key in model_fields and hasattr(product, key):
@@ -177,6 +187,16 @@ def edit(user_id, user_role):
     payload.pop("id", None)
     payload["updated_by"] = user_id
 
+    # Map frontend field names to DB column names
+    field_alias_map = {
+        "rm_type": "rawmaterial_type",
+        "rm_shape": "shape_design",
+    }
+
+    for frontend_key, db_key in field_alias_map.items():
+        if frontend_key in payload:
+            payload[db_key] = payload.pop(frontend_key)
+
     # --- Step 1: Filter out only column fields ---
     column_keys = {col.name for col in Product.__table__.columns}
     column_data = {k: v for k, v in payload.items() if k in column_keys}
@@ -187,27 +207,29 @@ def edit(user_id, user_role):
             column_data[key] = None
         elif column_data[key] == "":
             column_data[key] = None
+
     # --- NEW: Ensure min_batch_qty is never null/zero ---
     if "min_batch_qty" in column_data:
         val = column_data["min_batch_qty"]
         if val is None or (isinstance(val, (int, float)) and val <= 0):
             column_data["min_batch_qty"] = 1
+
     try:
         # --- Step 2: Update basic fields using ORM ---
         for key, value in column_data.items():
             setattr(product, key, value)
+
         is_bundle_intended = column_data.get("is_bundle", product.is_bundle)
         if is_bundle_intended:
             # We assume ProductBombing.has_components is available for efficiency
             if not ProductBombing.has_components(product.id):
-                db.session.rollback()  # Rollback the product update before error
+                db.session.rollback()
                 return APIResponse.respond(
                     {
                         "message": "Bundle product must have at least one component (BOM entry)."
                     },
                     400,
                 )
-                pass
 
             # Check 2: Finished Goods Type (All components must be Finished Goods)
             component_skus = ProductBombing.get_component_skus(product.id)
@@ -221,7 +243,7 @@ def edit(user_id, user_role):
                     TypeEnum.packaging.value,
                 ]
                 if product_type.value not in allowed_types:
-                    db.session.rollback()  # Rollback the product update before error
+                    db.session.rollback()
                     return APIResponse.respond(
                         {
                             "message": f"Component SKU '{sku}' is a '{product_type.value}' product. Bundles can only contain Finished Goods or Packaging."
@@ -231,6 +253,7 @@ def edit(user_id, user_role):
 
         # --- Step 3: Handle relationships separately ---
         new_links = []
+
         # Fabrics (many-to-many via association table)
         if "fabricIds" in payload:
             from core.models.product.fabric import Fabric
@@ -243,6 +266,7 @@ def edit(user_id, user_role):
 
             tags = Tag.query.filter(Tag.id.in_(payload["tagIds"])).all()
             product.tag_links = [ProductTag(tag=t) for t in tags]
+
         if "preferred_vendor_ids" in payload:
             from core.models.user.user import User
 
@@ -251,14 +275,11 @@ def edit(user_id, user_role):
             ProductPreferredVendor.query.filter_by(product_id=product.id).delete()
             new_links = []
             if new_vendor_ids:
-                # This query validates that all vendor IDs actually exist
                 vendors = User.query.filter(User.id.in_(new_vendor_ids)).all()
-
-                # Create the new association objects and add them to the session
-                # We set both `product` and `vendor` manually.
                 new_links = [
                     ProductPreferredVendor(product=product, vendor=v) for v in vendors
                 ]
+
         db.session.add_all(new_links)
 
         if "procurement_type_ids" in payload:
@@ -266,27 +287,20 @@ def edit(user_id, user_role):
 
             new_procurement_type_ids = payload["procurement_type_ids"]
 
-            # --- THE FIX ---
-            # 1. Delete all existing procurement links for this product
             ProductProcurementType.query.filter_by(product_id=product.id).delete()
 
-            # 2. Create and add the new links
             new_procurement_links = []
             if new_procurement_type_ids:
-                # 3. Get the ProcurementType objects to link
                 procurement_types = ProcurementType.query.filter(
                     ProcurementType.id.in_(new_procurement_type_ids)
                 ).all()
 
-                # 4. Create the new association objects
                 new_procurement_links = [
                     ProductProcurementType(product=product, procurement_type=pt)
                     for pt in procurement_types
                 ]
 
-            # 5. Add them all to the session
             db.session.add_all(new_procurement_links)
-            # --- END OF FIX ---
 
         db.session.commit()
         cache.clear()
@@ -294,7 +308,6 @@ def edit(user_id, user_role):
 
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
-
 
 @product_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
@@ -367,7 +380,7 @@ def list_all_products(user_id, user_role):
 
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
 @check_jwt
-@cache.cached(timeout=900, key_prefix="products",query_string=True)
+@cache.cached(timeout=900, key_prefix="products", query_string=True)
 def list_products(user_id, user_role):
     """List all products with optional search and pagination."""
     try:

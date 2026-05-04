@@ -34,8 +34,10 @@ import {
 import { Button } from "@/components/ui/button";
 import SkuQtyEditor from "./SkuQtyEditor";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
+import ExportSkuPriceDialog from "./ExportSkuPriceDialog";
 import { Product, ProductsService, ProductCategoriesService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { ExportOrderServices } from "@/middleware/services/project-house/ExportOrderServices";
 import { toast } from "sonner";
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { set } from "date-fns";
@@ -43,6 +45,7 @@ import StatusDialog from "./statusDialog";
 import { formatDateGlobal } from "../ui/GlobalDateFormat";
 
 import { OpenAPI } from "@/middleware/core/OpenAPI";
+import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 
 interface SkuQty {
   sku_id: number;
@@ -126,6 +129,78 @@ export default function TicketPreview({
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
 
+  // mfg plan states and all ../
+
+  const [mode, setMode] = useState("existing"); // "existing" | "new"
+  const [plans, setPlans] = useState([]);
+  const [selectedPlanId, setSelectedPlanId] = useState(null);
+
+  const [newPlanName, setNewPlanName] = useState("");
+
+
+  useEffect(() => {
+  if (skuViewDialogOpen) {
+    ManufacturingPlanService.listOpenPlans().then(setPlans);
+  }
+}, [skuViewDialogOpen]);
+
+
+
+const buildItemsPayload = () => {
+  return viewSkus.map((s) => ({
+    sku_id: s.sku_id,
+    qty: s.qty,
+    ticket_id: viewTicketId, // IMPORTANT (your backend supports this)
+  }));
+};
+
+
+
+const handleSkuSync = async () => {
+  if (!selectedPlanId && !newPlanName) {
+    return toast.error("Please select a plan or enter a name");
+  }
+
+  setIsSubmitting(true);
+
+  try {
+    const payload = {
+      plan_name: newPlanName,
+      plan_month: new Date().getMonth() + 1,
+      plan_year: new Date().getFullYear(),
+      items: viewSkus.map((s) => ({
+        sku_id: s.sku_id,
+        qty: s.qty,
+        ticket_id: viewTicketId, // ✅ IMPORTANT
+        remark: `Synced from Ticket #${viewTicketId}`,
+      })),
+    };
+
+    if (!selectedPlanId) {
+      // ✅ Create new plan
+      await ManufacturingPlanService.createPlan(payload);
+    } else {
+      // ✅ Add to existing plan
+      await ManufacturingPlanService.updatePlanItems(
+        Number(selectedPlanId),
+        payload
+      );
+    }
+
+    toast.success("SKUs successfully synced to plan");
+    setSkuViewDialogOpen(false);
+
+  } catch (e) {
+    console.error("Sync Error:", e);
+    toast.error("Sync failed");
+  } finally {
+    setIsSubmitting(false);
+  }
+};
+
+
+
+
   const [activeFilter, setActiveFilter] = useState<
     | "bulk"
     | "closed"
@@ -195,6 +270,16 @@ export default function TicketPreview({
   );
 
   const [skuDialogError, setSkuDialogError] = useState<string | null>(null);
+
+  // ✅ Export SKU Price Dialog state
+  const [exportPriceDialogOpen, setExportPriceDialogOpen] = useState(false);
+  const [exportPriceSkus, setExportPriceSkus] = useState<{ sku_id: number; qty: number }[]>([]);
+  const [exportPriceTicketId, setExportPriceTicketId] = useState<number | null>(null);
+  const [exportPriceCurrency, setExportPriceCurrency] = useState<string>("$");
+  const [existingExportItems, setExistingExportItems] = useState<{ sku_id: number; qty: number; price: number }[]>([]);
+  const [existingCourierCharges, setExistingCourierCharges] = useState<number>(0);
+  const [exportPriceLoading, setExportPriceLoading] = useState(false);
+
   const printableTypes = [
     "Inventory",
     "Pendency",
@@ -757,8 +842,33 @@ export default function TicketPreview({
         qty: s.qty || 0,
       }));
 
-      setEditingSkus(initialSkuData);
-      setSkuDialogOpen(true);
+      // ✅ If this is an Export-orders ticket, open price dialog directly
+      if (["Export-orders", "Amazon-Exports"].includes(ticket.channel || "")) {
+        setExportPriceSkus(initialSkuData);
+        setExportPriceTicketId(ticket.project_id);
+        setExportPriceCurrency(ticket.currency || "$");
+        setExportPriceLoading(true);
+        setExportPriceDialogOpen(true);
+
+        try {
+          const res = await ExportOrderServices.getExportOrderItems(ticket.project_id);
+          const data = res?.data || res;
+          setExistingExportItems(data?.items || []);
+          setExistingCourierCharges(data?.courier_charges || 0);
+          if (data?.currency) {
+            setExportPriceCurrency(data.currency);
+          }
+        } catch (e) {
+          console.error("Failed to fetch existing export items", e);
+          setExistingExportItems([]);
+          setExistingCourierCharges(0);
+        } finally {
+          setExportPriceLoading(false);
+        }
+      } else {
+        setEditingSkus(initialSkuData);
+        setSkuDialogOpen(true);
+      }
     } catch (error) {
       console.error("❌ Error fetching ticket details for SKUs:", error);
       alert(
@@ -786,6 +896,7 @@ export default function TicketPreview({
 
       toast.success(`SKUs updated`);
       setSkuDialogOpen(false);
+
       return true;
     } catch (error: any) {
       console.log("sku error ", error);
@@ -801,6 +912,37 @@ export default function TicketPreview({
       else {
         setSkuDialogError(backendData?.message || "Error saving SKUs");
       }
+      return false;
+    }
+  };
+
+  // ✅ Handler for saving export item prices + courier charges
+  const handleSaveExportPrices = async (
+    items: { sku_id: number; qty: number; price: number }[],
+    courierCharges: number
+  ) => {
+    if (!exportPriceTicketId) return false;
+    try {
+      // 1. Update the base SKUs for the ticket
+      const baseSkus = items.map((i) => ({ sku_id: i.sku_id, qty: i.qty }));
+      const skuRes = await TicketServices.updateTicketSkus(exportPriceTicketId, baseSkus);
+      const updatedSkus = skuRes.data?.data?.skus ?? baseSkus;
+
+      // 2. Update the export order file items
+      await ExportOrderServices.updateExportOrderItems(exportPriceTicketId, items, courierCharges);
+
+      // 3. Update UI
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === exportPriceTicketId ? { ...t, skus: updatedSkus } : t,
+        ),
+      );
+
+      toast.success("Export order items and prices saved!");
+      return true;
+    } catch (error: any) {
+      console.error("Failed to save export prices:", error);
+      toast.error(error?.message || "Failed to save export prices");
       return false;
     }
   };
@@ -1575,109 +1717,181 @@ export default function TicketPreview({
           </table>
         </div>
 
-        {/* ✳️ View All SKUs Modal */}
-        <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
-            <DialogTitle className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">
-              All SKUs for Ticket #{viewTicketId}
-              <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
-                (Total: {viewSkus.length})
-              </span>
-            </DialogTitle>
+       {/* ✳️ View All SKUs Modal */}
+<Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
+  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
 
-            <div className="max-h-80 overflow-y-auto mt-3 space-y-2 pr-1">
-              {viewSkus.map((s, i) => {
-                const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-                const imageUrl = productDetails?.image_url;
-                const hasImage = !!imageUrl;
+    {/* 🧾 Header */}
+    <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+      Ticket #{viewTicketId} SKUs
+      <span className="ml-2 text-sm text-gray-500">
+        ({viewSkus.length})
+      </span>
+    </DialogTitle>
 
-                return (
-                  <div
-                    key={i}
-                    className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-1.5 rounded-md text-xs border border-gray-200 dark:border-gray-700"
-                  >
-                    <div className="flex items-center gap-3">
-                      {hasImage ? (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <img
-                                src={imageUrl}
-                                alt={skuLookup(s.sku_id)}
-                                className="w-7 h-7 rounded object-cover border border-gray-300 dark:border-gray-600 flex-shrink-0 cursor-zoom-in"
-                              />
-                            </TooltipTrigger>
-                            <TooltipContent
-                              side="right"
-                              className="p-2 bg-white dark:bg-gray-900 border dark:border-gray-700 rounded-xl shadow-xl"
-                            >
-                              <img
-                                src={imageUrl}
-                                alt={skuLookup(s.sku_id)}
-                                className="w-[450px] h-auto rounded object-contain"
-                              />
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      ) : (
-                        <div className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 text-xs flex-shrink-0">
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            className="lucide lucide-package"
-                          >
-                            <path d="m7.5 4.27 9 5.15" />
-                            <path d="m21 16-9 5.14L3 16" />
-                            <path d="m3 7.73 9 5.15 9-5.15" />
-                            <path d="M12 22V13.33" />
-                          </svg>
-                        </div>
-                      )}
+    {/* 📦 SKU LIST */}
+    <div className="max-h-72 overflow-y-auto mt-3 space-y-2 pr-1">
+      {viewSkus.map((s, i) => {
+        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+        const imageUrl = productDetails?.image_url;
 
-                      <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-                        {skuLookup(s.sku_id)}
-                      </span>
-                    </div>
-                    <span className="text-gray-900 dark:text-white font-semibold flex-shrink-0">
-                      Qty: {s.qty}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+        return (
+          <div
+            key={i}
+            className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+          >
+            <div className="flex items-center gap-3">
 
-            <DialogFooter className="pt-2 flex flex-col sm:flex-row justify-end gap-3">
-              {canPrintSkus && (
-                <Button
-                  onClick={handlePrintSkus}
-                  disabled={!canPrint}
-                  className={`flex-1 sm:flex-none ${
-                    canPrint
-                      ? "bg-blue-600 hover:bg-blue-700 text-white"
-                      : "bg-gray-300 text-gray-600 cursor-not-allowed"
-                  }`}
-                >
-                  {canPrint ? "Print SKUs" : "No sent SKUs to print"}
-                </Button>
+              {imageUrl ? (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <img
+                        src={imageUrl}
+                        alt={skuLookup(s.sku_id)}
+                        className="w-8 h-8 rounded object-cover border cursor-zoom-in"
+                      />
+                    </TooltipTrigger>
+                    <TooltipContent className="p-2 rounded-lg shadow-lg">
+                      <img src={imageUrl} className="w-60 rounded" />
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              ) : (
+                <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">
+                  📦
+                </div>
               )}
 
-              <Button
-                variant="secondary"
-                onClick={() => setSkuViewDialogOpen(false)}
-                className="flex-1 sm:flex-none bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100"
-              >
-                Close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                {skuLookup(s.sku_id)}
+              </span>
+            </div>
+
+            <span className="text-gray-900 dark:text-white font-semibold">
+             Qty: {s.qty}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+
+    {/* 🔁 PLAN ACTION SECTION */}
+    <div className="mt-4 border-t pt-4 space-y-4">
+
+      {/* Toggle */}
+      <div className="flex gap-2">
+        <button
+          onClick={() => setMode("existing")}
+          className={`flex-1 py-1.5 text-sm rounded-md ${
+            mode === "existing"
+              ? "bg-blue-600 text-white"
+              : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+          }`}
+        >
+          Existing Plan
+        </button>
+
+        <button
+          onClick={() => setMode("new")}
+          className={`flex-1 py-1.5 text-sm rounded-md ${
+            mode === "new"
+              ? "bg-blue-600 text-white"
+              : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+          }`}
+        >
+          New Plan
+        </button>
+      </div>
+
+      {/* Existing Plan */}
+      {mode === "existing" && (
+        <div className="space-y-2">
+          <label className="text-xs text-gray-500">Select Plan</label>
+          <select
+            value={selectedPlanId || ""}
+            onChange={(e) => setSelectedPlanId(e.target.value)}
+            className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
+          >
+            <option value="">-- Select Plan --</option>
+            {plans.map((plan) => (
+              <option key={plan.id} value={plan.id}>
+                {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
+              </option>
+            ))}
+          </select>
+
+          {selectedPlanId && (
+            <p className="text-xs text-green-500">
+              Will be added to selected plan
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* New Plan */}
+      {mode === "new" && (
+        <div className="space-y-2">
+          <label className="text-xs text-gray-500">Plan Name</label>
+          <input
+            type="text"
+            value={newPlanName}
+            onChange={(e) => setNewPlanName(e.target.value)}
+            placeholder="Enter plan name"
+            className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
+          />
+        </div>
+      )}
+    </div>
+
+    {/* 🔘 FOOTER */}
+    <DialogFooter className="pt-3 flex flex-col sm:flex-row gap-2">
+
+      {canPrintSkus && (
+        <Button
+          onClick={handlePrintSkus}
+          disabled={!canPrint}
+          className={`flex-1 ${
+            canPrint
+              ? "bg-blue-600 hover:bg-blue-700 text-white"
+              : "bg-gray-300 text-gray-600 cursor-not-allowed"
+          }`}
+        >
+          Print
+        </Button>
+      )}
+
+      <Button
+        onClick={handleSkuSync}
+        disabled={
+          isSubmitting ||
+          (mode === "existing" && !selectedPlanId) ||
+          (mode === "new" && !newPlanName)
+        }
+        className={`flex-1 ${
+          isSubmitting
+            ? "bg-gray-400"
+            : "bg-green-600 hover:bg-green-700 text-white"
+        }`}
+      >
+        {isSubmitting
+          ? "Syncing..."
+          : mode === "new"
+          ? "Create & Sync"
+          : "Sync"}
+      </Button>
+
+      <Button
+        variant="secondary"
+        onClick={() => setSkuViewDialogOpen(false)}
+        className="flex-1 bg-gray-100 dark:bg-gray-800"
+      >
+        Close
+      </Button>
+
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
 
         {/* ✳️ Follow-on Remark Modal */}
         <Dialog open={followOnOpen} onOpenChange={setFollowOnOpen}>
@@ -1854,6 +2068,19 @@ export default function TicketPreview({
           initialValues={editingSkus}
           onSave={handleSaveSkus}
           errorMessage={skuDialogError} // ⬅ NEW PROP
+        />
+
+        {/* ✅ Export SKU Price Dialog — chains after SkuQtyEditor save */}
+        <ExportSkuPriceDialog
+          open={exportPriceDialogOpen}
+          onClose={() => setExportPriceDialogOpen(false)}
+          allSkus={allSkus}
+          skuItems={exportPriceSkus}
+          existingItems={existingExportItems}
+          existingCourierCharges={existingCourierCharges}
+          currency={exportPriceCurrency}
+          isLoading={exportPriceLoading}
+          onSave={handleSaveExportPrices}
         />
 
         {(() => {

@@ -65,6 +65,10 @@ from core.models.planner.beauty_planner import (
     PlannerBundleDispatch,
 )
 
+# Product & BOM Models
+from core.models.product.BOMMaterial import BOMMaterial
+
+
 # ==============================================================================
 # 2. API ROUTES & BLUEPRINTS (Imported SECOND so they find registered models)
 # ==============================================================================

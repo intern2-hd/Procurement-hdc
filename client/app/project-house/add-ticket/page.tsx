@@ -69,30 +69,23 @@ const TicketFormSkeleton = () => {
 export default function AddTicketPage() {
   
   const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  
-
-
-
-
 
   useEffect(() => {
     const loadData = async () => {
       try {
         // Fetch products and users concurrently
-        const [ users] = await Promise.all([
-          
-          UsersService.getAllUser()
+        const [users, products] = await Promise.all([
+          UsersService.getAllUser(),
+          ProductsService.getAllProducts()
         ]);
 
-        console.log(users,"kkkllllaaa"); // Retaining original log for context
-         // Retaining original log for context
-        
         setAllUsers(users);
+        setAllProducts(products);
        
       } catch (error) {
         console.error("Error loading dropdowns", error);
-        // Handle error state gracefully if needed
       } finally {
         setLoading(false);
       }
@@ -104,5 +97,5 @@ export default function AddTicketPage() {
   if (loading) return <TicketFormSkeleton />;
 
   // Render the actual form once data is ready
-  return <TicketForm allUsers={allUsers}  />;
+  return <TicketForm allUsers={allUsers} allProducts={allProducts} />;
 }

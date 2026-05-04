@@ -108,9 +108,10 @@ class Ticket(db.Model):
     customer_pincode = db.Column(db.String(20), nullable=True)
     customer_phone = db.Column(db.String(20), nullable=True)
 
-    # ✅ Add Currency field for Export Orders
-    # Default is set to None or 'INR' depending on your preference
-    currency = db.Column(db.String(50), nullable=True)
+
+
+    currency = db.Column(db.String(50),nullable=True)
+    
 
     # ✅ Revised Deadline (original deadline_date stays as-is, set once)
     revised_deadline = db.Column(db.Date(), nullable=True)

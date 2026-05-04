@@ -133,4 +133,16 @@ public static getCustomizationDetails(
         },
     });
 }
+
+public static approvePmnByTicket(ticket_id:string):CancelablePromise<any>{
+    return __request(OpenAPI,{
+        method:"POST",
+        url:`/project/pmn/approve-by-ticket/${ticket_id}`,
+        errors:{
+            500:"Internal Server Error",
+            404:"Ticket not found",
+            400:"Bad Request"
+        }
+    })
+}
 }

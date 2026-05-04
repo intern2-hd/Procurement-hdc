@@ -326,6 +326,21 @@ class Product(db.Model):
     )
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
+    # NEW: Toggle for BOM requirement in procure
+    has_bom = db.Column(db.Boolean, default=False, server_default=text("false"), index=True)
+     
+    is_bom_approved = db.Column(db.Boolean, default=False)
+    bom_approved_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    bom_approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    # tall Bom approval details for easy access in UI and reports
+    is_bom_updated_tally = db.Column(db.Boolean, default=False)
+    bom_updated_tally_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    bom_updated_tally_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    approved_by_user = db.relationship("User", foreign_keys=[bom_approved_by])  
+    tally_author = db.relationship('User', foreign_keys=[bom_updated_tally_by])
+
     @classmethod
     def get_by_id(cls, _id):
         """Retrieves the product by its id."""

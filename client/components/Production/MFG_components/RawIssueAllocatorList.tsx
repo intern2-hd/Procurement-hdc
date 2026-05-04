@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { 
   FolderKanban, 
   ChevronRight, 
@@ -22,21 +23,46 @@ import DispatchManifestManager from "../MFG_components/DispatchManifestManager";
 export default function RmAllocatorPage() {
   const [selectedDispatch, setSelectedDispatch] = useState<any>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [activeTab, setActiveTab] = useState("active");
 
-  // 🛰️ LEVEL 1: Fetching the high-level Dispatch Folders
+  // 🛰️ Fetching Manifests
   const { data: dispatchRes, isLoading, isRefetching, refetch } = useQuery({
     queryKey: ["production-dispatches"],
     queryFn: () => ManufacturingPlanService.DailyBatchList(),
   });
 
-  // Extract data correctly from API wrapper
   const dispatches = Array.isArray(dispatchRes) ? dispatchRes : dispatchRes?.data || [];
 
-  // Local filtering for search
-  const filteredDispatches = dispatches.filter((d: any) => 
-    d.dispatch_no.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    d.plan_name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  // 🔍 GLOBAL FILTER LOGIC (Tabs + SKU/Name/ID)
+  const filteredDispatches = useMemo(() => {
+  return dispatches.filter((d: any) => {
+    // 1. Tab Filtering (Active vs Completed)
+    const isCompleted = d.status?.toLowerCase() === "closed" || d.status?.toLowerCase() === "completed";
+    const matchesTab = activeTab === "completed" ? isCompleted : !isCompleted;
+    if (!matchesTab) return false;
+
+    // 2. Global Search Logic
+    const query = searchQuery.toLowerCase();
+    if (!query) return true;
+
+    // Search in Manifest Header
+    const matchesHeader = 
+      d.dispatch_no?.toLowerCase().includes(query) || 
+      d.plan_name?.toLowerCase().includes(query) ||
+      d.id?.toString().includes(query);
+
+    // ✅ Search in the SKU list we just added to the Backend
+    const matchesSku = d.manifest_skus?.some((sku: string) => 
+      sku.toLowerCase().includes(query)
+    );
+    
+    const matchesSkuName = d.manifest_sku_names?.some((name: string) => 
+  name?.toLowerCase().includes(query) // Added '?' after name
+);
+
+    return matchesHeader || matchesSku || matchesSkuName;
+  });
+}, [dispatches, searchQuery, activeTab]);
 
   if (isLoading) return (
     <div className="h-screen flex flex-col items-center justify-center space-y-4 bg-slate-50">
@@ -45,29 +71,25 @@ export default function RmAllocatorPage() {
     </div>
   );
 
-  // 📂 VIEW 2 & 3: Swap UI when a folder is selected
   if (selectedDispatch) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] p-10 space-y-10 animate-in fade-in zoom-in-95 duration-300">
         <header className="flex items-center justify-between bg-white p-5 rounded-[2.5rem] border shadow-sm">
-           <Button 
+            <Button 
               variant="ghost" 
               onClick={() => setSelectedDispatch(null)} 
               className="gap-2 text-slate-500 hover:bg-slate-100 rounded-2xl px-6 font-bold"
             >
-               <ArrowLeft size={18} /> Exit Folder
+                <ArrowLeft size={18} /> Exit Folder
             </Button>
             <div className="flex items-center gap-4">
-
+              <h2 className="font-black text-slate-800 uppercase italic tracking-tight text-lg">Daily plan No:</h2>
+              <Badge className="bg-indigo-600 uppercase font-mono tracking-tighter px-4 py-1.5 rounded-full text-[10px]">
+                {selectedDispatch.id}
+              </Badge>
               <h2 className="font-black text-slate-800 uppercase italic tracking-tight text-lg">
-                  Daily plan No:
-               </h2>
-               <Badge className="bg-indigo-600 uppercase font-mono tracking-tighter px-4 py-1.5 rounded-full text-[10px]">
-                  {selectedDispatch.id}
-               </Badge>
-               <h2 className="font-black text-slate-800 uppercase italic tracking-tight text-lg">
-                  {selectedDispatch.plan_name}
-               </h2>
+                {selectedDispatch.plan_name}
+              </h2>
             </div>
             <div className="w-[120px]" />
         </header>
@@ -95,28 +117,40 @@ export default function RmAllocatorPage() {
           </h1>
         </div>
         
-        <div className="flex flex-col sm:flex-row items-center gap-4">
-            <div className="relative w-full sm:w-80">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                <Input 
-                    placeholder="Search Manifests..." 
-                    className="pl-12 h-14 rounded-2xl border-none shadow-sm bg-white font-bold"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                />
-            </div>
-            <Button 
-                onClick={() => refetch()} 
-                disabled={isRefetching}
-                className="rounded-2xl h-14 px-8 bg-slate-900 hover:bg-indigo-600 text-white font-black transition-all shadow-lg active:scale-95"
-            >
-                <RefreshCcw className={`mr-2 h-4 w-4 ${isRefetching ? 'animate-spin' : ''}`} />
-                {isRefetching ? "Syncing..." : "Sync DB"}
-            </Button>
+        <div className="flex flex-col sm:flex-row items-center gap-6">
+          {/* 📑 TAB SEPARATION */}
+          <Tabs defaultValue="active" onValueChange={setActiveTab} className="bg-slate-200/50 p-1.5 rounded-2xl">
+            <TabsList className="bg-transparent gap-1">
+              <TabsTrigger value="active"  className="rounded-xl font-black uppercase text-[10px] px-8 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
+                Active
+              </TabsTrigger>
+              <TabsTrigger value="completed" className="rounded-xl font-black uppercase text-[10px] px-8 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
+                Completed
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div className="relative w-full sm:w-96">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+              <Input 
+                  placeholder="Search SKU or Plan Name..." 
+                  className="pl-12 h-14 rounded-2xl border-none shadow-sm bg-white font-bold"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+              />
+          </div>
+          <Button 
+              onClick={() => refetch()} 
+              disabled={isRefetching}
+              className="rounded-2xl h-14 px-8 bg-slate-900 hover:bg-indigo-600 text-white font-black transition-all shadow-lg active:scale-95"
+          >
+              <RefreshCcw className={`mr-2 h-4 w-4 ${isRefetching ? 'animate-spin' : ''}`} />
+              {isRefetching ? "Syncing..." : "Sync DB"}
+          </Button>
         </div>
       </div>
 
-      {/* 🗄️ DISPATCH REPOSITORY GRID */}
+      {/* 🗄️ GRID VIEW */}
       {filteredDispatches.length === 0 ? (
         <div className="p-40 border-4 border-dashed rounded-[4rem] text-center space-y-6 bg-white/40">
             <LayoutGrid className="mx-auto h-20 w-20 text-slate-200" />
@@ -147,29 +181,28 @@ export default function RmAllocatorPage() {
                   <span className="text-[15px] font-black text-indigo-500 uppercase tracking-[0.25em] font-mono">
                     {dispatch.id}
                   </span>
-                  <h3 className="text-2xl font-black text-slate-800 uppercase tracking-tighter  leading-tight group-hover:text-indigo-600 transition-colors">
+                  <h3 className="text-2xl font-black text-slate-800 uppercase tracking-tighter leading-tight group-hover:text-indigo-600 transition-colors">
                     {dispatch.plan_name}
                   </h3>
                   <div className="flex items-center gap-2 text-slate-400 font-bold text-[10px] uppercase tracking-widest mt-4">
                     <Layers size={14} className="text-indigo-400" />
-                    <span>{dispatch.sku_count} SKUs Manifested</span>
+                    <span>{dispatch.sku_count || 0} SKUs Manifested</span>
                   </div>
                 </div>
 
                 <div className="mt-10 pt-8 border-t border-slate-50 flex items-center justify-between">
-                   <div className="flex -space-x-3">
+                    <div className="flex -space-x-3">
                       {dispatch.preview_images?.map((img: string, idx: number) => (
                           <div key={idx} className="h-11 w-11 rounded-full border-4 border-white bg-slate-100 overflow-hidden shadow-md transition-transform group-hover:scale-110" style={{ zIndex: 10 - idx }}>
                               <img src={img} alt="" className="object-cover h-full w-full" />
                           </div>
                       ))}
-                   </div>
-                   <div className="h-14 w-14 rounded-[1.8rem] bg-slate-50 flex items-center justify-center group-hover:bg-slate-900 group-hover:text-white transition-all shadow-sm">
+                    </div>
+                    <div className="h-14 w-14 rounded-[1.8rem] bg-slate-50 flex items-center justify-center group-hover:bg-slate-900 group-hover:text-white transition-all shadow-sm">
                       <ChevronRight size={24} />
-                   </div>
+                    </div>
                 </div>
               </CardContent>
-              
               <div className="absolute bottom-6 left-8 text-[8px] font-black text-slate-300 uppercase tracking-widest">
                 Added: {dispatch.created_at}
               </div>
