@@ -17,6 +17,7 @@ import {
   Search,
   ShoppingBag,
   AlertCircle,
+  Calendar,
 } from "lucide-react";
 
 // ===================================
@@ -92,6 +93,11 @@ export const mainNavLinks: NavLink[] = [
     name: "Issues",
     url: "/issues/list",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    name: "Planners",
+    url: "/planners/beauty-skus",
+    roles: [1, 2, 3, 5, 7, 10],
   },
 ];
 
@@ -217,20 +223,22 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/production-sku-summary",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
-  {name: "Manufacturing Plan", 
-  url: "/worker-task-master/Prodcution_mfg_plan",
-  roles: [1, 2, 3, 4, 5, 7, 10]
-
+  {
+    name: "Manufacturing Plan",
+    url: "/worker-task-master/Prodcution_mfg_plan",
+    roles: [1, 2, 3, 4, 5, 7, 10],
   },
-  
-  {name: "Raw Issue Allocator",
-  url: "/worker-task-master/RawIssueAllocator",
-  roles: [1, 2, 3, 4, 5, 7, 10]},
+
+  {
+    name: "Raw Issue Allocator",
+    url: "/worker-task-master/RawIssueAllocator",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
   {
     name: "Production Traceability Board",
     url: "/worker-task-master/mfg_dashboard_sku",
     roles: [1, 2, 3, 4, 5, 7, 10],
-  }
+  },
 ];
 
 export const warehouseNavLinks: NavLink[] = [
@@ -261,6 +269,14 @@ export const issueNavLinks: NavLink[] = [
     name: "Issues List",
     url: "/issues/list",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+];
+
+export const plannersNavLinks: NavLink[] = [
+  {
+    name: "Beauty SKUs",
+    url: "/planners/beauty-skus",
+    roles: [1, 2, 3, 5, 7, 10],
   },
 ];
 
@@ -326,6 +342,13 @@ export const mainActionCards: ActionCard[] = [
     url: "/issues/list",
     icon: AlertCircle,
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    title: "Planners",
+    description: "Smart production and dispatch planning",
+    url: "/planners/beauty-skus",
+    icon: Calendar,
+    roles: [1, 2, 3, 5, 7, 10],
   },
 ];
 

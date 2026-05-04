@@ -1450,6 +1450,9 @@ def get_sla(user_id, user_role, id):
                     "vendor_name": vendor_name,
                     "transaction_id": txn.id,
                     "is_provisional": txn.is_provisional_vendor,
+                    "transaction_qty": float(
+                        detail.base_qty if detail.base_qty is not None else detail.qty
+                    ),
                 }
 
                 if txn.is_provisional_vendor:

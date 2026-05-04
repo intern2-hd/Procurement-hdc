@@ -13,14 +13,24 @@ from core.models.Project.SubProject import SubProject
 from core.models.app_settings import AppSettings
 
 # Production & Worker Management Models
-from core.models.Worker.ManufacturingPlan import ManufacturingPlan, ManufacturingPlanItem
+from core.models.Worker.ManufacturingPlan import (
+    ManufacturingPlan,
+    ManufacturingPlanItem,
+)
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 from core.models.Worker.ProductionTask import ProductionTask
 from core.models.Worker.TaskSession import TaskSession
 from core.models.Worker.ProductionRemarks import ProductionRemark
 from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
-from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
-from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
+from core.models.Worker.DailyProductionBatch import (
+    DailyProductionPlan,
+    RawMaterialIssueNote,
+)
+from core.models.Worker.ProductionDailyPlan import (
+    ProductionDispatch,
+    DispatchManifest,
+    MaterialIssueLine,
+)
 
 # Procurement & Warehouse Models
 from core.models.procurement.po_invoice import PoInvoice
@@ -47,6 +57,14 @@ from core.models.Project.Hamleys_Vinculam import (
 )
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 
+# Planner Models
+from core.models.planner.beauty_planner import (
+    BeautyPlannerSKU,
+    PlannerDrop,
+    PlannerComponentReceipt,
+    PlannerBundleDispatch,
+)
+
 # ==============================================================================
 # 2. API ROUTES & BLUEPRINTS (Imported SECOND so they find registered models)
 # ==============================================================================
@@ -61,6 +79,7 @@ for blueprint, url_prefix in ALL_API_ROUTES:
 # 3. APP CONFIGURATION & ROUTES
 # ==============================================================================
 
+
 @app.route("/", methods=["GET"])
 def ready():
     """Health check endpoint."""
@@ -71,6 +90,7 @@ def ready():
             "ip": f"{request.remote_addr}",
         }
     )
+
 
 if __name__ == "__main__":
     # 🚨 CRUCIAL: Run the app using socketio.run() if you use WebSockets
