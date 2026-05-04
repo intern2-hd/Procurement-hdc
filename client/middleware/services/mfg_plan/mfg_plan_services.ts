@@ -329,4 +329,57 @@ public static forceComplete(payload: { id: number, level: 'plan' | 'batch' | 'ma
         body: payload,
     });
 }
+
+/**
+     * Fetch combined BOM Template and Scanned Pool for classification.
+     * @param linkId The ID from ManufacturingTicketLink (dashboard row)
+     */
+    public static getBOMClassificationData(linkId: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/worker/manufacturing-plan/bom-classification-data/${linkId}`,
+            errors: {
+                404: "Ticket link not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    // middleware/services/product-master/ManufacturingPlanService.ts
+
+/**
+ * Final approval for BOM Bifurcation.
+ * Updates Master BOM and allocates physical scanned materials.
+ * @param linkId The ManufacturingTicketLink ID
+ * @param data Object containing hierarchy (WIPs) and direct_materials
+ */
+public static approveBOMBifurcation(linkId: number, data: {
+    hierarchy: any[];
+    direct_materials: any[];
+}): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/worker/manufacturing-plan/approve-bom-bifurcation/${linkId}`,
+        body: data,
+        errors: {
+            400: "Bad Request - Check payload structure",
+            404: "Ticket link not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+// ManufacturingPlanService.ts
+
+public static approveTallyEntry(linkId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/worker/manufacturing-plan/approve-tally-entry/${linkId}`,
+        errors: {
+            404: "Ticket link not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }

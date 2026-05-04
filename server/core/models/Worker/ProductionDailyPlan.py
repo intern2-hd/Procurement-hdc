@@ -75,3 +75,5 @@ class MaterialIssueLine(db.Model):
     component = db.relationship("Product", foreign_keys=[component_id])
     parent_fg = db.relationship("Product", foreign_keys=[parent_id])
     last_updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
+
+    
