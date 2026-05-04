@@ -31,6 +31,7 @@ from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
 from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
 from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
 from core.models.Worker.ProductionTask import ProductionTask
+from core.models.product.BOMMaterial import BOMMaterial
 import math # Make sure this is at the top of your file
 
 Manufacturing_Plan_Routes = Blueprint("ManufacturingPlanRoutes", __name__)
@@ -677,18 +678,18 @@ def create_production_dispatch(user_id, user_role):
 @role_required([1, 2, 3, 4, 7])
 def list_production_dispatches(user_id, user_role):
     try:
-        # Fetching all dispatch folders that aren't closed yet
-        dispatches = ProductionDispatch.query.filter(
-            ProductionDispatch.status != 'closed'
-        ).order_by(ProductionDispatch.created_at.desc()).all()
+        # Fetching all dispatch folders
+        dispatches = ProductionDispatch.query.order_by(ProductionDispatch.created_at.desc()).all()
 
         results = []
         for d in dispatches:
-            # We calculate a quick summary for the UI card
             sku_count = len(d.manifest_items)
+            preview_images = [m.product.image_url for m in d.manifest_items[:3] if m.product]
             
-            # Extracting a few images for the "Avatar Pile" in your UI
-            preview_images = [m.product.image_url for m in d.manifest_items[:3]]
+            # ✅ NEW: Extract all SKUs and Names for global search filtering
+            # This allows the frontend to find this manifest when searching for a specific SKU
+            manifest_skus = [m.product.sku for m in d.manifest_items if m.product]
+            manifest_sku_names = [m.product.name for m in d.manifest_items if m.product]
 
             results.append({
                 "id": d.id,
@@ -698,6 +699,8 @@ def list_production_dispatches(user_id, user_role):
                 "status": d.status,
                 "sku_count": sku_count,
                 "preview_images": preview_images,
+                "manifest_skus": manifest_skus, # Used for SKU search
+                "manifest_sku_names": manifest_sku_names, # Used for name search
                 "created_at": d.created_at.strftime("%Y-%m-%d %H:%M") if hasattr(d.created_at, 'strftime') else d.created_at
             })
             
@@ -843,7 +846,7 @@ def update_material_allocation(user_id, user_role):
             is_fully_issued = all(l.issued_qty > 0 for l in all_lines) if all_lines else False
             # Check if returns are done for every line that was issued
             is_fully_returned = all(l.returned_qty >= 0 for l in all_lines) if all_lines else False
-            is_any_returned = any(l.returned_qty > 0 for l in all_lines)
+            is_any_returned = any(l.returned_qty >= 0 for l in all_lines)
 
             # Update Internal Manifest Status
             if is_fully_issued and is_fully_returned:
@@ -1185,5 +1188,266 @@ def force_complete_production(user_id, user_role):
         db.session.rollback()
         return HDCoError.server_error(error=str(e))
 
+
+
+
+import logging
+
+
+
+
+@Manufacturing_Plan_Routes.route("/bom-classification-data/<int:link_id>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_bom_classification_data(user_id, user_role, link_id):
+    try:
+        link = db.session.get(ManufacturingTicketLink, link_id)
+        if not link:
+            return APIResponse.respond({"error": "Ticket link not found"}, 404)
+        
+        main_product = link.product
+        batch_qty = link.Adjusted_batch_qty or link.qty or 1
+
+        # 1. Fetch Master BOM (The Recipe)
+        # We fetch all components linked to the main product
+        master_bom = BOMMaterial.query.filter_by(parent_id=link.sku_id).all()
+        
+        # 2. Build the Nested Template for the UI
+        # We distinguish between Direct Materials (Level 1) and WIPs (Level 2)
+        template_structure = []
+        wip_map = {}
+
+        for b in master_bom:
+            if not b.component: continue
+            
+            bom_item = {
+                "component_id": b.component_id,
+                "sku": b.component.sku,
+                "name": b.component.name,
+                "image_url": b.component.image_url,
+                "qty_per_piece": b.qty_per_unit,
+                "uom": b.uom or b.component.unit_of_measure,
+                "level": b.level,
+                "children": []
+            }
+
+            if b.level == 2: # This is a WIP/Sub-Assembly
+                wip_map[b.component_id] = bom_item
+                template_structure.append(bom_item)
+            else:
+                template_structure.append(bom_item)
+
+        # Fetch children for any WIPs found in the master BOM
+        for wip_id in wip_map.keys():
+            children = BOMMaterial.query.filter_by(parent_id=wip_id).all()
+            wip_map[wip_id]["children"] = [{
+                "component_id": c.component_id,
+                "sku": c.component.sku,
+                "qty_per_piece": c.qty_per_unit,
+                "uom": c.uom or c.component.unit_of_measure,
+                "image_url": c.component.image_url
+            } for c in children if c.component]
+
+        # 3. Fetch Scanned Items (The Pool)
+        manifest = DispatchManifest.query.filter_by(
+            dispatch_id=link.daily_plan_id, product_id=link.sku_id
+        ).first()
+
+        scanned_pool = []
+        if manifest:
+            lines = MaterialIssueLine.query.filter_by(manifest_id=manifest.id).all()
+            scanned_pool = [{
+                "line_id": line.id,
+                "component_id": line.component_id,
+                "sku": line.component.sku,
+                "image_url": line.component.image_url,
+                "scanned_qty": line.issued_qty,
+                "uom": line.component.unit_of_measure,
+                "parent_id": line.parent_id # Crucial for identifying already bifurcated items
+            } for line in lines if line.component]
+
+        return APIResponse.respond({
+            "main_sku": {
+                "id": link.sku_id,
+                "sku": main_product.sku,
+                "name": main_product.name,
+                "image_url": main_product.image_url,
+                "batch_planned_qty": batch_qty,
+                "is_approved": main_product.is_bom_approved, # The "Locked" flag
+                "uom": main_product.unit_of_measure
+            },
+            "template": template_structure,
+            "scanned_pool": scanned_pool
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
     
 
+
+
+
+# services/manufacturing_service.py
+
+# services/manufacturing_service.py
+
+class BOMApprovalService:
+    @staticmethod
+    def approve_and_bifurcate(ticket_link_id, user_id, payload):
+        try:
+            link = db.session.get(ManufacturingTicketLink, ticket_link_id)
+            if not link:
+                raise ValueError("Manufacturing Ticket Link not found")
+
+            hierarchy = payload.get('hierarchy', [])
+            direct_materials = payload.get('direct_materials', [])
+
+            # --- PART A: UPDATE MASTER BOM (The Standard Recipe) ---
+            # This remains the "Standard" Kusum Ji wants to set for the product
+            BOMMaterial.query.filter_by(parent_id=link.sku_id).delete()
+
+            for item in direct_materials:
+                new_bom_item = BOMMaterial(
+                    parent_id=link.sku_id,
+                    component_id=item['component_id'],
+                    # Saving the "Per Piece" requirement Kusum Ji entered
+                    qty_per_unit=item.get('qty_per_piece', 1),
+                    level=1,
+                    created_by=user_id
+                )
+                db.session.add(new_bom_item)
+
+            for wip in hierarchy:
+                new_wip_link = BOMMaterial(
+                    parent_id=link.sku_id,
+                    component_id=wip['component_id'],
+                    qty_per_unit=wip.get('qty_per_unit', 1),
+                    level=2,
+                    created_by=user_id
+                )
+                db.session.add(new_wip_link)
+
+                BOMMaterial.query.filter_by(parent_id=wip['component_id']).delete()
+                for child in wip.get('children', []):
+                    child_bom = BOMMaterial(
+                        parent_id=wip['component_id'],
+                        component_id=child['component_id'],
+                        qty_per_unit=child.get('qty_per_piece', 1),
+                        level=1,
+                        created_by=user_id
+                    )
+                    db.session.add(child_bom)
+                
+                # Approve WIP Product
+                wip_product = db.session.get(Product, wip['component_id'])
+                if wip_product:
+                    wip_product.is_bom_approved = True
+                    wip_product.bom_approved_by = user_id
+                    wip_product.bom_approved_at = helpers.get_ist_now()
+                    wip_product.has_bom = True
+
+            # --- PART B: UPDATE BATCH BIFURCATION (Physical Reality) ---
+            # Here we link the specific scanned lines to their parents
+            for item in direct_materials:
+                line = db.session.get(MaterialIssueLine, item['line_id'])
+                if line:
+                    line.parent_id = link.sku_id
+                    # At this stage, Actual Consumption = Issued Qty 
+                    # because Returned Qty is still 0
+                    line.line_status = 'classified' 
+
+            for wip in hierarchy:
+                for child in wip.get('children', []):
+                    line = db.session.get(MaterialIssueLine, child['line_id'])
+                    if line:
+                        line.parent_id = wip['component_id']
+                        line.line_status = 'classified'
+
+            # --- PART C: FINAL STATUS UPDATES ---
+            # 1. Update the Dashboard Link Status
+            link.bom_updated_procure = "Completed"
+            
+            # 2. Update Main Product Master Status
+            main_product = link.product
+            main_product.is_bom_approved = True
+            main_product.bom_approved_by = user_id
+            main_product.bom_approved_at = helpers.get_ist_now()
+            main_product.has_bom = True
+            
+            db.session.commit()
+            return True
+
+        except Exception as e:
+            db.session.rollback()
+            raise e
+        
+
+
+@Manufacturing_Plan_Routes.route("/approve-bom-bifurcation/<int:link_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 7]) # Including Kusum Ji and Admins
+def approve_bom_bifurcation(user_id, user_role, link_id):
+    try:
+        data = request.get_json()
+        if not data:
+            return APIResponse.respond({"error": "Payload is required"}, 400)
+
+        # Call the service to handle the complex DB logic
+        BOMApprovalService.approve_and_bifurcate(link_id, user_id, data)
+
+        return APIResponse.respond({
+            "message": "BOM Approved and Materials Bifurcated successfully",
+            "status": "Completed"
+        }, 200)
+
+    except ValueError as ve:
+        return APIResponse.respond({"error": str(ve)}, 404)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+
+# services/manufacturing_service.py
+
+class TallyBomApprovalService:
+    @staticmethod
+    def mark_tally_Bom_complete(ticket_link_id, user_id):
+        try:
+            # 1. Fetch the Ticket Link
+            link = db.session.get(ManufacturingTicketLink, ticket_link_id)
+            if not link:
+                raise ValueError("Manufacturing Ticket Link not found")
+
+            # 2. Update the ManufacturingTicketLink (The Batch Status)
+            link.bom_updated_tally = "Completed"
+            
+            
+            # 3. Update the Product Master (Tulsi Sir's Requirement)
+            product = link.product
+            if product:
+                product.is_bom_updated_tally = True
+                product.bom_updated_tally_by = user_id
+                product.bom_updated_tally_at = helpers.get_ist_now()
+
+            db.session.commit()
+            return True
+        except Exception as e:
+            db.session.rollback()
+            raise e
+        
+
+
+@Manufacturing_Plan_Routes.route("/approve-tally-entry/<int:link_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 7]) # Admin, Production Head, or Tally Role
+def approve_tally_entry(user_id, user_role, link_id):
+    try:
+        TallyBomApprovalService.mark_tally_Bom_complete(link_id, user_id)
+        return APIResponse.respond({
+            "message": "Tally entry marked as completed",
+            "status": "Completed"
+        }, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)       

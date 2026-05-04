@@ -47,6 +47,12 @@ from core.models.Project.Hamleys_Vinculam import (
 )
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 
+
+# Product & BOM Models
+from core.models.product.BOMMaterial import BOMMaterial
+
+
+
 # ==============================================================================
 # 2. API ROUTES & BLUEPRINTS (Imported SECOND so they find registered models)
 # ==============================================================================

@@ -36,7 +36,7 @@ export default function MfgWorkflowTable({ data }: MfgWorkflowTableProps) {
   }) => {
     if (type === "text") {
       if (value === "NA") return <span className="text-[11px] font-black text-slate-300 dark:text-slate-700 italic">NA</span>;
-      if (value === "Done") return <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 mx-auto" strokeWidth={3} />;
+      if (value === "Completed") return <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 mx-auto" strokeWidth={3} />;
       return <div className="h-5 w-5 rounded-md border-2 border-slate-200 dark:border-slate-800 mx-auto" />; 
     }
 
@@ -186,11 +186,16 @@ export default function MfgWorkflowTable({ data }: MfgWorkflowTableProps) {
                   <TableCell className="text-center border-r border-slate-100 dark:border-slate-900"><StatusCell value={row.is_production_complete} /></TableCell>
                   <TableCell className="text-center border-r border-slate-100 dark:border-slate-900"><StatusCell value={row.is_extra_material_submitted} /></TableCell>
                   
+                  {/* ⚡ BOM Procure Column */}
+<TableCell className="text-center border-r border-slate-100 dark:border-slate-900 bg-indigo-50/20 dark:bg-indigo-900/10 p-0">
+  <Link href={`/worker-task-master/BomMaterialPannel/${row.id}`} className="block w-full h-full py-5 hover:bg-indigo-50/50 transition-colors">
+    <StatusCell value={row.bom_updated_procure} type="text" />
+  </Link>
+</TableCell>
                   <TableCell className="text-center border-r border-slate-100 dark:border-slate-900 bg-indigo-50/20 dark:bg-indigo-900/10">
-                    <StatusCell value={row.bom_updated_procure} type="text" />
-                  </TableCell>
-                  <TableCell className="text-center border-r border-slate-100 dark:border-slate-900 bg-indigo-50/20 dark:bg-indigo-900/10">
+                  <Link href={`/worker-task-master/BomMaterialPannel/${row.id}`} className="block w-full h-full py-5 hover:bg-indigo-50/50 transition-colors">
                     <StatusCell value={row.bom_updated_tally} type="text" />
+                    </Link>
                   </TableCell>
 
                   <TableCell className="text-center border-r border-slate-100 dark:border-slate-900"><StatusCell value={row.tally_entry_complete} /></TableCell>
