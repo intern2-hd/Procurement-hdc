@@ -1,0 +1,121 @@
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+import type { CancelablePromise } from "../../core/CancelablePromise";
+
+export interface PlannerDrop {
+  id: number;
+  drop_number: number;
+  expected_date: string | null;
+  dispatch_date: string | null;
+}
+
+export interface PlannerSavedSku {
+  id: number;
+  product_id: number;
+  sku: string;
+  name: string;
+  order_index: number;
+}
+
+export interface PlannerReceipt {
+  component_sku: string;
+  drop_id: number;
+  quantity: number;
+}
+
+export interface PlannerDispatch {
+  bundle_sku_id: number;
+  drop_id: number;
+  dispatch_qty: number;
+}
+
+export class PlannerService {
+  // --- Drops ---
+  public static getDrops(): CancelablePromise<{ drops: PlannerDrop[] }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/planner/drops",
+    });
+  }
+
+  public static createDrop(
+    expected_date: string,
+    dispatch_date?: string,
+  ): CancelablePromise<PlannerDrop> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/planner/drops",
+      body: { expected_date, dispatch_date },
+    });
+  }
+
+  public static deleteDrop(dropId: number): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/planner/drops/${dropId}`,
+    });
+  }
+
+  public static updateDrop(
+    dropId: number,
+    data: { expected_date?: string; dispatch_date?: string },
+  ): CancelablePromise<PlannerDrop> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/planner/drops/${dropId}`,
+      body: data,
+    });
+  }
+
+  // --- SKUs ---
+  public static getSavedSkus(): CancelablePromise<PlannerSavedSku[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/planner/skus",
+    });
+  }
+
+  public static addSkuToPlanner(
+    sku: string,
+  ): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/planner/skus",
+      body: { sku },
+    });
+  }
+
+  public static removeSkuFromPlanner(
+    id: number,
+  ): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/planner/skus/${id}`,
+    });
+  }
+
+  // --- Data ---
+  public static getPlannerData(): CancelablePromise<{
+    receipts: PlannerReceipt[];
+    dispatches: PlannerDispatch[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/planner/data",
+    });
+  }
+
+  public static updatePlannerData(data: {
+    type: "receipt" | "dispatch";
+    component_sku?: string;
+    bundle_sku_id?: number;
+    drop_id: number;
+    quantity?: number;
+  }): CancelablePromise<{ status: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/planner/update",
+      body: data,
+    });
+  }
+}

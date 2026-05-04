@@ -471,23 +471,34 @@ def download_approved_payments(user_id, user_role):
                 {"status": "needs_resolution", "issues": issues}, 428
             )
 
-        # 3. Generate ICICI Format Excel
+        # 3. Generate ICICI Format Excel (Grouped by Account Number)
         import io
         import pandas as pd
         from datetime import datetime as dt
 
         download_date = dt.now().strftime("%d-%m-%Y")
-        rows = []
+
+        # We group by beneficiary account number to avoid multiple transfers to the same vendor
+        grouped_payments = {}
         for p, v in payments_to_process:
+            acc_no = str(v.bene_account_no).strip()
+            if acc_no not in grouped_payments:
+                grouped_payments[acc_no] = {"vendor": v, "total_amount": 0.0}
+            grouped_payments[acc_no]["total_amount"] += float(p.amount)
+
+        rows = []
+        for acc_no, data in grouped_payments.items():
+            v = data["vendor"]
+            total_amt = data["total_amount"]
             rows.append(
                 {
                     "PYMT_PROD_TYPE_CODE": "PAB_VENDOR",
                     "PYMT_MODE": v.payment_mode or "NEFT",
                     "DEBIT_ACC_NO": "002405031661",
                     "BNF_NAME": v.name,
-                    "BENE_ACC_NO": v.bene_account_no,
+                    "BENE_ACC_NO": acc_no,
                     "BENE_IFSC": v.bene_ifsc,
-                    "AMOUNT": float(p.amount),
+                    "AMOUNT": round(total_amt, 2),
                     "DEBIT_NARR": "",
                     "CREDIT_NARR": "",
                     "MOBILE_NUM": "",
