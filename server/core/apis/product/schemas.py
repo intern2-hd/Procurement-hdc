@@ -95,6 +95,11 @@ class ProductSchema(ma.SQLAlchemySchema):
     bin = ma.auto_field()
     min_batch_qty = ma.auto_field()
 
+    rawmaterial_type = ma.auto_field()
+    rawmaterial_size = ma.auto_field()
+    shape_design = ma.auto_field()
+    rm_bin = ma.auto_field()
+
     created_by = ma.auto_field()
     updated_by = ma.auto_field()
 

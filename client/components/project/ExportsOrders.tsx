@@ -15,6 +15,7 @@ import {
   FileText,
   Download,
   RefreshCw,
+  FileDown,
 } from "lucide-react";
 
 import {
@@ -41,6 +42,7 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
   const [isLoadingList, setIsLoadingList] = useState(false);
   const [generatingId, setGeneratingId] = useState<number | null>(null);
   const [editingFileId, setEditingFileId] = useState<number | null>(null);
+  const [generatingPdfId, setGeneratingPdfId] = useState<number | null>(null);
 
   // NEW REF
   const uploadSectionRef =
@@ -121,6 +123,23 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
       toast.error("Generation failed");
     } finally {
       setGeneratingId(null);
+    }
+  };
+
+  const handleGeneratePIPdf = async (fileId: number) => {
+    setGeneratingPdfId(fileId);
+    try {
+      await ExportOrderServices.generateExportPIPdf(fileId.toString());
+      toast.success("PI PDF generated successfully");
+      fetchExportFiles();
+    } catch (error: any) {
+      toast.error(
+        error?.body?.message ||
+        error?.message ||
+        "PDF generation failed"
+      );
+    } finally {
+      setGeneratingPdfId(null);
     }
   };
 
@@ -285,6 +304,48 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
                       Update File
                     </Button>
 
+                    {/* Generate PI as PDF */}
+                    {f.generated_pdf_file_path ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="w-auto min-w-[280px] border-purple-600 text-purple-600 hover:bg-purple-50"
+                        asChild
+                      >
+                        <a
+                          href={f.generated_pdf_file_path}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center justify-center"
+                        >
+                          <Download className="h-4 w-4 mr-2" />
+                          Download PI PDF
+                        </a>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="w-auto min-w-[280px] bg-purple-100 text-purple-700 hover:bg-purple-200 dark:bg-purple-900/30 dark:text-purple-300"
+                        onClick={() => handleGeneratePIPdf(f.id)}
+                        disabled={generatingPdfId === f.id}
+                      >
+                        {generatingPdfId === f.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                        ) : (
+                          <FileDown className="h-4 w-4 mr-2" />
+                        )}
+                        Generate PI as PDF
+                      </Button>
+                    )}
+
+                    {f.pdf_generated_at && (
+                      <p className="text-[10px] text-zinc-400 text-center">
+                        PDF generated on {f.pdf_generated_at}
+                      </p>
+                    )}
+
+                    {/* Generate Excel for Vinculum */}
                     {f.generated_excel_url ? (
                       <Button
                         variant="outline"

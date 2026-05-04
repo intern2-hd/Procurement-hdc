@@ -78,6 +78,9 @@ const ProductSchema = z.object({
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
   rm_category_id: z.number().nullable().optional(),
+  rm_type: z.string().nullable().optional(),
+  rm_shape: z.string().nullable().optional(),
+  rm_bin: z.string().nullable().optional(),
   barcode: z.string().nullable().optional(),
   asin: z.string().nullable().optional(),
   myntra_style_id: z.string().nullable().optional(),
@@ -260,6 +263,9 @@ function ProductsPage() {
       options: ["Grms", "kg", "Mtr", "Nos", "PCS", "Set"],
     },
     { name: "material", label: "Material", type: "text", initialValue: "" },
+    { name: "rm_type", label: "RM Type", type: "text", initialValue: null },
+    { name: "rm_shape", label: "RM Shape", type: "text", initialValue: null },
+    { name: "rm_bin", label: "RM Bin", type: "text", initialValue: null },
     { name: "weight", label: "Weight", type: "number", initialValue: 0 },
     { name: "height_dimension", label: "Height", type: "number", initialValue: 0 },
     { name: "width_dimension", label: "Width", type: "number", initialValue: 0 },
@@ -894,7 +900,15 @@ function ProductsPage() {
               sizes={sizes}
               hsnCodes={hsnCodes}
               classification={classification}
-              fields={formFieldConfigs} // Pass the formFieldConfigs directly
+              fields={formFieldConfigs.filter((field) => {
+                if (
+                  ["rm_type", "rm_shape", "rm_bin"].includes(field.name) &&
+                  formState.type !== "raw_material"
+                ) {
+                  return false;
+                }
+                return true;
+              })} // Pass the filtered configs
               isSubmitting={isSubmitting}
               handleBombingFormChange={handleBombingFormChange}
               bombingFormState={bombingFormState}

@@ -71,4 +71,51 @@ export class ExportOrderServices {
             },
         });
     }
+
+    public static updateExportOrderItems(
+        ticketId: number,
+        items: { sku_id: number; qty: number; price: number }[],
+        courier_charges?: number
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "PUT",
+            url: `/project/exportOrder/update-export-items/${ticketId}`,
+            body: { items, courier_charges },
+            errors: {
+                400: "Bad Request",
+                404: "Ticket not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static getExportOrderItems(
+        ticketId: number
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/exportOrder/get-export-items/${ticketId}`,
+            errors: {
+                404: "Ticket not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static generateExportPIPdf(
+        file_id: string
+    ): CancelablePromise<{
+        message: string;
+        pdf_url: string;
+    }> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/exportOrder/generate-pi-pdf/${file_id}`,
+            errors: {
+                400: "No items found to generate PDF",
+                404: "File ID not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
 }

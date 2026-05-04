@@ -12,8 +12,9 @@ class ExportOrderFile(db.Model):
     
     # Invoice Metadata
     external_order_number = db.Column(db.String(100), nullable=True) # e.g., PI-001
-    invoice_date = db.Column(db.DateTime, nullable=True)
+    invoice_date = db.Column(db.DateTime(), nullable=True)
     currency = db.Column(db.String(10), default="USD")
+    courier_charges = db.Column(db.Float, nullable=True)
     
     # Consignee / Buyer (BILLING ADDRESS)
     buyer_name = db.Column(db.String(300))
@@ -36,7 +37,7 @@ class ExportOrderFile(db.Model):
     ship_phone = db.Column(db.String(50))
 
     # File & Tracking
-    file_path_url = db.Column(db.String(500), nullable=False)
+    file_path_url = db.Column(db.String(500), nullable=True)
     file_name = db.Column(db.String(300), nullable=True)
 
     uploaded_at = db.Column(db.DateTime(), default=helpers.get_ist_now)
@@ -45,8 +46,12 @@ class ExportOrderFile(db.Model):
     # genrated excel for export order
     generated_excel_url = db.Column(db.String(500), nullable=True)
     generated_excel_filename = db.Column(db.String(200), nullable=True)
-    
-    
+
+    # Generated PI PDF fields
+    generated_pdf_file_path = db.Column(db.String(500), nullable=True)
+    pdf_generated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    pdf_generated_at = db.Column(db.DateTime(), nullable=True)
+
     # Relationships
     ticket = db.relationship("Ticket", backref="export_files")
     items = db.relationship("ExportOrderFileItem", backref="export_file", cascade="all, delete-orphan")
