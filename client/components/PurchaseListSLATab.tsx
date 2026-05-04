@@ -161,7 +161,8 @@ function SLAItemCard({ item, stageColor }: { item: any; stageColor: string }) {
         {/* Qty info */}
         <div className="hidden md:flex flex-col items-end gap-0.5 flex-shrink-0 ml-2">
           <span className="text-[9px] font-black text-muted-foreground bg-muted px-2 py-0.5 rounded">
-            {item.purchased_qty}/{item.requested_qty} {item.uom}
+            {item.transaction_qty ?? item.purchased_qty}/{item.requested_qty}{" "}
+            {item.uom}
           </span>
           {item.pending_qty != null && (
             <span className="text-[9px] font-black text-red-600 bg-red-500/10 border border-red-500/20 px-2 py-0.5 rounded">

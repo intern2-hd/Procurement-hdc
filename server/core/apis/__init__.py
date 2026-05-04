@@ -76,6 +76,7 @@ from core.apis.warehouse.packing_resources import packing_resources
 from core.apis.purchase_list.purchase_list import purchase_list_resources
 from core.apis.issue.issue_resources import issue_resources
 from core.apis.Worker.Manufacturing_plan_api import Manufacturing_Plan_Routes
+from core.apis.planner.beauty_planner import planner_bp
 
 
 ALL_API_ROUTES = [
@@ -136,4 +137,5 @@ ALL_API_ROUTES = [
     (issue_resources, "/issues"),
     (procurement_dashboard_bp, "/procurement/dashboard"),
     (Manufacturing_Plan_Routes, "/worker/manufacturing-plan"),
+    (planner_bp, "/planner"),
 ]
