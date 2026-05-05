@@ -382,4 +382,32 @@ public static approveTallyEntry(linkId: number): CancelablePromise<any> {
     });
 }
 
+/**
+ * Fetches the actual consumption vs BOM analysis for a specific manifest.
+ * Used for Tally Entry verification.
+ */
+public static getTallyAnalysis(manifestId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/get-tally-analysis/${manifestId}`,
+        errors: {
+            404: "Manifest not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static submitTallyVoucher(payload: { ledger_id: number; voucher_no: string }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: "/worker/manufacturing-plan/submit-tally-voucher",
+        body: payload,
+        errors: {
+            400: "Invalid input",
+            404: "Record not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }
