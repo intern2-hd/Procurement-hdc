@@ -1,4 +1,5 @@
 from datetime import datetime
+from sqlalchemy.orm import joinedload
 
 from flask import Blueprint, request
 from core import db
@@ -1087,6 +1088,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 "id": link.id,
                 "ticket_id": link.ticket_id,
                 "plan_id": link.plan_id,
+                "manifest_id": manifest.id if manifest else None,
                 "plan_name": plan.plan_name,
                 "daily_plan_id": link.daily_plan_id,
                 "daily_plan_name": dispatch.daily_plan_name if dispatch else "Not Assigned", 
@@ -1451,3 +1453,120 @@ def approve_tally_entry(user_id, user_role, link_id):
         }, 200)
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)       
+
+
+
+
+@Manufacturing_Plan_Routes.route("/get-tally-analysis/<int:manifest_id>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 7])
+def get_tally_analysis(user_id, user_role, manifest_id):
+    try:
+        # 1. Fetch manifest & physical consumption logs
+        manifest = DispatchManifest.query.get(manifest_id)
+        if not manifest:
+            return APIResponse.respond({"message": "Manifest not found"}, 404)
+
+        # 🟢 THE FIX: Filter by daily_plan_id and sku_id instead of manifest_id
+        # manifest.dispatch_id maps to daily_plan_id in your TicketLink model
+        ledger_entry = ManufacturingTicketLink.query.filter_by(
+            daily_plan_id=manifest.dispatch_id, 
+            sku_id=manifest.product_id
+        ).first()
+        
+        tally_voucher_no = ledger_entry.tally_voucher_no if ledger_entry else None
+        is_tally_complete = ledger_entry.tally_entry_complete if ledger_entry else False
+
+        planned_qty = manifest.planned_qty
+        parent_product_id = manifest.product_id
+
+        # Fetch actual consumption logs
+        issue_lines = MaterialIssueLine.query.filter_by(manifest_id=manifest_id).all()
+        actual_map = {line.component_id: line.actual_consumption for line in issue_lines}
+
+        # 2. Recursive Function to explode BOM levels
+        def explode_bom(p_id, multiplier=1.0, level=1, context_name=None):
+            report = []
+            bom_entries = BOMMaterial.query.filter_by(parent_id=p_id).options(
+                joinedload(BOMMaterial.component)
+            ).all()
+
+            for bom in bom_entries:
+                theoretical = bom.qty_per_unit * multiplier * planned_qty
+                actual_used = actual_map.get(bom.component_id, 0.0)
+
+                item = {
+                    "component_id": bom.component_id,
+                    "component_sku": bom.component.sku,
+                    "component_name": bom.component.name,
+                    "uom": bom.uom,
+                    "theoretical_qty": theoretical,
+                    "actual_consumption": actual_used,
+                    "variance": actual_used - theoretical,
+                    "level": level,
+                    "parent_context": context_name
+                }
+                report.append(item)
+
+                # Check for deeper nesting
+                has_children = BOMMaterial.query.filter_by(parent_id=bom.component_id).first()
+                if has_children:
+                    sub_report = explode_bom(
+                        bom.component_id, 
+                        multiplier * bom.qty_per_unit, 
+                        level + 1, 
+                        bom.component.sku
+                    )
+                    report.extend(sub_report)
+            return report
+
+        tally_report = explode_bom(parent_product_id)
+
+        return APIResponse.respond({
+            "manifest_id": manifest.id,
+            "ledger_id": ledger_entry.id if ledger_entry else None, # Include this for the UI
+            "parent_sku": manifest.product.sku,
+            "planned_batch_qty": planned_qty,
+            "tally_report": tally_report,
+            "tally_voucher_no": tally_voucher_no,
+            "is_tally_complete": is_tally_complete
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=str(e))
+    
+
+
+@Manufacturing_Plan_Routes.route("/submit-tally-voucher", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 7])
+def submit_tally_voucher(user_id, user_role):
+    try:
+        data = request.get_json()
+        print(f"DEBUG: Received Tally Voucher Submission Data: {data}") # Debug log to verify incoming data
+        ledger_id = data.get("ledger_id")
+        voucher_no = data.get("voucher_no")
+
+        if not ledger_id or not voucher_no:
+            return APIResponse.respond({"message": "Missing Ledger ID or Voucher Number"}, 400)
+
+        # Find the specific ledger entry
+        link = ManufacturingTicketLink.query.get(ledger_id)
+        if not link:
+            return APIResponse.respond({"message": "Ledger record not found"}, 404)
+
+        # Update the status
+        link.tally_voucher_no = voucher_no
+        link.tally_entry_complete = True
+        
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Tally Voucher submitted successfully",
+            "voucher_no": voucher_no,
+            "ledger_id": ledger_id
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e))    

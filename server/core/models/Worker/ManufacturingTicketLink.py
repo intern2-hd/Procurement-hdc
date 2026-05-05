@@ -28,6 +28,7 @@ class ManufacturingTicketLink(db.Model):
     bom_updated_procure = db.Column(db.String(50), default="Pending") # "Pending", "Done", "NA"
     bom_updated_tally = db.Column(db.String(50), default="Pending")
     tally_entry_complete = db.Column(db.Boolean, default=False)
+    tally_voucher_no = db.Column(db.String(200), nullable=True)
     is_qc_complete = db.Column(db.Boolean, default=False)
     is_vinculum_updated = db.Column(db.Boolean, default=False)
 
