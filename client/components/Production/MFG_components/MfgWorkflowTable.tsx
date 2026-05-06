@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+import TallyEntryDialog from "./TallyMfgSkuEntryDialog";
+
 interface MfgWorkflowTableProps {
   data: any[];
 }
@@ -49,6 +51,18 @@ export default function MfgWorkflowTable({ data }: MfgWorkflowTableProps) {
     ) : (
       <div className="h-6 w-6 rounded-md border-2 border-slate-200 dark:border-slate-800 mx-auto transition-colors group-hover:border-slate-300 dark:group-hover:border-slate-600" />
     );
+  };
+
+  const [selectedTallyManifest, setSelectedTallyManifest] = React.useState<number | null>(null);
+  const [selectedLedgerId, setSelectedLedgerId] = React.useState<number | null>(null);
+  const [isTallyOpen, setIsTallyOpen] = React.useState(false);
+
+
+const openTally = (manifestId: number | null, ledgerId: number, sku: string) => {
+    console.log(`OPENING TALLY: SKU ${sku} | Manifest: ${manifestId} | Ledger: ${ledgerId}`);
+    setSelectedTallyManifest(manifestId);
+    setSelectedLedgerId(ledgerId); 
+    setIsTallyOpen(true);
   };
 
   return (
@@ -198,7 +212,18 @@ export default function MfgWorkflowTable({ data }: MfgWorkflowTableProps) {
                     </Link>
                   </TableCell>
 
-                  <TableCell className="text-center border-r border-slate-100 dark:border-slate-900"><StatusCell value={row.tally_entry_complete} /></TableCell>
+<TableCell 
+                  className="text-center border-r border-slate-100 dark:border-slate-900 cursor-pointer hover:bg-indigo-50/50 transition-all"
+                  // PASSING: manifest_id (for query), row.id (as ledger_id), and sku_code (for log)
+                  onClick={() => openTally(row.manifest_id, row.id, row.sku_code)} 
+                >
+                  <div className="flex flex-col items-center gap-1">
+                    <StatusCell value={row.tally_production_entry} />
+                    <span className="text-[8px] font-black text-indigo-500 uppercase tracking-tighter">
+                      {row.tally_production_entry ? "View Audit" : "Enter Tally"}
+                    </span>
+                  </div>
+                </TableCell>
                   <TableCell className="text-center border-r border-slate-100 dark:border-slate-900"><StatusCell value={row.is_qc_complete} /></TableCell>
                   <TableCell className="text-center border-slate-100 dark:border-slate-900">
                     <StatusCell value={row.is_vinculum_updated} />
@@ -209,6 +234,14 @@ export default function MfgWorkflowTable({ data }: MfgWorkflowTableProps) {
           </TableBody>
         </Table>
       </div>
+      <TallyEntryDialog 
+        manifestId={selectedTallyManifest}
+        ledgerId={selectedLedgerId}
+        
+        isOpen={isTallyOpen}
+        onClose={() => setIsTallyOpen(false)}
+      />
     </div>
+    
   );
 }
