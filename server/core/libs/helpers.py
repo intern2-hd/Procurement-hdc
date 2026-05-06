@@ -158,6 +158,31 @@ def get_view_timestamp(dt_obj):
     return dt_obj.strftime(f"{day}{suffix} %b, %Y %I:%M %p")
 
 
+def get_view_date_ordinal(dt_obj):
+    """Returns a formatted date like '28th Jan, 2026'."""
+    if not dt_obj:
+        return ""
+
+    if isinstance(dt_obj, str):
+        try:
+            # Try parsing common formats
+            if " " in dt_obj:
+                dt_obj = datetime.strptime(dt_obj.split()[0], "%Y-%m-%d")
+            else:
+                dt_obj = datetime.strptime(dt_obj, "%Y-%m-%d")
+        except ValueError:
+            return dt_obj
+
+    # Day suffix (st, nd, rd, th)
+    day = dt_obj.day
+    if 10 <= day <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+
+    return dt_obj.strftime(f"{day}{suffix} %b, %Y")
+
+
 def format_number(number):
     """Format number to remove trailing decimals."""
     if number.is_integer():
@@ -1884,7 +1909,7 @@ def extract_pmn_rows(file_source):
                 current_addr = str(r.get("Address")).strip()
             if pd.notna(r.get("Phone No")):
                 current_phone = str(r.get("Phone No")).replace(".0", "").strip()
-            
+
             val_city = safe_get(r, ["CITY OF FINAL DESTINATION", "City", "CITY"])
             if val_city is not None:
                 current_city = val_city.strip()
@@ -1893,7 +1918,10 @@ def extract_pmn_rows(file_source):
             if val_state is not None:
                 current_state = val_state.strip()
 
-            val_pincode = safe_get(r, ["PINCODE OF FINAL DESTINATION", "Pincode", "PINCODE", "Zip", "Postal"])
+            val_pincode = safe_get(
+                r,
+                ["PINCODE OF FINAL DESTINATION", "Pincode", "PINCODE", "Zip", "Postal"],
+            )
             if val_pincode is not None:
                 current_pincode = val_pincode.replace(".0", "").strip()
 
@@ -2449,17 +2477,18 @@ def extract_pincode_and_city(address: str):
 
     return pincode, city
 
+    # used for export couriere
 
-    #used for export couriere 
+
 def clean_float(val):
-    if not val or str(val).strip().lower() in ["nan", "nat", ""]: 
+    if not val or str(val).strip().lower() in ["nan", "nat", ""]:
         return 0.0
     # Removes everything except numbers and dots
     cleaned = re.sub(r"[^\d.]", "", str(val).replace(",", "").strip())
     try:
         return float(cleaned) if cleaned else 0.0
     except ValueError:
-        return 0.0     
+        return 0.0
 
 
 def extract_export_order_data(download_url: str):
@@ -2481,7 +2510,13 @@ def extract_export_order_data(download_url: str):
         "rate": ["PRICE", "RATE", "UNIT PRICE", "EURO"],
         "desc": ["DESCRIPTION", "PRODUCT CATEGORY", "ITEM NAME"],
         "hsn": ["HSN", "HS CODE", "STATISTICAL CODE"],
-        "courier": ["Courier (Shipping charges)","COURIER", "SHIPPING CHARGES", "FREIGHT", "TRANSPORT COST"],
+        "courier": [
+            "Courier (Shipping charges)",
+            "COURIER",
+            "SHIPPING CHARGES",
+            "FREIGHT",
+            "TRANSPORT COST",
+        ],
     }
 
     def get_value_after_keyword(row_list, keyword):
@@ -2513,17 +2548,17 @@ def extract_export_order_data(download_url: str):
             if val:
                 header_data["buyer_name"] = val
 
-
         if "COMPANY" in row_text and i < 20 and "ship_name" not in header_data:
             print(f"DEBUG ROW {i} CELLS: {row_list}")
             val = get_value_after_keyword(row_list, "COMPANY")
             print(f"DEBUG COMPANY extracted value: '{val}'")
             if val and val.strip().lower() not in ("nat", "nan"):
-                header_data["ship_name"] = val   
-
+                header_data["ship_name"] = val
 
         # Country & State Logic (State defaults to Country)
-        if ("COUNTRY" in row_text or "DESTINATION" in row_text) and "FINAL DESTINATION" not in row_text:
+        if (
+            "COUNTRY" in row_text or "DESTINATION" in row_text
+        ) and "FINAL DESTINATION" not in row_text:
             country = get_value_after_keyword(
                 row_list, "DESTINATION"
             ) or get_value_after_keyword(row_list, "COUNTRY")
@@ -2536,44 +2571,62 @@ def extract_export_order_data(download_url: str):
                     header_data["bill_state"] = country
 
         if "COUNTRY OF FINAL DESTINATION" in row_text:
-            country_val = get_value_after_keyword(row_list, "COUNTRY OF FINAL DESTINATION")
+            country_val = get_value_after_keyword(
+                row_list, "COUNTRY OF FINAL DESTINATION"
+            )
             if country_val:
-                print(f"DEBUG EXPORT: Extracted COUNTRY from COUNTRY OF FINAL DESTINATION -> {country_val}")
+                print(
+                    f"DEBUG EXPORT: Extracted COUNTRY from COUNTRY OF FINAL DESTINATION -> {country_val}"
+                )
                 header_data["ship_country"] = country_val
                 header_data["bill_country"] = country_val
                 if "ship_state" not in header_data:
                     header_data["ship_state"] = country_val
                     header_data["bill_state"] = country_val
             else:
-                print("DEBUG EXPORT: Found 'COUNTRY OF FINAL DESTINATION' but value was empty.")
+                print(
+                    "DEBUG EXPORT: Found 'COUNTRY OF FINAL DESTINATION' but value was empty."
+                )
 
         if "STATE OF FINAL DESTINATION" in row_text:
             state_val = get_value_after_keyword(row_list, "STATE OF FINAL DESTINATION")
             if state_val:
-                print(f"DEBUG EXPORT: Extracted STATE from STATE OF FINAL DESTINATION -> {state_val}")
+                print(
+                    f"DEBUG EXPORT: Extracted STATE from STATE OF FINAL DESTINATION -> {state_val}"
+                )
                 # Overwrite anything previously set by weak fallbacks
                 header_data["ship_state"] = state_val
                 header_data["bill_state"] = state_val
             else:
-                print("DEBUG EXPORT: Found 'STATE OF FINAL DESTINATION' but value was empty.")
+                print(
+                    "DEBUG EXPORT: Found 'STATE OF FINAL DESTINATION' but value was empty."
+                )
 
         if "CITY OF FINAL DESTINATION" in row_text:
             city_val = get_value_after_keyword(row_list, "CITY OF FINAL DESTINATION")
             if city_val:
-                print(f"DEBUG EXPORT: Extracted CITY from CITY OF FINAL DESTINATION -> {city_val}")
+                print(
+                    f"DEBUG EXPORT: Extracted CITY from CITY OF FINAL DESTINATION -> {city_val}"
+                )
                 header_data["ship_city"] = city_val
                 header_data["bill_city"] = city_val
             else:
-                print("DEBUG EXPORT: Found 'CITY OF FINAL DESTINATION' but value was empty.")
+                print(
+                    "DEBUG EXPORT: Found 'CITY OF FINAL DESTINATION' but value was empty."
+                )
 
         if "PINCODE OF FINAL DESTINATION" in row_text:
             pin_val = get_value_after_keyword(row_list, "PINCODE OF FINAL DESTINATION")
             if pin_val:
-                print(f"DEBUG EXPORT: Extracted PINCODE from PINCODE OF FINAL DESTINATION -> {pin_val}")
+                print(
+                    f"DEBUG EXPORT: Extracted PINCODE from PINCODE OF FINAL DESTINATION -> {pin_val}"
+                )
                 header_data["ship_pincode"] = pin_val
                 header_data["bill_pincode"] = pin_val
             else:
-                print("DEBUG EXPORT: Found 'PINCODE OF FINAL DESTINATION' but value was empty.")
+                print(
+                    "DEBUG EXPORT: Found 'PINCODE OF FINAL DESTINATION' but value was empty."
+                )
 
         # Address Extraction
         if "INVOICE ADDRESS" in row_text:
@@ -2586,22 +2639,32 @@ def extract_export_order_data(download_url: str):
             header_data["ship_address"] = ship_addr
             if ship_addr:
                 pin, city = extract_pincode_and_city(ship_addr)
-                print(f"DEBUG EXPORT: Extracted from DELIVERY ADDRESS -> Pincode: '{pin}', City: '{city}'")
-                
+                print(
+                    f"DEBUG EXPORT: Extracted from DELIVERY ADDRESS -> Pincode: '{pin}', City: '{city}'"
+                )
+
                 if not header_data.get("ship_pincode"):
                     if pin:
-                        print(f"DEBUG EXPORT: Fallback applying Delivery Address Pincode -> {pin}")
+                        print(
+                            f"DEBUG EXPORT: Fallback applying Delivery Address Pincode -> {pin}"
+                        )
                         header_data["ship_pincode"] = pin
                 else:
-                    print(f"DEBUG EXPORT: Skipping Delivery Address Pincode fallback because already set -> {header_data.get('ship_pincode')}")
+                    print(
+                        f"DEBUG EXPORT: Skipping Delivery Address Pincode fallback because already set -> {header_data.get('ship_pincode')}"
+                    )
 
                 if not header_data.get("ship_city"):
                     # Fallback city to country if city extraction fails
                     fallback_city = city if city else header_data.get("ship_country")
-                    print(f"DEBUG EXPORT: Fallback applying Delivery Address City -> {fallback_city}")
+                    print(
+                        f"DEBUG EXPORT: Fallback applying Delivery Address City -> {fallback_city}"
+                    )
                     header_data["ship_city"] = fallback_city
                 else:
-                    print(f"DEBUG EXPORT: Skipping Delivery Address City fallback because already set -> {header_data.get('ship_city')}")
+                    print(
+                        f"DEBUG EXPORT: Skipping Delivery Address City fallback because already set -> {header_data.get('ship_city')}"
+                    )
 
         # Contact Exclusions
         if "PHONE" in row_text or "MOB" in row_text or "CONTACT" in row_text:
@@ -2630,7 +2693,7 @@ def extract_export_order_data(download_url: str):
 
     if not header_data.get("bill_city"):
         header_data["bill_city"] = header_data.get("ship_city")
-    
+
     if not header_data.get("bill_pincode"):
         header_data["bill_pincode"] = header_data.get("ship_pincode")
 
@@ -2668,7 +2731,7 @@ def extract_export_order_data(download_url: str):
 
             row_text = " ".join([str(c) for c in row_vals]).upper()
             if "COURIER" in row_text or "SHIPPING CHARGES" in row_text:
-                if total_courier_value == 0.0: # Only take the first one found
+                if total_courier_value == 0.0:  # Only take the first one found
                     for cell in reversed(row_vals):
                         clean_cell = str(cell).strip().upper()
                         if not clean_cell or clean_cell in ["NAT", "NAN"]:
@@ -2677,9 +2740,12 @@ def extract_export_order_data(download_url: str):
                         if match:
                             try:
                                 total_courier_value = float(match.group(1))
-                                print(f"DEBUG: Found Courier Value: {total_courier_value}")
+                                print(
+                                    f"DEBUG: Found Courier Value: {total_courier_value}"
+                                )
                                 break
-                            except: continue
+                            except:
+                                continue
                 continue
 
             if (
@@ -2712,7 +2778,7 @@ def extract_export_order_data(download_url: str):
                 continue
 
     if total_courier_value > 0 and items:
-        items[0]["courier_charge"] = total_courier_value    
+        items[0]["courier_charge"] = total_courier_value
 
     return {"header_data": header_data, "items": items}
 
@@ -3006,23 +3072,25 @@ def send_rm_request_email(worker_name, tasks_payload):
 #     db.session.commit()
 
 
-
 def generate_summary_html(owner_name, buckets):
     """Helper to build a clean HTML table for the email"""
     sections = ""
-    
+
     titles = {
         "overdue": ("🔴 OVERDUE", "#ffebee", "#c62828"),
         "today": ("🟠 DUE TODAY", "#fff3e0", "#ef6c00"),
-        "tomorrow": ("🔵 DUE TOMORROW", "#e3f2fd", "#1565c0")
+        "tomorrow": ("🔵 DUE TOMORROW", "#e3f2fd", "#1565c0"),
     }
 
     for key, (title, bg, text_color) in titles.items():
-        if not buckets[key]: continue
-        
+        if not buckets[key]:
+            continue
+
         rows = ""
         for t in buckets[key]:
-            formatted_date = t.deadline_date.strftime('%d-%m-%Y') if t.deadline_date else "N/A"
+            formatted_date = (
+                t.deadline_date.strftime("%d-%m-%Y") if t.deadline_date else "N/A"
+            )
             rows += f"""
                 <tr>
                     <td style="padding:8px; border:1px solid #ddd;">#{t.project_id}</td>
@@ -3031,7 +3099,7 @@ def generate_summary_html(owner_name, buckets):
                     <td style="padding:8px; border:1px solid #ddd;">{t.status}</td>
                 </tr>
             """
-        
+
         sections += f"""
             <h3 style="color:{text_color}; background:{bg}; padding:10px;">{title}</h3>
             <table style="width:100%; border-collapse: collapse; margin-bottom:20px;">
