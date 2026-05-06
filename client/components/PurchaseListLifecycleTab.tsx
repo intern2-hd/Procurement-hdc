@@ -25,9 +25,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 // ── Node (identical to PRLifecycleDialog) ─────────────────────────────────────
 const Node = ({
   done,
+  warning,
+  error,
   label,
   subtext,
   date,
+  alwaysShowDate,
   path,
   isBranch = false,
   onDownload,
@@ -45,12 +48,18 @@ const Node = ({
         className={cn(
           "w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all bg-background",
           done
-            ? "border-green-500 bg-green-500 text-primary-foreground cursor-pointer hover:ring-2 hover:ring-green-500/40 hover:ring-offset-1"
-            : "border-muted text-muted-foreground",
+            ? warning
+              ? "border-orange-500 bg-orange-500 text-white cursor-pointer"
+              : "border-green-500 bg-green-500 text-primary-foreground cursor-pointer hover:ring-2 hover:ring-green-500/40 hover:ring-offset-1"
+            : error
+              ? "border-red-500 bg-red-500 text-white"
+              : "border-muted text-muted-foreground",
         )}
       >
         {done ? (
           <CheckCircle2 className="w-4 h-4" />
+        ) : error ? (
+          <AlertCircle className="w-4 h-4" />
         ) : (
           <Circle className="w-4 h-4" />
         )}
@@ -74,7 +83,13 @@ const Node = ({
       <p
         className={cn(
           "text-[9px] font-black uppercase tracking-tight",
-          done ? "text-green-600 dark:text-green-400" : "text-muted-foreground",
+          done
+            ? warning
+              ? "text-orange-600 dark:text-orange-400"
+              : "text-green-600 dark:text-green-400"
+            : error
+              ? "text-red-600 dark:text-red-400"
+              : "text-muted-foreground",
         )}
       >
         {label}
@@ -82,11 +97,15 @@ const Node = ({
       <p className="text-[10px] font-bold text-foreground whitespace-normal break-words leading-tight px-1">
         {subtext}
       </p>
-      {done && date && (
+      {(done || alwaysShowDate) && date ? (
         <p className="text-[8px] font-medium text-muted-foreground italic">
           {date}
         </p>
-      )}
+      ) : alwaysShowDate ? (
+        <p className="text-[8px] font-medium text-muted-foreground italic">
+          No delivery date
+        </p>
+      ) : null}
     </div>
   </div>
 );
@@ -94,10 +113,14 @@ const Node = ({
 // ── QC Expandable Node ────────────────────────────────────────────────────────
 function QCNode({
   branch,
+  warning,
+  error,
   expanded,
   onToggle,
 }: {
   branch: any;
+  warning?: boolean;
+  error?: boolean;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -115,10 +138,14 @@ function QCNode({
         className={cn(
           "w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all bg-background",
           branch.qc_completed
-            ? "border-green-500 bg-green-500 text-primary-foreground hover:ring-2 hover:ring-green-500/40"
-            : branch.qc_required
-              ? "border-amber-400 text-amber-500"
-              : "border-muted text-muted-foreground",
+            ? warning
+              ? "border-orange-500 bg-orange-500 text-white"
+              : "border-green-500 bg-green-500 text-primary-foreground hover:ring-2 hover:ring-green-500/40"
+            : error
+              ? "border-red-500 bg-red-500 text-white animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.3)]"
+              : branch.qc_required
+                ? "border-amber-400 text-amber-500"
+                : "border-muted text-muted-foreground",
           hasBatches && "cursor-pointer",
         )}
       >
@@ -133,13 +160,17 @@ function QCNode({
           className={cn(
             "text-[9px] font-black uppercase tracking-tight",
             branch.qc_completed
-              ? "text-green-600 dark:text-green-400"
-              : "text-muted-foreground",
+              ? warning
+                ? "text-orange-600 dark:text-orange-400"
+                : "text-green-600 dark:text-green-400"
+              : error
+                ? "text-red-600 dark:text-red-400"
+                : "text-muted-foreground",
           )}
         >
           QC{" "}
           {!branch.qc_required && (
-            <span className="normal-case font-normal">(n/a)</span>
+            <span className="normal-case font-normal">(Skipped)</span>
           )}
         </p>
         {hasBatches && (
@@ -271,14 +302,11 @@ function VendorTrack({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <Badge
-            className={cn(
-              "text-[9px] border",
-              statusColors[track.transaction_status] ?? "bg-muted border-border",
-            )}
-          >
-            {track.transaction_status?.replace(/_/g, " ")}
-          </Badge>
+          {track.sla_status && (
+            <Badge className="text-[9px] border bg-red-500/10 text-red-600 border-red-500/20 shadow-[0_0_10px_rgba(239,68,68,0.2)] animate-pulse">
+              {track.sla_status}
+            </Badge>
+          )}
           <span className="text-[10px] font-bold text-muted-foreground bg-muted px-2 py-0.5 rounded">
             {track.quoted_qty} {track.vendor_uom || ""}
           </span>
@@ -345,6 +373,7 @@ function VendorTrack({
                 <Node
                   label="PO Raised"
                   done={!!track.mr?.id}
+                  error={!!track.sla_status && track.sla_status.includes("PR")}
                   subtext={track.mr?.id ? `MR #${track.mr.id}` : null}
                   date={track.mr?.date}
                   path={
@@ -373,6 +402,10 @@ function VendorTrack({
                 <Node
                   label="PO Released"
                   done={!!track.mr?.po_released}
+                  error={
+                    !!track.sla_status &&
+                    track.sla_status.includes("PO Not Released")
+                  }
                   subtext={track.mr?.po_number}
                   date={track.mr?.po_date}
                   path={
@@ -383,6 +416,18 @@ function VendorTrack({
                   onDownload={onPODownload}
                   mrId={track.mr?.id}
                 />
+
+                {/* Expected Delivery (NEW) */}
+                {track.mr?.expected_delivery && (
+                  <Node
+                    label="Expected Delivery"
+                    done={track.mr?.fulfillment?.is_fully_received}
+                    error={track.mr?.expected_delivery?.is_overdue}
+                    subtext={`Order: ${track.mr.expected_delivery.ordered_qty}`}
+                    date={track.mr.expected_delivery.date}
+                    alwaysShowDate={true}
+                  />
+                )}
 
                 {/* L-shape branching (Gate entries) — same as PR dialog */}
                 <div className="flex-1 flex flex-col gap-12 relative">
@@ -411,12 +456,24 @@ function VendorTrack({
                                     "_blank",
                                   )
                                 }
-                                className="w-6 h-6 rounded-full border-2 flex items-center justify-center bg-green-500 border-green-500 text-primary-foreground cursor-pointer hover:ring-2 hover:ring-green-500/40"
+                                className={cn(
+                                  "w-6 h-6 rounded-full border-2 flex items-center justify-center cursor-pointer transition-all bg-background",
+                                  track.mr?.fulfillment?.is_fully_received
+                                    ? "bg-green-500 border-green-500 text-primary-foreground hover:ring-2 hover:ring-green-500/40"
+                                    : "bg-orange-500 border-orange-500 text-white hover:ring-2 hover:ring-orange-500/40",
+                                )}
                               >
                                 <CheckCircle2 className="w-4 h-4" />
                               </div>
                               <div className="mt-2 text-center">
-                                <p className="text-[9px] font-black uppercase tracking-tight text-green-600 dark:text-green-400">
+                                <p
+                                  className={cn(
+                                    "text-[9px] font-black uppercase tracking-tight",
+                                    track.mr?.fulfillment?.is_fully_received
+                                      ? "text-green-600 dark:text-green-400"
+                                      : "text-orange-600 dark:text-orange-400",
+                                  )}
+                                >
                                   Gate Entry
                                 </p>
                                 <p className="text-[10px] font-bold text-foreground">
@@ -439,6 +496,8 @@ function VendorTrack({
                             <Node
                               label="GRN"
                               done={!!branch.grn}
+                              error={!!branch.sla_status}
+                              warning={!track.mr?.fulfillment?.is_fully_received}
                               subtext={branch.grn}
                               date={branch.grn_date}
                               path={`/procurement/process/${branch.ge_id}`}
@@ -448,6 +507,11 @@ function VendorTrack({
                             {/* QC — after GRN, expandable */}
                             <QCNode
                               branch={branch}
+                              warning={!track.mr?.fulfillment?.is_fully_received}
+                              error={
+                                !!branch.sla_status &&
+                                branch.sla_status.includes("QC")
+                              }
                               expanded={!!expandedQC[bIdx]}
                               onToggle={() => toggleQC(bIdx)}
                             />
@@ -455,6 +519,11 @@ function VendorTrack({
                             <Node
                               label="Booked"
                               done={!!branch.pb}
+                              error={
+                                !!branch.sla_status &&
+                                branch.sla_status.includes("Booking")
+                              }
+                              warning={!track.mr?.fulfillment?.is_fully_received}
                               subtext={branch.pb}
                               date={branch.pb_date}
                               path={`/procurement/process/${branch.ge_id}`}
@@ -525,12 +594,24 @@ function VendorTrack({
                                     "_blank",
                                   )
                                 }
-                                className="w-6 h-6 rounded-full border-2 flex items-center justify-center bg-green-500 border-green-500 text-primary-foreground cursor-pointer hover:ring-2 hover:ring-green-500/40"
+                                className={cn(
+                                  "w-6 h-6 rounded-full border-2 flex items-center justify-center cursor-pointer transition-all bg-background",
+                                  track.mr?.fulfillment?.is_fully_received ?? true
+                                    ? "bg-green-500 border-green-500 text-primary-foreground hover:ring-2 hover:ring-green-500/40"
+                                    : "bg-orange-500 border-orange-500 text-white hover:ring-2 hover:ring-orange-500/40",
+                                )}
                               >
                                 <CheckCircle2 className="w-4 h-4" />
                               </div>
                               <div className="mt-2 text-center">
-                                <p className="text-[9px] font-black uppercase tracking-tight text-green-600 dark:text-green-400">
+                                <p
+                                  className={cn(
+                                    "text-[9px] font-black uppercase tracking-tight",
+                                    track.mr?.fulfillment?.is_fully_received ?? true
+                                      ? "text-green-600 dark:text-green-400"
+                                      : "text-orange-600 dark:text-orange-400",
+                                  )}
+                                >
                                   Direct Inward
                                 </p>
                                 <p className="text-[10px] font-bold text-foreground">
@@ -553,6 +634,9 @@ function VendorTrack({
                             <Node
                               label="GRN"
                               done={!!branch.grn}
+                              warning={
+                                !(track.mr?.fulfillment?.is_fully_received ?? true)
+                              }
                               subtext={branch.grn}
                               date={branch.grn_date}
                               path={`/procurement/process/${branch.ge_id}`}
@@ -562,6 +646,9 @@ function VendorTrack({
                             {/* QC — after GRN, expandable */}
                             <QCNode
                               branch={branch}
+                              warning={
+                                !(track.mr?.fulfillment?.is_fully_received ?? true)
+                              }
                               expanded={!!expandedQC[bIdx]}
                               onToggle={() => toggleQC(bIdx)}
                             />
@@ -569,6 +656,9 @@ function VendorTrack({
                             <Node
                               label="Booked"
                               done={!!branch.pb}
+                              warning={
+                                !(track.mr?.fulfillment?.is_fully_received ?? true)
+                              }
                               subtext={branch.pb}
                               date={branch.pb_date}
                               path={`/procurement/process/${branch.ge_id}`}
@@ -682,14 +772,14 @@ function SkuCard({
             <div
               className={cn(
                 "px-3 py-1 rounded text-[10px] font-black uppercase tracking-widest border",
-                pct >= 100
+                item.total_grn_qty >= item.purchased_qty && item.purchased_qty > 0
                   ? "bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/20"
-                  : pct > 0
-                    ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
+                  : item.total_grn_qty > 0
+                    ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20"
                     : "bg-muted text-muted-foreground border-border",
               )}
             >
-              {pct >= 100 ? "Fulfilled" : pct > 0 ? `${pct}% Purchased` : "Pending"}
+              GRN DONE: {item.total_grn_qty || 0} / {item.purchased_qty} {item.uom}
             </div>
             <Badge variant="outline" className="text-[9px] font-black">
               {item.tracks.length} vendor{item.tracks.length !== 1 ? "s" : ""}
