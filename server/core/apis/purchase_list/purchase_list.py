@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from flask import Blueprint, request
 from sqlalchemy.orm import joinedload, selectinload
 from core import db
@@ -9,7 +9,14 @@ from flask_mail import Message
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs.response import APIResponse
-from core.libs.helpers import get_ist_now, get_ist_now_datetime, get_ist_now_aware
+from core.libs.helpers import (
+    get_ist_now,
+    get_ist_now_datetime,
+    get_ist_now_aware,
+    get_view_date,
+    get_view_timestamp,
+    get_view_date_ordinal,
+)
 from core.models.purchase_list.purchase_list import (
     PurchaseList,
     PurchaseListItem,
@@ -984,18 +991,24 @@ def get_lifecycle(user_id, user_role, id):
             ).all():
                 adv_by_po.setdefault(adv.po_number, []).append(adv)
 
-        # Open PO status (composite PK: one row per item per PO, is_open is same for all rows of same PO)
-        po_open_map: dict = {}
+        # Open PO details (order_number + item_name)
+        opo_details_map: dict = {}
         if all_po_numbers:
-            for opo in (
-                db.session.query(
-                    OpenPurchaseOrder.order_number, OpenPurchaseOrder.is_open
-                )
-                .filter(OpenPurchaseOrder.order_number.in_(all_po_numbers))
-                .distinct(OpenPurchaseOrder.order_number)
-                .all()
-            ):
-                po_open_map[opo.order_number] = opo.is_open
+            opos = OpenPurchaseOrder.query.filter(
+                OpenPurchaseOrder.order_number.in_(all_po_numbers)
+            ).all()
+            for opo in opos:
+                key = (opo.order_number, opo.item_name)
+                opo_details_map[key] = {
+                    "actionable_date": (
+                        get_view_date_ordinal(opo.actionable_date)
+                        if opo.actionable_date
+                        else None
+                    ),
+                    "ordered_qty": opo.ordered_quantity,
+                    "is_open": opo.is_open,
+                    "raw_actionable_date": opo.actionable_date,
+                }
 
         # ---- Helper: build gate-entry branches ----
         def build_ge_branches(gate_entries, target_sku=None):
@@ -1059,10 +1072,38 @@ def get_lifecycle(user_id, user_role, id):
                             if (inv and inv.purchase_booking_date)
                             else None
                         ),
+                        "sla_status": (
+                            "SLA Breached (GRN Not Done)"
+                            if not (inv and inv.grn_number)
+                            and ge.in_time
+                            and (date.today() > (ge.in_time.date() + timedelta(days=2)))
+                            else (
+                                "SLA Breached (QC Pending)"
+                                if ge.is_qc_required
+                                and not ge.qc_completed
+                                and ge.in_time
+                                and (
+                                    date.today()
+                                    > (ge.in_time.date() + timedelta(days=2))
+                                )
+                                else (
+                                    "SLA Breached (Booking Pending)"
+                                    if (inv and inv.grn_number)
+                                    and not inv.purchase_booking_number
+                                    and inv.grn_date
+                                    and (
+                                        date.today()
+                                        > (inv.grn_date + timedelta(days=2))
+                                    )
+                                    else None
+                                )
+                            )
+                        ),
                     }
                 )
             return branches
 
+        today = date.today()
         # ---- Build response per requested item ----
         result_items = []
         for pl_item in purchase_list.items:
@@ -1099,9 +1140,8 @@ def get_lifecycle(user_id, user_role, id):
                 if is_prov:
                     # --- PROVISIONAL PATH: Direct Gate Entry ---
                     gate_entries = ge_by_prov.get(txn.vendor_id, [])
-                    track["gate_entries"] = build_ge_branches(
-                        gate_entries, target_sku=product.sku
-                    )
+                    branches = build_ge_branches(gate_entries, target_sku=product.sku)
+                    track["gate_entries"] = branches
                 else:
                     # --- REGISTERED PATH: Full PR → MR → PO → GE ---
                     pr = pr_map.get(txn.pr_id) if txn.pr_id else None
@@ -1157,6 +1197,130 @@ def get_lifecycle(user_id, user_role, id):
                         adv = advances[0] if advances else None
                         gate_entries = ge_by_po.get(po_number, []) if po_number else []
 
+                        opo_info = opo_details_map.get((po_number, product.sku))
+
+                        # Calculate total received for this SKU across all GEs of this PO
+                        total_received_sku = 0.0
+                        ge_branches = build_ge_branches(
+                            gate_entries, target_sku=product.sku
+                        )
+                        for br in ge_branches:
+                            if br.get("received_qty"):
+                                try:
+                                    total_received_sku += float(br["received_qty"])
+                                except:
+                                    pass
+
+                        ordered_qty = (
+                            float(opo_info["ordered_qty"]) if opo_info else 0.0
+                        )
+                        is_fully_received = (
+                            (total_received_sku >= ordered_qty)
+                            if ordered_qty > 0
+                            else bool(gate_entries)
+                        )
+
+                        # Check if delivery is overdue
+                        is_delivery_overdue = False
+                        if (
+                            opo_info
+                            and opo_info["raw_actionable_date"]
+                            and not is_fully_received
+                        ):
+                            if opo_info["raw_actionable_date"] < date.today():
+                                is_delivery_overdue = True
+
+                        # --- SLA Status Logic for Registered ---
+                        sla_status = None
+                        if not pr:
+                            # Pending PR
+                            sla_base = (
+                                txn.transaction_date.date()
+                                if is_raw_materials and txn.transaction_date
+                                else pl_approval_date
+                            )
+                            if sla_base:
+                                sla_date = sla_base + timedelta(days=1)
+                                if today > sla_date:
+                                    sla_status = f"SLA Breached (PR Not Raised)"
+                        elif not (mr and mr.po_drive_id):
+                            # Pending PO Release
+                            pr_date = (
+                                pr.date if isinstance(pr.date, date) else pr.date.date()
+                            )
+                            sla_date = pr_date + timedelta(days=2)
+                            if today > sla_date:
+                                sla_status = f"SLA Breached (PO Not Released)"
+                        elif mr and mr.po_drive_id:
+                            # PO Released, check Gate Entry
+                            ge_for_sku = [b for b in ge_branches]
+                            if not ge_for_sku:
+                                if mr.po_due_date:
+                                    due = (
+                                        mr.po_due_date
+                                        if isinstance(mr.po_due_date, date)
+                                        else mr.po_due_date.date()
+                                    )
+                                    if today > due:
+                                        sla_status = f"SLA Breached (No Gate Entry)"
+                            else:
+                                # GEs exist, check for GRN breach or QC breach on any GE
+                                for b in ge_for_sku:
+                                    # Check GRN breach
+                                    if not b.get("grn"):
+                                        ge_id = b.get("ge_id")
+                                        ge = next(
+                                            (g for g in gate_entries if g.id == ge_id),
+                                            None,
+                                        )
+                                        ge_date = (
+                                            ge.in_time.date()
+                                            if ge and ge.in_time
+                                            else None
+                                        )
+                                        if ge_date:
+                                            sla_date = ge_date + timedelta(days=2)
+                                            if today > sla_date:
+                                                sla_status = (
+                                                    f"SLA Breached (GRN Not Done)"
+                                                )
+                                                break
+
+                                    # Check QC breach (only if required)
+                                    if b.get("qc_required") and not b.get(
+                                        "qc_completed"
+                                    ):
+                                        ge_id = b.get("ge_id")
+                                        ge = next(
+                                            (g for g in gate_entries if g.id == ge_id),
+                                            None,
+                                        )
+                                        ge_date = (
+                                            ge.in_time.date()
+                                            if ge and ge.in_time
+                                            else None
+                                        )
+                                        if ge_date:
+                                            sla_date = ge_date + timedelta(days=2)
+                                            if today > sla_date:
+                                                sla_status = (
+                                                    f"SLA Breached (QC Pending)"
+                                                )
+                                                break
+
+                                    # Check PB breach
+                                    if b.get("grn") and not b.get("pb"):
+                                        ge_id = b.get("ge_id")
+                                        inv = inv_by_ge.get(ge_id)
+                                        if inv and inv.grn_date:
+                                            sla_date = inv.grn_date + timedelta(days=2)
+                                            if today > sla_date:
+                                                sla_status = (
+                                                    f"SLA Breached (Booking Pending)"
+                                                )
+                                                break
+
+                        track["sla_status"] = sla_status
                         track["mr"] = {
                             "id": mr.id,
                             "date": get_view_date(mr.date) if mr.date else None,
@@ -1167,9 +1331,21 @@ def get_lifecycle(user_id, user_role, id):
                                 if mr.po_created_date
                                 else None
                             ),
-                            "is_open": (
-                                po_open_map.get(po_number, True) if po_number else None
+                            "is_open": (opo_info["is_open"] if opo_info else True),
+                            "expected_delivery": (
+                                {
+                                    "date": opo_info["actionable_date"],
+                                    "ordered_qty": ordered_qty,
+                                    "is_overdue": is_delivery_overdue,
+                                }
+                                if opo_info
+                                else None
                             ),
+                            "fulfillment": {
+                                "total_received": total_received_sku,
+                                "ordered_qty": ordered_qty,
+                                "is_fully_received": is_fully_received,
+                            },
                         }
                         track["advance"] = (
                             {
@@ -1180,15 +1356,25 @@ def get_lifecycle(user_id, user_role, id):
                             if adv
                             else None
                         )
-                        track["gate_entries"] = build_ge_branches(
-                            gate_entries, target_sku=product.sku
-                        )
+                        track["gate_entries"] = ge_branches
                     else:
                         track["mr"] = None
                         track["advance"] = None
-                        track["gate_entries"] = []
+                        track["sla_status"] = None
+
+                    # Calculate total GRN qty for this track
+                    track_grn_qty = 0.0
+                    for b in track.get("gate_entries", []):
+                        if b.get("grn") and b.get("received_qty"):
+                            try:
+                                track_grn_qty += float(b["received_qty"])
+                            except:
+                                pass
+                    track["grn_qty"] = track_grn_qty
 
                 tracks.append(track)
+
+            total_sku_grn_qty = sum(t.get("grn_qty", 0) for t in tracks)
 
             result_items.append(
                 {
@@ -1199,6 +1385,7 @@ def get_lifecycle(user_id, user_role, id):
                     "requested_qty": pl_item.requested_qty,
                     "purchased_qty": pl_item.purchased_qty,
                     "uom": product.unit_of_measure or "PCS",
+                    "total_grn_qty": total_sku_grn_qty,
                     "tracks": tracks,
                 }
             )
