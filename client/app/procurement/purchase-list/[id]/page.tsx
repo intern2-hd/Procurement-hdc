@@ -1531,19 +1531,51 @@ function PurchaseListDetailPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b">
               <tr>
-                <th className="px-4 py-3 text-left font-bold border-r">SKU</th>
-                <th className="px-4 py-3 text-left font-bold">Product Name</th>
-                <th className="px-4 py-3 text-right font-bold w-24">Qty</th>
+                <th className="px-2 py-4 text-center font-bold border-r w-12 text-[11px]">
+                  Sl. No.
+                </th>
+                <th className="px-2 py-4 text-center font-bold border-r w-24 text-[11px]">
+                  Image
+                </th>
+                <th className="px-4 py-4 text-left font-bold border-r w-36 text-[11px]">
+                  SKU
+                </th>
+                <th className="px-4 py-4 text-left font-bold text-[11px]">
+                  Product Name
+                </th>
+                <th className="px-4 py-4 text-right font-bold w-32 text-[11px]">
+                  Requested Qty
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {list.items?.map((item: any) => (
-                <tr key={item.id}>
-                  <td className="px-4 py-3 font-mono border-r">{item.sku}</td>
-                  <td className="px-4 py-3">{item.product_name}</td>
-                  <td className="px-4 py-3 text-right font-bold">
+              {list.items?.map((item: any, idx: number) => (
+                <tr key={item.id} className="min-h-[100px]">
+                  <td className="px-2 py-6 text-center font-bold border-r text-xs">
+                    {idx + 1}
+                  </td>
+                  <td className="px-2 py-6 border-r">
+                    <div className="w-20 h-20 mx-auto bg-gray-50 rounded flex items-center justify-center overflow-hidden border border-gray-100">
+                      {item.image_url ? (
+                        <img
+                          src={item.image_url}
+                          alt=""
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <ShoppingBag className="w-6 h-6 opacity-10" />
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-4 py-6 font-mono border-r text-[10px] break-all">
+                    {item.sku}
+                  </td>
+                  <td className="px-4 py-6 text-[11px] font-bold leading-relaxed whitespace-normal max-w-md">
+                    {item.product_name}
+                  </td>
+                  <td className="px-4 py-6 text-right font-black text-sm">
                     {item.requested_qty}{" "}
-                    <span className="text-[10px] font-normal text-gray-500">
+                    <span className="text-[10px] font-normal text-gray-500 block mt-1">
                       {item.uom}
                     </span>
                   </td>
