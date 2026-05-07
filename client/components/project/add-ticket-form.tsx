@@ -12,7 +12,9 @@ import { Combobox } from "@/components/ui/combobox";
 import MobileTicketCard from "./Mobile-Add-ticket-form";
 
 import { Country, State, City } from "country-state-city";
-import { CheckCircle2, Info, Mic, Plus, Upload, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Info, Mic, Plus, Upload, X } from "lucide-react";
+
+import * as XLSX from "xlsx";
 
 // Props
 export type TicketFormProps = {
@@ -236,6 +238,8 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
     toast.info("Voice recording is not configured yet. Please upload an audio file instead.");
   };
 
+  const [excelErrors, setExcelErrors] = useState<Record<number, string[]>>({});
+
   const indiaStates = State.getStatesOfCountry("IN").map((s) => ({
     label: s.name,
     value: s.isoCode, // important
@@ -333,48 +337,64 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
   // Submit form
   const handleFormSubmit = async (data: TicketFormType) => {
     setIsSubmitting(true);
+  const formData = new FormData();
 
-    // 1. Initialize FormData
-    const formData = new FormData();
+  // Currency mapping helper
+  const currencyMap: Record<string, string> = {
+    "€": "Eur",
+    "$": "Usd",
+    "£": "Gbp",
+    "₹": "Inr"
+  };
 
-    try {
-      // 2. Add the text data as a stringified JSON field
-      // We use 'tickets_data' which corresponds to the backend json.loads() call
-      const mappedTickets = data.tickets.map(t => {
-        const newT = { ...t };
-        const ctry = newT.shipped_to_country || "IN";
-        newT.shipped_to_country = ctry;
-        if (ctry === "IN" && newT.shipped_to_state_id) {
-          const foundId = Object.keys(STATE_ID_TO_ISO).find(key => STATE_ID_TO_ISO[key] === newT.shipped_to_state_id);
-          if (foundId) newT.shipped_to_state_id = foundId;
-        } else if (ctry !== "IN") {
-          newT.shipped_to_state_id = "";
-        }
-        return newT;
-      });
-      formData.append("tickets_data", JSON.stringify(mappedTickets));
+  try {
+    const mappedTickets = data.tickets.map((t, index) => {
+      const newT = { ...t };
+      
+      // 1. Get Country Name instead of ISO Code
+      const countryCode = newT.shipped_to_country || "IN";
+      const countryObj = Country.getCountryByCode(countryCode);
+      // Send "FRANCE" instead of "FR"
+      newT.shipped_to_country = countryObj ? countryObj.name : countryCode;
 
-      // 3. Attach files based on index (using the ticketFiles state we created earlier)
-      data.tickets.forEach((_, index) => {
-        const rowFiles = ticketFiles[index];
-        if (rowFiles) {
-          // Attach multiple images for this specific ticket index
-          if (rowFiles.images) {
-            rowFiles.images.forEach((file) => {
-              formData.append(`images_${index}`, file);
-            });
-          }
-          // Attach single voice file for this specific ticket index
-          if (rowFiles.voice) {
-            formData.append(`voice_${index}`, rowFiles.voice);
-          }
-        }
-      });
+      // 2. Map Currency Symbol to Code (e.g., € -> EUR)
+      if (newT.currency && currencyMap[newT.currency]) {
+        newT.currency = currencyMap[newT.currency];
+      }
 
-      // 4. Call the updated service
-      await TicketServices.createTicket(formData);
+      // 3. Keep your existing State Logic
+      if (countryCode === "IN" && newT.shipped_to_state_id) {
+        const foundId = Object.keys(STATE_ID_TO_ISO).find(
+          key => STATE_ID_TO_ISO[key] === newT.shipped_to_state_id
+        );
+        if (foundId) newT.shipped_to_state_id = foundId;
+      } else if (countryCode !== "IN") {
+        newT.shipped_to_state_id = "";
+      }
 
-      toast.success("✅ Tickets and attachments created successfully!");
+      return newT;
+    });
+
+    console.log("🚀 Mapped Tickets (Pre-Submission):", mappedTickets);
+
+    formData.append("tickets_data", JSON.stringify(mappedTickets));
+    
+
+    // ... (rest of your file attachment logic remains the same)
+    data.tickets.forEach((_, index) => {
+       const rowFiles = ticketFiles[index];
+       if (rowFiles) {
+         if (rowFiles.images) {
+           rowFiles.images.forEach((file) => formData.append(`images_${index}`, file));
+         }
+         if (rowFiles.voice) {
+           formData.append(`voice_${index}`, rowFiles.voice);
+         }
+       }
+    });
+
+    await TicketServices.createTicket(formData);
+    toast.success("✅ Tickets and attachments created successfully!");
 
       setTimeout(() => {
         window.location.href = "/project-house/Tickets";
@@ -385,6 +405,65 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: number) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const data = new Uint8Array(event.target?.result as ArrayBuffer);
+      const workbook = XLSX.read(data, { type: 'array' });
+      const sheetName = workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[sheetName];
+
+      const jsonData = XLSX.utils.sheet_to_json(worksheet);
+
+      const newItems: any[] = [];
+      const missingSkus: string[] = [];
+
+      jsonData.forEach((row: any) => {
+  // Debug: See what the row looks like in the console
+  console.log("Processing Row:", row);
+
+  // Match keys regardless of case (sku vs SKU, qty vs Qty)
+  const skuInput = String(row.sku || row.SKU || "").trim();
+  const quantityInput = row.qty || row.QTY || row.Quantity || row.Qty || 1;
+  const priceInput = row.rate || row.RATE || row.Price || row.Rate || 0;
+
+  // Find matching SKU in your existing skuOptions
+  const foundSku = skuOptions.find(
+    opt => opt.label.toLowerCase() === skuInput.toLowerCase() || 
+           String(opt.value).toLowerCase() === skuInput.toLowerCase()
+  );
+
+  if (foundSku) {
+    newItems.push({
+      sku_id: Number(foundSku.value),
+      quantity: Number(quantityInput),
+      price: Number(priceInput)
+    });
+  } else if (skuInput) {
+    missingSkus.push(skuInput);
+  }
+});
+
+      // ✅ FIX: Use 'ticketIndex' here instead of 'index'
+      const currentItems = form.getValues(`tickets.${ticketIndex}.export_items`) || [];
+      form.setValue(`tickets.${ticketIndex}.export_items`, [...currentItems, ...newItems]);
+
+      setExcelErrors(prev => ({ ...prev, [ticketIndex]: missingSkus }));
+
+      if (missingSkus.length > 0) {
+        toast.error(`⚠️ Missing SKUs: ${missingSkus.join(", ")}`);
+      } else {
+        toast.success(`✅ Added ${newItems.length} items from Excel.`);
+      }
+
+      e.target.value = "";
+    };
+    reader.readAsArrayBuffer(file);
   };
 
   return (
@@ -1343,19 +1422,43 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                               Add SKUs (Items)
                             </h3>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const currentItems = form.getValues(`tickets.${index}.export_items`) || [];
-                              form.setValue(`tickets.${index}.export_items`, [
-                                ...currentItems,
-                                { sku_id: 0, quantity: 1, price: 0 }
-                              ]);
-                            }}
-                            className="bg-green-600 text-white px-3 py-1 rounded-md text-xs hover:bg-green-700 transition-colors"
-                          >
-                            + Add Item
-                          </button>
+                         <button
+    type="button"
+    onClick={() => {
+      const currentItems = form.getValues(`tickets.${index}.export_items`) || [];
+      form.setValue(`tickets.${index}.export_items`, [
+        ...currentItems,
+        { sku_id: 0, quantity: 1, price: 0 }
+      ]);
+    }}
+    className="bg-green-600 text-white px-3 py-1 rounded-md text-xs hover:bg-green-700 transition-colors"
+  >
+    + Add Item
+  </button>
+
+  {/* NEW: Import Excel Button */}
+  <label className="bg-white dark:bg-gray-800 border border-green-600 text-green-600 px-3 py-1 rounded-md text-xs hover:bg-green-50 dark:hover:bg-green-900/20 transition-colors cursor-pointer flex items-center gap-1">
+    <Upload className="w-3 h-3" />
+    Import Excel
+    <input
+      type="file"
+      accept=".xlsx, .xls, .csv"
+      className="hidden"
+      onChange={(e) => handleExcelUpload(e, index)}
+    />
+  </label>
+
+  {excelErrors[index]?.length > 0 && (
+  <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl mb-4">
+    <p className="text-xs font-bold text-red-600 flex items-center gap-1">
+      <AlertCircle className="w-3 h-3" /> 
+      The following SKUs from your Excel were not found in the system:
+    </p>
+    <p className="text-[10px] text-red-500 mt-1">
+      {excelErrors[index].join(", ")}
+    </p>
+  </div>
+)}
                         </div>
 
                         <div className="space-y-3">
@@ -1522,6 +1625,8 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
             )}
           </button>
         </div>
+
+        
       </div>
     </form>
   );

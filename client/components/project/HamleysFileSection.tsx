@@ -27,6 +27,8 @@ export default function HamleysSection({
     try {
       setLoading(true);
       const res = await HamleysServices.getHamleysFile(ticketId.toString());
+
+      console.log("Hamleys File Data:", res);
       
       // Since backend returns an array of files, we take the most recent one (index 0)
       if (res && res.length > 0) {

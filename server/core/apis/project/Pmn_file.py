@@ -723,7 +723,6 @@ def bulk_update_cogs(user_id, user_role):
             os.remove(temp_path)
 
 
-
 @Pmn_file_processing_resources.route("/approve-by-ticket/<int:ticket_id>", methods=["POST"])
 @check_jwt
 def approve_pmn_by_ticket(user_id, user_role, ticket_id):
@@ -732,42 +731,52 @@ def approve_pmn_by_ticket(user_id, user_role, ticket_id):
         if not ticket:
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
-        # Check Authorization: Only Admin/Owner or Ticket Creator
+        # Check Authorization
         if not (user_role in [1, 2] or ticket.created_by == user_id):
-            return APIResponse.respond({"message": "Unauthorized: Only Admin or Ticket Owner can approve."}, 403)
+            return APIResponse.respond({"message": "Unauthorized"}, 403)
 
-        # Look for existing records and approve ALL of them
-        existing_count = PmnFile.query.filter_by(ticket_id=ticket_id).count()
+        # 1. Generate the next External Number
+        # We generate it once here to ensure consistency if multiple records are updated
+        new_external_no = PmnFile.generate_next_external_no()
+
+        existing_pmns = PmnFile.query.filter_by(ticket_id=ticket_id).all()
         
-        if existing_count == 0:
+        if not existing_pmns:
+            # Case: No record exists, create a new approved draft
             pmn_file = PmnFile(
                 ticket_id=ticket_id,
                 uploaded_by=user_id,
                 file_path="draft",
                 is_approved=True,
                 approved_by=user_id,
-                approved_at=helpers.get_ist_now()
+                approved_at=helpers.get_ist_now(),
+                external_no=new_external_no  # Assign generated number
             )
             db.session.add(pmn_file)
         else:
-            # Bulk-update ALL PmnFile records for this ticket
-            PmnFile.query.filter_by(ticket_id=ticket_id).update({
-                "is_approved": True,
-                "approved_by": user_id,
-                "approved_at": helpers.get_ist_now()
-            }, synchronize_session=False)
+            # Case: Records exist, approve them and assign the external_no
+            # Note: Using a loop instead of .update() here because .update() 
+            # with synchronize_session=False won't trigger SQLAlchemy events 
+            # if you add them later, and it's cleaner for assigning the same number.
+            for pmn in existing_pmns:
+                pmn.is_approved = True
+                pmn.approved_by = user_id
+                pmn.approved_at = helpers.get_ist_now()
+                # Only assign a number if it doesn't have one already
+                if not pmn.external_no:
+                    pmn.external_no = new_external_no
 
         db.session.commit()
 
-        # Fetch the latest record to return in the response
-        pmn_file = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
+        # Fetch the record for response
+        latest_file = PmnFile.query.filter_by(ticket_id=ticket_id).order_by(PmnFile.id.desc()).first()
 
         return APIResponse.respond({
             "message": "Approved successfully",
             "file_info": {
-                "id": pmn_file.id,
+                "id": latest_file.id,
                 "is_approved": True,
-                "external_no": pmn_file.external_no or "Pending Generation"
+                "external_no": latest_file.external_no
             }
         }, 200)
 

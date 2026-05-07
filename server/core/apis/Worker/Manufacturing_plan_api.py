@@ -1210,17 +1210,15 @@ def get_bom_classification_data(user_id, user_role, link_id):
         main_product = link.product
         batch_qty = link.Adjusted_batch_qty or link.qty or 1
 
-        # 1. Fetch Master BOM (The Recipe)
-        # We fetch all components linked to the main product
+        # 🔹 1. MASTER BOM
         master_bom = BOMMaterial.query.filter_by(parent_id=link.sku_id).all()
         
-        # 2. Build the Nested Template for the UI
-        # We distinguish between Direct Materials (Level 1) and WIPs (Level 2)
         template_structure = []
         wip_map = {}
 
         for b in master_bom:
-            if not b.component: continue
+            if not b.component:
+                continue
             
             bom_item = {
                 "component_id": b.component_id,
@@ -1233,41 +1231,79 @@ def get_bom_classification_data(user_id, user_role, link_id):
                 "children": []
             }
 
-            if b.level == 2: # This is a WIP/Sub-Assembly
+            if b.level == 2:
                 wip_map[b.component_id] = bom_item
-                template_structure.append(bom_item)
-            else:
-                template_structure.append(bom_item)
 
-        # Fetch children for any WIPs found in the master BOM
+            template_structure.append(bom_item)
+
+        # 🔹 2. WIP CHILDREN
         for wip_id in wip_map.keys():
             children = BOMMaterial.query.filter_by(parent_id=wip_id).all()
-            wip_map[wip_id]["children"] = [{
-                "component_id": c.component_id,
-                "sku": c.component.sku,
-                "qty_per_piece": c.qty_per_unit,
-                "uom": c.uom or c.component.unit_of_measure,
-                "image_url": c.component.image_url
-            } for c in children if c.component]
+            wip_map[wip_id]["children"] = [
+                {
+                    "component_id": c.component_id,
+                    "sku": c.component.sku,
+                    "qty_per_piece": c.qty_per_unit,
+                    "uom": c.uom or c.component.unit_of_measure,
+                    "image_url": c.component.image_url
+                }
+                for c in children if c.component
+            ]
 
-        # 3. Fetch Scanned Items (The Pool)
+        # 🔹 3. SCANNED POOL
         manifest = DispatchManifest.query.filter_by(
-            dispatch_id=link.daily_plan_id, product_id=link.sku_id
+            dispatch_id=link.daily_plan_id,
+            product_id=link.sku_id
         ).first()
 
         scanned_pool = []
-        if manifest:
-            lines = MaterialIssueLine.query.filter_by(manifest_id=manifest.id).all()
-            scanned_pool = [{
-                "line_id": line.id,
-                "component_id": line.component_id,
-                "sku": line.component.sku,
-                "image_url": line.component.image_url,
-                "scanned_qty": line.issued_qty,
-                "uom": line.component.unit_of_measure,
-                "parent_id": line.parent_id # Crucial for identifying already bifurcated items
-            } for line in lines if line.component]
 
+        if manifest:
+            planned_qty = manifest.planned_qty or 1
+
+            print(f"DEBUG: Manifest {manifest.id}, planned_qty={planned_qty}")
+
+            lines = MaterialIssueLine.query.filter_by(
+                manifest_id=manifest.id
+            ).all()
+
+            for line in lines:
+                if not line.component:
+                    continue
+
+                # ✅ SAFE actual consumption
+                actual_consumption = (
+                    line.actual_consumption
+                    if line.actual_consumption is not None
+                    else (line.issued_qty or 0) - (line.returned_qty or 0)
+                )
+
+                per_piece_consumption = (
+                    actual_consumption / planned_qty
+                    if planned_qty > 0 else 0
+                )
+
+                print(
+                    f"Line {line.id} | {line.component.sku} | "
+                    f"Issued {line.issued_qty} | Returned {line.returned_qty} | "
+                    f"Actual {actual_consumption} | PerPiece {per_piece_consumption}"
+                )
+
+                # ✅ CORRECT (append, not overwrite)
+                scanned_pool.append({
+                    "line_id": line.id,
+                    "component_id": line.component_id,
+                    "sku": line.component.sku,
+                    "image_url": line.component.image_url,
+                    "scanned_qty": line.issued_qty,
+                    "actual_consumption": actual_consumption,
+                    "per_piece_consumption": round(per_piece_consumption, 4),
+                    "uom": line.component.unit_of_measure,
+                    "parent_id": line.parent_id,
+                    "is_allocated": bool(line.parent_id)  # 🔥 optional for UI
+                })
+
+        # 🔹 4. FINAL RESPONSE
         return APIResponse.respond({
             "main_sku": {
                 "id": link.sku_id,
@@ -1275,7 +1311,7 @@ def get_bom_classification_data(user_id, user_role, link_id):
                 "name": main_product.name,
                 "image_url": main_product.image_url,
                 "batch_planned_qty": batch_qty,
-                "is_approved": main_product.is_bom_approved, # The "Locked" flag
+                "is_approved": main_product.is_bom_approved,
                 "uom": main_product.unit_of_measure
             },
             "template": template_structure,

@@ -51,6 +51,7 @@ export default function HamleysPrintLabelDialog({
     try {
       // 1. Fetch Categories for label metadata
       const cats = await ProductCategoriesService.getProductCategories();
+      
       const cmap: Record<number, string> = {};
       cats.forEach((c: any) => (cmap[c.id] = c.code));
 
