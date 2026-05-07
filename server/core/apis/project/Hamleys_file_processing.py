@@ -431,7 +431,7 @@ def generate_hamleys_excel(user_id, user_role, file_id):
                     "HAIR",  # Order Owner
                     "INR",  # Order Currency
                     item.store_code or "",  # Customer Code (Hamleys Store ID)
-                    "Hamleys (Reliance Brands Limited)",  # Site Location
+                    "Hamleys (Reliance Brand Limited)",  # Site Location
                     "",  # Customer_TinNo (GST)
                     "",
                     "",  # Discount Code, Discount Amt

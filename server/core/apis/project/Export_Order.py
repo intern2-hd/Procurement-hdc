@@ -337,10 +337,23 @@ def generate_export_excel(user_id, user_role, file_id):
         order_date = datetime.now().strftime("%d-%m-%Y")
 
         # 4. Process Rows using extracted data where available
-        for item in items:
+        for index, item in enumerate(items):
             product = Product.query.get(item.sku_id) if item.sku_id else None
             numeric_rate = item.rate or 0
             formatted_rate = f"{numeric_rate}"
+
+            sku_identifier = ""
+            if item.item_code:
+                sku_identifier = item.item_code
+            elif product:
+                # Use the code or name from the Product model
+                sku_identifier = getattr(product, 'sku', getattr(product, 'sku_name', ''))
+
+            # Logic to set courier charges only on the first row
+            if index == 0:
+                shipping_charge_to_display = file_record.courier_charges if file_record.courier_charges is not None else 0
+            else:
+                shipping_charge_to_display = 0    
 
             ws.append([
                 "",  # Field Name
@@ -364,7 +377,7 @@ def generate_export_excel(user_id, user_role, file_id):
                 "",  # Order Processing
                 "",  # Original Order No
                 "",  # Ext Original Order No
-                item.courier_charges if item.courier_charges is not None else 0,  # Shipping Charges
+                shipping_charge_to_display,  # Shipping Charges
                 "",  # Other Charge1
                 "",  # Other Charge
                 "",  # Store Credit
@@ -432,7 +445,7 @@ def generate_export_excel(user_id, user_role, file_id):
                 "",  # Customer_TinNo
                 "",  # Identification ID
                 "",  # Identification Code
-                item.item_code if item.item_code else "",  # SKU
+                sku_identifier,  # SKU
                 "",  # channelSkuCode
                 "",  # ChannelProductId
                 "",  # Alternate SKU Code

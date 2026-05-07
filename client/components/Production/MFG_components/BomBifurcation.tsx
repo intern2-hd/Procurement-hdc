@@ -45,11 +45,15 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
       }));
 
       // Map Level 1 Direct Materials from template
-      const direct = scannedPool.filter(s => s.parent_id === mainSku.id);
+      const direct = scannedPool.filter(
+  s => s.parent_id === mainSku.id && templateIds.has(s.component_id)
+);
 
       // Remaining items that Prahlad scanned but aren't in the official BOM
       const templateIds = new Set(bomTemplate.map(t => t.component_id));
-      const extras = scannedPool.filter(s => !s.parent_id && !templateIds.has(s.component_id));
+     const extras = scannedPool.filter(
+  s => s.parent_id === mainSku.id && !templateIds.has(s.component_id)
+);
 
       setHierarchy(wipNodes);
       setDirectMaterials(direct);
@@ -92,7 +96,7 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
 
   // --- 4. BIFURCATION ACTIONS ---
   const handleAllocate = (item: any, targetId: number) => {
-    const baseQty = item.actual_consumption || item.scanned_qty || 0;
+    const baseQty = item.per_piece_consumption || item.scanned_qty || 0;
     const allocatedItem = { ...item, actual_consumption: baseQty };
 
     setUnallocated(prev => prev.filter(i => i.line_id !== item.line_id));
@@ -240,7 +244,7 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
                   </div>
                   <div>
                     <p className="font-mono font-black text-white text-md tracking-tighter uppercase">{item.sku}</p>
-                    <p className="text-[14px] font-black text-indigo-400 mt-1">{item.scanned_qty} <span className="text-[10px] text-slate-500 uppercase">{item.uom}</span></p>
+                    <p className="text-[14px] font-black text-indigo-400 mt-1">{item.per_piece_consumption} <span className="text-[10px] text-slate-500 uppercase">{item.uom}</span></p>
                   </div>
                 </div>
 
