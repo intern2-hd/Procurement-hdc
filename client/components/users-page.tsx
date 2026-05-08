@@ -363,6 +363,10 @@ export default function UsersPage() {
                   name: payload.name,
                   phone_number: payload.phone_number,
                   email: payload.email,
+                  payment_mode: payload.payment_mode,
+                  bene_account_name: payload.bene_account_name,
+                  bene_account_no: payload.bene_account_no,
+                  bene_ifsc: payload.bene_ifsc,
                 }
               : vendor,
           );

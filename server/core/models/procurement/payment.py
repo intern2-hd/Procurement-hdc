@@ -56,7 +56,7 @@ class Payment(db.Model):
     # Due in how many days (optional shortcut for sorting)
     due_by_days = db.Column(db.Integer, nullable=True)
 
-    utr = db.Column(db.String(100), nullable=True)
+    payment_done_date = db.Column(db.Date, nullable=True)
 
     # Journal Booking number - used to close Imprest payments
     jb_number = db.Column(db.String(100), nullable=True)

@@ -11,13 +11,49 @@ from core.models.app_settings import AppSettings
 import re
 import pytz
 from core.libs import helpers
+import logging
 
 from core.models.procurement.payment import Payment
 from core.models.user.user import User
 from core.apis.procurement.schemas import payment_status_schema, payments_status_schema
+from core.libs.sms import send_payment_notification
 
 
 payment_status_resources = Blueprint("payment_status_resources", __name__)
+
+
+@helpers.async_task
+def notify_vendors_of_payments(app, notification_data):
+    """
+    Background task to send WhatsApp notifications one by one.
+    """
+    import time
+
+    with app.app_context():
+        for item in notification_data:
+            try:
+                # Sanitize phone number to integer as per existing patterns
+                clean_phone = "".join(filter(str.isdigit, str(item["phone"])))
+                if not clean_phone:
+                    continue
+
+                logging.info(
+                    f"Background task: Sending WhatsApp to {item['name']} ({clean_phone})"
+                )
+                send_payment_notification(
+                    phone_number=int(clean_phone),
+                    vendor_name=item["name"],
+                    payment_date=item["date"],
+                    details_list_str=item["details"],
+                    total_amount=item["total"],
+                )
+                # Small delay to avoid hammering the API
+                time.sleep(1)
+            except Exception as e:
+                logging.error(
+                    f"Error in background notification for {item['name']}: {e}"
+                )
+        logging.info("Background notification task completed.")
 
 
 def _save_last_payment_upload_time():
@@ -289,21 +325,32 @@ def bulk_set_tally_number(user_id, user_role):
 # ---------------------------------------------------------------------------
 # BULK UTR + CLOSE  (Under Process → Closed)
 # ---------------------------------------------------------------------------
-@payment_status_resources.route("/bulk-utr", methods=["PATCH"], strict_slashes=False)
+@payment_status_resources.route(
+    "/bulk-payment-done", methods=["PATCH"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 7, 10])
-def bulk_set_utr(user_id, user_role):
+def bulk_set_payment_done_date(user_id, user_role):
     """
-    Set UTR and close multiple payments.
-    Body: { "ids": [1,2], "utr": "UTR123456" }
+    Set Payment Done Date and close multiple payments.
+    Body: { "ids": [1,2], "payment_done_date": "2024-05-07", "resolution_map": { "id": vendor_id } }
     """
     try:
         data = request.json
         ids = data.get("ids", [])
-        utr = data.get("utr", "").strip()
+        payment_done_date_str = data.get("payment_done_date", "").strip()
+        resolution_map = data.get("resolution_map", {})
 
-        if not ids or not utr:
-            return HDCoError.bad_request("ids and utr are required.")
+        if not ids or not payment_done_date_str:
+            return HDCoError.bad_request("ids and payment_done_date are required.")
+
+        payment_done_date = format_date(payment_done_date_str)
+
+        if payment_done_date and payment_done_date > datetime.now().date():
+            return HDCoError.bad_request("Payment date cannot be in the future.")
+
+        # ensure resolution_map keys are ints
+        resolution_map = {int(k): int(v) for k, v in resolution_map.items()}
 
         payments = Payment.query.filter(
             Payment.id.in_(ids),
@@ -313,23 +360,159 @@ def bulk_set_utr(user_id, user_role):
         if not payments:
             return HDCoError.not_found("No eligible payments found.")
 
+        # --- 1. Vendor Resolution (Re-using logic from download) ---
+        all_vendors = User.query.filter(User.role == 6).all()
+        vendors_by_name = {}
+        vendors_by_id = {}
+        for v in all_vendors:
+            vendors_by_id[v.id] = v
+            if v.name:
+                name_key = v.name.strip().lower()
+                if name_key not in vendors_by_name:
+                    vendors_by_name[name_key] = []
+                vendors_by_name[name_key].append(v)
+
+        issues = []
+        payments_with_vendors = []
+
+        for p in payments:
+            party_name = p.party_name.strip() if p.party_name else ""
+            name_key = party_name.lower()
+            chosen_vendor = None
+
+            if p.id in resolution_map:
+                chosen_vendor = vendors_by_id.get(resolution_map[p.id])
+            else:
+                matches = vendors_by_name.get(name_key, [])
+                if len(matches) == 0:
+                    issues.append(
+                        {
+                            "payment_id": p.id,
+                            "party_name": party_name,
+                            "issue_type": "missing_vendor",
+                            "message": "No vendor found in the system matching this party name.",
+                            "candidates": [],
+                        }
+                    )
+                    continue
+                elif len(matches) > 1:
+                    candidates = [
+                        {
+                            "id": v.id,
+                            "name": v.name,
+                            "account": v.bene_account_no,
+                            "ifsc": v.bene_ifsc,
+                        }
+                        for v in matches
+                    ]
+                    issues.append(
+                        {
+                            "payment_id": p.id,
+                            "party_name": party_name,
+                            "issue_type": "duplicate_vendor",
+                            "message": "Multiple vendors found. Please select one.",
+                            "candidates": candidates,
+                        }
+                    )
+                    continue
+                else:
+                    chosen_vendor = matches[0]
+
+            if not chosen_vendor:
+                issues.append(
+                    {
+                        "payment_id": p.id,
+                        "party_name": party_name,
+                        "issue_type": "missing_vendor",
+                        "message": "Selected vendor could not be found.",
+                        "candidates": [],
+                    }
+                )
+                continue
+
+            payments_with_vendors.append((p, chosen_vendor))
+
+        if issues:
+            return APIResponse.respond(
+                {"status": "needs_resolution", "issues": issues}, 428
+            )
+
+        # --- 2. Perform Updates & Group for Notification ---
         user = User.query.get(user_id)
         user_email = user.email if user else f"User {user_id}"
         now = helpers.get_ist_now()
+        formatted_payment_date = helpers.get_view_date(payment_done_date)
 
-        for p in payments:
+        vendor_grouped_data = {}  # { vendor_id: { vendor: obj, payments: [] } }
+
+        for p, v in payments_with_vendors:
             old_status = p.status
-            p.utr = utr
+            p.payment_done_date = payment_done_date
             p.status = "Closed"
             p.closed_at = now
             p.add_log(
-                f"UTR set to '{utr}'. Status changed from '{old_status}' to 'Closed'",
+                f"Payment Done Date set to '{payment_done_date}'. Status changed from '{old_status}' to 'Closed'",
                 user_email=user_email,
             )
 
+            if v.id not in vendor_grouped_data:
+                vendor_grouped_data[v.id] = {"vendor": v, "payments": []}
+            vendor_grouped_data[v.id]["payments"].append(p)
+
         db.session.commit()
+
+        # --- 3. Send Notifications in Background ---
+        notification_data = []
+        for v_id, group in vendor_grouped_data.items():
+            vendor = group["vendor"]
+            group_payments = group["payments"]
+
+            if not vendor.phone_number:
+                continue
+
+            # Construct details list
+            details_parts = []
+            total_sum = 0
+            for idx, p in enumerate(group_payments, 1):
+                amt = float(p.amount)
+                total_sum += amt
+                if p.payment_type == "Advance":
+                    label = f"Advance against PO: {p.po_number or 'N/A'}"
+                else:
+                    label = f"Invoice {p.ref_no or 'N/A'}"
+
+                # Numbering them to make the single-line paragraph more readable
+                details_parts.append(
+                    f"{idx}. {label.replace(',', ' ')}: \u20b9{amt:.0f}"
+                )
+
+            count = len(group_payments)
+            type_label = "Payments" if count > 1 else "Payment"
+            details_str = f"({count} {type_label}) | " + " | ".join(
+                details_parts
+            ).replace(",", " ")
+
+            notification_data.append(
+                {
+                    "phone": vendor.phone_number,
+                    "name": vendor.name.replace(",", " "),
+                    "date": formatted_payment_date,
+                    "details": details_str,
+                    "total": f"{total_sum:.0f}",
+                }
+            )
+
+        if notification_data:
+            logging.info(
+                f"Triggering background notifications for {len(notification_data)} vendors: {[n['name'] for n in notification_data]}"
+            )
+            notify_vendors_of_payments(notification_data)
+
         return APIResponse.respond(
-            {"message": f"{len(payments)} payment(s) closed with UTR {utr}."}, 200
+            {
+                "message": f"{len(payments)} payment(s) closed. Notifications are being sent in the background."
+            },
+            200,
         )
     except Exception as e:
         db.session.rollback()

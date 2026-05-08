@@ -334,7 +334,7 @@ const BulkActionBar = ({
     !allAdvancesTallyUpdated;
   const showJbInput =
     currentTab === "approved" && activeType === "Imprest" && !allImprestsJbUpdated;
-  const showUtrInput = currentTab === "under_process";
+  const showPaymentDoneInput = currentTab === "under_process";
 
   const handleConfirm = async (action: string) => {
     await onAction(action, inputValue.trim());
@@ -374,9 +374,15 @@ const BulkActionBar = ({
             {isLoading ? "…" : "Mark Approved"}
           </Button>
         )}
-        {(showTallyInput || showJbInput || showUtrInput) && (
+        {(showTallyInput || showJbInput || showPaymentDoneInput) && (
           <div className="flex items-center gap-2">
             <Input
+              type={showPaymentDoneInput ? "date" : "text"}
+              max={
+                showPaymentDoneInput
+                  ? new Date().toISOString().split("T")[0]
+                  : undefined
+              }
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder={
@@ -384,7 +390,7 @@ const BulkActionBar = ({
                   ? "Tally No."
                   : showJbInput
                     ? "JB Number"
-                    : "UTR Number"
+                    : "Payment Date"
               }
               className="h-8 w-44 text-xs"
             />
@@ -392,7 +398,9 @@ const BulkActionBar = ({
               size="sm"
               disabled={isLoading || !inputValue.trim()}
               onClick={() =>
-                handleConfirm(showTallyInput ? "tally" : showJbInput ? "jb" : "utr")
+                handleConfirm(
+                  showTallyInput ? "tally" : showJbInput ? "jb" : "payment_done",
+                )
               }
             >
               {isLoading
@@ -401,7 +409,7 @@ const BulkActionBar = ({
                   ? "Set Tally"
                   : showJbInput
                     ? "Close with JB"
-                    : "Close with UTR"}
+                    : "Close Payment"}
             </Button>
           </div>
         )}
@@ -413,7 +421,7 @@ const BulkActionBar = ({
 // ---------------------------------------------------------------------------
 // Row is locked (already processed, can't re-select for bulk action)
 const isRowLocked = (item: PaymentStatusItem, tab: string): boolean => {
-  if (tab === "under_process" && !!item.utr) return true;
+  if (tab === "under_process" && !!item.payment_done_date) return true;
   return false;
 };
 
@@ -498,7 +506,7 @@ const PaymentTypeTable = ({
             )}
             {showTallyNo && <TableHead className="w-[110px]">Tally No</TableHead>}
             {showJbNumber && <TableHead className="w-[110px]">JB No</TableHead>}
-            {showUtr && <TableHead className="w-[130px]">UTR</TableHead>}
+            {showUtr && <TableHead className="w-[130px]">Paid Date</TableHead>}
 
             {/* Dynamic SLA Headers based on tab */}
             {currentTab === "new" && (
@@ -522,7 +530,9 @@ const PaymentTypeTable = ({
                 <TableHead className="w-[100px] text-center">Reviewed</TableHead>
                 <TableHead className="w-[100px] text-center">Approved</TableHead>
                 <TableHead className="w-[100px] text-center">Downloaded</TableHead>
-                <TableHead className="w-[100px] text-center">UTR Pending</TableHead>
+                <TableHead className="w-[100px] text-center">
+                  Paid Date Pending
+                </TableHead>
               </>
             )}
             {currentTab === "closed" && (
@@ -636,9 +646,9 @@ const PaymentTypeTable = ({
                 )}
                 {showUtr && (
                   <TableCell className="text-xs font-mono">
-                    {item.utr ? (
+                    {item.payment_done_date ? (
                       <span className="text-emerald-600 dark:text-emerald-400">
-                        {item.utr}
+                        {formatDateGlobal(item.payment_done_date)}
                       </span>
                     ) : (
                       <span className="text-muted-foreground">-</span>
@@ -792,6 +802,11 @@ interface PaymentTabContentProps {
   user: any;
   onRefresh: () => void;
   onDownload?: (selectedIds: number[]) => void;
+  onClosePayment?: (
+    selectedIds: number[],
+    date: string,
+    resolutionMap?: Record<number, number>,
+  ) => void;
   onViewLogs: (refNo: string, logs: string | null) => void;
 }
 
@@ -804,6 +819,7 @@ const PaymentTabContent = ({
   user,
   onRefresh,
   onDownload,
+  onClosePayment,
   onViewLogs,
 }: PaymentTabContentProps) => {
   const [activeType, setActiveType] = useState<PaymentType>(visibleTypes[0]);
@@ -885,9 +901,15 @@ const PaymentTabContent = ({
       } else if (action === "jb") {
         await PaymentStatusService.bulkSetJbNumber(selectedIds, value!);
         toast.success(`JB Number set. ${selectedIds.length} payment(s) closed.`);
-      } else if (action === "utr") {
-        await PaymentStatusService.bulkSetUtr(selectedIds, value!);
-        toast.success(`UTR set. ${selectedIds.length} payment(s) closed.`);
+      } else if (action === "payment_done") {
+        if (onClosePayment) {
+          await onClosePayment(selectedIds, value!);
+        } else {
+          await PaymentStatusService.bulkSetPaymentDoneDate(selectedIds, value!);
+          toast.success(
+            `Payment date set. ${selectedIds.length} payment(s) closed.`,
+          );
+        }
       }
       setSelectedIds([]);
       onRefresh();
@@ -1028,6 +1050,10 @@ const DepartmentSpendingPage = () => {
   const [isResolutionDialogOpen, setIsResolutionDialogOpen] = useState(false);
   const [resolutionMap, setResolutionMap] = useState<Record<number, number>>({});
   const [lastDownloadIds, setLastDownloadIds] = useState<number[]>([]);
+  const [resolutionSource, setResolutionSource] = useState<
+    "download" | "payment_done"
+  >("download");
+  const [lastPaymentDoneDate, setLastPaymentDoneDate] = useState<string>("");
 
   // Payment schedule states
   const [selectedYear, setSelectedYear] = useState<string>(yearOptions[0]);
@@ -1108,6 +1134,7 @@ const DepartmentSpendingPage = () => {
     ids: number[],
     currentResolutionMap: Record<number, number> = {},
   ) => {
+    setResolutionSource("download");
     try {
       const url = `${process.env.NEXT_PUBLIC_API_BASE_URL}/procurement/payments/download`;
       // Get token from Zustand store (persisted in localStorage)
@@ -1154,6 +1181,39 @@ const DepartmentSpendingPage = () => {
       fetchPaymentStatusData();
     } catch (err) {
       toast.error("Download error. Please try again.");
+    }
+  };
+
+  const handlePaymentDone = async (
+    ids: number[],
+    date: string,
+    currentResolutionMap: Record<number, number> = {},
+  ) => {
+    setResolutionSource("payment_done");
+    setLastPaymentDoneDate(date);
+    setLastDownloadIds(ids); // Re-use this state for selected IDs
+    setIsStatusLoading(true);
+    try {
+      const res = await PaymentStatusService.bulkSetPaymentDoneDate(
+        ids,
+        date,
+        currentResolutionMap,
+      );
+
+      toast.success(
+        res.message || `Payment date set. ${ids.length} payment(s) closed.`,
+      );
+      fetchPaymentStatusData();
+    } catch (err: any) {
+      // Handle resolution required (428)
+      if (err.status === 428) {
+        setResolutionIssues(err.body?.data?.issues || []);
+        setIsResolutionDialogOpen(true);
+        return;
+      }
+      toast.error(err.body?.message || "Action failed. Please try again.");
+    } finally {
+      setIsStatusLoading(false);
     }
   };
 
@@ -1215,7 +1275,7 @@ const DepartmentSpendingPage = () => {
           item.ref_no,
           item.party_name,
           item.nature_of_expense,
-          item.utr,
+          item.payment_done_date,
           item.jb_number,
           item.tally_no,
           item.amount?.toString(),
@@ -1391,6 +1451,9 @@ const DepartmentSpendingPage = () => {
               user={user}
               onRefresh={fetchPaymentStatusData}
               onDownload={value === "approved" ? handleDownload : undefined}
+              onClosePayment={
+                value === "under_process" ? handlePaymentDone : undefined
+              }
               onViewLogs={(refNo, logs) =>
                 setLogsDialogData({ open: true, refNo, logs })
               }
@@ -1575,9 +1638,12 @@ const DepartmentSpendingPage = () => {
           </DialogHeader>
           <div className="space-y-4 py-4">
             <p className="text-sm text-muted-foreground">
-              We couldn't generate the download sheet because some payments have
-              missing or ambiguous vendor details. Please resolve the issues below
-              or fix them in the Users section.
+              We couldn't{" "}
+              {resolutionSource === "download"
+                ? "generate the download sheet"
+                : "close these payments"}{" "}
+              because some payments have missing or ambiguous vendor details. Please
+              resolve the issues below or fix them in the Users section.
             </p>
             {resolutionIssues.map((issue, idx) => (
               <div key={idx} className="border p-3 rounded-md space-y-2">
@@ -1640,6 +1706,7 @@ const DepartmentSpendingPage = () => {
             </Button>
             <Button
               disabled={
+                isStatusLoading ||
                 resolutionIssues.some(
                   (i) =>
                     i.issue_type === "duplicate_vendor" &&
@@ -1649,10 +1716,18 @@ const DepartmentSpendingPage = () => {
               }
               onClick={() => {
                 setIsResolutionDialogOpen(false);
-                handleDownload(lastDownloadIds, resolutionMap);
+                if (resolutionSource === "download") {
+                  handleDownload(lastDownloadIds, resolutionMap);
+                } else {
+                  handlePaymentDone(
+                    lastDownloadIds,
+                    lastPaymentDoneDate,
+                    resolutionMap,
+                  );
+                }
               }}
             >
-              Retry Download
+              {resolutionSource === "download" ? "Retry Download" : "Retry Closing"}
             </Button>
           </div>
         </DialogContent>

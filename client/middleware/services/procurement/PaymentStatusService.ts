@@ -28,7 +28,7 @@ export interface PaymentStatusItem {
   due_date: string;
   status: PaymentStatus;
   due_by_days: number | null;
-  utr: string | null;
+  payment_done_date: string | null;
   jb_number: string | null;
   tally_no: string | null;
   remarks: string | null;
@@ -105,15 +105,16 @@ export class PaymentStatusService {
     });
   }
 
-  /** Bulk set UTR on Under Process payments → Closed */
-  public static bulkSetUtr(
+  /** Bulk set Payment Done Date on Under Process payments → Closed */
+  public static bulkSetPaymentDoneDate(
     ids: number[],
-    utr: string,
+    payment_done_date: string,
+    resolution_map: Record<number, number> = {},
   ): CancelablePromise<{ message: string }> {
     return __request(OpenAPI, {
       method: "PATCH",
-      url: "/procurement/payments/bulk-utr",
-      body: { ids, utr },
+      url: "/procurement/payments/bulk-payment-done",
+      body: { ids, payment_done_date, resolution_map },
       errors: { 400: "Bad Request", 404: "Not Found" },
     });
   }
