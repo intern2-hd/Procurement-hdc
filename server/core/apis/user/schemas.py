@@ -28,6 +28,10 @@ class userSchema(ma.SQLAlchemySchema):
     phone_number = ma.auto_field()
     password = ma.auto_field()
     role = ma.auto_field()
+    payment_mode = ma.auto_field()
+    bene_account_name = ma.auto_field()
+    bene_account_no = ma.auto_field()
+    bene_ifsc = ma.auto_field()
     created_at = ma.auto_field()
     updated_at = ma.auto_field()
 
