@@ -99,3 +99,36 @@ def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
         logging.info(f"WhatsApp API Response: {response.text}")
     except Exception as e:
         print(f"Error sending WhatsApp message for RFQ {rfq_id}: {e}")
+
+
+def send_payment_notification(
+    phone_number,
+    vendor_name,
+    payment_date,
+    details_list_str,
+    total_amount,
+    stype="normal",
+):
+    """
+    Sends a WhatsApp notification to the vendor when a payment is processed.
+    Template: payment_processed_notification
+    Params: {{1}} vendor_name, {{2}} payment_date, {{3}} details_list, {{4}} total_amount
+    """
+    payload = {
+        "user": user,
+        "pass": password,
+        "sender": sender,
+        "phone": phone_number,
+        "text": "payment_processed_notification",
+        "priority": priority,
+        "stype": stype,
+        "params": f"{vendor_name},{payment_date},{details_list_str},{total_amount}",
+    }
+
+    try:
+        response = requests.get(api_url, params=payload, timeout=30)
+        logging.info(
+            f"Payment Notification Sent to {vendor_name}: {response.status_code}"
+        )
+    except Exception as e:
+        logging.error(f"Error sending Payment Notification to {vendor_name}: {e}")
