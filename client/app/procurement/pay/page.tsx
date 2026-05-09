@@ -1172,7 +1172,11 @@ const DepartmentSpendingPage = () => {
       link.href = URL.createObjectURL(blob);
       const cd = res.headers.get("content-disposition") || "";
       const match = cd.match(/filename="?([^"]+)"?/);
-      link.download = match ? match[1] : `payments_${Date.now()}.xlsx`;
+      const now = new Date();
+      const ddmmyy = `${String(now.getDate()).padStart(2, "0")}${String(
+        now.getMonth() + 1,
+      ).padStart(2, "0")}${String(now.getFullYear()).slice(-2)}`;
+      link.download = match ? match[1] : `bulkicpayment ${ddmmyy}.xlsx`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
