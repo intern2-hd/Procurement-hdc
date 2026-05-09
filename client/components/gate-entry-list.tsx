@@ -267,7 +267,7 @@ export default function GateEntryList({
       {/* FILTER BAR */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5 items-start sm:items-center">
         <Input
-          placeholder="Search Vendor / Name on parcel / Bill / PO / Entry No / ID"
+          placeholder="Search Vendor / Name on parcel /Bill / PO / Entry No / ID"
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
           className="w-full sm:w-1/2"
