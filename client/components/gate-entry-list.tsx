@@ -195,10 +195,6 @@ export default function GateEntryList({
           >
             + Add Gate Entry
           </Button>
-
-          <Button variant="outline" className="w-full sm:w-auto" onClick={reload}>
-            Reload
-          </Button>
         </div>
       </div>
 
@@ -211,8 +207,8 @@ export default function GateEntryList({
             setPage(1);
           }}
         >
-          Parcel Identification Pending (
-          {activeTab === "pending" ? total_count : ""})
+          Parcel Identification Pending
+          {activeTab === "pending" && !isLoading && ` (${total_count})`}
         </Button>
 
         <Button
@@ -222,7 +218,8 @@ export default function GateEntryList({
             setPage(1);
           }}
         >
-          GRN Pending ({activeTab === "invoice-uploaded" ? total_count : ""})
+          GRN Pending
+          {activeTab === "invoice-uploaded" && !isLoading && ` (${total_count})`}
         </Button>
         <Button
           variant={activeTab === "QC Pending" ? "default" : "outline"}
@@ -231,7 +228,8 @@ export default function GateEntryList({
             setPage(1);
           }}
         >
-          QC Pending ({activeTab === "QC Pending" ? total_count : ""})
+          QC Pending
+          {activeTab === "QC Pending" && !isLoading && ` (${total_count})`}
         </Button>
         <Button
           variant={activeTab === "challan-uploaded" ? "default" : "outline"}
@@ -240,7 +238,8 @@ export default function GateEntryList({
             setPage(1);
           }}
         >
-          Invoice Pending ({activeTab === "challan-uploaded" ? total_count : ""})
+          Invoice Pending
+          {activeTab === "challan-uploaded" && !isLoading && ` (${total_count})`}
         </Button>
 
         <Button
@@ -250,8 +249,8 @@ export default function GateEntryList({
             setPage(1);
           }}
         >
-          Purchase Booking Pending (
-          {activeTab === "grn-uploaded" ? total_count : ""})
+          Purchase Booking Pending
+          {activeTab === "grn-uploaded" && !isLoading && ` (${total_count})`}
         </Button>
 
         <Button
@@ -261,14 +260,14 @@ export default function GateEntryList({
             setPage(1);
           }}
         >
-          Closed ({activeTab === "closed" ? total_count : ""})
+          Closed {activeTab === "closed" && !isLoading && ` (${total_count})`}
         </Button>
       </div>
 
       {/* FILTER BAR */}
       <div className="flex flex-col sm:flex-row gap-3 mb-5 items-start sm:items-center">
         <Input
-          placeholder="Search Vendor / Name on parcel / Bill / PO / Entry No / ID"
+          placeholder="Search Vendor / Name on parcel /Bill / PO / Entry No / ID"
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
           className="w-full sm:w-1/2"

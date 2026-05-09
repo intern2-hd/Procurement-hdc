@@ -5,7 +5,9 @@ import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
-const GateEntryList = dynamic(() => import("@/components/gate-entry-list"), { ssr: false });
+const GateEntryList = dynamic(() => import("@/components/gate-entry-list"), {
+  ssr: false,
+});
 
 type TabType =
   | "pending"
@@ -45,22 +47,46 @@ function GateEntryProcessContent() {
       let data;
       switch (activeTab) {
         case "pending":
-          data = await GateEntryPointService.getGateEntryPoPending(page, limit, search);
+          data = await GateEntryPointService.getGateEntryPoPending(
+            page,
+            limit,
+            search,
+          );
           break;
         case "invoice-uploaded":
-          data = await GateEntryPointService.getGateEntryByInvoiceUpload(page, limit, search);
+          data = await GateEntryPointService.getGateEntryByInvoiceUpload(
+            page,
+            limit,
+            search,
+          );
           break;
         case "QC Pending":
-          data = await GateEntryPointService.getGateEntryByQCPending(page, limit, search);
+          data = await GateEntryPointService.getGateEntryByQCPending(
+            page,
+            limit,
+            search,
+          );
           break;
         case "challan-uploaded":
-          data = await GateEntryPointService.getGateEntryByChallanUpload(page, limit, search);
+          data = await GateEntryPointService.getGateEntryByChallanUpload(
+            page,
+            limit,
+            search,
+          );
           break;
         case "grn-uploaded":
-          data = await GateEntryPointService.getGateEntryByGrnUpload(page, limit, search);
+          data = await GateEntryPointService.getGateEntryByGrnUpload(
+            page,
+            limit,
+            search,
+          );
           break;
         case "closed":
-          data = await GateEntryPointService.getGateEntryByClosed(page, limit, search);
+          data = await GateEntryPointService.getGateEntryByClosed(
+            page,
+            limit,
+            search,
+          );
           break;
         default:
           data = { entries: [], total_pages: 1, total_count: 0 };
@@ -81,15 +107,23 @@ function GateEntryProcessContent() {
     loadGateEntries();
   }, [loadGateEntries]);
 
-  // Reset to page 1 when tab changes
+  // Reset to page 1, clear counts, and set loading when tab changes
   useEffect(() => {
     setPage(1);
+    setTotalCount(0);
+    setIsLoading(true);
   }, [activeTab]);
 
   // Reset to page 1 when search text changes
   useEffect(() => {
     setPage(1);
   }, [searchText]);
+
+  const handleTabChange = useCallback((tab: TabType) => {
+    setActiveTab(tab);
+    setTotalCount(0);
+    setIsLoading(true);
+  }, []);
 
   return (
     <GateEntryList
@@ -101,7 +135,7 @@ function GateEntryProcessContent() {
       reload={loadGateEntries}
       total_count={totalCount}
       activeTab={activeTab}
-      setActiveTab={setActiveTab}
+      setActiveTab={handleTabChange}
       searchText={searchText}
       setSearchText={setSearchText}
     />
@@ -111,13 +145,15 @@ function GateEntryProcessContent() {
 // 2. The main export wraps the content in Suspense 🚀
 export default function GateEntryPage() {
   return (
-    <Suspense fallback={
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-sm font-bold text-slate-500 animate-pulse uppercase tracking-widest">
-          Loading Process Tabs...
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-screen">
+          <div className="text-sm font-bold text-slate-500 animate-pulse uppercase tracking-widest">
+            Loading Process Tabs...
+          </div>
         </div>
-      </div>
-    }>
+      }
+    >
       <GateEntryProcessContent />
     </Suspense>
   );

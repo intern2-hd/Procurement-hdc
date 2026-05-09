@@ -343,9 +343,13 @@ def generate_token(user_id, user_role, id):
 
     if token_entry:
         if deadline_end_of_day > now:
+            # Deadline is in the future, set expiry to deadline
             token_entry.expires_at = deadline_end_of_day
         else:
-            token_entry.expires_at = token_entry.expires_at + timedelta(days=3)
+            # Deadline passed, only extend if currently expired
+            if token_entry.expires_at < now:
+                token_entry.expires_at = now + timedelta(days=3)
+            # If not passed, we keep current expires_at
     else:
         mask_token = str(uuid.uuid4())
         token_entry = PurchaseListAccessToken(

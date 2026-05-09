@@ -720,7 +720,7 @@ def download_approved_payments(user_id, user_role):
 
         from flask import send_file
 
-        filename = f"bulkicpayment_{dt.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        filename = f"bulkicpayment {dt.now().strftime('%d%m%y')}.xlsx"
         return send_file(
             buf,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
