@@ -50,6 +50,7 @@ const DepartmentsTypes = [
 
 const channelTypes = [
   { label: "Blinkit", value: "Blinkit" },
+  {label: "Swiggy", value: "Swiggy"},
   { label: "Amazon-Fba", value: "Amazon-Fba" },
   { label: "Retails-Stores", value: "Retails-Stores" },
   { label: "Hamleys-Stores", value: "Hamleys-Stores" },
@@ -708,7 +709,7 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                       )}
 
                     {/* State Dropdown (ONLY when Bulk) */}
-                    {["Blinkit", "Amazon-Fba", "Hamleys-Stores"].includes(
+                    {["Blinkit", "Amazon-Fba", "Hamleys-Stores", "Swiggy"].includes(
                       currentChannelType,
                     ) && (
                         <>

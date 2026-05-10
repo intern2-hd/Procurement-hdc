@@ -3125,3 +3125,398 @@ def generate_summary_html(owner_name, buckets):
         </body>
     </html>
     """
+
+GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
+
+
+def safe_float(v):
+
+    try:
+
+        if pd.isna(v):
+            return None
+
+        v = str(v).replace(",", "").strip()
+
+        if not v:
+            return None
+
+        return float(v)
+
+    except:
+        return None
+
+
+def safe_int(v):
+
+    try:
+
+        if pd.isna(v):
+            return None
+
+        return int(float(v))
+
+    except:
+        return None
+
+
+def normalize_text(v):
+
+    if pd.isna(v):
+        return ""
+
+    return str(v).replace("\xa0", " ").strip()
+
+def extract_city_state_pincode(address_text):
+
+    city = None
+    state = None
+    pincode = None
+
+    # Split line-by-line
+    lines = [
+        line.strip()
+        for line in address_text.splitlines()
+        if line.strip()
+    ]
+
+    # Look for:
+    # Bangalore, Karnataka - 562114
+
+    for line in lines:
+
+        match = re.search(
+            r"([A-Za-z\s]+),\s*([A-Za-z\s]+)\s*-\s*(\d{6})",
+            line
+        )
+
+        if match:
+
+            city = match.group(1).strip()
+
+            state = match.group(2).strip()
+
+            pincode = match.group(3).strip()
+
+            break
+
+    return city, state, pincode
+
+
+def extract_swiggy_excel_data(file_url):
+
+    # ---------------------------------------------------
+    # DOWNLOAD FILE
+    # ---------------------------------------------------
+
+    response = requests.get(file_url)
+
+    excel_data = BytesIO(response.content)
+
+    # ---------------------------------------------------
+    # READ RAW EXCEL
+    # ---------------------------------------------------
+
+    raw_df = pd.read_excel(
+        excel_data,
+        header=None
+    )
+
+    # ---------------------------------------------------
+    # CONVERT FULL EXCEL TO TEXT
+    # ---------------------------------------------------
+
+    full_text = "\n".join(
+        [
+            " ".join(
+                [
+                    normalize_text(cell)
+                    for cell in row
+                    if normalize_text(cell)
+                ]
+            )
+            for _, row in raw_df.iterrows()
+        ]
+    )
+    print("DEBUG: Full Text Extracted from Excel:")
+    print(full_text)    
+    # ---------------------------------------------------
+    # PO NUMBER
+    # ---------------------------------------------------
+
+    po_number = None
+
+    po_match = re.search(
+        r"PO\s*No\s*[:\-]?\s*([A-Z0-9]+)",
+        full_text,
+        re.I
+    )
+
+    if po_match:
+        po_number = po_match.group(1).strip()
+
+    # ---------------------------------------------------
+    # PO DATE
+    # ---------------------------------------------------
+
+    po_date = None
+
+    date_match = re.search(
+        r"PO\s*Date\s*[:\-]?\s*([A-Za-z]{3}\s+\d{1,2},\s+\d{4})",
+        full_text,
+        re.I
+    )
+
+    if date_match:
+
+        try:
+
+            po_date = datetime.strptime(
+                date_match.group(1).strip(),
+                "%b %d, %Y"
+            ).date()
+
+        except:
+            po_date = None
+
+    # ---------------------------------------------------
+    # TOTAL AMOUNT
+    # ---------------------------------------------------
+
+    total_amount = None
+
+    total_match = re.search(
+        r"Total\s+Amount\s*\(INR\)\s*([\d,]+\.\d+)",
+        full_text,
+        re.I
+    )
+
+    if total_match:
+
+        try:
+
+            total_amount = float(
+                total_match.group(1).replace(",", "")
+            )
+
+        except:
+            total_amount = None
+
+    
+
+    # ---------------------------------------------------
+    # PHONE
+    # ---------------------------------------------------
+
+    ship_phone = None
+
+    phone_match = re.search(
+        r"Contact\s*[:\-]?\s*([0-9]{10})",
+        full_text,
+        re.I
+    )
+
+    if phone_match:
+        ship_phone = phone_match.group(1)
+
+    # ---------------------------------------------------
+    # SHIPPING ADDRESS BLOCK
+    # ---------------------------------------------------
+
+    ship_address = None
+
+    address_match = re.search(
+      r"Billing\s+Address\s+Shipping\s+Address(.*?)(?:Item\s*Code|S\.No|HSN|Qty)",
+      full_text,
+      re.S | re.I
+     )
+
+    if address_match:
+
+        raw_block = address_match.group(1).strip()
+
+    # cleanup excessive spaces
+        raw_block = re.sub(r"\n{2,}", "\n", raw_block)
+
+        ship_address = raw_block
+
+    # ---------------------------------------------------
+    # CITY / STATE / PINCODE
+    # ---------------------------------------------------
+
+    ship_city = None
+    ship_state = None
+    ship_pincode = None
+
+    if ship_address:
+
+        ship_city, ship_state, ship_pincode = (
+            extract_city_state_pincode(
+                ship_address
+            )
+        )
+
+
+    # ---------------------------------------------------
+    # GST NUMBER
+    # ---------------------------------------------------
+
+    gst_no = None
+
+    if ship_address:
+
+        gst_match = re.search(
+           GST_REGEX,
+           ship_address
+        )
+
+        if gst_match:
+
+            gst_no = gst_match.group(0)    
+
+    # ---------------------------------------------------
+    # FIND ITEM HEADER ROW
+    # ---------------------------------------------------
+
+    header_row_index = None
+
+    for idx, row in raw_df.iterrows():
+
+        row_text = " ".join(
+            [
+                normalize_text(x).lower()
+                for x in row
+            ]
+        )
+
+        if (
+            "item code" in row_text
+            and "qty" in row_text
+        ):
+
+            header_row_index = idx
+
+            break
+
+    if header_row_index is None:
+
+        raise Exception(
+            "Could not identify item table header"
+        )
+
+    # ---------------------------------------------------
+    # READ TABLE AGAIN USING HEADER
+    # ---------------------------------------------------
+
+    excel_data.seek(0)
+
+    df = pd.read_excel(
+        excel_data,
+        header=header_row_index
+    )
+
+    # ---------------------------------------------------
+    # NORMALIZE COLUMN NAMES
+    # ---------------------------------------------------
+
+    df.columns = [
+        normalize_text(col).lower()
+        for col in df.columns
+    ]
+
+    # ---------------------------------------------------
+    # ITEM EXTRACTION
+    # ---------------------------------------------------
+
+    items = []
+
+    for _, r in df.iterrows():
+
+        item_code = normalize_text(
+            r.get("item code")
+        ).replace(".0", "")
+
+        if not item_code:
+            continue
+
+        if item_code.lower() in [
+            "total",
+            "nan"
+        ]:
+            continue
+
+        item = {
+
+            "item_code": item_code,
+
+            "product_description": normalize_text(
+                r.get("item description")
+            ),
+
+            "hsn_code": normalize_text(
+                r.get("hsn code")
+            ),
+
+            "qty": safe_int(
+                r.get("qty")
+            ),
+
+            "mrp": safe_float(
+                r.get("mrp")
+            ),
+
+            "unit_base_cost": safe_float(
+                r.get("unit base cost")
+            ),
+
+            "taxable_value": safe_float(
+                r.get("taxable value")
+            ),
+
+            "gst_percent": safe_float(
+                r.get("gst %")
+            ),
+
+            "gst_amount": safe_float(
+                r.get("gst amount")
+            ),
+
+            "total_amount": safe_float(
+                r.get("total amount")
+            ),
+
+            # -----------------------------------
+            # SHIPPING DATA
+            # -----------------------------------
+
+            "ship_address": ship_address,
+
+            "ship_city": ship_city,
+
+            "ship_state": ship_state,
+
+            "ship_pincode": ship_pincode,
+
+            "ship_phone": ship_phone,
+
+            "gst_no": gst_no,
+        }
+
+        items.append(item)
+
+    # ---------------------------------------------------
+    # FINAL RESPONSE
+    # ---------------------------------------------------
+
+    return {
+
+        "po_number": po_number,
+
+        "po_date": po_date,
+
+        "vendor_name": "Swiggy",
+
+        "total_amount": total_amount,
+
+        "items": items,
+    }
