@@ -274,17 +274,64 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
         <div className="flex items-center gap-3 w-full sm:w-auto">
           {batch.status !== 'completed' && (
             <Select onValueChange={addItem}>
-              <SelectTrigger className="w-full sm:w-[240px] h-10 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl text-[10px] font-black uppercase">
-                 <SelectValue placeholder="+ ALLOCATE SKU" />
-              </SelectTrigger>
-              <SelectContent className="dark:bg-slate-900 dark:border-slate-700">
-                 {availableSkus.map(s => (
-                   <SelectItem key={s.id} value={s.sku_code} className="text-[10px] font-bold uppercase">
-                     {s.sku_code} - {s.product_name}
-                   </SelectItem>
-                 ))}
-              </SelectContent>
-            </Select>
+  <SelectTrigger
+    className="
+      w-full sm:w-[260px]
+      h-11
+      bg-white dark:bg-slate-900
+      border border-slate-200 dark:border-slate-700
+      text-slate-900 dark:text-slate-100
+      rounded-2xl
+      text-[10px]
+      font-black
+      uppercase
+      shadow-sm
+      hover:border-blue-400
+      transition-all
+    "
+  >
+    <SelectValue placeholder="+ Allocate SKU" />
+  </SelectTrigger>
+
+  <SelectContent
+    className="
+      w-[260px]
+      rounded-2xl
+      border border-slate-200 dark:border-slate-700
+      bg-white dark:bg-slate-900
+      shadow-2xl
+      p-1
+    "
+  >
+    <div className="max-h-[320px] overflow-y-auto pr-1">
+      {availableSkus.map((s) => (
+        <SelectItem
+          key={s.id}
+          value={s.sku_code}
+          className="
+            rounded-xl
+            px-3
+            py-3
+            cursor-pointer
+            transition-all
+            hover:bg-slate-100
+            dark:hover:bg-slate-800
+          "
+        >
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] font-black uppercase">
+              {s.sku_code}
+            </span>
+
+            <span className="text-[10px] text-slate-500 line-clamp-1">
+              {s.product_name}
+            </span>
+          </div>
+        </SelectItem>
+      ))}
+    </div>
+  </SelectContent>
+</Select>
           )}
           <Button variant="ghost" onClick={onDelete} disabled={batch.status === 'completed'} className="text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-xl">
              <Trash2 size={20} />

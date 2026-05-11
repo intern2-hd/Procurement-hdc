@@ -88,6 +88,18 @@ const ExportsSection = dynamic(() => import("@/components/project/ExportsOrders"
   ssr: false,
 });
 
+const SwiggyPOSection = dynamic(
+  () => import("@/components/project/SwiggyPOSection"),
+  {
+    loading: () => (
+      <p className="text-gray-400">
+        Loading Swiggy PO section
+      </p>
+    ),
+    ssr: false,
+  },
+);
+
 // --- Interfaces ---
 interface TicketAndSubTickets {
   project_id: number;
@@ -484,6 +496,13 @@ export default function SubProjectDetails({
   const hasExportsOrder =
     mainTicket.channel?.toLowerCase() === "export-orders" || // Changed to lowercase 'e'
     children.some((t) => t.channel?.toLowerCase() === "export-orders");
+
+
+    //Swiggy 
+  const hasSwiggy = 
+  mainTicket.channel?.toLowerCase() === "swiggy" || // Changed to lowercase 'e'
+  children.some((t) => t.channel?.toLowerCase() === "swiggy");
+
 
   // helper method to give data
 
@@ -1238,6 +1257,17 @@ export default function SubProjectDetails({
           />
         </div>
       )}
+      
+
+
+      {hasSwiggy && (
+  <div className="mt-10">
+    <SwiggyPOSection
+      ticketId={mainTicket.project_id}
+    />
+  </div>
+)}
+
 
       {hasExportsOrder && (
         <div className="mt-10">

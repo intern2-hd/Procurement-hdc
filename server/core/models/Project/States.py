@@ -11,6 +11,7 @@ class State(db.Model):
     blinkit_customer_code = db.Column(db.String(100), nullable=True)
     amazon_customer_code = db.Column(db.String(100), nullable=True)
     hamleys_customer_code = db.Column(db.String(100),nullable=True)
+    swiggy_customer_code = db.Column(db.String(100), nullable=True)
     amazon_fba_city = db.Column(db.String(100), nullable=True)
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
 

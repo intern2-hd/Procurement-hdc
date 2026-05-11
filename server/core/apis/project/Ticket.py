@@ -207,6 +207,7 @@ def upload_ticket_attachment_to_onedrive(
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def ticket_creation(user_id, user_role):
     tickets_json = request.form.get("tickets_data")
+    print("Received ticket creation request with data:", tickets_json)  # Debug log 
     if not tickets_json:
         return APIResponse.respond({"message": "No ticket data provided"}, 400)
 
@@ -245,7 +246,7 @@ def ticket_creation(user_id, user_role):
                 "PMN-Customer-Query",
                 "Customization",
                 "Customization-Customer-Query",
-            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores"]
+            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores","Swiggy"]
 
             shipped_to_state_id = (
                 clean_val("shipped_to_state_id") if is_state_required else None
