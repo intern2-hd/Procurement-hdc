@@ -113,6 +113,21 @@ const BeautySkuPlanner = () => {
   );
   const [lastTallySyncTime, setLastTallySyncTime] = useState<string | null>(null);
   const [lastStockSyncTime, setLastStockSyncTime] = useState<string | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<{
+    triggerBundleId: number;
+    triggerDropId: number;
+    originalQty: number;
+    conflicts: Array<{
+      bundleSku: string;
+      bundleId: number;
+      dropNum: number;
+      dropId: number;
+      planned: number;
+      newMax: number;
+    }>;
+  } | null>(null);
+  const originalQtyRef = React.useRef<number>(0);
+  const isAcceptedRef = React.useRef<boolean>(false);
 
   // --- Data Loading ---
   const loadData = useCallback(async () => {
@@ -232,22 +247,43 @@ const BeautySkuPlanner = () => {
         pool[comp.component_sku] = eta; // Update pool with ETA for this drop
       });
 
-      // 2. Process each bundle in order
+      // 2. Pre-calculate total dispatched in this drop for all components
+      const totalDispatchedInDrop: Record<string, number> = {};
+      savedSkus.forEach((s) => {
+        const bundle = bundleDetails[s.sku];
+        if (!bundle?.bom_components) return;
+        const dispQty = dispatches[String(bundle.id)]?.[drop.id] || 0;
+        bundle.bom_components.forEach((comp) => {
+          totalDispatchedInDrop[comp.component_sku] =
+            (totalDispatchedInDrop[comp.component_sku] || 0) +
+            dispQty * comp.required_qty;
+        });
+      });
+
+      // 3. Process each bundle independently of order
       savedSkus.forEach((s) => {
         const bundle = bundleDetails[s.sku];
         if (!bundle?.bom_components) return;
 
-        // Capture current pool state for THIS bundle's display
         const currentCompSOH: Record<string, number> = {};
         const currentCompETA: Record<string, number> = {};
 
         let maxProd = Infinity;
-        bundle.bom_components.forEach((comp) => {
-          const avail = pool[comp.component_sku] ?? 0;
-          currentCompSOH[comp.component_sku] = avail; // SOH for this bundle is the current pool
-          currentCompETA[comp.component_sku] = avail; // Since receipts were already added to pool, ETA = SOH here
+        const dispQty = dispatches[String(bundle.id)]?.[drop.id] || 0;
 
-          maxProd = Math.min(maxProd, Math.floor(avail / comp.required_qty));
+        bundle.bom_components.forEach((comp) => {
+          const otherDispatched =
+            (totalDispatchedInDrop[comp.component_sku] || 0) -
+            dispQty * comp.required_qty;
+          const avail = (pool[comp.component_sku] ?? 0) - otherDispatched;
+
+          currentCompSOH[comp.component_sku] = avail;
+          currentCompETA[comp.component_sku] = avail;
+
+          maxProd = Math.min(
+            maxProd,
+            Math.floor(Math.max(0, avail) / comp.required_qty),
+          );
         });
 
         result[drop.id].bundles[s.sku] = {
@@ -255,12 +291,11 @@ const BeautySkuPlanner = () => {
           compETA: currentCompETA,
           maxProd: maxProd === Infinity ? 0 : maxProd,
         };
+      });
 
-        // Subtract this bundle's dispatch from the pool for the NEXT bundle
-        const dispQty = dispatches[String(bundle.id)]?.[drop.id] || 0;
-        bundle.bom_components.forEach((comp) => {
-          pool[comp.component_sku] -= dispQty * comp.required_qty;
-        });
+      // 4. Update the pool for the next drop
+      uniqueComponents.forEach((comp) => {
+        pool[comp.component_sku] -= totalDispatchedInDrop[comp.component_sku] || 0;
       });
     });
     return result;
@@ -406,6 +441,26 @@ const BeautySkuPlanner = () => {
 
   const handleSaveAll = async () => {
     if (busy) return;
+
+    // Check for any existing conflicts globally before saving
+    let hasConflicts = false;
+    sortedDrops.forEach((d) => {
+      savedSkus.forEach((s) => {
+        const b = bundleDetails[s.sku];
+        if (!b) return;
+        const max = calculatedData[d.id]?.bundles[s.sku]?.maxProd ?? 0;
+        const planned = dispatches[String(b.id)]?.[d.id] ?? 0;
+        if (planned > max) {
+          hasConflicts = true;
+        }
+      });
+    });
+
+    if (hasConflicts) {
+      toast.error("Please resolve over-planned dispatches before saving.");
+      return;
+    }
+
     setIsSaving(true);
     setBusy(true);
     try {
@@ -999,8 +1054,20 @@ const BeautySkuPlanner = () => {
                           value={dispatches[String(bundle.id)]?.[drop.id] || ""}
                           placeholder={`max ${maxP}`}
                           disabled={busy}
+                          onFocus={() => {
+                            originalQtyRef.current =
+                              dispatches[String(bundle.id)]?.[drop.id] || 0;
+                          }}
                           onChange={(e) => {
-                            const qty = parseInt(e.target.value) || 0;
+                            let qty = parseInt(e.target.value) || 0;
+                            if (qty < 0) qty = 0;
+                            if (qty > maxP) {
+                              qty = maxP;
+                              toast.warning(
+                                `Cannot exceed max produceable (${maxP})`,
+                                { id: "max-prod-warning" },
+                              );
+                            }
                             setDispatches((prev) => ({
                               ...prev,
                               [String(bundle.id)]: {
@@ -1009,7 +1076,54 @@ const BeautySkuPlanner = () => {
                               },
                             }));
                           }}
-                          onBlur={() => handleSaveDispatch(bundle.id, drop.id)}
+                          onBlur={() => {
+                            // Check if this new state caused any cascading conflicts
+                            const conflicts: Array<{
+                              bundleSku: string;
+                              bundleId: number;
+                              dropNum: number;
+                              dropId: number;
+                              planned: number;
+                              newMax: number;
+                            }> = [];
+
+                            sortedDrops.forEach((d) => {
+                              savedSkus.forEach((s) => {
+                                const b = bundleDetails[s.sku];
+                                if (!b) return;
+                                // Skip the one we just edited, it's already clamped to its OWN maxP above
+                                if (b.id === bundle.id && d.id === drop.id) return;
+
+                                const max =
+                                  calculatedData[d.id]?.bundles[s.sku]?.maxProd ??
+                                  0;
+                                const planned =
+                                  dispatches[String(b.id)]?.[d.id] ?? 0;
+                                if (planned > max) {
+                                  conflicts.push({
+                                    bundleSku: s.sku,
+                                    bundleId: b.id,
+                                    dropNum: d.drop_number,
+                                    dropId: d.id,
+                                    planned,
+                                    newMax: max,
+                                  });
+                                }
+                              });
+                            });
+
+                            if (conflicts.length > 0) {
+                              isAcceptedRef.current = false;
+                              setPendingConflict({
+                                triggerBundleId: bundle.id,
+                                triggerDropId: drop.id,
+                                originalQty: originalQtyRef.current,
+                                conflicts,
+                              });
+                            } else {
+                              handleSaveDispatch(bundle.id, drop.id);
+                            }
+                          }}
                         />
                       </TableCell>
                     );
@@ -1020,6 +1134,83 @@ const BeautySkuPlanner = () => {
           </div>
         );
       })}
+
+      {/* Cascading Conflict Confirmation */}
+      <AlertDialog
+        open={!!pendingConflict}
+        onOpenChange={(open) => {
+          if (!open && pendingConflict) {
+            // Revert to original if dismissed and not explicitly accepted
+            if (!isAcceptedRef.current) {
+              setDispatches((prev) => ({
+                ...prev,
+                [String(pendingConflict.triggerBundleId)]: {
+                  ...(prev[String(pendingConflict.triggerBundleId)] || {}),
+                  [pendingConflict.triggerDropId]: pendingConflict.originalQty,
+                },
+              }));
+            }
+            setPendingConflict(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cascading Stock Conflict</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
+                <p>
+                  This change reduces the available stock for subsequent drops and
+                  invalidates the following planned dispatches:
+                </p>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-foreground">
+                  {pendingConflict?.conflicts.map((c, i) => (
+                    <li key={i}>
+                      <span className="font-semibold">{c.bundleSku}</span> in Drop{" "}
+                      {c.dropNum}: Planned{" "}
+                      <span className="text-destructive font-bold">
+                        {c.planned}
+                      </span>{" "}
+                      &rarr; New Max <span className="font-bold">{c.newMax}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p>
+                  Do you want to proceed and automatically reduce these planned
+                  quantities to their new limits?
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel Change</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!pendingConflict) return;
+                isAcceptedRef.current = true;
+                setDispatches((prev) => {
+                  const next = { ...prev };
+                  pendingConflict.conflicts.forEach((c) => {
+                    if (!next[String(c.bundleId)]) next[String(c.bundleId)] = {};
+                    next[String(c.bundleId)] = {
+                      ...next[String(c.bundleId)],
+                      [c.dropId]: c.newMax,
+                    };
+                  });
+                  return next;
+                });
+                // Optimistically save the trigger dispatch; conflicted ones can be saved via Save All
+                handleSaveDispatch(
+                  pendingConflict.triggerBundleId,
+                  pendingConflict.triggerDropId,
+                );
+              }}
+            >
+              Yes, Auto-Adjust
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Empty state */}
       {savedSkus.length === 0 && (
