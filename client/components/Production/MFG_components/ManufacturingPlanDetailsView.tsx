@@ -333,7 +333,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                       <TableCell className="text-center">
                         <div className="flex flex-col items-center gap-2">
                           <div className="flex items-end gap-1 font-mono">
-                            <span className={`text-xs font-black ${isComplete ? 'text-green-600' : 'text-slate-700'}`}>{item.already_batched || 0}</span>
+                            <span className={`text-xs font-black ${isComplete ? 'text-green-600' : 'text-slate-700'}`}>{item.completed_qty || 0}</span>
                             <span className="text-[10px] font-bold text-slate-300">/ {item.adjusted_qty}</span>
                           </div>
                           <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden border">

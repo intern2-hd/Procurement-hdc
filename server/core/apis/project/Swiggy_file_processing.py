@@ -798,15 +798,15 @@ def generate_swiggy_excel(
                 # SHIPPING
                 # -----------------------------------
 
-                "SWIGGY COMMERCE PRIVATE LIMITED",
+                "SCOOTSY LOGISTICS PRIVATE LIMITED",
 
                 ship_address_1,
 
                 ship_address_2,
 
-                "9289090710",
+                "9157092062",
 
-                "Abhishek@hairdramacompany.com",
+                "nagji@hairdramacompany.com",
 
                 "India",
 

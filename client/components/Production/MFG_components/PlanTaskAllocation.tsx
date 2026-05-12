@@ -29,17 +29,42 @@ export default function PlanTaskAllocation({ plan, allUsers, onRefresh }) {
   const [hoveredSkuDetails, setHoveredSkuDetails] = useState([]);
   const [isHoverLoading, setIsHoverLoading] = useState(false);
 
+  const [completedQtyMap, setCompletedQtyMap] = useState<Record<number, number>>({});
+
   const fetchAllocationDetails = async (skuId) => {
-    try {
-      setIsHoverLoading(true);
-      const res = await ProductionTaskServices.getSkuAllocationDetails(skuId);
-      setHoveredSkuDetails(res || []);
-    } catch (err) {
-      console.error("Hover fetch failed", err);
-    } finally {
-      setIsHoverLoading(false);
-    }
-  };
+
+  try {
+
+    setIsHoverLoading(true);
+
+    const res = await ProductionTaskServices.getSkuAllocationDetails(skuId);
+
+    console.log("Allocation Details for SKU ID", skuId, res);
+
+    setHoveredSkuDetails(res || []);
+
+    // ✅ Calculate total completed qty
+    const totalCompleted = (res || []).reduce(
+      (acc: number, task: any) =>
+        acc + (task.completed_qty || 0),
+      0
+    );
+
+    // ✅ Store globally
+    setCompletedQtyMap((prev) => ({
+      ...prev,
+      [skuId]: totalCompleted,
+    }));
+
+  } catch (err) {
+
+    console.error("Hover fetch failed", err);
+
+  } finally {
+
+    setIsHoverLoading(false);
+  }
+};
 
   // 1. Filtering Logic
   const filteredItems = useMemo(() => {
@@ -127,17 +152,26 @@ export default function PlanTaskAllocation({ plan, allUsers, onRefresh }) {
           <TableBody>
             {filteredItems.map((item) => {
               const isSelected = selectedItems.some(s => s.id === item.id);
-              const assignedQty = item.already_worker_assigned || 0;
-              const batchedQty = item.already_batched || 0;
-              
-              // 🚀 Logic: Show completed_qty from Karigar Data if available, else fall back to plan item data
-              const isThisItemHovered = hoveredSkuDetails.length > 0 && hoveredSkuDetails[0].sku_id === item.sku_id;
-              const displayCompletedQty = isThisItemHovered 
-                ? hoveredSkuDetails.reduce((acc, t) => acc + (t.completed_qty || 0), 0)
-                : (item.completed_qty || 0);
+              const assignedQty =
+  item.already_worker_assigned || 0;
 
-              const progress = (displayCompletedQty / batchedQty) * 100;
-              const isFullyAllocated = assignedQty >= batchedQty;
+const batchedQty =
+  item.already_batched || 0;
+
+// ✅ BACKEND SOURCE OF TRUTH
+const displayCompletedQty =
+  item.completed_qty || 0;
+
+const progress =
+  batchedQty > 0
+    ? (displayCompletedQty / batchedQty) * 100
+    : 0;
+
+const isFullyAllocated =
+  assignedQty >= batchedQty;
+
+const isProductionCompleted =
+  item.is_production_complete;
 
               return (
                 <TableRow key={item.id} className={`h-24 transition-colors ${isSelected ? "bg-indigo-50/40" : ""}`}>
@@ -238,18 +272,57 @@ export default function PlanTaskAllocation({ plan, allUsers, onRefresh }) {
                   </TableCell>
 
                   <TableCell className="text-right pr-8">
-                    {isFullyAllocated ? (
-                      <div className="inline-flex items-center gap-2 bg-green-50 text-green-700 px-3 py-1.5 rounded-xl border border-green-100">
-                        <CheckCircle2 size={14} className="text-green-600" />
-                        <span className="text-[10px] font-black uppercase">Fully Allocated</span>
-                      </div>
-                    ) : (
-                      <div className="inline-flex items-center gap-2 text-amber-600 bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-100 shadow-sm">
-                        <AlertCircle size={14} className="animate-pulse" />
-                        <span className="text-[10px] font-black uppercase">{batchedQty - assignedQty} Pending Allocation</span>
-                      </div>
-                    )}
-                  </TableCell>
+
+  {isProductionCompleted ? (
+
+    <div className="inline-flex items-center gap-2 bg-green-50 text-green-700 px-3 py-1.5 rounded-xl border border-green-100">
+
+      <CheckCircle2
+        size={14}
+        className="text-green-600"
+      />
+
+      <span className="text-[10px] font-black uppercase">
+        Production Completed
+      </span>
+
+    </div>
+
+  ) : isFullyAllocated ? (
+
+    <div className="inline-flex items-center gap-2 bg-blue-50 text-blue-700 px-3 py-1.5 rounded-xl border border-blue-100">
+
+      <UserCheck
+        size={14}
+        className="text-blue-600"
+      />
+
+      <span className="text-[10px] font-black uppercase">
+        Fully Allocated
+      </span>
+
+    </div>
+
+  ) : (
+
+    <div className="inline-flex items-center gap-2 text-amber-600 bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-100 shadow-sm">
+
+      <AlertCircle
+        size={14}
+        className="animate-pulse"
+      />
+
+      <span className="text-[10px] font-black uppercase">
+        {batchedQty - assignedQty}
+        {" "}
+        Pending Allocation
+      </span>
+
+    </div>
+
+  )}
+
+</TableCell>
                 </TableRow>
               );
             })}
