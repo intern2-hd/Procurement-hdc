@@ -137,7 +137,7 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
 
 
 def validate_product_requirements(
-    product: Product, is_amazon_fba=False, is_blinkit=False, is_pmn=False
+    product: Product, is_amazon_fba=False, is_blinkit=False, is_pmn=False, is_swiggy=False
 ):
     missing = []
 
@@ -156,6 +156,14 @@ def validate_product_requirements(
     if is_pmn:
         if product.cogs is None or product.cogs <= 0:
             missing.append("COGS (Cost of Goods Sold)")
+
+    if is_swiggy:
+        SWIGGY_REQUIRED_FIELDS = ["barcode", "swiggy_item_code", "category"]
+        for field in SWIGGY_REQUIRED_FIELDS:
+            value = getattr(product, field, None)
+            if value is None or str(value).strip() == "":
+                missing.append(field)
+
 
     return missing
 
@@ -585,6 +593,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         is_blinkit = ticket.channel == "Blinkit"
         is_amazon_fba = ticket.channel == "Amazon-Fba"
         is_pmn = ticket.ticket_type == "PMN"
+        is_swiggy = ticket.channel == "Swiggy"
         is_production = (
             ticket.ticket_type
             in [
@@ -605,7 +614,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             and ticket.assigned_department == "Production"
         )
 
-        if is_blinkit or is_production or is_amazon_fba or is_pmn:
+        if is_blinkit or is_production or is_amazon_fba or is_pmn or is_swiggy:
             invalid_skus = []
 
             for s in skus_data:
@@ -628,6 +637,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                     is_blinkit=is_blinkit,
                     is_amazon_fba=is_amazon_fba,
                     is_pmn=is_pmn,
+                    is_swiggy=is_swiggy
                 )
 
                 if missing_fields:
@@ -3480,3 +3490,194 @@ def cron_deadline_summary():
         emails_sent += 1
 
     return {"status": "success", "emails_sent": emails_sent}, 200
+
+
+
+
+
+
+@ticket_resources.route(
+    "/unallocated-production-skus",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_unallocated_production_skus(user_id, user_role):
+    """
+    Fetch all production SKUs
+    which are NOT allocated in Manufacturing Plan.
+    """
+
+    try:
+
+        search = request.args.get("search", "").strip()
+
+        # ---------------------------------------------------
+        # Query
+        # ---------------------------------------------------
+
+        stmt = (
+            db.session.query(
+                Ticket,
+                TicketSku,
+                Product,
+            )
+
+            # JOIN ticket_skus
+            .join(
+                TicketSku,
+                Ticket.project_id == TicketSku.ticket_id,
+            )
+
+            # JOIN products
+            .join(
+                Product,
+                Product.id == TicketSku.sku_id,
+            )
+
+            # LEFT JOIN manufacturing links
+            .outerjoin(
+                ManufacturingTicketLink,
+                db.and_(
+                    ManufacturingTicketLink.ticket_id == TicketSku.ticket_id,
+                    ManufacturingTicketLink.sku_id == TicketSku.sku_id,
+                ),
+            )
+
+            # FILTERS
+            .filter(
+                Ticket.assigned_department == "Production",
+
+                Ticket.status.notin_([
+                    "Completed",
+                    "Cancelled",
+                ]),
+
+                # IMPORTANT:
+                # only not allocated SKUs
+                ManufacturingTicketLink.id.is_(None),
+            )
+        )
+
+        # ---------------------------------------------------
+        # Search Filter
+        # ---------------------------------------------------
+
+        if search:
+            search_term = f"%{search}%"
+
+            stmt = stmt.filter(
+                db.or_(
+                    Product.sku.ilike(search_term),
+                    Product.name.ilike(search_term),
+                    Ticket.project_name.ilike(search_term),
+                )
+            )
+
+        # ---------------------------------------------------
+        # Order By Latest
+        # ---------------------------------------------------
+
+        stmt = stmt.order_by(Ticket.created_at.desc())
+
+        rows = stmt.all()
+
+        # ---------------------------------------------------
+        # Response
+        # ---------------------------------------------------
+
+        result = []
+
+        for ticket, ticket_sku, product in rows:
+
+            result.append(
+                {
+                    "ticket_id": ticket.project_id,
+                    "project_name": ticket.project_name,
+                    "status": ticket.status,
+                    "state": ticket.state,
+
+                    "deadline_date": (
+                        str(ticket.deadline_date)
+                        if ticket.deadline_date
+                        else None
+                    ),
+
+                    "revised_deadline": (
+                        str(ticket.revised_deadline)
+                        if ticket.revised_deadline
+                        else None
+                    ),
+
+                    "created_at": (
+                        ticket.created_at.isoformat()
+                        if ticket.created_at
+                        else None
+                    ),
+
+                    # SKU DETAILS
+                    "ticket_sku_id": ticket_sku.id,
+                    "sku_id": ticket_sku.sku_id,
+
+                    "sku_code": (
+                        product.sku
+                        if product
+                        else "N/A"
+                    ),
+
+                    "product_name": (
+                        product.name
+                        if product
+                        else "Unknown"
+                    ),
+
+                    "image_url": (
+                        product.image_url
+                        if product
+                        else None
+                    ),
+
+                    "description": (
+                        product.description
+                        if product
+                        else None
+                    ),
+
+                    "uom": (
+                        ticket_sku.uom
+                        or (
+                            product.unit_of_measure
+                            if product
+                            else "Nos"
+                        )
+                    ),
+
+                    "qty": ticket_sku.qty,
+
+                    "completion_qty": (
+                        ticket_sku.completion_qty or 0
+                    ),
+
+                    "available_stock": (
+                        product.available_stock
+                        if product
+                        else 0
+                    ),
+                }
+            )
+
+        return APIResponse.respond(
+            {
+                "count": len(result),
+                "data": result,
+            },
+            200,
+        )
+
+    except Exception as e:
+        print(f"Error fetching unallocated production SKUs: {str(e)}")
+        return HDCoError.server_error(
+            rollback_db=False,
+            error=e,
+        )

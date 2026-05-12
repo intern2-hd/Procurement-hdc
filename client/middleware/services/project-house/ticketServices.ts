@@ -352,4 +352,22 @@ export class TicketServices {
       },
     });
   }
+
+  public static GetUnallocatedProductionSkus(
+  search?: string
+): CancelablePromise<any> {
+
+  return __request(OpenAPI, {
+    method: "GET",
+    url: `/project/ticket/unallocated-production-skus`,
+    
+    query: {
+      search,
+    },
+
+    errors: {
+      500: `Internal server error`,
+    },
+  });
+}
 }

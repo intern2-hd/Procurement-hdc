@@ -410,4 +410,6 @@ public static submitTallyVoucher(payload: { ledger_id: number; voucher_no: strin
     });
 }
 
+
+
 }

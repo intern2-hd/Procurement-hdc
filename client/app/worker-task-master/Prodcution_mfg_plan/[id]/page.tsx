@@ -16,6 +16,7 @@ export default function MfgPlanDetailsPage() {
   const planId = params.id as string;
 
   const [planData, setPlanData] = useState<any>(null);
+  
   const [loading, setLoading] = useState(true);
 
   const loadPlanDetails = useCallback(async () => {
@@ -26,6 +27,7 @@ export default function MfgPlanDetailsPage() {
       const res = await ManufacturingPlanService.getPlanDetails(planId);
       console.log("Fetched Plan Details:", res);
       setPlanData(res);
+      console.log("Plan Items:", res?.items);
     } catch (error) {
       console.error("Error:", error);
     } finally {
