@@ -1477,7 +1477,7 @@ def update_vendor_informed(user_id, user_role, mrid):
             recipients = [
                 "vivek.pawar@hairdramacompany.com",
                 "abhishek.chavda@hairdramacompany.com",
-                "bhavin.solanki@resolutecorp.in",
+                "bhavin.solanki@hairdramacompany.com",
                 "bhaskar@hairdramacompany.com",
             ]
 

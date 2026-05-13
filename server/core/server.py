@@ -57,6 +57,7 @@ from core.models.Project.Hamleys_Vinculam import (
 )
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 from core.models.Project.Swiggy_file import SwiggyPOFile,SwiggyPOItem
+from core.models.Project.SwiggyVinculumInvoice import SwiggyVinculumInvoice
 
 # Planner Models
 from core.models.planner.beauty_planner import (

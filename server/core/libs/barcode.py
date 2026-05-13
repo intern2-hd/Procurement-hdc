@@ -524,3 +524,291 @@ def delete_file_later(file_path):
         os.remove(file_path)
     else:
         print(f"File {file_path} not found for deletion.")
+
+
+def draw_swiggy_final_label(
+    c,
+    width,
+    height,
+    sku,
+    swiggy_item_code,
+    invoice_number,
+    qty,
+    barcode_data,
+    po_number,
+    month_year,
+    copies=1,
+    x_offset=10,
+    y_offset=10,
+):
+
+    from datetime import datetime
+    from reportlab.graphics.barcode import code128
+
+    for _ in range(int(copies)):
+
+        left_x = x_offset
+        colon_x = 118
+        value_x = 140
+
+        y = height - 26
+
+        # =====================================================
+        # SKU
+        # =====================================================
+
+        c.setFont("Helvetica-Bold", 18)
+
+        c.drawString(left_x, y, "SKU")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(sku))
+
+        # =====================================================
+        # SKU CODE
+        # =====================================================
+
+        y -= 26
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y, "SKU Code")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(swiggy_item_code))
+
+        # =====================================================
+        # INVOICE
+        # =====================================================
+
+        y -= 24
+
+        c.drawString(left_x, y, "Invoice No")
+        c.drawString(colon_x, y, ":")
+
+        invoice_text = (
+            str(invoice_number)
+            if invoice_number
+            else "<Empty>"
+        )
+
+        c.drawString(value_x, y, invoice_text)
+
+        # =====================================================
+        # QTY
+        # =====================================================
+
+        y -= 24
+
+        c.drawString(left_x, y, "QTY")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(qty))
+
+        # =====================================================
+        # EAN LABEL
+        # =====================================================
+
+        y -= 34
+
+        c.drawString(left_x, y + 10, "EAN barcode")
+        c.drawString(colon_x, y + 10, ":")
+
+        # =====================================================
+        # BARCODE
+        # =====================================================
+
+        barcode_value = clean_barcode(barcode_data)
+
+        barcode = code128.Code128(
+            barcode_value,
+            barHeight=28,
+            barWidth=0.82,
+        )
+
+        barcode_x = value_x
+        barcode_y = y
+
+        barcode.drawOn(
+            c,
+            barcode_x,
+            barcode_y,
+        )
+
+        # Barcode number
+
+        c.setFont("Helvetica", 10)
+
+        c.drawCentredString(
+            barcode_x + (barcode.width / 2),
+            barcode_y - 10,
+            barcode_value,
+        )
+
+        # =====================================================
+        # PO NUMBER
+        # =====================================================
+
+        y = barcode_y - 38
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y, "PO number")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(po_number))
+
+        # =====================================================
+        # MONTH YEAR
+        # =====================================================
+
+        y -= 36
+
+        c.setFont("Helvetica-Bold", 11)
+
+        month_text = (
+            month_year
+            if month_year
+            else datetime.now().strftime("%b %Y").upper()
+        )
+
+        c.drawString(
+            left_x,
+            y,
+            f"MONTH & YEAR OF MANUFACTURE: {month_text}",
+        )
+
+        # =====================================================
+        # MARKETED BY
+        # =====================================================
+
+        y -= 32
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(    left_x,    y,    "MARKETED BY:",)
+        marketed_by = "HAIRDRAMACO INDIA PVT. LTD."
+        marketed_x = 110
+        font_size = 11
+        c.setFont(    "Helvetica-Bold",    font_size,)
+        c.drawString(    marketed_x,    y,    marketed_by,)
+        
+
+        # =====================================================
+        # ADDRESS 1
+        # =====================================================
+
+        y -= 18
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "1001-1002, 10th floor, Kataria Arcade,",
+        )
+
+        y -= 14
+
+        c.drawString(
+            left_x,
+            y,
+            "Makarba, Ahmedabad, Gujarat India-380051",
+        )
+
+        # =====================================================
+        # MANUFACTURED BY
+        # =====================================================
+
+        y -= 20
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "Manufactured by :",
+        )
+
+        y -= 15
+
+        c.setFont("Helvetica-Bold", 11)
+
+        c.drawString(
+            left_x,
+            y,
+            "KAPCO INTERNATIONAL LTD.",
+        )
+
+        
+
+        # =====================================================
+        # ADDRESS 2
+        # =====================================================
+
+        y -= 16
+
+        c.drawString(
+            left_x,
+            y,
+            "Plot no:10-11, sector 3, Parwanoo,",
+        )
+
+        y -= 14
+
+        c.drawString(
+            left_x,
+            y,
+            "Dist. Solan, Himachal Pradesh, India-173220",
+        )
+        
+
+        y -= 22
+
+        c.setFont("Helvetica-Bold", 10)
+
+        c.drawString(
+         left_x,
+         y,
+         "CONSUMER CARE:",
+)
+
+        
+
+        # =====================================================
+        # PHONE
+        # =====================================================
+
+        y -= 18
+
+        c.drawString(
+            left_x,
+            y,
+            "PH: 7228956411",
+        )
+
+        # =====================================================
+        # EMAIL
+        # =====================================================
+
+        y -= 20
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "E-mail: contact@hairdramacompany.com",
+        )
+
+        # =====================================================
+        # COUNTRY
+        # =====================================================
+
+        y -= 18
+
+        c.drawString(
+            left_x,
+            y,
+            "Country of origin: INDIA",
+        )
+
+        # =====================================================
+        # END PAGE
+        # =====================================================
+
+        c.showPage()
