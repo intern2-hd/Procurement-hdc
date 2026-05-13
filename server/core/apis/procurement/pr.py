@@ -323,7 +323,7 @@ Please review it.
 
 HDC Team
 """
-        recipients = [premail, "bhavin.solanki@resolutecorp.in"]
+        recipients = [premail, "bhavin.solanki@hairdramacompany.com"]
         send_email(subject, recipients, body=body)
 
         return APIResponse.respond(pr_schema.dump(pr), 200)

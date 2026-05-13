@@ -94,4 +94,52 @@ public static updateSwiggyFile(fileId: string, file: File): CancelablePromise<an
         }
     });
 }
+
+public static processSwiggyVinculumInvoice(
+        swiggyFileId: string,
+        file: File
+    ): CancelablePromise<any> {
+
+        return __request(OpenAPI, {
+            method: "POST",
+
+            url: `/project/swiggy/vinculum/process/${swiggyFileId}`,
+
+            formData: {
+                file: file,
+            },
+
+            mediaType: "multipart/form-data",
+
+            errors: {
+                500: "Internal Server Error",
+                404: "Details not found",
+                400: "Bad Request",
+            },
+        });
+    }
+
+    public static updateSwiggyVinculumInvoice(
+        swiggyFileId: string,
+        file: File
+    ): CancelablePromise<any> {
+
+        return __request(OpenAPI, {
+            method: "PUT",
+
+            url: `/project/swiggy/vinculum/update/${swiggyFileId}`,
+
+            formData: {
+                file: file,
+            },
+
+            mediaType: "multipart/form-data",
+
+            errors: {
+                500: "Internal Server Error",
+                404: "Details not found",
+                400: "Bad Request",
+            },
+        });
+    }
 }
