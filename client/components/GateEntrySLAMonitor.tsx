@@ -1,258 +1,649 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
-import { 
-  Clock, CheckCircle2, AlertCircle, Building2, 
-  FileText, Truck, Timer, Search, XCircle,
-  Filter, ArrowRightCircle, BarChart3
+import React, { useMemo, useState } from "react";
+
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  FileClock,
+  FileText,
+  PackageCheck,
+  PackageOpen,
+  Search,
+  ShieldAlert,
+  ShoppingCart,
+  Truck,
+  XCircle,
+  ChevronRight,
+  Activity,
+  TimerReset,
 } from "lucide-react";
+
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 
-interface SLAMetrics {
-  label: string;
-  seconds: number;
+interface TimelineStage {
+  hours: number;
   formatted: string;
-  is_delayed: boolean;
+  delayed: boolean;
 }
 
-interface SLAItem {
+interface ParcelItem {
   id: number;
   gate_entry_no: string;
-  vendor: string;
+  parcel_name: string;
+  vendor_name: string;
   status: string;
-  in_time: string;
-  total_cycle_time: string;
-  metrics: {
-    gate_to_upload: SLAMetrics;
-    upload_to_grn: SLAMetrics;
-    grn_to_booking: SLAMetrics;
+  current_stage: string;
+  created_at: string;
+  sla_breached: boolean;
+
+  timeline: {
+    po: TimelineStage;
+    grn: TimelineStage;
+    qc: TimelineStage;
+    pb: TimelineStage;
   };
+
+  total_cycle: TimelineStage;
 }
 
-type FilterType = "all" | "delayed" | "digitization_pending" | "grn_pending" | "booking_pending" | "closed";
+interface DashboardSummary {
+  total_entries: number;
+  po_pending: number;
+  grn_pending: number;
+  qc_pending: number;
+  pb_pending: number;
+  closed: number;
+  sla_breached: number;
+}
 
-export default function GateEntrySLAMonitor({ data }: { data: SLAItem[] }) {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [activeFilter, setActiveFilter] = useState<FilterType>("all");
+interface DashboardData {
+  summary: DashboardSummary;
+  rows: ParcelItem[];
+}
 
-  // 🧠 ADVANCED FILTERING LOGIC
-  const filteredData = useMemo(() => {
-    return data.filter((item) => {
-      const matchesSearch = 
-        item.vendor.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        item.gate_entry_no.toLowerCase().includes(searchTerm.toLowerCase());
+interface Props {
+  data: DashboardData;
+}
 
-      const isDigitizationPending = item.metrics.gate_to_upload.seconds === 0 && item.status !== "closed";
-      const isGrnPending = item.metrics.gate_to_upload.seconds > 0 && item.metrics.upload_to_grn.seconds === 0 && item.status !== "closed";
-      const isBookingPending = item.metrics.upload_to_grn.seconds > 0 && item.metrics.grn_to_booking.seconds === 0 && item.status !== "closed";
-      const isDelayed = item.metrics.gate_to_upload.is_delayed || item.metrics.upload_to_grn.is_delayed || item.metrics.grn_to_booking.is_delayed;
+type FilterType =
+  | "all"
+  | "gate_entry"
+  | "breached"
+  | "grn_pending"
+  | "qc_pending"
+  | "pb_pending"
+  | "closed";
 
-      if (activeFilter === "delayed") return matchesSearch && isDelayed;
-      if (activeFilter === "digitization_pending") return matchesSearch && isDigitizationPending;
-      if (activeFilter === "grn_pending") return matchesSearch && isGrnPending;
-      if (activeFilter === "booking_pending") return matchesSearch && isBookingPending;
-      if (activeFilter === "closed") return matchesSearch && item.status === "closed";
-      
-      return matchesSearch;
+export default function GateEntrySLAMonitor({
+  data,
+}: Props) {
+
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] =
+    useState<FilterType>("all");
+
+  const summary = data?.summary;
+  const parcels = data?.rows || [];
+
+  const filteredParcels = useMemo(() => {
+
+    return parcels.filter((item) => {
+
+      const matchesSearch =
+        item.parcel_name
+          ?.toLowerCase()
+          .includes(search.toLowerCase()) ||
+        item.vendor_name
+          ?.toLowerCase()
+          .includes(search.toLowerCase()) ||
+        item.gate_entry_no
+          ?.toLowerCase()
+          .includes(search.toLowerCase());
+
+      if (!matchesSearch) return false;
+
+      switch (filter) {
+
+        case "gate_entry":
+          return item.current_stage === "po_pending";
+
+        case "breached":
+          return item.sla_breached;
+
+        case "grn_pending":
+          return item.current_stage === "grn_pending";
+
+        case "qc_pending":
+          return item.current_stage === "qc_pending";
+
+        case "pb_pending":
+          return item.current_stage === "pb_pending";
+
+        case "closed":
+          return item.current_stage === "closed";
+
+        default:
+          return true;
+      }
     });
-  }, [data, searchTerm, activeFilter]);
+
+  }, [parcels, search, filter]);
+
+  const avgLeadTime =
+    parcels.length > 0
+      ? Math.round(
+          parcels.reduce(
+            (acc, item) =>
+              acc +
+              (item.total_cycle?.hours || 0),
+            0
+          ) / parcels.length
+        )
+      : 0;
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-700">
-      
-      {/* 📊 ANALYTICS SUMMARY BOXES */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <SummaryCard 
-          label="Inbound Queue" 
-          value={data.length} 
-          icon={<BarChart3 size={20} className="text-blue-600" />} 
-          color="bg-blue-50"
-        />
-        <SummaryCard 
-          label="Critical Delays" 
-          value={data.filter(i => i.metrics.gate_to_upload.is_delayed || i.metrics.upload_to_grn.is_delayed).length} 
-          icon={<AlertCircle size={20} className="text-red-500" />} 
-          color="bg-red-50"
-          pulse={data.some(i => i.metrics.gate_to_upload.is_delayed)}
-        />
-        <SummaryCard 
-          label="GRN Efficiency" 
-          value="92%" 
-          icon={<CheckCircle2 size={20} className="text-emerald-500" />} 
-          color="bg-emerald-50"
-        />
-        <SummaryCard 
-          label="Avg. Lead Time" 
-          value="2.4 Days" 
-          icon={<Timer size={20} className="text-purple-500" />} 
-          color="bg-purple-50"
-        />
-      </div>
+    <div className="space-y-8">
 
-      {/* 🛠️ INTERACTIVE CONTROL BAR */}
-      <div className="bg-white p-6 rounded-[2.5rem] border border-slate-100 shadow-xl shadow-slate-200/50 flex flex-col gap-6">
-        <div className="flex flex-col lg:flex-row justify-between items-center gap-4">
-          <div className="relative w-full lg:w-96">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-            <Input 
-              placeholder="Search Vendor or Gate Entry..." 
-              className="pl-12 h-12 rounded-2xl bg-slate-50 border-none focus:ring-2 focus:ring-blue-500 font-medium"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+      {/* HERO */}
+      <div className="relative overflow-hidden rounded-[2.5rem] border border-slate-200 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 p-8 text-white">
+
+        <div className="absolute top-0 right-0 w-[300px] h-[300px] bg-white/5 rounded-full blur-3xl" />
+
+        <div className="relative z-10 flex flex-col xl:flex-row justify-between gap-8">
+
+          <div>
+
+            <div className="flex items-center gap-3 mb-4">
+
+              <div className="h-14 w-14 rounded-2xl bg-white/10 flex items-center justify-center backdrop-blur">
+                <Truck size={28} />
+              </div>
+
+              <div>
+                <p className="uppercase tracking-[0.3em] text-xs text-slate-400 font-black">
+                  Operations Dashboard
+                </p>
+
+                <h1 className="text-4xl font-black">
+                  Gate Entry SLA Monitor
+                </h1>
+              </div>
+            </div>
+
+            <p className="text-slate-300 max-w-2xl">
+              Live tracking of inward parcel movement,
+              SLA breaches, GRN processing,
+              QC flow, and purchase booking lifecycle.
+            </p>
           </div>
 
-          <div className="flex flex-wrap gap-2 overflow-x-auto pb-2 lg:pb-0">
-  <FilterChip label="All Items" active={activeFilter === "all"} onClick={() => setActiveFilter("all")} count={data.length} />
-  <FilterChip label="Delayed" color="red" active={activeFilter === "delayed"} onClick={() => setActiveFilter("delayed")} />
-  <FilterChip label="Stuck at Gate" active={activeFilter === "digitization_pending"} onClick={() => setActiveFilter("digitization_pending")} />
-  <FilterChip label="Waiting for GRN" active={activeFilter === "grn_pending"} onClick={() => setActiveFilter("grn_pending")} />
-  <FilterChip label="Pending Booking" active={activeFilter === "booking_pending"} onClick={() => setActiveFilter("booking_pending")} />
-</div>
+          <div className="grid grid-cols-2 gap-4 min-w-[320px]">
+
+            <MiniCard
+              label="Total Entries"
+              value={summary?.total_entries || 0}
+              icon={<PackageOpen size={18} />}
+            />
+
+            <MiniCard
+              label="SLA Breached"
+              value={summary?.sla_breached || 0}
+              icon={<ShieldAlert size={18} />}
+              danger
+            />
+
+            <MiniCard
+              label="Closed"
+              value={summary?.closed || 0}
+              icon={<CheckCircle2 size={18} />}
+            />
+
+            <MiniCard
+              label="Avg Lead Time"
+              value={`${avgLeadTime} hrs`}
+              icon={<TimerReset size={18} />}
+            />
+          </div>
         </div>
       </div>
 
-      {/* 🚀 PROCESS ANALYTICS LIST */}
-      <div className="space-y-6">
-        {filteredData.length === 0 ? (
-          <div className="bg-white rounded-[3rem] p-20 text-center border-2 border-dashed border-slate-100">
-            <XCircle size={48} className="mx-auto text-slate-200 mb-4" />
-            <p className="text-slate-400 font-black uppercase tracking-widest">No matching lead-times found</p>
+      {/* SUMMARY */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+
+        <DashboardCard
+          title="Gate Entry"
+          value={summary?.po_pending || 0}
+          icon={<Truck size={20} />}
+          color="orange"
+        />
+
+        <DashboardCard
+          title="GRN Pending"
+          value={summary?.grn_pending || 0}
+          icon={<FileText size={20} />}
+          color="purple"
+        />
+
+        <DashboardCard
+          title="QC Pending"
+          value={summary?.qc_pending || 0}
+          icon={<PackageCheck size={20} />}
+          color="emerald"
+        />
+
+        <DashboardCard
+          title="PB Pending"
+          value={summary?.pb_pending || 0}
+          icon={<ShoppingCart size={20} />}
+          color="yellow"
+        />
+      </div>
+
+      {/* SEARCH + FILTER */}
+      <div className="bg-white border border-slate-100 rounded-[2rem] p-6 shadow-sm">
+
+        <div className="flex flex-col xl:flex-row gap-5 justify-between">
+
+          <div className="relative w-full xl:w-[380px]">
+
+            <Search
+              size={18}
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+
+            <Input
+              placeholder="Search gate entry, vendor, parcel..."
+              value={search}
+              onChange={(e) =>
+                setSearch(e.target.value)
+              }
+              className="pl-12 h-12 rounded-2xl border-slate-200"
+            />
           </div>
+
+          <div className="flex flex-wrap gap-3">
+
+            <FilterButton
+              active={filter === "all"}
+              label="All"
+              onClick={() => setFilter("all")}
+            />
+
+            <FilterButton
+              active={filter === "gate_entry"}
+              label="Gate Entry"
+              onClick={() =>
+                setFilter("gate_entry")
+              }
+            />
+
+            <FilterButton
+              active={filter === "grn_pending"}
+              label="GRN"
+              onClick={() =>
+                setFilter("grn_pending")
+              }
+            />
+
+            <FilterButton
+              active={filter === "qc_pending"}
+              label="QC"
+              onClick={() =>
+                setFilter("qc_pending")
+              }
+            />
+
+            <FilterButton
+              active={filter === "pb_pending"}
+              label="PB"
+              onClick={() =>
+                setFilter("pb_pending")
+              }
+            />
+
+            <FilterButton
+              active={filter === "closed"}
+              label="Closed"
+              onClick={() =>
+                setFilter("closed")
+              }
+            />
+
+            <FilterButton
+              active={filter === "breached"}
+              label="Breached"
+              danger
+              onClick={() =>
+                setFilter("breached")
+              }
+            />
+
+          </div>
+        </div>
+      </div>
+
+      {/* LIST */}
+      <div className="space-y-5">
+
+        {filteredParcels.length === 0 ? (
+
+          <div className="bg-white border border-dashed border-slate-200 rounded-[2rem] p-20 text-center">
+
+            <XCircle
+              size={50}
+              className="mx-auto text-slate-300 mb-4"
+            />
+
+            <h3 className="text-xl font-black text-slate-700">
+              No Parcels Found
+            </h3>
+
+          </div>
+
         ) : (
-          filteredData.map((item) => (
-            <div 
-              key={item.id} 
-              className="bg-white border border-slate-50 rounded-[3rem] p-8 shadow-xl shadow-slate-200/30 hover:shadow-blue-500/10 transition-all group"
+
+          filteredParcels.map((item) => (
+
+            <div
+              key={item.id}
+              className={`group rounded-[2rem] border p-7 transition-all duration-300 shadow-sm hover:shadow-2xl ${
+                item.sla_breached
+                  ? "bg-red-50/30 border-red-100"
+                  : "bg-white border-slate-100"
+              }`}
             >
-              <div className="flex flex-col xl:flex-row items-center gap-10">
-                
-                {/* 1. VENDOR IDENTIFICATION */}
-                <div className="w-full xl:w-80 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <span className="bg-slate-900 text-white text-[10px] font-black px-3 py-1 rounded-lg uppercase tracking-widest">
+
+              <div className="flex flex-col xl:flex-row gap-8 justify-between">
+
+                {/* LEFT */}
+                <div className="space-y-5 min-w-[340px]">
+
+                  <div className="flex flex-wrap items-center gap-3">
+
+                    <span className="bg-slate-900 text-white px-3 py-1 rounded-xl text-xs font-black">
                       {item.gate_entry_no}
                     </span>
-                    <Badge status={item.status} />
+
+                    <StatusBadge
+                      status={item.current_stage}
+                    />
+
+                    {item.sla_breached && (
+                      <span className="bg-red-500 text-white px-3 py-1 rounded-xl text-xs font-black animate-pulse">
+                        SLA BREACHED
+                      </span>
+                    )}
                   </div>
-                  <h3 className="text-2xl font-black text-slate-900 uppercase leading-none group-hover:text-blue-600 transition-colors">
-                    {item.vendor}
-                  </h3>
-                  <div className="flex items-center gap-2 text-slate-400 font-bold text-[10px] uppercase tracking-wider">
-                    <Clock size={12} />
-                    Inwarded: {new Date(item.in_time).toLocaleDateString()} at {new Date(item.in_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+
+                  <div>
+
+                    <h2 className="text-2xl font-black text-slate-900 uppercase">
+                      {item.parcel_name}
+                    </h2>
+
+                    <p className="text-slate-500 mt-2">
+                      {item.vendor_name}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-slate-400 font-bold uppercase">
+
+                    <FileClock size={12} />
+
+                    {new Date(
+                      item.created_at
+                    ).toLocaleString()}
                   </div>
                 </div>
 
-                {/* 2. THE PIPELINE VISUALIZATION */}
-                <div className="flex-1 w-full flex items-center justify-between px-6">
-                  <PipelineStep 
-                    icon={<Building2 size={20} />} 
-                  label="INVOICE UPLOADED" 
-                    metric={item.metrics.gate_to_upload} 
-                  />
-                  <PipelineConnector isDelayed={item.metrics.upload_to_grn.is_delayed} isDone={item.metrics.upload_to_grn.seconds > 0} />
-                  <PipelineStep 
-                    icon={<FileText size={20} />} 
-                    label="GRN Done" 
-                    metric={item.metrics.upload_to_grn} 
-                  />
-                  <PipelineConnector isDelayed={item.metrics.grn_to_booking.is_delayed} isDone={item.metrics.grn_to_booking.seconds > 0} />
-                  <PipelineStep 
-                    icon={<Truck size={20} />} 
-                    label="PB Booked" 
-                    metric={item.metrics.grn_to_booking} 
-                  />
-                </div>
+                {/* FLOW */}
+                <div className="flex-1 overflow-x-auto">
 
-                {/* 3. FINAL CYCLE PERFORMANCE */}
-                <div className="w-full xl:w-56 bg-slate-50 rounded-[2rem] p-8 flex flex-col items-center justify-center border border-slate-100 group-hover:bg-blue-50 transition-colors">
-                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Total Cycle Time</span>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-3xl font-black text-slate-900 font-mono tracking-tighter">
-                      {item.total_cycle_time === "00:00:00" ? "--" : item.total_cycle_time.split(' ')[0]}
-                    </span>
-                    <span className="text-xs font-black text-slate-400 uppercase">Elapsed</span>
+                  <div className="min-w-[850px] flex items-center gap-3">
+
+                    <StageNode
+                      label="PO"
+                      stage={item.timeline.po}
+                    />
+
+                    <ChevronRight className="text-slate-300" />
+
+                    <StageNode
+                      label="GRN"
+                      stage={item.timeline.grn}
+                    />
+
+                    <ChevronRight className="text-slate-300" />
+
+                    <StageNode
+                      label="QC"
+                      stage={item.timeline.qc}
+                    />
+
+                    <ChevronRight className="text-slate-300" />
+
+                    <StageNode
+                      label="PB"
+                      stage={item.timeline.pb}
+                    />
+
                   </div>
                 </div>
+
+                {/* TOTAL */}
+                <div className="min-w-[220px]">
+
+                  <div className="bg-slate-950 text-white rounded-[1.8rem] p-6 text-center">
+
+                    <p className="text-xs uppercase tracking-widest text-slate-400 font-bold mb-2">
+                      Total Cycle
+                    </p>
+
+                    <h2 className="text-4xl font-black">
+                      {item.total_cycle?.formatted}
+                    </h2>
+
+                    <div className="mt-4 flex items-center justify-center gap-2 text-xs">
+
+                      <Activity size={12} />
+
+                      <span>
+                        {item.total_cycle?.hours || 0}
+                        hrs total
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
               </div>
             </div>
+
           ))
+
         )}
       </div>
     </div>
   );
 }
 
-/** 🛠️ ATOMIC UI COMPONENTS **/
+/* -------------------------------- */
+/* COMPONENTS */
+/* -------------------------------- */
 
-function PipelineStep({ icon, label, metric }: any) {
-  const isDone = metric.seconds > 0;
+function DashboardCard({
+  title,
+  value,
+  icon,
+  color,
+}: any) {
+
+  const colors: any = {
+    blue: "bg-blue-50 text-blue-600",
+    orange: "bg-orange-50 text-orange-600",
+    purple: "bg-purple-50 text-purple-600",
+    emerald: "bg-emerald-50 text-emerald-600",
+    yellow: "bg-yellow-50 text-yellow-600",
+    green: "bg-green-50 text-green-600",
+    red: "bg-red-50 text-red-600",
+    slate: "bg-slate-100 text-slate-700",
+  };
+
   return (
-    <div className="flex flex-col items-center min-w-[100px] group/step">
-      <div className={`w-16 h-16 rounded-[1.5rem] flex items-center justify-center transition-all duration-700 shadow-lg ${
-        isDone 
-          ? 'bg-emerald-500 text-white shadow-emerald-200 scale-100' 
-          : metric.is_delayed 
-            ? 'bg-red-50 text-red-500 border-2 border-red-100 animate-pulse' 
-            : 'bg-slate-50 text-slate-300'
-      }`}>
-        {isDone ? <CheckCircle2 size={28} /> : icon}
+    <div className="bg-white rounded-[2rem] border border-slate-100 p-6 shadow-sm hover:shadow-xl transition-all duration-300">
+
+      <div className="flex justify-between items-start">
+
+        <div
+          className={`h-14 w-14 rounded-[1.2rem] flex items-center justify-center ${colors[color]}`}
+        >
+          {icon}
+        </div>
+
       </div>
-      <p className="text-[10px] font-black uppercase text-slate-500 mt-4 tracking-tighter">{label}</p>
-      <span className={`text-[11px] font-mono font-black mt-1 ${metric.is_delayed ? 'text-red-500' : 'text-slate-400'}`}>
-        {metric.formatted === "00:00:00" ? "IN-QUEUE" : metric.formatted}
+
+      <div className="mt-6">
+
+        <p className="text-[10px] uppercase tracking-widest font-black text-slate-400 mb-2">
+          {title}
+        </p>
+
+        <h3 className="text-4xl font-black text-slate-900">
+          {value}
+        </h3>
+      </div>
+    </div>
+  );
+}
+
+function MiniCard({
+  label,
+  value,
+  icon,
+  danger,
+}: any) {
+
+  return (
+    <div
+      className={`rounded-2xl p-4 border backdrop-blur ${
+        danger
+          ? "bg-red-500/10 border-red-400/20"
+          : "bg-white/5 border-white/10"
+      }`}
+    >
+
+      <div className="flex justify-between items-center mb-3">
+
+        <div className="text-white/70">
+          {icon}
+        </div>
+
+      </div>
+
+      <p className="text-xs uppercase text-slate-400 font-bold">
+        {label}
+      </p>
+
+      <h3 className="text-2xl font-black text-white mt-1">
+        {value}
+      </h3>
+    </div>
+  );
+}
+
+function StageNode({
+  label,
+  stage,
+}: any) {
+
+  const completed = stage?.hours > 0;
+
+  return (
+    <div className="flex flex-col items-center min-w-[130px]">
+
+      <div
+        className={`w-20 h-20 rounded-[1.7rem] flex items-center justify-center shadow-sm border ${
+          completed
+            ? stage.delayed
+              ? "bg-red-500 text-white border-red-500"
+              : "bg-emerald-500 text-white border-emerald-500"
+            : "bg-slate-100 text-slate-300 border-slate-200"
+        }`}
+      >
+
+        {completed ? (
+          <CheckCircle2 size={28} />
+        ) : (
+          <AlertTriangle size={26} />
+        )}
+      </div>
+
+      <p className="mt-4 text-xs uppercase tracking-widest font-black text-slate-500">
+        {label}
+      </p>
+
+      <span className="text-sm font-bold text-slate-400 mt-1">
+        {completed
+          ? stage.formatted
+          : "Pending"}
       </span>
     </div>
   );
 }
 
-function PipelineConnector({ isDelayed, isDone }: any) {
-  return (
-    <div className="hidden lg:block flex-1 h-[3px] mx-4 rounded-full bg-slate-50 overflow-hidden relative">
-      <div className={`absolute inset-0 transition-all duration-1000 ${isDone ? 'bg-emerald-500 w-full' : 'bg-slate-100 w-0'}`} />
-      {isDelayed && !isDone && <div className="absolute inset-0 bg-red-400 animate-pulse" />}
-    </div>
-  );
-}
+function FilterButton({
+  active,
+  label,
+  onClick,
+  danger,
+}: any) {
 
-function FilterChip({ label, active, onClick, color, count }: any) {
   return (
-    <button 
+    <Button
+      variant={active ? "default" : "outline"}
       onClick={onClick}
-      className={`px-5 h-10 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all border ${
-        active 
-          ? 'bg-slate-900 text-white border-slate-900 shadow-lg shadow-slate-200' 
-          : 'bg-white text-slate-400 border-slate-100 hover:border-blue-200 hover:text-blue-500'
+      className={`rounded-2xl h-11 px-5 font-bold transition-all ${
+        active
+          ? danger
+            ? "bg-red-500 hover:bg-red-600"
+            : "bg-slate-900 hover:bg-slate-800"
+          : ""
       }`}
     >
-      {label} {count !== undefined && `(${count})`}
-    </button>
+      {label}
+    </Button>
   );
 }
 
-function SummaryCard({ label, value, icon, color, pulse }: any) {
-  return (
-    <div className={`p-6 rounded-[2rem] ${color} flex items-center gap-5 border border-white/50 shadow-sm`}>
-      <div className={`h-12 w-12 rounded-2xl bg-white flex items-center justify-center shadow-sm ${pulse ? 'animate-bounce' : ''}`}>
-        {icon}
-      </div>
-      <div>
-        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest leading-none mb-1">{label}</p>
-        <p className="text-2xl font-black text-slate-900">{value}</p>
-      </div>
-    </div>
-  );
-}
+function StatusBadge({
+  status,
+}: {
+  status: string;
+}) {
 
-function Badge({ status }: { status: string }) {
-  const isClosed = status?.toLowerCase() === "closed";
+  const colors: any = {
+    po_pending:
+      "bg-orange-50 text-orange-600",
+    grn_pending:
+      "bg-purple-50 text-purple-600",
+    qc_pending:
+      "bg-emerald-50 text-emerald-600",
+    pb_pending:
+      "bg-yellow-50 text-yellow-700",
+    closed:
+      "bg-green-500 text-white",
+  };
+
   return (
-    <span className={`text-[9px] font-black px-3 py-1 rounded-lg uppercase border ${
-      isClosed ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-blue-600 border-blue-100'
-    }`}>
-      {status}
+    <span
+      className={`px-3 py-1 rounded-xl text-xs uppercase tracking-widest font-black ${
+        colors[status] ||
+        "bg-blue-50 text-blue-600"
+      }`}
+    >
+      {status.replaceAll("_", " ")}
     </span>
   );
 }

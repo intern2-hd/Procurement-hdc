@@ -103,7 +103,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         # MOVED UP: Changed -10 to -7 to use top space and shift everything up
         top_y = height - y_offset - 5.5
         c.drawString(x_offset, top_y, f"MRP-{mrp}")
-        c.drawRightString(width - x_offset, top_y, f"{sku}")
+        c.drawRightString(width - x_offset - 9, top_y, f"{sku}")
 
         # Barcode centered between margins (Wide Quiet Zone)
         barcode = code128.Code128(
@@ -279,7 +279,129 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 #         c.showPage()
 
 
+# here myntra manali ma'am clp-0356  label 
+# def draw_general_label(c, width, height, mrp, sku, category, copies=1, x_offset=6, y_offset=4,barcode_data=None):
+#     """
+#     General label drawing without barcode.
+#     Added:
+#     Size- Onesize, Qty- 1 PC
+#     """
 
+#     from datetime import datetime
+
+#     now = datetime.now()
+#     month = now.strftime("%B").upper()
+#     year = now.year
+
+#     if len(month) > 3:
+#         month = month[:3]
+
+#     for _ in range(copies):
+
+#         # Top row
+#         c.setFont("Helvetica-Bold", 11)
+
+#         top_y = height - y_offset - 5.5
+
+#         c.drawString(x_offset, top_y, f"MRP-{mrp}")
+#         c.drawRightString(width - x_offset, top_y, f"{sku}")
+
+#         # Product info
+#         c.setFont("Helvetica-Bold", 7)
+
+#         y_moto = top_y - 15
+#         c.drawString(x_offset, y_moto, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
+
+#         y_man = y_moto - 7
+#         c.drawString(x_offset, y_man, "Mfd and Mktd by: Hairdrama Co India Pvt. Ltd")
+
+#         y_care = y_man - 7
+#         c.drawString(x_offset, y_care, "Customer care Executive: +91 7228956411")
+
+#         # NEW LINE ADDED
+#         y_size = y_care - 7
+#         c.drawString(x_offset, y_size, "Size- Onesize, Qty- 1 PC")
+
+#         y_date = y_size - 7
+#         c.drawString(
+#             x_offset,
+#             y_date,
+#             f"PMY: {month} {year} COUNTRY OF ORIGIN: INDIA"
+#         )
+
+#         # Category bold
+#         c.setFont("Helvetica-Bold", 8)
+
+#         y_category = y_date - 10
+#         c.drawString(x_offset, y_category, f"Category:- {category}")
+
+#         c.showPage()
+
+
+# Only Barcode Label - Myntra
+# def draw_general_label(
+#     c,
+#     width,
+#     height,
+#     mrp,
+#     sku,
+#     barcode_data,
+#     category,
+#     copies=1,
+#     x_offset=4,
+#     y_offset=4
+# ):
+#     """
+#     Draws wider barcode while keeping it inside label.
+#     """
+
+#     for _ in range(copies):
+
+#         # Increased barcode width
+#         barcode = code128.Code128(
+#             barcode_data,
+#             barHeight=height * 0.18,
+#             barWidth=1.1   # Increased width
+#         )
+
+#         # Available printable width
+#         available_width = width - (x_offset * 2)
+
+#         # Auto-fit if too large
+#         if barcode.width > available_width:
+#             scale_factor = available_width / barcode.width
+#         else:
+#             scale_factor = 1
+
+#         # Final scaled width
+#         barcode_width_scaled = barcode.width * scale_factor
+
+#         # Center barcode
+#         x = (width - barcode_width_scaled) / 2
+
+#         # Vertical position
+#         y = height - y_offset - 42
+
+#         # Draw barcode
+#         c.saveState()
+#         c.translate(x, y)
+#         c.scale(scale_factor, 1)
+#         barcode.drawOn(c, 0, 0)
+#         c.restoreState()
+
+#         # Barcode number
+#         text_y = y - 8
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, text_y, barcode_data)
+
+#         # SKU name
+#         sku_y = text_y - 10
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, sku_y, f"SKU: {sku}")
+
+#         c.showPage()
 
 
 def draw_Demo_label(c, width, height, copies=1, x_offset=6, y_offset=4):
