@@ -34,6 +34,7 @@ from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchM
 from core.models.Worker.ProductionTask import ProductionTask
 from core.models.product.BOMMaterial import BOMMaterial
 import math # Make sure this is at the top of your file
+from core.models.product.bombing import ProductBombing
 
 Manufacturing_Plan_Routes = Blueprint("ManufacturingPlanRoutes", __name__)
 
@@ -1517,7 +1518,13 @@ class BOMApprovalService:
             # --- PART B: UPDATE BATCH BIFURCATION (Physical Reality) ---
             # Here we link the specific scanned lines to their parents
             for item in direct_materials:
-                line = db.session.get(MaterialIssueLine, item['line_id'])
+                line_id = item.get('line_id')
+
+                if not line_id or isinstance(line_id, str):
+                   continue
+
+                line = db.session.get(MaterialIssueLine, line_id)
+                
                 if line:
                     line.parent_id = link.sku_id
                     # At this stage, Actual Consumption = Issued Qty 
@@ -1734,3 +1741,51 @@ def submit_tally_voucher(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(error=str(e))    
+
+
+
+
+
+@Manufacturing_Plan_Routes.route(
+    "/previous-approved-bom/<int:product_id>",
+    methods=["GET"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_previous_approved_bom(user_id, user_role, product_id):
+    try:
+
+        bom_rows = ProductBombing.query.filter_by(
+            product_id=product_id
+        ).all()
+
+        response = []
+
+        print(f"DEBUG: Found {len(bom_rows)} BOM entries for product_id {product_id}") # Debug log to verify DB query results
+
+        for row in bom_rows:
+
+            # 🔥 Find actual product using SKU
+            component = Product.query.filter_by(
+                sku=row.sku
+            ).first()
+
+            response.append({
+                "id": row.id,
+                "component_id": component.id if component else None,
+                "sku": row.sku,
+                "qty_per_piece": row.quantity,
+                "uom": row.unit_of_measure,
+                "image_url": (
+                    component.image_url
+                    if component
+                    else row.image_url
+                )
+            })
+
+        return APIResponse.respond(response, 200)
+
+    except Exception as e:
+        return APIResponse.respond({
+            "error": str(e)
+        }, 500)
