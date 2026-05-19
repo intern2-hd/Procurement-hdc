@@ -45,37 +45,103 @@ const [isManualSearching, setIsManualSearching] = useState(false);
 
   // --- 2. INITIALIZATION & RECONCILIATION ---
   useEffect(() => {
-    if (mainSku.is_approved) {
-      // STATE A: BOM IS APPROVED
-      // Map Level 2 WIPs from template
-      const wipNodes = bomTemplate.filter(item => item.level === 2).map(wip => ({
-        ...wip,
-        children: scannedPool.filter(s => s.parent_id === wip.component_id)
-      }));
 
-     // Remaining items that Prahlad scanned but aren't in the official BOM
-const templateIds = new Set(bomTemplate.map(t => t.component_id));
+  if (mainSku.is_approved) {
 
-// Map Level 1 Direct Materials from template
-const direct = scannedPool.filter(
-  s => s.parent_id === mainSku.id && templateIds.has(s.component_id)
-);
+    // Create template lookup
+    const templateMap = new Map(
+      bomTemplate.map(t => [t.component_id, t])
+    );
 
-const extras = scannedPool.filter(
-  s => s.parent_id === mainSku.id && !templateIds.has(s.component_id)
-);
+    // -------------------------
+    // LEVEL 2 WIP NODES
+    // -------------------------
+    const wipNodes = bomTemplate
+      .filter(item => item.level === 2)
+      .map(wip => {
 
-      setHierarchy(wipNodes);
-      setDirectMaterials(direct);
-      setUnallocated(extras);
-    } else {
-      // STATE B: BOM NOT APPROVED
-      // Everything starts in Prahlad's pool
-      setHierarchy(bomTemplate.filter(item => item.level === 2).map(w => ({ ...w, children: [] })));
-      setUnallocated(scannedPool);
-      setDirectMaterials([]);
-    }
-  }, [scannedPool, bomTemplate, mainSku.id, mainSku.is_approved]);
+        // map children from scanned pool
+        const children = scannedPool
+          .filter(s => s.parent_id === wip.component_id)
+          .map(scan => {
+
+            const templateChild =
+              wip.children?.find(
+                (c: any) => c.component_id === scan.component_id
+              );
+
+            return {
+              ...scan,
+
+              // 🔥 IMPORTANT
+              qty_per_piece:
+                templateChild?.qty_per_piece || 0
+            };
+          });
+
+        return {
+          ...wip,
+          children
+        };
+      });
+
+    // -------------------------
+    // DIRECT MATERIALS
+    // -------------------------
+    const direct = scannedPool
+      .filter(
+        s =>
+          s.parent_id === mainSku.id &&
+          templateMap.has(s.component_id)
+      )
+      .map(scan => {
+
+        const templateItem =
+          templateMap.get(scan.component_id);
+
+        return {
+          ...scan,
+
+          // 🔥 IMPORTANT
+          qty_per_piece:
+            templateItem?.qty_per_piece || 0
+        };
+      });
+
+    // -------------------------
+    // EXTRAS
+    // -------------------------
+    const extras = scannedPool.filter(
+      s =>
+        s.parent_id === mainSku.id &&
+        !templateMap.has(s.component_id)
+    );
+
+    setHierarchy(wipNodes);
+    setDirectMaterials(direct);
+    setUnallocated(extras);
+
+  } else {
+
+    setHierarchy(
+      bomTemplate
+        .filter(item => item.level === 2)
+        .map(w => ({
+          ...w,
+          children: []
+        }))
+    );
+
+    setUnallocated(scannedPool);
+    setDirectMaterials([]);
+  }
+
+}, [
+  scannedPool,
+  bomTemplate,
+  mainSku.id,
+  mainSku.is_approved
+]);
 
   // --- 3. SEARCH LOGIC ---
   useEffect(() => {
@@ -251,7 +317,11 @@ const handleManualSkuAdd = (product: any) => {
         direct_materials: directMaterials.map(item => ({
           line_id: item.line_id,
           component_id: item.component_id,
-          qty_per_piece: (item.actual_consumption || item.scanned_qty) / (mainSku.batch_planned_qty || 1),
+          qty_per_piece:
+item.qty_per_piece ??
+item.actual_consumption ??
+item.per_piece_consumption ??
+0,
           uom: item.uom
         })),
         hierarchy: hierarchy.map(wip => ({
@@ -262,7 +332,11 @@ const handleManualSkuAdd = (product: any) => {
           children: (wip.children || []).map((child: any) => ({
             line_id: child.line_id,
             component_id: child.component_id,
-            qty_per_piece: (child.actual_consumption || child.scanned_qty) / (mainSku.batch_planned_qty || 1),
+            qty_per_piece:
+child.qty_per_piece ??
+child.actual_consumption ??
+child.per_piece_consumption ??
+0,
             uom: child.uom
           }))
         }))
@@ -580,7 +654,7 @@ const handleManualSkuAdd = (product: any) => {
                     <div className="flex items-center gap-4">
                         <div className="flex items-center gap-2 bg-white px-3 py-1 rounded-full border border-slate-200">
                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">Usage:</span>
-                           <input type="number" className="w-12 text-[12px] font-black text-emerald-600 outline-none" value={node.qty_per_piece
+                           <input type="number" className="w-12 text-[12px] font-black text-emerald-600 outline-none" value={node.qty_per_unit
 } onChange={(e) => {
                                const val = e.target.value;
                                setHierarchy(prev => prev.map(h => h.component_id === node.component_id ? {...h, qty_per_unit: parseFloat(val) || 0} : h));
@@ -626,11 +700,17 @@ function StructureRow({ item, isLocked, onRemove, onEdit }: { item: any, isLocke
                 <div className="flex items-center bg-slate-50 rounded-xl px-3 py-1 border focus-within:border-indigo-400 transition-all">
                     <Edit3 size={12} className="text-slate-300 mr-2" />
                     <input 
-                      type="number" 
-                      className="w-16 bg-transparent h-8 text-[13px] font-black text-slate-700 outline-none" 
-                      value={item.actual_consumption ?? item.scanned_qty} 
-                      onChange={(e) => onEdit(e.target.value)} 
-                    />
+  type="number"
+  className="w-16 bg-transparent h-8 text-[13px] font-black text-slate-700 outline-none"
+
+  value={
+    isLocked
+      ? (item.qty_per_piece ?? item.qty_per_unit ?? 0)
+      : (item.actual_consumption ?? item.scanned_qty ?? 0)
+  }
+
+  onChange={(e) => onEdit(e.target.value)}
+/>
                     <span className="text-[9px] font-bold text-slate-400 uppercase ml-1">{item.uom || 'PCS'}</span>
                 </div>
                 <Button onClick={onRemove} variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-rose-500 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"><X size={16} /></Button>

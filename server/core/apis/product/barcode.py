@@ -124,7 +124,8 @@ def print_barcode(user, role):
             "rm_bins",
             []
         )
-
+        
+        myntra_style_id = "123456"
         # =========================================================
         # CREATE PDF
         # =========================================================
@@ -274,6 +275,7 @@ def print_barcode(user, role):
 
                     x_offset=margin_x,
                     y_offset=margin_y,
+                    # myntra_style_id=myntra_style_id
                 )
 
             # =====================================================

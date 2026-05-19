@@ -38,7 +38,7 @@ export class ProductionTaskServices {
     return __request(OpenAPI, {
       method: "PATCH",
         url: `/worker/productionTask/update-status/${taskId}`,
-        body: { status },
+        body: { status},
         errors: {
             400: `Bad Request`,
 
@@ -269,6 +269,28 @@ public static getProductionSummary(range: string = 'week'): CancelablePromise<an
         errors: {
             403: `Forbidden`, 
             500: `Internal Server Error`,
+        },
+    });
+}
+
+public static updateTaskProgressQty(
+    taskId: number,
+    progress_qty: number
+): CancelablePromise<any> {
+
+    return __request(OpenAPI, {
+        method: "PATCH",
+
+        url: `/worker/productionTask/worker/update-progress-qty/${taskId}`,
+
+        body: {
+            progress_qty,
+        },
+
+        errors: {
+            400: `Invalid quantity`,
+            404: `Task not found`,
+            500: `Server Error`,
         },
     });
 }

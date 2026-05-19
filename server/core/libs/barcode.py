@@ -80,7 +80,7 @@ def mm_to_points(mm_value):
 
 #         c.showPage()
 
-#  current demo lebel and all ...
+#  current demo lebel and all ... in live 
 
 def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
     """
@@ -279,13 +279,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 #         c.showPage()
 
 
-# here myntra manali ma'am clp-0356  label 
-# def draw_general_label(c, width, height, mrp, sku, category, copies=1, x_offset=6, y_offset=4,barcode_data=None):
-#     """
-#     General label drawing without barcode.
-#     Added:
-#     Size- Onesize, Qty- 1 PC
-#     """
+    
 
 #     from datetime import datetime
 
@@ -334,6 +328,269 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 
 #         y_category = y_date - 10
 #         c.drawString(x_offset, y_category, f"Category:- {category}")
+
+#         c.showPage()
+
+
+# Only Barcode Label - Myntra
+# def draw_general_label(
+#     c,
+#     width,
+#     height,
+#     mrp,
+#     sku,
+#     barcode_data,
+#     category,
+#     copies=1,
+#     x_offset=4,
+#     y_offset=4
+# ):
+#     """
+#     Draws wider barcode while keeping it inside label.
+#     """
+
+#     for _ in range(copies):
+
+#         # Increased barcode width
+#         barcode = code128.Code128(
+#             barcode_data,
+#             barHeight=height * 0.18,
+#             barWidth=1.1   # Increased width
+#         )
+
+#         # Available printable width
+#         available_width = width - (x_offset * 2)
+
+#         # Auto-fit if too large
+#         if barcode.width > available_width:
+#             scale_factor = available_width / barcode.width
+#         else:
+#             scale_factor = 1
+
+#         # Final scaled width
+#         barcode_width_scaled = barcode.width * scale_factor
+
+#         # Center barcode
+#         x = (width - barcode_width_scaled) / 2
+
+#         # Vertical position
+#         y = height - y_offset - 42
+
+#         # Draw barcode
+#         c.saveState()
+#         c.translate(x, y)
+#         c.scale(scale_factor, 1)
+#         barcode.drawOn(c, 0, 0)
+#         c.restoreState()
+
+#         # Barcode number
+#         text_y = y - 8
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, text_y, barcode_data)
+
+#         # SKU name
+#         sku_y = text_y - 10
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, sku_y, f"SKU: {sku}")
+
+#         c.showPage()
+
+# here myntra manali ma'am clp-0356  label 
+
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category,
+#                        myntra_style_id="",
+#                        copies=1,
+#                        x_offset=6,
+#                        y_offset=4):
+
+    
+
+#     now = datetime.now()
+#     month = now.strftime("%b").upper()
+#     year = now.year
+
+#     for _ in range(copies):
+
+#         # =====================================================
+#         # BIG BARCODE AT TOP
+#         # =====================================================
+
+#         barcode = code128.Code128(
+#             barcode_data,
+#             barHeight=height * 0.90,   # taller barcode
+#             barWidth=1.0                # wider barcode
+#         )
+
+#         available_width = width - (x_offset * 2)
+
+#         if barcode.width > available_width:
+#             scale_factor = available_width / barcode.width
+#         else:
+#             scale_factor = 1
+
+#         barcode_width_scaled = (
+#             barcode.width * scale_factor
+#         )
+
+#         bc_x = (
+#             width - barcode_width_scaled
+#         ) / 2
+
+#         # VERY TOP POSITION
+#         bc_y = height - y_offset - 18
+
+#         c.saveState()
+
+#         c.translate(bc_x, bc_y)
+
+#         c.scale(scale_factor, 1)
+
+#         barcode.drawOn(c, 0, 0)
+
+#         c.restoreState()
+
+#         # =====================================================
+#         # BARCODE NUMBER
+#         # =====================================================
+
+#         c.setFont("Helvetica-Bold", 7)
+
+#         bc_text_y = bc_y - 6
+
+#         c.drawCentredString(
+#             width / 2,
+#             bc_text_y,
+#             barcode_data
+#         )
+
+#         # =====================================================
+#         # MRP + INCLUSIVE + SKU
+#         # BELOW BARCODE
+#         # =====================================================
+
+#         info_y = bc_text_y - 8
+
+#         c.setFont("Helvetica-Bold", 9)
+
+#         c.drawString(
+#             x_offset,
+#             info_y,
+#             f"MRP: Rs. {mrp}/-"
+#         )
+
+#         c.setFont("Helvetica", 6.5)
+
+#         c.drawCentredString(
+#             width / 2,
+#             info_y,
+#             "(Incl. of all taxes)"
+#         )
+
+#         c.setFont("Helvetica-Bold", 8.5)
+
+#         c.drawRightString(
+#             width - x_offset,
+#             info_y,
+#             f"{sku}"
+#         )
+
+#         # =====================================================
+#         # CONTENT
+#         # =====================================================
+
+#         y_line = info_y - 8
+
+#         c.setFont("Helvetica-Bold", 6.2)
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "HANDCRAFTED PREMIUM HAIR ACCESSORIES"
+#         )
+
+#         y_line -= 5.2
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD."
+#         )
+
+#         c.setFont("Helvetica", 5)
+
+#         y_line -= 4.8
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "10th Floor, Kataria Arcade, Makarba, Ahmedabad, GJ 380051"
+#         )
+
+#         y_line -= 4.8
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Web: hairdramacompany.com | Ph: +91 7228956411"
+#         )
+
+#         y_line -= 4.8
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Mail: contact@hairdramacompany.com"
+#         )
+
+#         # =====================================================
+#         # SIZE / QTY
+#         # =====================================================
+
+#         y_line -= 5
+
+#         c.setFont("Helvetica-Bold", 5.8)
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Size-OneSize Qty-1 PC"
+#         )
+
+#         # =====================================================
+#         # STYLE ID
+#         # =====================================================
+
+#         y_line -= 5
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             f"STYLE ID: {myntra_style_id}"
+#         )
+
+#         # =====================================================
+#         # FOOTER
+#         # =====================================================
+
+#         y_line -= 6
+
+#         c.setFont("Helvetica-Bold", 6)
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             f"Category: {category}"
+#         )
+
+#         c.setFont("Helvetica", 5.5)
+
+#         c.drawRightString(
+#             width - x_offset,
+#             y_line,
+#             f"PMY: {month} {year} | ORIGIN: INDIA"
+#         )
 
 #         c.showPage()
 

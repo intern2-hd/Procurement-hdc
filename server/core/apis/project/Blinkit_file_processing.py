@@ -71,7 +71,6 @@ def allowed_file(filename):
     )
     return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed
 
-
 @Blinkit_file_processing_resources.route(
     "/upload/<int:ticket_id>", methods=["POST"], strict_slashes=False
 )
@@ -80,21 +79,31 @@ def allowed_file(filename):
 def upload_blinkit_file(user_id, user_role, ticket_id):
 
     file = request.files.get("file")
+
     if not file:
         return APIResponse.respond({"message": "File not found"}, 400)
 
     if not allowed_file(file.filename):
         return APIResponse.respond({"message": "Invalid file format"}, 400)
 
+    temp_path = None
+
     try:
+
         token = get_token()
 
-        # OneDrive folder
+        # ---------------------------------------------------
+        # Create OneDrive Folder
+        # ---------------------------------------------------
         folder_id = ensure_nested_folder(
-            token, "demo_blinkit_file", f"ticket_{ticket_id}"
+            token,
+            "demo_blinkit_file",
+            f"ticket_{ticket_id}"
         )
 
-        # Save temporarily
+        # ---------------------------------------------------
+        # Prepare File Names
+        # ---------------------------------------------------
         original_filename = file.filename
 
         ext = (
@@ -103,26 +112,77 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
             else ""
         )
 
-        clean_base_name = original_filename.rsplit(".", 1)[0].replace(" ", "_")
+        clean_base_name = (
+            original_filename
+            .rsplit(".", 1)[0]
+            .replace(" ", "_")
+        )
 
         unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
 
+        # ---------------------------------------------------
+        # Save Temporary File
+        # ---------------------------------------------------
         temp_dir = os.path.join(os.getcwd(), "upload")
+
         os.makedirs(temp_dir, exist_ok=True)
+
         temp_path = os.path.join(temp_dir, unique_name)
+
         file.save(temp_path)
 
-        # Convert image → pdf
-        if ext in ["jpg", "jpeg", "png", "webp"]:
-            img = Image.open(temp_path).convert("RGB")
-            pdf_name = f"{uuid4().hex}.pdf"
-            pdf_path = os.path.join(temp_dir, pdf_name)
-            img.save(pdf_path, "PDF", resolution=100.0)
-            os.remove(temp_path)
-            temp_path = pdf_path
-            unique_name = pdf_name
+        print("TEMP PATH:", temp_path)
+        print("FILE EXISTS:", os.path.exists(temp_path))
+        print("FILE SIZE:", os.path.getsize(temp_path))
 
-        # Upload to OneDrive
+        # ---------------------------------------------------
+        # Convert Image → PDF
+        # ---------------------------------------------------
+        if ext in ["jpg", "jpeg", "png", "webp"]:
+
+            try:
+
+                img = Image.open(temp_path).convert("RGB")
+
+                pdf_name = f"{uuid4().hex}.pdf"
+
+                pdf_path = os.path.join(temp_dir, pdf_name)
+
+                img.save(
+                    pdf_path,
+                    "PDF",
+                    resolution=100.0
+                )
+
+                # remove old image
+                os.remove(temp_path)
+
+                temp_path = pdf_path
+                unique_name = pdf_name
+
+            except Exception as e:
+                return APIResponse.respond(
+                    {
+                        "message": "Invalid image file",
+                        "error": str(e)
+                    },
+                    400
+                )
+
+        # ---------------------------------------------------
+        # Extract Excel Rows LOCALLY
+        # ---------------------------------------------------
+        rows = []
+
+        if ext in ["xlsx", "xls"]:
+
+            rows = extract_blinkit_rows(temp_path)
+
+            print("ROWS EXTRACTED:", len(rows))
+
+        # ---------------------------------------------------
+        # Upload To OneDrive
+        # ---------------------------------------------------
         item_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
@@ -130,45 +190,69 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
             file_name=unique_name,
         )
 
-        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        public_link_data = get_public_link(token, item_id)
+
+        view_url = (
+            public_link_data["link"]["webUrl"]
+            .split("?")[0]
+        )
+
         download_url = view_url + "?download=1"
 
-        os.remove(temp_path)
-
-        # Save File record
+        # ---------------------------------------------------
+        # Save File Record
+        # ---------------------------------------------------
         file_record = BlinkitFile(
             ticket_id=ticket_id,
             file_path=view_url,
-            original_filename=file.filename,
+            original_filename=original_filename,
             uploaded_by=user_id,
         )
 
         db.session.add(file_record)
+
         db.session.commit()
 
-        # Extract Excel → rows
-        rows = extract_blinkit_rows(download_url)
-
-        # Save rows into BlinkitFileItem
+        # ---------------------------------------------------
+        # Save Excel Rows
+        # ---------------------------------------------------
         for row in rows:
-            product = Product.query.filter_by(
-                blinkit_item_code=row["item_code"]
-            ).first()
+
+            item_code = row.get("item_code")
+
+            product = None
+
+            if item_code:
+                product = Product.query.filter_by(
+                    blinkit_item_code=item_code
+                ).first()
 
             item = BlinkitFileItem(
                 file_id=file_record.id,
-                item_code=row["item_code"],
+                item_code=item_code,
                 sku_id=product.id if product else None,
                 qty=row.get("qty"),
                 mrp=row.get("mrp"),
                 barcode=row.get("barcode"),
-                product_description=row.get("product_description"),
+                product_description=row.get(
+                    "product_description"
+                ),
                 unit_cost=row.get("unit_cost"),
             )
+
             db.session.add(item)
 
         db.session.commit()
 
+        # ---------------------------------------------------
+        # Cleanup Temp File
+        # ---------------------------------------------------
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        # ---------------------------------------------------
+        # Success Response
+        # ---------------------------------------------------
         return APIResponse.respond(
             {
                 "file_id": file_record.id,
@@ -180,7 +264,15 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         )
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=True, error=e)
+
+        # cleanup in exception also
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
 
 
 @Blinkit_file_processing_resources.route("get/<int:ticket_id>", methods=["GET"])
