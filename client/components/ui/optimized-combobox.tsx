@@ -58,7 +58,7 @@ const OptimizedCombobox = React.forwardRef<
 
       const filtered = options
         .filter((option) =>
-          option.label
+          String(option.label || "")
             .trim()
             .toLowerCase()
             .startsWith(debouncedSearchTerm.trim().toLowerCase()),
@@ -66,8 +66,12 @@ const OptimizedCombobox = React.forwardRef<
         .sort((a, b) => {
           // Move exact match to top
           const search = debouncedSearchTerm.trim().toLowerCase();
-          const aLabel = a.label.trim().toLowerCase();
-          const bLabel = b.label.trim().toLowerCase();
+          const aLabel = String(a.label || "")
+            .trim()
+            .toLowerCase();
+          const bLabel = String(b.label || "")
+            .trim()
+            .toLowerCase();
 
           if (aLabel === search) return -1;
           if (bLabel === search) return 1;

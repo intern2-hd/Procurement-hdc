@@ -130,7 +130,9 @@ export const MultiSelectTag: React.FC<MultiSelectTagProps> = ({
   };
 
   const filteredOptions = options.filter((option) =>
-    option.label.toLowerCase().includes(searchTerm.toLowerCase()),
+    String(option.label || "")
+      .toLowerCase()
+      .includes(searchTerm.toLowerCase()),
   );
 
   // Create a new tag
@@ -255,7 +257,7 @@ export const MultiSelectTag: React.FC<MultiSelectTagProps> = ({
                 return (
                   <CommandItem
                     key={option.value}
-                    value={option.label.toLowerCase()}
+                    value={String(option.label || "").toLowerCase()}
                     onSelect={() => handleSelect(option)}
                   >
                     <Check
