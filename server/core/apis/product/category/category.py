@@ -26,7 +26,8 @@ def create(user_id, user_role):
     try:
         product_category = productCategory(
             code=code,
-            description=payload["description"],
+            description=payload.get("description", ""),
+            three_letter_code=payload.get("three_letter_code"),
             created_by=user_id,
             updated_by=user_id,
         )

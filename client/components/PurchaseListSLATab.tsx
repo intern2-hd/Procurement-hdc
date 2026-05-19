@@ -26,7 +26,7 @@ const STAGES = [
     icon: ShoppingCart,
     color: "text-purple-600 dark:text-purple-400",
     bg: "bg-purple-500/10 border-purple-500/20",
-    desc: "Qty not fulfilled past deadline",
+    desc: "SLA: past deadline & purchased quantity is < 80% of requested quantity",
     raw_only: true,
   },
   {
@@ -313,6 +313,18 @@ function StagePanel({
           </span>
         </div>
       </div>
+
+      {stage.key === "not_purchased" && (
+        <div className="p-3 rounded-xl bg-purple-500/5 border border-purple-500/10 text-[11px] text-purple-600 dark:text-purple-400 flex items-start gap-2 shadow-sm">
+          <span className="text-sm">💡</span>
+          <p className="font-semibold leading-relaxed">
+            <strong>80% Purchase Tolerance Applied:</strong> Items where{" "}
+            <strong>80% or more</strong> of the requested quantity has been
+            purchased are considered completed and are excluded from this SLA breach
+            tracker.
+          </p>
+        </div>
+      )}
 
       {/* Items */}
       {!isEmpty ? (

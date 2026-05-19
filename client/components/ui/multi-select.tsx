@@ -9,11 +9,7 @@ import {
   CommandInput,
   CommandItem,
 } from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -64,9 +60,25 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
     onChange(selected.filter((i) => i.value !== item.value));
   };
 
-  const filteredOptions = options.filter((option) =>
-    option.label.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredOptions = React.useMemo(() => {
+    if (!searchTerm) {
+      return options.slice(0, 100);
+    }
+    const term = searchTerm.toLowerCase();
+    const matches: Option[] = [];
+    for (const opt of options) {
+      if (
+        opt.label.toLowerCase().includes(term) ||
+        opt.value.toLowerCase().includes(term)
+      ) {
+        matches.push(opt);
+        if (matches.length >= 100) {
+          break;
+        }
+      }
+    }
+    return matches;
+  }, [options, searchTerm]);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -80,7 +92,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
           className={cn(
             "w-full justify-between h-10 px-3 py-2 text-sm",
             selected.length > 0 ? "h-auto min-h-10" : "h-10",
-            className
+            className,
           )}
         >
           <div className="flex flex-wrap gap-1 mr-2">
@@ -135,7 +147,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
             <CommandGroup>
               {filteredOptions.map((option) => {
                 const isSelected = selected.some(
-                  (item) => item.value === option.value
+                  (item) => item.value === option.value,
                 );
                 return (
                   <CommandItem
@@ -146,7 +158,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
                     <Check
                       className={cn(
                         "mr-2 h-4 w-4",
-                        isSelected ? "opacity-100" : "opacity-0"
+                        isSelected ? "opacity-100" : "opacity-0",
                       )}
                     />
                     {option.label}

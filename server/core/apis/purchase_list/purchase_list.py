@@ -1588,7 +1588,12 @@ def get_sla(user_id, user_role, id):
             if is_raw_materials and deadline and today > deadline:
                 purchased = float(pl_item.purchased_qty or 0)
                 requested = float(pl_item.requested_qty or 0)
-                if purchased < requested:
+
+                # Only flag as breached if purchased quantity is less than 80% of requested quantity
+                threshold_pct = 0.80
+                has_breached = requested > 0 and (purchased / requested) < threshold_pct
+
+                if has_breached:
                     pending_qty = requested - purchased
                     overdue = (today - deadline).days
                     # Detect in-process qty via transactions that have gate entries

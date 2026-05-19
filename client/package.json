@@ -41,6 +41,7 @@
     "@tanstack/react-query-devtools": "^5.90.2",
     "@tanstack/react-table": "^8.21.2",
     "@tanstack/react-virtual": "^3.13.12",
+    "@types/papaparse": "^5.5.2",
     "autoprefixer": "10.4.20",
     "browser-image-compression": "^2.0.2",
     "canvas-confetti": "^1.9.4",

@@ -1,4 +1,9 @@
 import datetime
+import re
+from sqlalchemy.orm import joinedload
+from core.models.product.category_sequence import CategorySequence
+from core.models.product.main_product_type import MainProductType
+from core.models.product.category.category import productCategory
 
 from core import db, cache
 from core.libs.exceptions import HDCoError
@@ -32,7 +37,7 @@ from core.libs.one_drive import (
     upload_file_by_id,
     ensure_multi_folder,
 )
-from core.libs.helpers import safe_filename
+from core.libs.helpers import safe_filename, get_ist_now
 import os
 
 from uuid import uuid4
@@ -58,9 +63,64 @@ def create(user_id, user_role):
     # image_url = payload.get("image_url", "")
     # mrp = payload.get("mrp")
     # asp = payload.get("asp")
+    main_type_id = payload.get("main_product_type_id")
+    category_id = payload.get("category")
+
+    # If the product type is anything other than Finished Goods, default the main product type as 'commercial'
+    product_type = payload.get("type")
+    is_fg = False
+    if product_type:
+        if isinstance(product_type, str):
+            is_fg = product_type.lower() in ("finished_goods", "finished goods")
+        elif isinstance(product_type, TypeEnum):
+            is_fg = product_type == TypeEnum.finished_goods
+
+    if product_type and not is_fg and not main_type_id:
+        commercial_type = MainProductType.query.filter(
+            db.func.lower(MainProductType.name) == "commercial"
+        ).first()
+        if commercial_type:
+            main_type_id = commercial_type.id
+            payload["main_product_type_id"] = commercial_type.id
+
+    # Handle sequence logic if we have both type and category
+    if main_type_id and category_id:
+        main_type = MainProductType.get_by_id(main_type_id)
+        category = productCategory.get_by_id(category_id)
+
+        if main_type and category:
+            seq_record = CategorySequence.get_sequence(category_id, main_type_id)
+
+            if not sku:
+                # Generate new SKU if none provided
+                next_seq = seq_record.last_sequence + 1
+                seq_record.last_sequence = next_seq
+
+                prefix = main_type.prefix_code or ""
+                cat_code = category.three_letter_code or (
+                    category.code[:3].upper() if category.code else "XXX"
+                )
+                sku = f"{prefix}{cat_code}-{next_seq:04d}"
+                payload["sku"] = sku
+            else:
+                # If SKU is provided, check if we need to advance the sequence
+                # Look for a 4-digit number at the end of the SKU (handles both hyphenated and non-hyphenated formats)
+                match = re.search(r"(\d{4})$", sku)
+                if match:
+                    provided_seq = int(match.group(1))
+                    if provided_seq > seq_record.last_sequence:
+                        seq_record.last_sequence = provided_seq
+        elif not sku:
+            return APIResponse.respond(
+                {
+                    "message": "sku is required or valid main_product_type and category must be provided"
+                },
+                400,
+            )
+    elif not sku:
+        return APIResponse.respond({"message": "sku is required"}, 400)
+
     print(f"sku: {sku}, barcode: {barcode}")
-    if not sku:
-        return APIResponse.respond({"message": "sku and image_url are required"}, 400)
 
     if Product.get_by_barcode(barcode) and barcode != None:
         return APIResponse.respond(
@@ -81,7 +141,7 @@ def create(user_id, user_role):
             sku=sku,
             created_by=user_id,
             updated_by=user_id,
-            min_batch_qty=payload.get("min_batch_qty", 1)
+            min_batch_qty=payload.get("min_batch_qty", 1),
         )
 
         # Map frontend field names to DB column names
@@ -97,11 +157,54 @@ def create(user_id, user_role):
         # Dynamically set all other allowed fields from payload
         for key, value in payload.items():
             if key in model_fields and hasattr(product, key):
+                # Convert "null"/"" to None for database compatibility
+                if isinstance(value, str) and value.lower() == "null":
+                    value = None
+                elif value == "":
+                    value = None
+
                 # Ensure we don't save empty strings for numeric fields
-                if key == "min_batch_qty" and (value == "" or value is None):
+                if key == "min_batch_qty" and (value is None or value == ""):
                     setattr(product, key, 1)
                 else:
                     setattr(product, key, value)
+
+        # Default main_product_type_id to 'commercial' (case-insensitive name match) if not provided
+        if not product.main_product_type_id:
+            commercial_type = MainProductType.query.filter(
+                db.func.lower(MainProductType.name) == "commercial"
+            ).first()
+            if commercial_type:
+                product.main_product_type_id = commercial_type.id
+
+        # Enforce approval business rules:
+        # Only Finished Goods that are configured to require approval (based on their main product type) start as False.
+        # All other products/types are auto-approved upon creation.
+        is_fg = False
+        if product.type:
+            if isinstance(product.type, str):
+                is_fg = product.type.lower() == "finished_goods"
+            elif isinstance(product.type, TypeEnum):
+                is_fg = product.type == TypeEnum.finished_goods
+
+        needs_approval = False
+        if is_fg:
+            main_type = (
+                MainProductType.get_by_id(product.main_product_type_id)
+                if product.main_product_type_id
+                else None
+            )
+            if main_type is None or main_type.is_finished_good_need_approval:
+                needs_approval = True
+
+        if needs_approval:
+            product.is_product_approved = False
+            product.approved_by_id = None
+            product.approved_at = None
+        else:
+            product.is_product_approved = True
+            product.approved_by_id = user_id
+            product.approved_at = get_ist_now()
 
         db.session.add(product)
         db.session.flush()  # Ensure `product.id` is available before M2M inserts
@@ -112,10 +215,6 @@ def create(user_id, user_role):
         #     # (though the model structure suggests the bundle is a 'Product', usually a Finished Good).
         #     # The more critical check is in /edit when status changes or when BOM is added/modified.
         #     pass
-        # Handle Many-to-Many: Fabrics
-        fabric_ids = payload.get("fabricIds", [])
-        for fid in fabric_ids:
-            db.session.add(ProductFabric(product_id=product.id, fabric_id=fid))
 
         # Handle Many-to-Many: Tags
         tag_ids = payload.get("tagIds", [])
@@ -136,6 +235,14 @@ def create(user_id, user_role):
 
         db.session.commit()
         cache.clear()
+
+        # Trigger smart SKU creation notifications
+        try:
+            from core.libs.product_email import send_smart_product_notification
+
+            send_smart_product_notification(product.id, is_creation=True)
+        except Exception as mail_err:
+            print(f"Non-blocking SKU creation mail error: {str(mail_err)}")
 
         return APIResponse.respond(product_schema.dump(product), 200)
 
@@ -158,7 +265,7 @@ def list_rm_fast(user_id, user_role):
     try:
         # Call the fast model method
         data = Product.get_raw_materials_fast(category_id=int(category_id))
-        print("raw data..........",data)
+        print("raw data..........", data)
 
         if not data["products"]:
             return APIResponse.respond({"products": [], "next_sequence": "001"}, 200)
@@ -254,13 +361,6 @@ def edit(user_id, user_role):
         # --- Step 3: Handle relationships separately ---
         new_links = []
 
-        # Fabrics (many-to-many via association table)
-        if "fabricIds" in payload:
-            from core.models.product.fabric import Fabric
-
-            fabrics = Fabric.query.filter(Fabric.id.in_(payload["fabricIds"])).all()
-            product.fabric_links = [ProductFabric(fabric=f) for f in fabrics]
-
         if "tagIds" in payload:
             from core.models.product.tag import Tag
 
@@ -304,10 +404,12 @@ def edit(user_id, user_role):
 
         db.session.commit()
         cache.clear()
+
         return APIResponse.respond(product_schema.dump(product), 200)
 
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
+
 
 @product_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
@@ -339,7 +441,9 @@ def get(user_id, user_role):
         if not product:
             return APIResponse.respond({"message": "Product does not exist"}, 403)
         product_data = product_schema.dump(product)
-        product_data["min_batch_qty"] = product.min_batch_qty if product.min_batch_qty is not None else 1
+        product_data["min_batch_qty"] = (
+            product.min_batch_qty if product.min_batch_qty is not None else 1
+        )
         product_data["preferred_vendor_ids"] = [v.id for v in product.preferred_vendors]
         product_data["procurement_type_ids"] = [
             pt.id for pt in product.procurement_types
@@ -363,7 +467,7 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
-#@cache.cached(timeout=1800, key_prefix="all_products_v2")  # 🔥 Enable later
+@cache.cached(timeout=1800, key_prefix="all_products_v2")
 def list_all_products(user_id, user_role):
 
     try:
@@ -387,6 +491,12 @@ def list_products(user_id, user_role):
         page = request.args.get("page", 1, type=int)
         per_page = request.args.get("per_page", 10, type=int)
         search_term = request.args.get("search", "", type=str).strip()
+        main_type_id = request.args.get("main_type_id", None, type=int)
+        product_type = request.args.get("type", None, type=str)
+        category_ids = request.args.get("category_ids", "", type=str)
+        rm_category_ids = request.args.get("rm_category_ids", "", type=str)
+        is_approved = request.args.get("is_approved", None, type=str)
+        approval_stage = request.args.get("approval_stage", None, type=str)
 
         # Validation for page and per_page
         if page < 1:
@@ -400,7 +510,152 @@ def list_products(user_id, user_role):
             )
 
         # Base query
-        products_query = Product.query.order_by(db.asc(Product.sku))
+        is_unapproved = (
+            is_approved is not None and is_approved.lower() == "false"
+        ) or approval_stage in ("pending", "ready")
+        if is_unapproved:
+            products_query = Product.query.options(
+                joinedload(Product.main_product_type)
+            ).order_by(db.asc(Product.created_at))
+        else:
+            products_query = Product.query.options(
+                joinedload(Product.main_product_type)
+            ).order_by(db.asc(Product.sku))
+
+        if main_type_id is not None:
+            if main_type_id == -1:
+                products_query = products_query.filter(
+                    Product.main_product_type_id.is_(None)
+                )
+            else:
+                products_query = products_query.filter(
+                    Product.main_product_type_id == main_type_id
+                )
+
+        if product_type:
+            if product_type.lower() == "none":
+                products_query = products_query.filter(Product.type == None)
+            else:
+                products_query = products_query.filter(Product.type == product_type)
+
+        if is_approved is not None:
+            if is_approved.lower() == "true":
+                products_query = products_query.filter(
+                    Product.is_product_approved == True
+                )
+            elif is_approved.lower() == "false":
+                products_query = products_query.filter(
+                    Product.is_product_approved == False
+                )
+
+        if approval_stage:
+            # Procured requires vendor details (ID 2)
+            procured_cond = db.or_(
+                db.not_(
+                    Product.procurement_type_links.any(
+                        ProductProcurementType.procurement_type_id == 2
+                    )
+                ),
+                db.and_(
+                    Product.vendor_lead_time != None,
+                    Product.vendor_lead_time > 0,
+                    Product.moq != None,
+                    Product.moq > 0,
+                    Product.preferred_vendor_links.any(),
+                ),
+            )
+
+            # In-House or Job Work requires min_batch_qty (ID 1, 3) and at least one BOM component
+            inhouse_cond = db.or_(
+                db.not_(
+                    Product.procurement_type_links.any(
+                        ProductProcurementType.procurement_type_id.in_([1, 3])
+                    )
+                ),
+                db.and_(
+                    Product.min_batch_qty != None,
+                    Product.min_batch_qty > 0,
+                    db.exists().where(ProductBombing.product_id == Product.id),
+                ),
+            )
+
+            # Barcode condition: either we have a barcode, or the main product type doesn't require one
+            barcode_cond = db.or_(
+                db.and_(Product.barcode != None, Product.barcode != ""),
+                Product.main_product_type.has(requires_barcode=False),
+            )
+
+            # Core readiness conditions
+            ready_conds = db.and_(
+                Product.name != None,
+                Product.name != "",
+                Product.description != None,
+                Product.description != "",
+                Product.mrp != None,
+                Product.mrp > 0,
+                Product.asp != None,
+                Product.asp > 0,
+                Product.weight != None,
+                Product.weight > 0,
+                Product.height_dimension != None,
+                Product.height_dimension > 0,
+                Product.width_dimension != None,
+                Product.width_dimension > 0,
+                Product.length_dimension != None,
+                Product.length_dimension > 0,
+                Product.hsn != None,
+                barcode_cond,
+                Product.created_in_vinculum == True,
+                Product.created_in_tally == True,
+                Product.final_image_url != None,
+                Product.final_image_url.like("%,%"),
+                procured_cond,
+                inhouse_cond,
+            )
+
+            if approval_stage == "ready":
+                products_query = products_query.filter(ready_conds)
+            elif approval_stage == "pending":
+                products_query = products_query.filter(db.not_(ready_conds))
+
+        if category_ids:
+            cat_id_list = []
+            has_no_category = False
+            for cid in category_ids.split(","):
+                cid = cid.strip()
+                if cid == "-1":
+                    has_no_category = True
+                elif cid.isdigit() or (cid.startswith("-") and cid[1:].isdigit()):
+                    cat_id_list.append(int(cid))
+
+            filter_conditions = []
+            if cat_id_list:
+                filter_conditions.append(Product.category.in_(cat_id_list))
+            if has_no_category:
+                filter_conditions.append(Product.category.is_(None))
+
+            if filter_conditions:
+                products_query = products_query.filter(db.or_(*filter_conditions))
+
+        if rm_category_ids:
+            rm_cat_id_list = []
+            has_no_rm_category = False
+            for cid in rm_category_ids.split(","):
+                cid = cid.strip()
+                if cid == "-1":
+                    has_no_rm_category = True
+                elif cid.isdigit() or (cid.startswith("-") and cid[1:].isdigit()):
+                    rm_cat_id_list.append(int(cid))
+
+            rm_filter_conditions = []
+            if rm_cat_id_list:
+                rm_filter_conditions.append(Product.rm_category_id.in_(rm_cat_id_list))
+            if has_no_rm_category:
+                rm_filter_conditions.append(Product.rm_category_id.is_(None))
+
+            if rm_filter_conditions:
+                products_query = products_query.filter(db.or_(*rm_filter_conditions))
+
         # Apply search filter if search term exists
         if search_term:
             products_query = (
@@ -478,6 +733,7 @@ def list_products(user_id, user_role):
         HDCoError.server_error(rollback_db=False, error=e)
         return APIResponse.respond({"message": "Internal Server Error"}, 500)
 
+
 @product_resources.route("/bulk-update-bins", methods=["PUT"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
@@ -486,45 +742,60 @@ def bulk_update_bins(user_id, user_role):
     Permanent Solution: Bulk update Bins, Categories, and Types via Excel/CSV.
     """
     file = request.files.get("file")
-    print(f"Received file: {file.filename if file else 'No file'} from user_id: {user_id}")
+    print(
+        f"Received file: {file.filename if file else 'No file'} from user_id: {user_id}"
+    )
     if not file:
         return APIResponse.respond({"message": "No file provided"}, 400)
 
     # 1. Validate File Extension
     filename = file.filename
     ext = os.path.splitext(filename)[1].lower()
-    if ext not in ['.xlsx', '.xls', '.csv']:
-        return APIResponse.respond({"message": "Invalid file format. Please upload .xlsx or .csv"}, 400)
+    if ext not in [".xlsx", ".xls", ".csv"]:
+        return APIResponse.respond(
+            {"message": "Invalid file format. Please upload .xlsx or .csv"}, 400
+        )
 
     try:
         # 2. Read File into Memory
         file_content = file.read()
         in_memory_file = io.BytesIO(file_content)
-        
-        if ext == '.csv':
+
+        if ext == ".csv":
             df = pd.read_csv(in_memory_file)
         else:
-            df = pd.read_excel(in_memory_file, engine='openpyxl')
+            df = pd.read_excel(in_memory_file, engine="openpyxl")
 
         # Normalize headers: remove spaces and lowercase everything
         df.columns = [str(c).lower().strip() for c in df.columns]
-        
+
         # Identify Columns (Flexible naming)
-        sku_col = next((c for c in df.columns if c in ['sku', 'rm_sku', 'sku_code', 'item_code']), None)
-        bin_col = next((c for c in df.columns if c in ['bin', 'rm_bin', 'location']), None)
-        name_col = next((c for c in df.columns if c in ['name', 'product_name', 'description']), None)
+        sku_col = next(
+            (c for c in df.columns if c in ["sku", "rm_sku", "sku_code", "item_code"]),
+            None,
+        )
+        bin_col = next(
+            (c for c in df.columns if c in ["bin", "rm_bin", "location"]), None
+        )
+        name_col = next(
+            (c for c in df.columns if c in ["name", "product_name", "description"]),
+            None,
+        )
 
         print(f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, Name: {name_col}")
 
         if not sku_col or not bin_col:
-            return APIResponse.respond({
-                "message": f"Missing required columns. Found: {list(df.columns)}. Need: [sku] and [bin]"
-            }, 400)
+            return APIResponse.respond(
+                {
+                    "message": f"Missing required columns. Found: {list(df.columns)}. Need: [sku] and [bin]"
+                },
+                400,
+            )
 
         # 3. Optimization: Bulk Fetch Products in ONE query
         excel_skus = df[sku_col].dropna().astype(str).str.strip().unique().tolist()
         existing_products = Product.query.filter(Product.sku.in_(excel_skus)).all()
-        
+
         # Create a lookup map for O(1) speed
         product_map = {p.sku.strip(): p for p in existing_products}
 
@@ -535,21 +806,25 @@ def bulk_update_bins(user_id, user_role):
         for _, row in df.iterrows():
             sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
             bin_val = str(row[bin_col]).strip() if pd.notna(row[bin_col]) else None
-            name_val = str(row[name_col]).strip() if name_col and pd.notna(row[name_col]) else None
+            name_val = (
+                str(row[name_col]).strip()
+                if name_col and pd.notna(row[name_col])
+                else None
+            )
 
-            if not sku_val or sku_val.lower() == 'nan':
+            if not sku_val or sku_val.lower() == "nan":
                 continue
 
             product = product_map.get(sku_val)
-            
+
             if product:
                 # Update bin and metadata
                 product.rm_bin = bin_val
                 product.updated_by = user_id
-                
+
                 # Ensure it remains a Raw Material for your Fast-Fetch API
-                product.type = 'raw_material' 
-                
+                product.type = "raw_material"
+
                 # Optional: Force category if needed (e.g., Category 50 for Fabrics)
                 # if "fabric" in str(product.sku).lower():
                 #     product.rm_category_id = 50
@@ -557,7 +832,7 @@ def bulk_update_bins(user_id, user_role):
                 # Update Name only if provided in Excel
                 if name_val:
                     product.name = name_val
-                
+
                 updated_count += 1
             else:
                 skipped_skus.append(sku_val)
@@ -566,20 +841,23 @@ def bulk_update_bins(user_id, user_role):
         db.session.commit()
 
         # 6. Archive to OneDrive (Audit Trail)
-        
-            # We don't return 500 here because the DB update already succeeded
 
-        return APIResponse.respond({
-            "message": f"Successfully updated {updated_count} items.",
-            "updated_count": updated_count,
-            "skipped_count": len(skipped_skus),
-            "skipped_skus": skipped_skus
-        }, 200)
+        # We don't return 500 here because the DB update already succeeded
+
+        return APIResponse.respond(
+            {
+                "message": f"Successfully updated {updated_count} items.",
+                "updated_count": updated_count,
+                "skipped_count": len(skipped_skus),
+                "skipped_skus": skipped_skus,
+            },
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(error=str(e))
-        
+
 
 @product_resources.route("/import", methods=["POST"], strict_slashes=False)
 @check_jwt
@@ -751,3 +1029,13 @@ def upload_product_file(user_id, user_role, product_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_resources.route("/approval-reminder", methods=["POST"], strict_slashes=False)
+@require_api_key
+def approval_reminder():
+    """Daily cron API to remind responsible people of pending SKU actions via combined digest."""
+    from core.libs.product_email import send_daily_approval_reminder
+
+    res, status_code = send_daily_approval_reminder()
+    return APIResponse.respond(res, status_code)

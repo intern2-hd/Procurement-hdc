@@ -1,6 +1,8 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { useInView } from "react-intersection-observer";
 import { Product } from "@/middleware/models/product-master/Product";
+import { Badge } from "@/components/ui/badge";
+import { Check, X } from "lucide-react";
 
 interface ProductCardGridProps {
   products: Product[];
@@ -80,6 +82,21 @@ const LazyProductCard = ({
           ) : (
             <div className="text-gray-400 text-sm z-10">No Image</div>
           )}
+
+          <div className="absolute top-2 right-2 z-20">
+            {product.is_product_approved ? (
+              <Badge className="bg-emerald-500 hover:bg-emerald-600 border-none px-2 py-0.5 shadow-sm flex items-center gap-1">
+                <Check className="h-3 w-3" /> Approved
+              </Badge>
+            ) : (
+              <Badge
+                variant="secondary"
+                className="bg-amber-100 text-amber-700 hover:bg-amber-100 border-amber-200 px-2 py-0.5 shadow-sm flex items-center gap-1"
+              >
+                <X className="h-3 w-3" /> Pending
+              </Badge>
+            )}
+          </div>
         </div>
       </div>
       <CardContent className="flex-1 space-y-1 pt-0 px-4">

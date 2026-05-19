@@ -107,22 +107,18 @@ export const productNavLinks: NavLink[] = [
     url: "/product-master/products",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
-  { name: "Categories", url: "/product-master/categories", roles: [1, 2, 4, 7] },
-
   {
     name: "Products-Type",
     url: "/product-master/product-type",
     roles: [1, 2, 4, 7],
   },
+  { name: "Categories", url: "/product-master/categories", roles: [1, 2, 4, 7] },
 
   {
     name: "Rm-Categories",
     url: "/product-master/rm-categories",
     roles: [1, 2, 4, 7],
   },
-  { name: "Users", url: "/users", roles: [1, 7] },
-  { name: "Brands", url: "/product-master/brands", roles: [1, 2, 4, 7] },
-  { name: "Fabrics", url: "/product-master/fabrics", roles: [1, 2, 4, 7] },
   { name: "Sizes", url: "/product-master/sizes", roles: [1, 2, 4, 7] },
   { name: "HSN", url: "/product-master/hsn", roles: [1, 2, 4, 7] },
 ];
@@ -239,7 +235,11 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/mfg_dashboard_sku",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
-  {name: "Unallocated Skus", url: "/worker-task-master/Unallocated_Skus_list", roles: [1, 2, 3, 4, 5, 7, 10]},
+  {
+    name: "Unallocated Skus",
+    url: "/worker-task-master/Unallocated_Skus_list",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
 ];
 
 export const warehouseNavLinks: NavLink[] = [

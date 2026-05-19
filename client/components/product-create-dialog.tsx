@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { MultiSelectTag } from "@/components/ui/tags";
 import { Combobox } from "@/components/ui/combobox";
+import { Checkbox } from "@/components/ui/checkbox";
 import { User } from "@/middleware/models/User";
 import {
   Carousel,
@@ -31,11 +32,10 @@ import {
   TableCell,
 } from "@/components/ui/table";
 
-import { ProductFabric } from "@/middleware/models/product-master/ProductFabric";
+// Removed fabrics import
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { ProductSubCategory } from "@/middleware/models/product-master/ProductSubCategory";
 import { ProductSize } from "@/middleware/models/product-master/ProductSize";
-import { ProductBrand } from "@/middleware/models/product-master/ProductBrand";
 import { HsnCode } from "@/middleware/models/product-master/HsnCode";
 import { ProductClassification } from "@/middleware/models/product-master/ProductClassification";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
@@ -56,6 +56,7 @@ interface FormFieldConfig {
   type: string;
   initialValue: any;
   options?: string[];
+  readOnly?: boolean;
 }
 
 interface ProductFormState {
@@ -65,12 +66,12 @@ interface ProductFormState {
   fabricIds?: number[];
   category?: number;
   sub_category?: number;
-  brand?: number;
   size?: number;
   hsn?: number;
-  min_batch_qty?:number;
+  min_batch_qty?: number;
   classification?: number;
   is_bundle?: boolean;
+  is_kid?: boolean;
 }
 
 interface BombingDataItem {
@@ -117,12 +118,11 @@ interface ProductFormDialogProps {
   handleSave: () => void;
   imagePreviews: string[];
 
-  fabrics: ProductFabric[];
-  setFabrics: (fabrics: ProductFabric[]) => void;
+  fabrics?: any;
+  setFabrics?: any;
   categories: ProductCategory[];
   rawMaterialCategories: ProductCategory[];
   subCategories: ProductSubCategory[];
-  brands: ProductBrand[];
   sizes: ProductSize[];
   hsnCodes: HsnCode[];
   bombingFormState: {
@@ -148,9 +148,11 @@ interface ProductFormDialogProps {
   isSubmitting: boolean;
   allVendors: User[];
   procurementTypes: ProcurementType[];
+  hideTrigger?: boolean;
+  mainType?: any;
 }
 
-const MessageAlert = ({ message }) => {
+const MessageAlert = ({ message }: { message: MessageState | null }) => {
   if (!message) return null;
   return (
     <div
@@ -186,7 +188,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   categories,
   rawMaterialCategories,
   subCategories,
-  brands,
   sizes,
   hsnCodes,
   classification,
@@ -201,8 +202,26 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   isLoadingSkus, // Add the isLoadingSkus prop here
   allVendors,
   procurementTypes,
+  hideTrigger,
+  mainType,
 }) => {
   const role = useStore((state) => state.user?.role);
+  const isFG = formState.type === "finished_goods";
+  const hasSubCats = subCategories.some(
+    (sc) => sc.category_id === Number(formState.category),
+  );
+
+  const selectedProcurementIds = formState.procurement_type_ids || [];
+  const procs = procurementTypes.filter((t) =>
+    selectedProcurementIds.includes(t.id),
+  );
+  const isProcured = procs.some((t) =>
+    t.name ? t.name.toLowerCase().includes("procured") : false,
+  );
+  const isInHouse = procs.some((t) =>
+    t.name ? ["in-house", "job-work"].includes(t.name.toLowerCase()) : false,
+  );
+
   const [allTags, setAllTags] = useState<ProductTag[]>([]);
   const [selectedOwner, setSelectedOwner] = useState<string | null>(null);
   useEffect(() => {
@@ -237,13 +256,6 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     { id: "raw_material", name: "Raw Material" },
     { id: "packaging", name: "Packaging" },
     { id: "semi_finished", name: "Semi Finished(WIP)" },
-  ];
-  const priorityOptions = [
-    { id: "B", name: "B" },
-    { id: "MP", name: "MP" },
-    { id: "MPG", name: "MPG" },
-    { id: "PKG", name: "PKG" },
-    { id: "RM", name: "RM" },
   ];
   const valueOptions = [
     { id: "LOW", name: "Low" },
@@ -294,12 +306,12 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
     [handleImageChange],
   );
 
-  const handleDragOver = useCallback((event: DragEvent) => {
+  const handleDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
   }, []);
 
   const handleDrop = useCallback(
-    (event: DragEvent) => {
+    (event: React.DragEvent<HTMLDivElement>) => {
       event.preventDefault();
 
       if (!event.dataTransfer?.files) {
@@ -515,11 +527,11 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {(role === 1 || role === 7 || role === 2) && (
+      {!hideTrigger && (role === 1 || role === 7 || role === 2) && (
+        <DialogTrigger asChild>
           <Button>Create Product</Button>
-        )}
-      </DialogTrigger>
+        </DialogTrigger>
+      )}
       <DialogContent className="max-w-full sm:max-w-[90vw] md:max-w-5xl p-0 h-[90vh] md:h-auto">
         <div className="border-b px-4 md:px-6 py-3 md:py-4 flex items-center justify-between">
           <DialogTitle className="text-base md:text-lg font-semibold">
@@ -530,98 +542,477 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="col-span-1 md:col-span-2 px-4 md:px-6 py-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {fields
-                  .filter((field) => REQUIRED_FIELDS_NAMES.includes(field.name))
-                  .map((fieldConfig) => (
-                    <div className="space-y-2" key={fieldConfig.name}>
-                      <Label htmlFor={fieldConfig.name} className="required">
-                        {fieldConfig.label}
-                      </Label>
-                      <Input
-                        id={fieldConfig.name}
-                        type={fieldConfig.type === "number" ? "number" : "text"}
-                        value={formState[fieldConfig.name] ?? ""}
-                        onChange={(e) => {
-                          let value = e.target.value;
-                          if (fieldConfig.name === "sku") {
-                            value = value.toUpperCase();
-                          }
-                          handleFormChange(fieldConfig.name, value);
-                        }}
+                {isFG ? (
+                  /* ── FINISHED GOODS OPTIMIZED LAYOUT ── */
+                  <>
+                    {/* 1. Product Type */}
+                    <div className="space-y-2">
+                      <Label className="required">Type</Label>
+                      <Combobox
+                        options={typeOptions.map((t) => ({
+                          value: t.id,
+                          label: t.name,
+                        }))}
+                        value={formState.type || ""}
+                        onChange={(val) => handleFormChange("type", val)}
+                        placeholder="Select Type"
+                        widthClass="w-full"
                       />
                     </div>
-                  ))}
-                {fields
-                  .filter(
-                    (field) =>
-                      ![
-                        "sku",
-                        "cop",
-                        "brand",
-                        "category",
-                        "sub_category",
-                        "size",
-                        "hsn",
-                        "classification",
-                        "type",
-                        "priority",
-                        "status",
-                        "fabricIds",
-                        "tagIds",
-                        "description",
-                        "remark",
-                        "preferred_vendor_id",
-                      ].includes(field.name),
-                  )
-                  .map((fieldConfig) => (
-                    <div className="space-y-2" key={fieldConfig.name}>
-                      <Label htmlFor={fieldConfig.name}>{fieldConfig.label}</Label>
-                      {fieldConfig.type === "select" ? (
+
+                    {/* 2. Category */}
+                    <div className="space-y-2">
+                      <Label className="required">Category</Label>
+                      <Combobox
+                        options={categories.map((c: any) => ({
+                          value: String(c.id),
+                          label: c.code,
+                        }))}
+                        value={String(formState.category ?? "")}
+                        onChange={(value) => handleFormChange("category", value)}
+                        placeholder="Select Category"
+                        widthClass="w-full"
+                      />
+                    </div>
+
+                    {/* 3. Sub Category */}
+                    {hasSubCats && (
+                      <div className="space-y-2">
+                        <Label>Sub Category</Label>
                         <Combobox
-                          options={(fieldConfig as any).options.map(
-                            (opt: string) => ({
-                              value: opt,
-                              label: opt,
-                            }),
-                          )}
-                          value={formState[fieldConfig.name] ?? ""}
+                          options={subCategories
+                            .filter(
+                              (sc) => sc.category_id === Number(formState.category),
+                            )
+                            .map((sc: any) => ({
+                              value: String(sc.id),
+                              label: sc.name,
+                            }))}
+                          value={String(formState.sub_category ?? "")}
                           onChange={(value) =>
-                            handleFormChange(fieldConfig.name, value)
+                            handleFormChange("sub_category", value)
                           }
-                          placeholder={`Select ${fieldConfig.label}`}
+                          placeholder="Select Sub Category"
                           widthClass="w-full"
                         />
-                      ) : (
-                        <Input
-                          id={fieldConfig.name}
-                          type={fieldConfig.type === "number" ? "number" : "text"}
-                          value={formState[fieldConfig.name] ?? ""}
-                          onChange={(e) => {
-                            let v = e.target.value;
-                            if (fieldConfig.name === "sku") v = v.toUpperCase();
-                            handleFormChange(fieldConfig.name, v);
-                          }}
-                        />
-                      )}
-                    </div>
-                  ))}
-              </div>
-              {textareaFields.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {textareaFields.map((fieldConfig) => (
-                    <div className="space-y-2" key={fieldConfig.name}>
-                      <Label htmlFor={fieldConfig.name}>{fieldConfig.label}</Label>
-                      <Textarea
-                        id={fieldConfig.name}
-                        value={formState[fieldConfig.name] ?? ""}
-                        onChange={(e) =>
-                          handleFormChange(fieldConfig.name, e.target.value)
+                      </div>
+                    )}
+
+                    {/* 4. Kid Product & 5. Size */}
+                    <div className="flex items-center space-x-2 pt-8">
+                      <Checkbox
+                        id="is_kid"
+                        checked={!!formState.is_kid}
+                        onCheckedChange={(checked) =>
+                          handleFormChange("is_kid", !!checked)
                         }
                       />
+                      <Label htmlFor="is_kid" className="cursor-pointer">
+                        Kid Product
+                      </Label>
                     </div>
-                  ))}
-                </div>
-              )}
+                    <div className="space-y-2">
+                      <Label>Size</Label>
+                      <Combobox
+                        options={sizes.map((s: any) => ({
+                          value: String(s.id),
+                          label: s.name,
+                        }))}
+                        value={String(formState.size ?? "")}
+                        onChange={(value) => handleFormChange("size", value)}
+                        placeholder="Select Size"
+                        widthClass="w-full"
+                      />
+                    </div>
+
+                    {/* 6. SKU */}
+                    <div className="space-y-2">
+                      <Label className="required">SKU</Label>
+                      <Input
+                        value={formState.sku ?? ""}
+                        readOnly
+                        className="bg-muted font-mono"
+                        placeholder="Auto-generated"
+                      />
+                    </div>
+
+                    {/* 7. UOM & 8. Color */}
+                    <div className="space-y-2">
+                      <Label className="required">Unit of Measure</Label>
+                      <Combobox
+                        options={[
+                          { value: "Grms", label: "Grms" },
+                          { value: "kg", label: "kg" },
+                          { value: "Mtr", label: "Mtr" },
+                          { value: "Nos", label: "Nos" },
+                          { value: "PCS", label: "PCS" },
+                          { value: "Set", label: "Set" },
+                        ]}
+                        value={formState.unit_of_measure ?? ""}
+                        onChange={(value) =>
+                          handleFormChange("unit_of_measure", value)
+                        }
+                        placeholder="Select UOM"
+                        widthClass="w-full"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Color</Label>
+                      <Input
+                        value={formState.color ?? ""}
+                        onChange={(e) => handleFormChange("color", e.target.value)}
+                        placeholder="e.g. Red"
+                      />
+                    </div>
+
+                    {/* 9. Remark */}
+                    <div className="space-y-2 sm:col-span-2">
+                      <Label className="required">Remark</Label>
+                      <Textarea
+                        value={formState.remark ?? ""}
+                        onChange={(e) => handleFormChange("remark", e.target.value)}
+                        placeholder="Internal remarks..."
+                        className="min-h-[80px]"
+                      />
+                    </div>
+
+                    {/* Procurement & BOM */}
+                    <div className="sm:col-span-2 border-t pt-4 mt-2">
+                      <Label className="text-base font-semibold mb-4 block">
+                        Procurement & Production
+                      </Label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <Label className="required">Procurement Types</Label>
+                          <MultiSelect
+                            options={(procurementTypes ?? []).map((type) => ({
+                              value: String(type.id),
+                              label: type.name || "",
+                            }))}
+                            selected={
+                              formState.procurement_type_ids?.map((id: number) => {
+                                const type = procurementTypes.find(
+                                  (t) => t.id === id,
+                                );
+                                return {
+                                  value: String(id),
+                                  label: type?.name || "",
+                                };
+                              }) ?? []
+                            }
+                            onChange={(selected) =>
+                              handleFormChange(
+                                "procurement_type_ids",
+                                selected.map((s) => Number(s.value)),
+                              )
+                            }
+                            placeholder="Select procurement types..."
+                          />
+                        </div>
+
+                        {isProcured && (
+                          <div className="space-y-2">
+                            <Label>Preferred Vendors</Label>
+                            <MultiSelect
+                              options={(allVendors ?? []).map((v) => ({
+                                value: String(v.id),
+                                label: v.name || "Unknown",
+                              }))}
+                              selected={
+                                formState.preferred_vendor_ids?.map(
+                                  (id: number) => {
+                                    const v = allVendors.find((t) => t.id === id);
+                                    return {
+                                      value: String(id),
+                                      label: v?.name || "",
+                                    };
+                                  },
+                                ) ?? []
+                              }
+                              onChange={(selected) =>
+                                handleFormChange(
+                                  "preferred_vendor_ids",
+                                  selected.map((s) => Number(s.value)),
+                                )
+                              }
+                              placeholder="Select vendors..."
+                            />
+                          </div>
+                        )}
+
+                        {isProcured && (
+                          <>
+                            <div className="space-y-2">
+                              <Label>Vendor Lead Time (Days)</Label>
+                              <Input
+                                type="number"
+                                value={formState.vendor_lead_time ?? ""}
+                                onChange={(e) =>
+                                  handleFormChange(
+                                    "vendor_lead_time",
+                                    e.target.value,
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label>MOQ</Label>
+                              <Input
+                                type="number"
+                                value={formState.moq ?? ""}
+                                onChange={(e) =>
+                                  handleFormChange("moq", e.target.value)
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        {isInHouse && (
+                          <div className="space-y-2">
+                            <Label>Min Batch Size (MFG)</Label>
+                            <Input
+                              type="number"
+                              min="1"
+                              value={formState.min_batch_qty ?? ""}
+                              onChange={(e) =>
+                                handleFormChange("min_batch_qty", e.target.value)
+                              }
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {isInHouse && (
+                      <div className="sm:col-span-2 border-t pt-4">
+                        <Label className="text-base font-semibold mb-2 block">
+                          Bill of Materials (BOM)
+                        </Label>
+                        <BOMForm
+                          bombingFormState={bombingFormState}
+                          handleBombingFormChange={handleBombingFormChange}
+                          bomingSkus={bomingSkus}
+                          isLoadingSkus={isLoadingSkus}
+                          bombingMessage={bombingMessage || undefined}
+                          isBundle={formState.is_bundle ?? false}
+                        />
+                      </div>
+                    )}
+
+                    {/* Pricing & Dimensions */}
+                    <div className="sm:col-span-2 border-t pt-4 mt-2">
+                      <Label className="text-base font-semibold mb-4 block">
+                        Pricing & Dimensions
+                      </Label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <Label className="required">COP</Label>
+                          <Input
+                            type="number"
+                            value={formState.cop ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("cop", e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label className="required">Calculated MRP</Label>
+                          <Input
+                            type="number"
+                            value={formState.calculated_mrp ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("calculated_mrp", e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Landing Price</Label>
+                          <Input
+                            type="number"
+                            value={formState.landing_price ?? ""}
+                            readOnly
+                            className="bg-muted"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>COGS</Label>
+                          <Input
+                            type="number"
+                            value={formState.cogs ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("cogs", e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4 mt-2">
+                      <div className="space-y-2">
+                        <Label>Weight</Label>
+                        <Input
+                          type="number"
+                          value={formState.weight ?? ""}
+                          onChange={(e) =>
+                            handleFormChange("weight", e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Height</Label>
+                        <Input
+                          type="number"
+                          value={formState.height_dimension ?? ""}
+                          onChange={(e) =>
+                            handleFormChange("height_dimension", e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Width</Label>
+                        <Input
+                          type="number"
+                          value={formState.width_dimension ?? ""}
+                          onChange={(e) =>
+                            handleFormChange("width_dimension", e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Length</Label>
+                        <Input
+                          type="number"
+                          value={formState.length_dimension ?? ""}
+                          onChange={(e) =>
+                            handleFormChange("length_dimension", e.target.value)
+                          }
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  /* ── GENERIC DYNAMIC LAYOUT (Other Types) ── */
+                  <>
+                    <div className="space-y-2">
+                      <Label className="required">Type</Label>
+                      <Combobox
+                        options={typeOptions.map((t) => ({
+                          value: t.id,
+                          label: t.name,
+                        }))}
+                        value={formState.type || ""}
+                        onChange={(val) => handleFormChange("type", val)}
+                        placeholder="Select Type"
+                        widthClass="w-full"
+                      />
+                    </div>
+                    {categories &&
+                      categories.length > 0 &&
+                      formState.type !== "raw_material" && (
+                        <div className="space-y-2">
+                          <Label htmlFor="category" className="required">
+                            Category
+                          </Label>
+                          <Combobox
+                            options={categories.map((c: any) => ({
+                              value: String(c.id),
+                              label: c.code,
+                            }))}
+                            value={String(formState.category ?? "")}
+                            onChange={(value) =>
+                              handleFormChange("category", value)
+                            }
+                            placeholder="Select Category"
+                            widthClass="w-full"
+                          />
+                        </div>
+                      )}
+                    {formState.type === "raw_material" &&
+                      rawMaterialCategories &&
+                      rawMaterialCategories.length > 0 && (
+                        <div className="space-y-2">
+                          <Label htmlFor="rm_category_id" className="required">
+                            RM Category
+                          </Label>
+                          <Combobox
+                            options={rawMaterialCategories.map((c: any) => ({
+                              value: String(c.id),
+                              label: c.name || c.code || "Unnamed Category",
+                            }))}
+                            value={
+                              formState.rm_category_id
+                                ? String(formState.rm_category_id)
+                                : ""
+                            }
+                            onChange={(value) =>
+                              handleFormChange(
+                                "rm_category_id",
+                                value ? Number(value) : null,
+                              )
+                            }
+                            placeholder="Select RM Category"
+                            widthClass="w-full"
+                          />
+                        </div>
+                      )}
+                    {fields.map((fieldConfig) => (
+                      <div className="space-y-2" key={fieldConfig.name}>
+                        <Label
+                          htmlFor={fieldConfig.name}
+                          className={
+                            REQUIRED_FIELDS_NAMES.includes(fieldConfig.name)
+                              ? "required"
+                              : ""
+                          }
+                        >
+                          {fieldConfig.label}
+                        </Label>
+                        {fieldConfig.type === "select" ? (
+                          <Combobox
+                            options={(fieldConfig as any).options.map(
+                              (opt: string) => ({ value: opt, label: opt }),
+                            )}
+                            value={formState[fieldConfig.name] ?? ""}
+                            onChange={(value) =>
+                              handleFormChange(fieldConfig.name, value)
+                            }
+                            placeholder={`Select ${fieldConfig.label}`}
+                            widthClass="w-full"
+                          />
+                        ) : (
+                          <Input
+                            id={fieldConfig.name}
+                            type={fieldConfig.type === "number" ? "number" : "text"}
+                            value={formState[fieldConfig.name] ?? ""}
+                            readOnly={fieldConfig.readOnly}
+                            className={
+                              fieldConfig.readOnly
+                                ? "bg-muted font-mono"
+                                : fieldConfig.name === "sku"
+                                  ? "font-mono"
+                                  : ""
+                            }
+                            onChange={(e) => {
+                              let v = e.target.value;
+                              if (fieldConfig.name === "sku") v = v.toUpperCase();
+                              handleFormChange(fieldConfig.name, v);
+                            }}
+                          />
+                        )}
+                      </div>
+                    ))}
+                    <div className="space-y-2 sm:col-span-2">
+                      <Label>Remark</Label>
+                      <Textarea
+                        value={formState.remark ?? ""}
+                        onChange={(e) => handleFormChange("remark", e.target.value)}
+                        placeholder="Internal remarks..."
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
             <div className="col-span-1 px-4 md:px-6 py-4 md:border-l space-y-4">
               <div className="space-y-4">
@@ -704,264 +1095,320 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     <span>Take Photo</span>
                   </button>
                 </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Collection</Label>
-                <MultiSelectTag
-                  selectedIds={formState.tagIds ?? []}
-                  onChange={(selectedIds, selectedOptions) => {
-                    handleFormChange("tagIds", selectedIds);
-                    const owners = selectedOptions
-                      .map((opt) => opt.owner)
-                      .filter(Boolean)
-                      .join(", ");
-                    setSelectedOwner(owners);
-                    handleFormChange("owner", owners);
-                  }}
-                  placeholder="Select tags..."
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Owner</Label>
-                <Input
-                  type="text"
-                  value={selectedOwner || ""}
-                  readOnly
-                  className="bg-muted text-muted-foreground"
-                  placeholder="Owner will appear here..."
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Fabrics</Label>
-                <MultiSelect
-                  options={fabrics.map((item) => ({
-                    value: String(item.id),
-                    label: `${item.code} - ${item.name}`,
-                  }))}
-                  selected={
-                    formState.fabricIds?.map((id: number) => {
-                      const fabric = fabrics.find((f) => f.id === id);
-                      return {
-                        value: String(id),
-                        label: fabric ? `${fabric.code} - ${fabric.name}` : "",
-                      };
-                    }) ?? []
-                  }
-                  onChange={(selected) =>
-                    handleFormChange(
-                      "fabricIds",
-                      selected.map((s) => Number(s.value)),
-                    )
-                  }
-                  placeholder="Select fabrics..."
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Preferred Vendors</Label>
-                <MultiSelect
-                  options={allVendors.map((vendor) => ({
-                    value: String(vendor.id),
-                    label: vendor.name,
-                  }))}
-                  selected={
-                    formState.preferred_vendor_ids?.map((id: number) => {
-                      const vendor = allVendors.find((v) => v.id === id);
-                      return {
-                        value: String(id),
-                        label: vendor ? vendor.name : "",
-                      };
-                    }) ?? []
-                  }
-                  onChange={(selected) =>
-                    handleFormChange(
-                      "preferred_vendor_ids",
-                      selected.map((s) => Number(s.value)),
-                    )
-                  }
-                  placeholder="Select preferred vendors..."
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Procurement Types</Label>
-                <MultiSelect
-                  options={(procurementTypes ?? []).map((type) => ({
-                    value: String(type.id),
-                    label: type.name,
-                  }))}
-                  selected={
-                    formState.procurement_type_ids?.map((id: number) => {
-                      const type = procurementTypes.find((t) => t.id === id);
-                      return {
-                        value: String(id),
-                        label: type ? type.name : "",
-                      };
-                    }) ?? []
-                  }
-                  onChange={(selected) =>
-                    handleFormChange(
-                      "procurement_type_ids",
-                      selected.map((s) => Number(s.value)),
-                    )
-                  }
-                  placeholder="Select procurement types..."
-                />
-              </div>
 
-              <div className="space-y-2">
-  <Label className="font-semibold flex items-center gap-1">
-    Min Batch Size (MFG) 
-    <span className="text-[0.7rem] text-muted-foreground font-normal">(Default: 1)</span>
-  </Label>
-  <Input
-    type="number"
-    min="1"
-    placeholder="e.g. 7"
-    value={formState.min_batch_qty || ""}
-    onChange={(e) => {
-      const val = e.target.value === "" ? 1 : Number(e.target.value);
-      handleFormChange("min_batch_qty", val);
-    }}
-    className="w-full"
-  />
-</div>
-              {[
-                { label: "Category", name: "category", options: categories },
-                {
-                  label: "RM Category",
-                  name: "rm_category_id",
-                  options: rawMaterialCategories,
-                },
-                {
-                  label: "Sub Category",
-                  name: "sub_category",
-                  options: subCategories,
-                },
-                { label: "Brand", name: "brand", options: brands },
-                { label: "Size", name: "size", options: sizes },
-                {
-                  label: "HSN",
-                  name: "hsn",
-                  options: hsnCodes.map((h) => ({
-                    id: h.id,
-                    name: `${h.code} - ${h.tax}%`,
-                  })),
-                },
-                {
-                  label: "Classification",
-                  name: "classification",
-                  options: classification,
-                },
-                { label: "Status", name: "status", options: statusOptions },
-                { label: "Type", name: "type", options: typeOptions },
-                {
-                  label: "Class (Priority)",
-                  name: "priority",
-                  options: priorityOptions,
-                },
-                { label: "Value", name: "value", options: valueOptions },
-                {
-                  label: "Utilization",
-                  name: "utilization",
-                  options: utilizationOptions,
-                },
-              ].map(({ label, name, options }) => {
-                // --- START CONDITIONAL LOGIC ---
+                <div className="border-t pt-4 space-y-4">
+                  <Label className="text-base font-semibold block">
+                    Inventory & Meta
+                  </Label>
 
-                // 1. Hide "RM Category" if the product type is NOT raw_material
-                if (name === "rm_category_id" && formState.type !== "raw_material")
-                  return null;
+                  {isProcured && !isFG && (
+                    <div className="space-y-2">
+                      <Label>Preferred Vendors</Label>
+                      <MultiSelect
+                        options={allVendors.map((vendor) => ({
+                          value: String(vendor.id),
+                          label: vendor.name || "",
+                        }))}
+                        selected={
+                          formState.preferred_vendor_ids?.map((id: number) => {
+                            const vendor = allVendors.find((v) => v.id === id);
+                            return {
+                              value: String(id),
+                              label: vendor?.name || "",
+                            };
+                          }) ?? []
+                        }
+                        onChange={(selected) =>
+                          handleFormChange(
+                            "preferred_vendor_ids",
+                            selected.map((s) => Number(s.value)),
+                          )
+                        }
+                        placeholder="Select preferred vendors..."
+                      />
+                    </div>
+                  )}
 
-                // 2. Hide standard "Category" if the product type IS raw_material
-                if (name === "category" && formState.type === "raw_material")
-                  return null;
+                  {!isFG && (
+                    <div className="space-y-2">
+                      <Label>Procurement Types</Label>
+                      <MultiSelect
+                        options={(procurementTypes ?? []).map((type) => ({
+                          value: String(type.id),
+                          label: type.name || "",
+                        }))}
+                        selected={
+                          formState.procurement_type_ids?.map((id: number) => {
+                            const type = procurementTypes.find((t) => t.id === id);
+                            return {
+                              value: String(id),
+                              label: type?.name || "",
+                            };
+                          }) ?? []
+                        }
+                        onChange={(selected) =>
+                          handleFormChange(
+                            "procurement_type_ids",
+                            selected.map((s) => Number(s.value)),
+                          )
+                        }
+                        placeholder="Select procurement types..."
+                      />
+                    </div>
+                  )}
 
-                // 3. Hide "Sub Category" if raw material (since RM doesn't use sub-categories)
-                if (name === "sub_category" && formState.type === "raw_material")
-                  return null;
+                  {!isFG && (
+                    <div className="space-y-2">
+                      <Label className="font-semibold flex items-center gap-1">
+                        Min Batch Size (MFG)
+                        <span className="text-[0.7rem] text-muted-foreground font-normal">
+                          (Default: 1)
+                        </span>
+                      </Label>
+                      <Input
+                        type="number"
+                        min="1"
+                        placeholder="e.g. 7"
+                        value={formState.min_batch_qty || ""}
+                        onChange={(e) => {
+                          const val =
+                            e.target.value === "" ? 1 : Number(e.target.value);
+                          handleFormChange("min_batch_qty", val);
+                        }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
 
-                // --- END CONDITIONAL LOGIC ---
+                  {!isFG && (
+                    <div className="space-y-4 pb-4 border-b">
+                      {[
+                        {
+                          label: "RM Category",
+                          name: "rm_category_id",
+                          options: rawMaterialCategories,
+                          visible: false, // Moved to main form
+                        },
+                        {
+                          label: "Sub Category",
+                          name: "sub_category",
+                          options: subCategories,
+                          visible: true,
+                        },
+                        {
+                          label: "Size",
+                          name: "size",
+                          options: sizes,
+                          visible: true,
+                        },
+                        {
+                          label: "HSN",
+                          name: "hsn",
+                          options: hsnCodes.map((h) => ({
+                            id: h.id,
+                            name: `${h.code} - ${h.tax}%`,
+                          })),
+                          visible: true,
+                        },
+                      ].map(({ label, name, options, visible }) => {
+                        if (!visible) return null;
+                        return (
+                          <div className="space-y-2" key={name}>
+                            <Label>{label}</Label>
+                            <Combobox
+                              options={(options || []).map((opt) => ({
+                                value: String(opt.id),
+                                label:
+                                  (opt as any).name ??
+                                  (opt as any).code ??
+                                  "Unnamed",
+                              }))}
+                              value={formState[name] ? String(formState[name]) : ""}
+                              onChange={(value) => handleFormChange(name, value)}
+                              placeholder={`Select ${label}`}
+                              widthClass="w-full"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                return (
-                  <div className="space-y-2" key={name}>
-                    <Label>{label}</Label>
+                  <div className="space-y-2">
+                    <Label>Classification</Label>
                     <Combobox
-                      options={(options || []).map((opt) => ({
+                      options={(classification || []).map((opt) => ({
                         value: String(opt.id),
-                        label: (opt as any).name ?? (opt as any).code ?? "Unnamed",
+                        label: opt.name || "Unnamed",
                       }))}
-                      value={formState[name] ? String(formState[name]) : ""}
-                      onChange={(value) => handleFormChange(name, value)}
-                      placeholder={`Select ${label}`}
-                      searchPlaceholder={`Search ${label}`}
-                      disabled={
-                        name === "sub_category" &&
-                        (!formState.category || formState.category === 0)
+                      value={String(formState.classification ?? "")}
+                      onChange={(value) =>
+                        handleFormChange("classification", value)
                       }
+                      placeholder="Select Classification"
                       widthClass="w-full"
                     />
                   </div>
-                );
-              })}
-              <div className="space-y-2 flex h-10">
-                <div className="flex items-center space-x-2 p-2 border rounded-md h-10 w-full">
-                  <input
-                    type="checkbox"
-                    id="is_bundle"
-                    checked={formState.is_bundle ?? false}
-                    onChange={(e) =>
-                      handleFormChange("is_bundle", e.target.checked)
-                    }
-                    className="h-4 w-4 text-primary rounded border-gray-300 focus:ring-primary cursor-pointer"
-                  />
-                  <Label
-                    htmlFor="is_bundle"
-                    className="font-medium text-sm cursor-pointer"
-                  >
-                    Is Product Bundle?
-                  </Label>
-                </div>
-              </div>
-            </div>
-            {showCamera && (
-              <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
-                <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
-                  <h4 className="font-semibold">Take a Photo</h4>
 
-                  {/* Webcam preview */}
-                  <video
-                    ref={videoRef}
-                    autoPlay
-                    playsInline
-                    className="w-full h-64 bg-black rounded-md object-cover"
-                  />
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Status</Label>
+                      <Combobox
+                        options={statusOptions.map((opt) => ({
+                          value: opt.id,
+                          label: opt.name,
+                        }))}
+                        value={formState.status ?? ""}
+                        onChange={(value) => handleFormChange("status", value)}
+                        placeholder="Status"
+                        widthClass="w-full"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Value</Label>
+                      <Combobox
+                        options={valueOptions.map((opt) => ({
+                          value: opt.id,
+                          label: opt.name,
+                        }))}
+                        value={formState.value ?? ""}
+                        onChange={(value) => handleFormChange("value", value)}
+                        placeholder="Value"
+                        widthClass="w-full"
+                      />
+                    </div>
+                  </div>
 
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => stopCamera()}
-                    >
-                      Cancel
-                    </Button>
-                    <Button size="sm" onClick={() => capturePhoto()}>
-                      Capture
-                    </Button>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Utilization</Label>
+                      <Combobox
+                        options={utilizationOptions.map((opt) => ({
+                          value: opt.id,
+                          label: opt.name,
+                        }))}
+                        value={formState.utilization ?? ""}
+                        onChange={(value) => handleFormChange("utilization", value)}
+                        placeholder="Utilization"
+                        widthClass="w-full"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Min Stock</Label>
+                      <Input
+                        type="number"
+                        value={formState.min_stock ?? ""}
+                        onChange={(e) =>
+                          handleFormChange("min_stock", e.target.value)
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Max Stock</Label>
+                      <Input
+                        type="number"
+                        value={formState.max_stock ?? ""}
+                        onChange={(e) =>
+                          handleFormChange("max_stock", e.target.value)
+                        }
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Available Stock</Label>
+                      <Input
+                        type="number"
+                        value={formState.available_stock ?? ""}
+                        readOnly
+                        className="bg-muted"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Collection</Label>
+                    <MultiSelectTag
+                      selectedIds={formState.tagIds ?? []}
+                      onChange={(selectedIds, selectedOptions) => {
+                        handleFormChange("tagIds", selectedIds);
+                        const owners = selectedOptions
+                          .map((opt) => opt.owner)
+                          .filter(Boolean)
+                          .join(", ");
+                        setSelectedOwner(owners);
+                        handleFormChange("owner", owners);
+                      }}
+                      placeholder="Select tags..."
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Owner</Label>
+                    <Input
+                      type="text"
+                      value={selectedOwner || ""}
+                      readOnly
+                      className="bg-muted text-muted-foreground"
+                      placeholder="Owner will appear here..."
+                    />
+                  </div>
+                  {/* Fabrics field removed */}
+                  <div className="flex items-center space-x-2 p-2 border rounded-md h-10 w-full">
+                    <Checkbox
+                      id="is_bundle"
+                      checked={!!formState.is_bundle}
+                      onCheckedChange={(checked) =>
+                        handleFormChange("is_bundle", !!checked)
+                      }
+                    />
+                    <Label htmlFor="is_bundle" className="cursor-pointer">
+                      Is Bundle?
+                    </Label>
                   </div>
                 </div>
+                {showCamera && (
+                  <div className="fixed inset-0 flex items-center justify-center bg-black/70 z-50">
+                    <div className="bg-white p-4 rounded-lg shadow-lg space-y-4 w-[90%] max-w-md">
+                      <h4 className="font-semibold">Take a Photo</h4>
+
+                      {/* Webcam preview */}
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        className="w-full h-64 bg-black rounded-md object-cover"
+                      />
+
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => stopCamera()}
+                        >
+                          Cancel
+                        </Button>
+                        <Button size="sm" onClick={() => capturePhoto()}>
+                          Capture
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
+
+          {!isFG && (isInHouse || formState.is_bundle) && (
+            <BOMForm
+              bomingSkus={bomingSkus}
+              bombingFormState={bombingFormState}
+              handleBombingFormChange={handleBombingFormChange}
+              isLoadingSkus={isLoadingSkus}
+              bombingMessage={bombingMessage || undefined}
+              isBundle={formState.is_bundle ?? false}
+            />
+          )}
         </div>
-        <BOMForm
-          bomingSkus={bomingSkus}
-          bombingFormState={bombingFormState}
-          handleBombingFormChange={handleBombingFormChange}
-          isLoadingSkus={isLoadingSkus}
-          bombingMessage={bombingMessage}
-          isBundle={formState.is_bundle ?? false}
-          // We can also pass the product type, which is relevant for the BOM list visibility:
-          parentProductType={formState.type}
-        />
 
         <ImageBombingCarouselDialog
           open={isCarouselOpen}

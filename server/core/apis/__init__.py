@@ -10,7 +10,6 @@ from core.apis.procurement.mr_reason import mr_reason_resources
 from core.apis.procurement.mr_type import mr_type_resources
 from core.apis.procurement.sku_bifurcation import sku_bifurcation_resources
 from core.apis.product.barcode import product_barcode_resources
-from core.apis.product.brand import product_brand_resources
 from core.apis.product.category.category import product_category_resources
 from core.apis.product.category.sub_category import product_sub_category_resources
 from core.apis.product.classification import product_classification_resources
@@ -21,6 +20,7 @@ from core.apis.product.product import product_resources
 from core.apis.product.size import product_size_resources
 from core.apis.product.tag import product_tag_resources
 from core.apis.product.procurementType import procurement_type_resources
+from core.apis.product.main_product_type import main_product_type_resources
 from core.apis.user.role import user_role_resources
 from core.apis.user.user import user_resources
 
@@ -85,7 +85,6 @@ ALL_API_ROUTES = [
     (hsn_resources, "/hsn"),
     (product_resources, "/product"),
     (product_size_resources, "/product/size"),
-    (product_brand_resources, "/product/brand"),
     (product_category_resources, "/product/category"),
     (product_sub_category_resources, "/product/category_sub"),
     (product_image_resources, "/product/image"),
@@ -94,6 +93,7 @@ ALL_API_ROUTES = [
     (product_classification_resources, "/product/classification"),
     (product_barcode_resources, "/product/barcode"),
     (procurement_type_resources, "/product/procurement-type"),
+    (main_product_type_resources, "/product/main-type"),
     (mr_resources, "/procurement/mr"),
     (mr_type_resources, "/procurement/mr-type"),
     (mr_reason_resources, "/procurement/mr-reason"),

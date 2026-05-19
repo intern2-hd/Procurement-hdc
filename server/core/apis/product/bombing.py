@@ -20,7 +20,7 @@ def create(user_id, user_role):
     """create a new Product Bombing record."""
     payload = request.get_json()
     product_id = payload.get("product_id")
-    skus = payload.get("skus")
+    skus = payload.get("sku") or payload.get("skus")
     unit_of_measure = payload.get("unit_of_measure")
     quantity = payload.get("quantity")
 

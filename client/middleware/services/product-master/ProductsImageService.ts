@@ -51,13 +51,17 @@ export class ProductsImageService {
    */
   public static postProductImageImages(
     productId: number,
-    images: Array<Blob>
+    images: Array<Blob>,
+    type: string = "normal",
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/product/image/upload/{product_id}",
       path: {
         product_id: productId,
+      },
+      query: {
+        type: type,
       },
       formData: {
         images: images,
