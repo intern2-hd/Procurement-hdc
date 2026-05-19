@@ -67,10 +67,9 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
     const term = searchTerm.toLowerCase();
     const matches: Option[] = [];
     for (const opt of options) {
-      if (
-        opt.label.toLowerCase().includes(term) ||
-        opt.value.toLowerCase().includes(term)
-      ) {
+      const label = String(opt?.label || "").toLowerCase();
+      const value = String(opt?.value || "").toLowerCase();
+      if (label.includes(term) || value.includes(term)) {
         matches.push(opt);
         if (matches.length >= 100) {
           break;
@@ -152,7 +151,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
                 return (
                   <CommandItem
                     key={option.value}
-                    value={option.label.toLowerCase()}
+                    value={String(option.label || "").toLowerCase()}
                     onSelect={() => handleSelect(option)}
                   >
                     <Check

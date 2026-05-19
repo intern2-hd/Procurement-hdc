@@ -1102,6 +1102,25 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     if (!product || !formState)
       return { stage2Missing: [], isBarcodeMissing: false, isReadyForSync: false };
 
+    const isFG =
+      formState.type === "finished_goods" ||
+      (typeof formState.type === "object" &&
+        (formState.type as any)?.value === "finished_goods") ||
+      String(formState.type || "").toLowerCase() === "finished_goods" ||
+      String(formState.type || "").toLowerCase() === "finished goods";
+
+    const selectedMainProductType = (mainProductTypes || []).find(
+      (t: any) =>
+        t.id === (formState.main_product_type_id ?? product?.main_product_type_id),
+    );
+
+    const needsApproval =
+      isFG && selectedMainProductType?.is_finished_good_need_approval !== false;
+
+    if (!needsApproval) {
+      return { stage2Missing: [], isBarcodeMissing: false, isReadyForSync: true };
+    }
+
     const isProcured = (formState.procurement_type_ids ?? []).some((id: number) => {
       const type = procurementTypes?.find((t: any) => t.id === id);
       return type?.name === "Procured" || id === 2;
