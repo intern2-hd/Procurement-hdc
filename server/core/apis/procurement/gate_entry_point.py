@@ -200,7 +200,7 @@ def serialize_gate_entry(g):
 
     grn_time = g.grn_done_at or (linked_invoice.grn_date if linked_invoice else None)
     pb_time = g.purchase_booking_done_at or (
-        linked_invoice.purchase_booking_date if linked_invoice else None
+        linked_invoice.purchase_booking_done_at if linked_invoice else None
     )
 
     # --- 2. QC TIMING FROM BATCHES ---
@@ -1601,120 +1601,474 @@ def update_gate_entry_remarks(user_id, user_role, id):
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
+SLA_LIMIT_HOURS = 48
+
+
 def force_naive_datetime(val):
-    """
-    Converts any input (str or datetime) into a naive datetime
-    object so math operations don't crash.
-    """
-    if val is None:
+
+    if not val:
         return None
+
     if isinstance(val, str):
-        # Automatically handles ISO strings, 'Z', and '+05:30'
         val = parser.parse(val)
 
-    # Remove timezone info so we can subtract it from other naive datetimes
     return val.replace(tzinfo=None)
 
 
+def calculate_hours(start, end):
+
+    if not start or not end:
+        return None
+
+    start = force_naive_datetime(start)
+    end = force_naive_datetime(end)
+
+    return round(
+        (end - start).total_seconds() / 3600,
+        2,
+    )
+
+
+def calculate_duration(start, end):
+
+    if not start or not end:
+        return {
+            "hours": 0,
+            "formatted": "00h 00m",
+            "delayed": False,
+        }
+
+    total_hours = calculate_hours(start, end)
+
+    hrs = int(total_hours)
+    mins = int((total_hours - hrs) * 60)
+
+    return {
+        "hours": total_hours,
+        "formatted": f"{hrs:02d}h {mins:02d}m",
+        "delayed": total_hours > SLA_LIMIT_HOURS,
+    }
+
+
+# ---------------------------------------------------------
+# STAGE HELPERS
+# ---------------------------------------------------------
+
+
+def is_po_pending(entry):
+
+    return (
+        (
+            entry.process_type is None
+            or entry.process_type not in ["document", "free_sample"]
+        )
+        and (
+            entry.status == "pending_verification"
+            or (
+                entry.status in ["received", None]
+                and (not entry.po_number or entry.is_physical_invoice_checked is False)
+            )
+        )
+        and not entry.grn_number
+        and not entry.purchase_booking_number
+    )
+
+
+def is_grn_pending(entry):
+
+    return (
+        entry.po_number
+        and (entry.process_type not in ["document", "free_sample"])
+        and (
+            (entry.status == "pending_grn" and entry.is_grn_required is True)
+            or (
+                entry.status in [None, ""] and entry.is_physical_invoice_checked is True
+            )
+            or entry.status == "processed"
+        )
+        and not entry.grn_number
+        and not entry.purchase_booking_number
+    )
+
+
+def is_qc_pending(entry):
+
+    return (
+        entry.grn_number
+        and (entry.process_type not in ["document", "free_sample"])
+        and entry.is_qc_required is True
+        and entry.qc_completed is False
+        and entry.status
+        in [
+            "qc_pending",
+            "grn_done",
+            "processed",
+        ]
+        and not entry.purchase_booking_number
+    )
+
+
+def is_pb_pending(entry):
+
+    qc_ready = entry.is_qc_required in [False, None] or entry.qc_completed is True
+
+    standard_pb = (
+        entry.po_number
+        and entry.grn_number
+        and (entry.process_type not in ["document", "free_sample"])
+        and qc_ready
+        and not entry.purchase_booking_number
+    )
+
+    skipped_grn_pb = (
+        entry.status == "pending_pb"
+        and entry.is_grn_required is False
+        and qc_ready
+        and not entry.purchase_booking_number
+    )
+
+    status_pb = (
+        entry.status == "grn_done" and qc_ready and not entry.purchase_booking_number
+    )
+
+    return standard_pb or skipped_grn_pb or status_pb
+
+
+def is_closed(entry):
+
+    standard_closed = (
+        entry.po_number and entry.grn_number and entry.purchase_booking_number
+    )
+
+    auto_closed = entry.process_type in [
+        "document",
+        "free_sample",
+    ]
+
+    status_closed = entry.status == "closed"
+
+    return standard_closed or auto_closed or status_closed
+
+
+def get_current_stage(entry):
+
+    if is_closed(entry):
+        return "closed"
+
+    if is_po_pending(entry):
+        return "po_pending"
+
+    if is_grn_pending(entry):
+        return "grn_pending"
+
+    if is_qc_pending(entry):
+        return "qc_pending"
+
+    if is_pb_pending(entry):
+        return "pb_pending"
+
+    return "unknown"
+
+
 @gate_entry_resource.route(
-    "/admin/gate-entry-sla", methods=["GET"], strict_slashes=False
+    "/admin/dashboard/overview",
+    methods=["GET"],
+    strict_slashes=False,
 )
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
-def get_gate_entry_sla(user_id, user_role):
+def dashboard_overview(user_id, user_role):
+
     try:
-        entries = (
-            GateEntry.query.options(joinedload(GateEntry.po_invoices))
-            .order_by(GateEntry.created_at.desc())
-            .all()
+
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 20))
+        search = request.args.get("search", "").strip()
+
+        offset = (page - 1) * limit
+
+        start_date = request.args.get("start_date")
+        end_date = request.args.get("end_date")
+
+        stage = request.args.get("stage")
+
+        # ---------------------------------------------------------
+        # BASE QUERY
+        # ---------------------------------------------------------
+
+        query = GateEntry.query.options(
+            joinedload(GateEntry.po_invoices),
+            joinedload(GateEntry.qc_batches),
         )
 
-        now = force_naive_datetime(helpers.get_ist_now())
-        result = []
+        # ---------------------------------------------------------
+        # DATE FILTER
+        # ---------------------------------------------------------
+
+        if start_date:
+
+            start = parser.parse(start_date)
+
+            query = query.filter(GateEntry.created_at >= start)
+
+        if end_date:
+
+            end = parser.parse(end_date)
+
+            query = query.filter(GateEntry.created_at <= end)
+
+        # ---------------------------------------------------------
+        # SEARCH FILTER
+        # ---------------------------------------------------------
+
+        if search:
+
+            like_pattern = f"%{search}%"
+
+            query = query.filter(
+                or_(
+                    GateEntry.gate_entry_no.ilike(like_pattern),
+                    GateEntry.vendor_name.ilike(like_pattern),
+                    GateEntry.parcel_name.ilike(like_pattern),
+                    GateEntry.po_number.ilike(like_pattern),
+                    GateEntry.bill_no.ilike(like_pattern),
+                    func.cast(
+                        GateEntry.id,
+                        db.String,
+                    ).ilike(like_pattern),
+                )
+            )
+
+        # ---------------------------------------------------------
+        # FETCH ALL FOR SUMMARY
+        # ---------------------------------------------------------
+
+        all_entries = query.order_by(GateEntry.created_at.desc()).all()
+
+        # ---------------------------------------------------------
+        # FILTER BY STAGE
+        # ---------------------------------------------------------
+
+        filtered_entries = []
+
+        for entry in all_entries:
+
+            current_stage = get_current_stage(entry)
+
+            if stage:
+
+                if current_stage != stage:
+                    continue
+
+            filtered_entries.append(entry)
+
+        total_count = len(filtered_entries)
+
+        total_pages = max(
+            (total_count + limit - 1) // limit,
+            1,
+        )
+
+        entries = filtered_entries[offset : offset + limit]
+
+        # ---------------------------------------------------------
+        # SUMMARY
+        # ---------------------------------------------------------
+
+        summary = {
+            "total_entries": len(all_entries),
+            "po_pending": 0,
+            "grn_pending": 0,
+            "qc_pending": 0,
+            "pb_pending": 0,
+            "closed": 0,
+            "sla_breached": 0,
+        }
+
+        # ---------------------------------------------------------
+        # SUMMARY COUNTS
+        # ---------------------------------------------------------
+
+        for entry in all_entries:
+
+            current_stage = get_current_stage(entry)
+
+            created_at = force_naive_datetime(entry.created_at)
+
+            po_added_at = force_naive_datetime(entry.po_number_added_at)
+
+            grn_done_at = force_naive_datetime(entry.grn_done_at)
+
+            pb_done_at = force_naive_datetime(entry.purchase_booking_done_at)
+
+            po_stage = calculate_duration(
+                created_at,
+                po_added_at,
+            )
+
+            grn_stage = calculate_duration(
+                po_added_at,
+                grn_done_at,
+            )
+
+            pb_stage = calculate_duration(
+                grn_done_at,
+                pb_done_at,
+            )
+
+            qc_stage = {"delayed": False}
+
+            if current_stage == "po_pending":
+                summary["po_pending"] += 1
+
+            elif current_stage == "grn_pending":
+                summary["grn_pending"] += 1
+
+            elif current_stage == "qc_pending":
+                summary["qc_pending"] += 1
+
+            elif current_stage == "pb_pending":
+                summary["pb_pending"] += 1
+
+            elif current_stage == "closed":
+                summary["closed"] += 1
+
+            sla_breached = (
+                po_stage["delayed"]
+                or grn_stage["delayed"]
+                or pb_stage["delayed"]
+                or qc_stage["delayed"]
+            )
+
+            if sla_breached:
+                summary["sla_breached"] += 1
+
+        # ---------------------------------------------------------
+        # ROWS
+        # ---------------------------------------------------------
+
+        rows = []
 
         for entry in entries:
-            invoice_data = entry.po_invoices[0] if entry.po_invoices else None
 
-            # 1. Standardize Entry In Time
-            entry_in_time = force_naive_datetime(entry.in_time)
+            created_at = force_naive_datetime(entry.created_at)
 
-            # 2. Gate to Document Upload
-            upload_time = 0
-            upload_dt = None
+            po_added_at = force_naive_datetime(entry.po_number_added_at)
 
-            if invoice_data:
-                upload_dt = force_naive_datetime(invoice_data.created_at)
-                upload_time = (upload_dt - entry_in_time).total_seconds()
-            elif entry.status != "closed":
-                upload_time = (now - entry_in_time).total_seconds()
+            grn_done_at = force_naive_datetime(entry.grn_done_at)
 
-            # 3. Document to GRN
-            grn_time = 0
-            if invoice_data and invoice_data.grn_date:
-                # Convert grn_date (date object) to datetime
-                grn_dt = datetime.combine(invoice_data.grn_date, datetime.min.time())
-                if upload_dt:
-                    grn_time = (grn_dt - upload_dt).total_seconds()
+            pb_done_at = force_naive_datetime(entry.purchase_booking_done_at)
 
-            # 4. GRN to Purchase Booking
-            booking_time = 0
-            if (
-                invoice_data
-                and invoice_data.purchase_booking_date
-                and invoice_data.grn_date
-            ):
-                book_dt = datetime.combine(
-                    invoice_data.purchase_booking_date, datetime.min.time()
-                )
-                grn_dt = datetime.combine(invoice_data.grn_date, datetime.min.time())
-                booking_time = (book_dt - grn_dt).total_seconds()
+            closed_at = force_naive_datetime(entry.closed_at)
 
-            result.append(
+            po_stage = calculate_duration(
+                created_at,
+                po_added_at,
+            )
+
+            grn_stage = calculate_duration(
+                po_added_at,
+                grn_done_at,
+            )
+
+            # QC
+
+            qc_start = None
+            qc_end = None
+
+            if entry.qc_batches:
+
+                starts = [q.start_time for q in entry.qc_batches if q.start_time]
+
+                ends = [q.end_time for q in entry.qc_batches if q.end_time]
+
+                qc_start = min(starts) if starts else None
+
+                qc_end = max(ends) if ends else None
+
+            qc_stage = calculate_duration(
+                qc_start,
+                qc_end,
+            )
+
+            pb_stage = calculate_duration(
+                grn_done_at,
+                pb_done_at,
+            )
+
+            total_cycle = calculate_duration(
+                created_at,
+                closed_at or pb_done_at or grn_done_at or po_added_at,
+            )
+
+            current_stage = get_current_stage(entry)
+
+            sla_breached = (
+                po_stage["delayed"]
+                or grn_stage["delayed"]
+                or qc_stage["delayed"]
+                or pb_stage["delayed"]
+            )
+
+            rows.append(
                 {
                     "id": entry.id,
                     "gate_entry_no": entry.gate_entry_no,
-                    "vendor": entry.vendor_name or entry.parcel_name,
+                    "vendor_name": entry.vendor_name,
+                    "parcel_name": entry.parcel_name,
                     "status": entry.status,
-                    "in_time": entry_in_time.isoformat(),
-                    "metrics": {
-                        "gate_to_upload": {
-                            "label": "Digitization",
-                            "seconds": max(0, upload_time),
-                            "formatted": helpers.format_seconds_to_hms(
-                                max(0, upload_time)
-                            ),
-                            "is_delayed": upload_time > (2 * 3600),
-                        },
-                        "upload_to_grn": {
-                            "label": "Warehouse/GRN",
-                            "seconds": max(0, grn_time),
-                            "formatted": helpers.format_seconds_to_hms(
-                                max(0, grn_time)
-                            ),
-                            "is_delayed": grn_time > (24 * 3600),
-                        },
-                        "grn_to_booking": {
-                            "label": "Accounts/Booking",
-                            "seconds": max(0, booking_time),
-                            "formatted": helpers.format_seconds_to_hms(
-                                max(0, booking_time)
-                            ),
-                            "is_delayed": booking_time > (48 * 3600),
-                        },
+                    "current_stage": current_stage,
+                    "created_at": (created_at.isoformat() if created_at else None),
+                    "sla_breached": sla_breached,
+                    "timeline": {
+                        "po": po_stage,
+                        "grn": grn_stage,
+                        "qc": qc_stage,
+                        "pb": pb_stage,
                     },
-                    "total_cycle_time": helpers.format_seconds_to_hms(
-                        max(0, upload_time + grn_time + booking_time)
-                    ),
+                    "total_cycle": total_cycle,
+                    "meta": {
+                        "po_number": entry.po_number,
+                        "grn_number": entry.grn_number,
+                        "purchase_booking_number": entry.purchase_booking_number,
+                        "is_grn_required": entry.is_grn_required,
+                        "is_qc_required": entry.is_qc_required,
+                        "qc_completed": entry.qc_completed,
+                    },
                 }
             )
 
-        return APIResponse.respond(result, 200)
+        response = {
+            "summary": summary,
+            "pagination": {
+                "page": page,
+                "limit": limit,
+                "total_count": total_count,
+                "total_pages": total_pages,
+            },
+            "rows": rows,
+        }
+
+        return APIResponse.respond(
+            response,
+            200,
+        )
+
     except Exception as e:
-        db.session.rollback()
+
         import traceback
 
-        print(traceback.format_exc())  # This will show you exactly which line failed
-        return {"message": "Internal Server Error", "error": str(e)}, 500
+        traceback.print_exc()
+
+        db.session.rollback()
+
+        return APIResponse.respond(
+            {
+                "message": "Internal Server Error",
+                "error": str(e),
+            },
+            500,
+        )
 
 
 @gate_entry_resource.route(

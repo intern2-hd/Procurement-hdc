@@ -410,4 +410,20 @@ public static submitTallyVoucher(payload: { ledger_id: number; voucher_no: strin
     });
 }
 
+public static getPreviouslyAddedBom(
+    productId: number
+): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/previous-approved-bom/${productId}`,
+        errors: {
+            400: "Invalid Product ID",
+            404: "BOM not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+
+
 }

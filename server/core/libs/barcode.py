@@ -80,7 +80,7 @@ def mm_to_points(mm_value):
 
 #         c.showPage()
 
-#  current demo lebel and all ...
+#  current demo lebel and all ... in live 
 
 def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
     """
@@ -103,7 +103,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         # MOVED UP: Changed -10 to -7 to use top space and shift everything up
         top_y = height - y_offset - 5.5
         c.drawString(x_offset, top_y, f"MRP-{mrp}")
-        c.drawRightString(width - x_offset, top_y, f"{sku}")
+        c.drawRightString(width - x_offset - 9, top_y, f"{sku}")
 
         # Barcode centered between margins (Wide Quiet Zone)
         barcode = code128.Code128(
@@ -279,7 +279,386 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 #         c.showPage()
 
 
+    
 
+#     from datetime import datetime
+
+#     now = datetime.now()
+#     month = now.strftime("%B").upper()
+#     year = now.year
+
+#     if len(month) > 3:
+#         month = month[:3]
+
+#     for _ in range(copies):
+
+#         # Top row
+#         c.setFont("Helvetica-Bold", 11)
+
+#         top_y = height - y_offset - 5.5
+
+#         c.drawString(x_offset, top_y, f"MRP-{mrp}")
+#         c.drawRightString(width - x_offset, top_y, f"{sku}")
+
+#         # Product info
+#         c.setFont("Helvetica-Bold", 7)
+
+#         y_moto = top_y - 15
+#         c.drawString(x_offset, y_moto, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
+
+#         y_man = y_moto - 7
+#         c.drawString(x_offset, y_man, "Mfd and Mktd by: Hairdrama Co India Pvt. Ltd")
+
+#         y_care = y_man - 7
+#         c.drawString(x_offset, y_care, "Customer care Executive: +91 7228956411")
+
+#         # NEW LINE ADDED
+#         y_size = y_care - 7
+#         c.drawString(x_offset, y_size, "Size- Onesize, Qty- 1 PC")
+
+#         y_date = y_size - 7
+#         c.drawString(
+#             x_offset,
+#             y_date,
+#             f"PMY: {month} {year} COUNTRY OF ORIGIN: INDIA"
+#         )
+
+#         # Category bold
+#         c.setFont("Helvetica-Bold", 8)
+
+#         y_category = y_date - 10
+#         c.drawString(x_offset, y_category, f"Category:- {category}")
+
+#         c.showPage()
+
+
+# Only Barcode Label - Myntra
+# def draw_general_label(
+#     c,
+#     width,
+#     height,
+#     mrp,
+#     sku,
+#     barcode_data,
+#     category,
+#     copies=1,
+#     x_offset=4,
+#     y_offset=4
+# ):
+#     """
+#     Draws wider barcode while keeping it inside label.
+#     """
+
+#     for _ in range(copies):
+
+#         # Increased barcode width
+#         barcode = code128.Code128(
+#             barcode_data,
+#             barHeight=height * 0.18,
+#             barWidth=1.1   # Increased width
+#         )
+
+#         # Available printable width
+#         available_width = width - (x_offset * 2)
+
+#         # Auto-fit if too large
+#         if barcode.width > available_width:
+#             scale_factor = available_width / barcode.width
+#         else:
+#             scale_factor = 1
+
+#         # Final scaled width
+#         barcode_width_scaled = barcode.width * scale_factor
+
+#         # Center barcode
+#         x = (width - barcode_width_scaled) / 2
+
+#         # Vertical position
+#         y = height - y_offset - 42
+
+#         # Draw barcode
+#         c.saveState()
+#         c.translate(x, y)
+#         c.scale(scale_factor, 1)
+#         barcode.drawOn(c, 0, 0)
+#         c.restoreState()
+
+#         # Barcode number
+#         text_y = y - 8
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, text_y, barcode_data)
+
+#         # SKU name
+#         sku_y = text_y - 10
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, sku_y, f"SKU: {sku}")
+
+#         c.showPage()
+
+# here myntra manali ma'am clp-0356  label 
+
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category,
+#                        myntra_style_id="",
+#                        copies=1,
+#                        x_offset=6,
+#                        y_offset=4):
+
+    
+
+#     now = datetime.now()
+#     month = now.strftime("%b").upper()
+#     year = now.year
+
+#     for _ in range(copies):
+
+#         # =====================================================
+#         # BIG BARCODE AT TOP
+#         # =====================================================
+
+#         barcode = code128.Code128(
+#             barcode_data,
+#             barHeight=height * 0.90,   # taller barcode
+#             barWidth=1.0                # wider barcode
+#         )
+
+#         available_width = width - (x_offset * 2)
+
+#         if barcode.width > available_width:
+#             scale_factor = available_width / barcode.width
+#         else:
+#             scale_factor = 1
+
+#         barcode_width_scaled = (
+#             barcode.width * scale_factor
+#         )
+
+#         bc_x = (
+#             width - barcode_width_scaled
+#         ) / 2
+
+#         # VERY TOP POSITION
+#         bc_y = height - y_offset - 18
+
+#         c.saveState()
+
+#         c.translate(bc_x, bc_y)
+
+#         c.scale(scale_factor, 1)
+
+#         barcode.drawOn(c, 0, 0)
+
+#         c.restoreState()
+
+#         # =====================================================
+#         # BARCODE NUMBER
+#         # =====================================================
+
+#         c.setFont("Helvetica-Bold", 7)
+
+#         bc_text_y = bc_y - 6
+
+#         c.drawCentredString(
+#             width / 2,
+#             bc_text_y,
+#             barcode_data
+#         )
+
+#         # =====================================================
+#         # MRP + INCLUSIVE + SKU
+#         # BELOW BARCODE
+#         # =====================================================
+
+#         info_y = bc_text_y - 8
+
+#         c.setFont("Helvetica-Bold", 9)
+
+#         c.drawString(
+#             x_offset,
+#             info_y,
+#             f"MRP: Rs. {mrp}/-"
+#         )
+
+#         c.setFont("Helvetica", 6.5)
+
+#         c.drawCentredString(
+#             width / 2,
+#             info_y,
+#             "(Incl. of all taxes)"
+#         )
+
+#         c.setFont("Helvetica-Bold", 8.5)
+
+#         c.drawRightString(
+#             width - x_offset,
+#             info_y,
+#             f"{sku}"
+#         )
+
+#         # =====================================================
+#         # CONTENT
+#         # =====================================================
+
+#         y_line = info_y - 8
+
+#         c.setFont("Helvetica-Bold", 6.2)
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "HANDCRAFTED PREMIUM HAIR ACCESSORIES"
+#         )
+
+#         y_line -= 5.2
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD."
+#         )
+
+#         c.setFont("Helvetica", 5)
+
+#         y_line -= 4.8
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "10th Floor, Kataria Arcade, Makarba, Ahmedabad, GJ 380051"
+#         )
+
+#         y_line -= 4.8
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Web: hairdramacompany.com | Ph: +91 7228956411"
+#         )
+
+#         y_line -= 4.8
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Mail: contact@hairdramacompany.com"
+#         )
+
+#         # =====================================================
+#         # SIZE / QTY
+#         # =====================================================
+
+#         y_line -= 5
+
+#         c.setFont("Helvetica-Bold", 5.8)
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             "Size-OneSize Qty-1 PC"
+#         )
+
+#         # =====================================================
+#         # STYLE ID
+#         # =====================================================
+
+#         y_line -= 5
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             f"STYLE ID: {myntra_style_id}"
+#         )
+
+#         # =====================================================
+#         # FOOTER
+#         # =====================================================
+
+#         y_line -= 6
+
+#         c.setFont("Helvetica-Bold", 6)
+
+#         c.drawString(
+#             x_offset,
+#             y_line,
+#             f"Category: {category}"
+#         )
+
+#         c.setFont("Helvetica", 5.5)
+
+#         c.drawRightString(
+#             width - x_offset,
+#             y_line,
+#             f"PMY: {month} {year} | ORIGIN: INDIA"
+#         )
+
+#         c.showPage()
+
+
+# Only Barcode Label - Myntra
+# def draw_general_label(
+#     c,
+#     width,
+#     height,
+#     mrp,
+#     sku,
+#     barcode_data,
+#     category,
+#     copies=1,
+#     x_offset=4,
+#     y_offset=4
+# ):
+#     """
+#     Draws wider barcode while keeping it inside label.
+#     """
+
+#     for _ in range(copies):
+
+#         # Increased barcode width
+#         barcode = code128.Code128(
+#             barcode_data,
+#             barHeight=height * 0.18,
+#             barWidth=1.1   # Increased width
+#         )
+
+#         # Available printable width
+#         available_width = width - (x_offset * 2)
+
+#         # Auto-fit if too large
+#         if barcode.width > available_width:
+#             scale_factor = available_width / barcode.width
+#         else:
+#             scale_factor = 1
+
+#         # Final scaled width
+#         barcode_width_scaled = barcode.width * scale_factor
+
+#         # Center barcode
+#         x = (width - barcode_width_scaled) / 2
+
+#         # Vertical position
+#         y = height - y_offset - 42
+
+#         # Draw barcode
+#         c.saveState()
+#         c.translate(x, y)
+#         c.scale(scale_factor, 1)
+#         barcode.drawOn(c, 0, 0)
+#         c.restoreState()
+
+#         # Barcode number
+#         text_y = y - 8
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, text_y, barcode_data)
+
+#         # SKU name
+#         sku_y = text_y - 10
+
+#         c.setFont("Helvetica-Bold", 8)
+#         c.drawCentredString(width / 2, sku_y, f"SKU: {sku}")
+
+#         c.showPage()
 
 
 def draw_Demo_label(c, width, height, copies=1, x_offset=6, y_offset=4):
@@ -524,3 +903,291 @@ def delete_file_later(file_path):
         os.remove(file_path)
     else:
         print(f"File {file_path} not found for deletion.")
+
+
+def draw_swiggy_final_label(
+    c,
+    width,
+    height,
+    sku,
+    swiggy_item_code,
+    invoice_number,
+    qty,
+    barcode_data,
+    po_number,
+    month_year,
+    copies=1,
+    x_offset=10,
+    y_offset=10,
+):
+
+    from datetime import datetime
+    from reportlab.graphics.barcode import code128
+
+    for _ in range(int(copies)):
+
+        left_x = x_offset
+        colon_x = 118
+        value_x = 140
+
+        y = height - 26
+
+        # =====================================================
+        # SKU
+        # =====================================================
+
+        c.setFont("Helvetica-Bold", 18)
+
+        c.drawString(left_x, y, "SKU")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(sku))
+
+        # =====================================================
+        # SKU CODE
+        # =====================================================
+
+        y -= 26
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y, "SKU Code")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(swiggy_item_code))
+
+        # =====================================================
+        # INVOICE
+        # =====================================================
+
+        y -= 24
+
+        c.drawString(left_x, y, "Invoice No")
+        c.drawString(colon_x, y, ":")
+
+        invoice_text = (
+            str(invoice_number)
+            if invoice_number
+            else "<Empty>"
+        )
+
+        c.drawString(value_x, y, invoice_text)
+
+        # =====================================================
+        # QTY
+        # =====================================================
+
+        y -= 24
+
+        c.drawString(left_x, y, "QTY")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(qty))
+
+        # =====================================================
+        # EAN LABEL
+        # =====================================================
+
+        y -= 34
+
+        c.drawString(left_x, y + 10, "EAN barcode")
+        c.drawString(colon_x, y + 10, ":")
+
+        # =====================================================
+        # BARCODE
+        # =====================================================
+
+        barcode_value = clean_barcode(barcode_data)
+
+        barcode = code128.Code128(
+            barcode_value,
+            barHeight=28,
+            barWidth=0.82,
+        )
+
+        barcode_x = value_x
+        barcode_y = y
+
+        barcode.drawOn(
+            c,
+            barcode_x,
+            barcode_y,
+        )
+
+        # Barcode number
+
+        c.setFont("Helvetica", 10)
+
+        c.drawCentredString(
+            barcode_x + (barcode.width / 2),
+            barcode_y - 10,
+            barcode_value,
+        )
+
+        # =====================================================
+        # PO NUMBER
+        # =====================================================
+
+        y = barcode_y - 38
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y, "PO number")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(po_number))
+
+        # =====================================================
+        # MONTH YEAR
+        # =====================================================
+
+        y -= 36
+
+        c.setFont("Helvetica-Bold", 11)
+
+        month_text = (
+            month_year
+            if month_year
+            else datetime.now().strftime("%b %Y").upper()
+        )
+
+        c.drawString(
+            left_x,
+            y,
+            f"MONTH & YEAR OF MANUFACTURE: {month_text}",
+        )
+
+        # =====================================================
+        # MARKETED BY
+        # =====================================================
+
+        y -= 32
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(    left_x,    y,    "MARKETED BY:",)
+        marketed_by = "HAIRDRAMACO INDIA PVT. LTD."
+        marketed_x = 110
+        font_size = 11
+        c.setFont(    "Helvetica-Bold",    font_size,)
+        c.drawString(    marketed_x,    y,    marketed_by,)
+        
+
+        # =====================================================
+        # ADDRESS 1
+        # =====================================================
+
+        y -= 18
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "1001-1002, 10th floor, Kataria Arcade,",
+        )
+
+        y -= 14
+
+        c.drawString(
+            left_x,
+            y,
+            "Makarba, Ahmedabad, Gujarat India-380051",
+        )
+
+        # =====================================================
+        # MANUFACTURED BY
+        # =====================================================
+
+        y -= 20
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "Manufactured by :",
+        )
+
+        y -= 15
+
+        c.setFont("Helvetica-Bold", 11)
+
+        c.drawString(
+            left_x,
+            y,
+            "KAPCO INTERNATIONAL LTD.",
+        )
+
+        
+
+        # =====================================================
+        # ADDRESS 2
+        # =====================================================
+
+        y -= 16
+
+        c.drawString(
+            left_x,
+            y,
+            "Plot no:10-11, sector 3, Parwanoo,",
+        )
+
+        y -= 14
+
+        c.drawString(
+            left_x,
+            y,
+            "Dist. Solan, Himachal Pradesh, India-173220",
+        )
+        
+
+        y -= 22
+
+        c.setFont("Helvetica-Bold", 10)
+
+        c.drawString(
+         left_x,
+         y,
+         "CONSUMER CARE:",
+)
+
+        
+
+        # =====================================================
+        # PHONE
+        # =====================================================
+
+        y -= 18
+
+        c.drawString(
+            left_x,
+            y,
+            "PH: 7228956411",
+        )
+
+        # =====================================================
+        # EMAIL
+        # =====================================================
+
+        y -= 20
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "E-mail: contact@hairdramacompany.com",
+        )
+
+        # =====================================================
+        # COUNTRY
+        # =====================================================
+
+        y -= 18
+
+        c.drawString(
+            left_x,
+            y,
+            "Country of origin: INDIA",
+        )
+
+        # =====================================================
+        # END PAGE
+        # =====================================================
+
+        c.showPage()

@@ -179,7 +179,7 @@ def approve_list(user_id, user_role, id):
         recipients = [
             "pankaj.kumar@hairdramacompany.com",
             "abhishek.chavda@hairdramacompany.com",
-            "bhavin.solanki@resolutecorp.in",
+            "bhavin.solanki@hairdramacompany.com",
         ]
         # recipients = ["shiva@hairdramacompany.com"]
 

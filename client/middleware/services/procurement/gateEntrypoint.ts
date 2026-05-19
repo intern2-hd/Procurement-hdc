@@ -201,22 +201,37 @@ export class GateEntryPointService {
       },
     });
   }
+/**
+ * Fetch dashboard overview data
+ * Includes:
+ * - summary cards
+ * - parcel table
+ * - SLA breach data
+ * - stage timings
+ */
 
-  /**
-   * Fetches SLA performance data for gate entries, including
-   * digitization, GRN, and Purchase Booking timestamps.
-   * @returns CancelablePromise<any>
-   */
-  public static getGateEntrySlaReport(): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/procurement/gate-entry/admin/gate-entry-sla",
-      errors: {
-        403: "Forbidden",
-        500: "Internal Server Error",
-      },
-    });
-  }
+public static getDashboardOverview(
+  startDate?: string,
+  endDate?: string,
+  breachedOnly?: boolean
+): CancelablePromise<any> {
+
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/procurement/gate-entry/admin/dashboard/overview",
+
+    query: {
+      start_date: startDate,
+      end_date: endDate,
+      breached_only: breachedOnly,
+    },
+
+    errors: {
+      403: "Forbidden",
+      500: "Internal Server Error",
+    },
+  });
+}
   public static getPoSkusForQc(poNumber: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",

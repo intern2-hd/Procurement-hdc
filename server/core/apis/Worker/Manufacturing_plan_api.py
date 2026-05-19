@@ -34,6 +34,7 @@ from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchM
 from core.models.Worker.ProductionTask import ProductionTask
 from core.models.product.BOMMaterial import BOMMaterial
 import math # Make sure this is at the top of your file
+from core.models.product.bombing import ProductBombing
 
 Manufacturing_Plan_Routes = Blueprint("ManufacturingPlanRoutes", __name__)
 
@@ -175,67 +176,195 @@ def list_open_plans(user_id, user_role):
         return APIResponse.respond({"error": str(e)}, 500)
 
 
-@Manufacturing_Plan_Routes.route("/get-plan-details", methods=["GET"], strict_slashes=False)
+@Manufacturing_Plan_Routes.route(
+    "/get-plan-details",
+    methods=["GET"],
+    strict_slashes=False,
+)
 @check_jwt
 @role_required([1, 2, 7, 4, 3])
 def get_plan_details(user_id, user_role):
+
     plan_id = request.args.get("id")
+
     if not plan_id:
-        return APIResponse.respond({"error": "Plan ID is required"}, 400)
+        return APIResponse.respond(
+            {"error": "Plan ID is required"},
+            400
+        )
 
     try:
-        plan = db.session.get(ManufacturingPlan, plan_id)
+
+        # ✅ FETCH PLAN
+        plan = db.session.get(
+            ManufacturingPlan,
+            plan_id
+        )
+
         if not plan:
-            return APIResponse.respond({"error": "Plan not found"}, 404)
+            return APIResponse.respond(
+                {"error": "Plan not found"},
+                404
+            )
+
+        # =====================================================
+        # ✅ GET ALL SKU IDS
+        # =====================================================
+
+        sku_ids = [
+            item.sku_id
+            for item in plan.items
+        ]
+
+        # =====================================================
+        # ✅ PREFETCH MFG LINKS
+        # =====================================================
+
+        mfg_links = db.session.query(
+            ManufacturingTicketLink
+        ).filter(
+            ManufacturingTicketLink.plan_id == plan.id,
+            ManufacturingTicketLink.sku_id.in_(sku_ids)
+        ).all()
+
+        # MAP BY SKU ID
+        mfg_link_map = {
+            link.sku_id: link
+            for link in mfg_links
+        }
+
+        # =====================================================
+        # ✅ PREFETCH BATCHED QTY
+        # =====================================================
+
+        batched_rows = (
+            db.session.query(
+                DispatchManifest.product_id,
+
+                db.func.coalesce(
+                    db.func.sum(
+                        DispatchManifest.planned_qty
+                    ),
+                    0
+                ).label("already_batched")
+            )
+            .join(ProductionDispatch)
+            .filter(
+                ProductionDispatch.plan_id == plan.id,
+                DispatchManifest.product_id.in_(sku_ids)
+            )
+            .group_by(
+                DispatchManifest.product_id
+            )
+            .all()
+        )
+
+        # MAP BY SKU ID
+        batched_map = {
+            row.product_id: float(row.already_batched)
+            for row in batched_rows
+        }
+
+        # =====================================================
+        # ✅ BUILD RESPONSE
+        # =====================================================
 
         items_data = []
+
         for item in plan.items:
-            # 1. Fetch the Magic Link ID for this Plan and SKU
-            # This is the ID you will send to the ProductionTask table
-            mfg_link = db.session.query(ManufacturingTicketLink).filter(
-                ManufacturingTicketLink.plan_id == plan.id,
-                ManufacturingTicketLink.sku_id == item.sku_id
-            ).first()
 
-            # 2. SUM of quantities already assigned
-            already_batched = db.session.query(
-                db.func.sum(DispatchManifest.planned_qty)
-            ).join(ProductionDispatch).filter(
-                ProductionDispatch.plan_id == plan.id,
-                DispatchManifest.product_id == item.sku_id
-            ).scalar() or 0.0
+            mfg_link = mfg_link_map.get(
+                item.sku_id
+            )
 
-            remaining_to_batch = max(0, item.batch_adjusted_qty - already_batched)
-            
+            already_batched = batched_map.get(
+                item.sku_id,
+                0.0
+            )
+
+            remaining_to_batch = max(
+                0,
+                item.batch_adjusted_qty - already_batched
+            )
+
             items_data.append({
+
                 "id": item.id,
-                "mfg_link_id": mfg_link.id if mfg_link else None, # 👈 Crucial for Task Allocation
+
+                "mfg_link_id":
+                    mfg_link.id
+                    if mfg_link else None,
+
                 "sku_id": item.sku_id,
-                "sku_code": item.product.sku,
-                "image_url": item.product.image_url,
-                "product_name": item.product.name,
-                "raw_qty": item.raw_qty_requested,
-                "adjusted_qty": item.batch_adjusted_qty, 
-                "already_batched": already_batched,      
-                "remaining_qty": remaining_to_batch,     
-                "is_fully_assigned": remaining_to_batch <= 0,
-                "is_active_daily": already_batched > 0,
-                "min_batch": item.product.min_batch_qty,
-                "remark": item.remark
+
+                "sku_code":
+                    item.product.sku,
+
+                "image_url":
+                    item.product.image_url,
+
+                "product_name":
+                    item.product.name,
+
+                "raw_qty":
+                    item.raw_qty_requested,
+
+                "adjusted_qty":
+                    item.batch_adjusted_qty,
+
+                "already_batched":
+                    already_batched,
+
+                "remaining_qty":
+                    remaining_to_batch,
+
+                "is_fully_assigned":
+                    remaining_to_batch <= 0,
+
+                "is_active_daily":
+                    already_batched > 0,
+
+                "min_batch":
+                    item.product.min_batch_qty,
+
+                "remark":
+                    item.remark,
+
+                # ✅ PRODUCTION STATUS
+                "completed_qty":
+                    mfg_link.completed_qty
+                    if mfg_link else 0,
+
+                "is_production_complete":
+                    mfg_link.is_production_complete
+                    if mfg_link else False,
             })
 
         return APIResponse.respond({
+
             "id": plan.id,
+
             "plan_name": plan.plan_name,
-            "created_at": plan.created_at.strftime("%d-%m-%Y"),
+
+            "created_at":
+                plan.created_at.strftime("%d-%m-%Y"),
+
             "month": plan.plan_month,
+
             "year": plan.plan_year,
+
             "status": plan.status,
+
             "items": items_data
+
         }, 200)
 
     except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=str(e))
+
+        return HDCoError.server_error(
+            rollback_db=False,
+            error=str(e)
+        )
 
 
 
@@ -1107,7 +1236,12 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 "is_qc_complete": link.is_qc_complete,
                 "is_vinculum_updated": link.is_vinculum_updated,
                 "issued_qty": link.issued_qty,
-                "completed_qty": link.completed_qty
+                "completed_qty": link.completed_qty,
+
+                # main Product part
+                "is_Bom_Apporved_Procure": product.is_bom_approved,
+                "is_Bom_Apporved_tally": product.is_bom_updated_tally,
+
             })
 
         return APIResponse.respond(result, 200)
@@ -1389,7 +1523,13 @@ class BOMApprovalService:
             # --- PART B: UPDATE BATCH BIFURCATION (Physical Reality) ---
             # Here we link the specific scanned lines to their parents
             for item in direct_materials:
-                line = db.session.get(MaterialIssueLine, item['line_id'])
+                line_id = item.get('line_id')
+
+                if not line_id or isinstance(line_id, str):
+                   continue
+
+                line = db.session.get(MaterialIssueLine, line_id)
+                
                 if line:
                     line.parent_id = link.sku_id
                     # At this stage, Actual Consumption = Issued Qty 
@@ -1606,3 +1746,51 @@ def submit_tally_voucher(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(error=str(e))    
+
+
+
+
+
+@Manufacturing_Plan_Routes.route(
+    "/previous-approved-bom/<int:product_id>",
+    methods=["GET"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_previous_approved_bom(user_id, user_role, product_id):
+    try:
+
+        bom_rows = ProductBombing.query.filter_by(
+            product_id=product_id
+        ).all()
+
+        response = []
+
+        print(f"DEBUG: Found {len(bom_rows)} BOM entries for product_id {product_id}") # Debug log to verify DB query results
+
+        for row in bom_rows:
+
+            # 🔥 Find actual product using SKU
+            component = Product.query.filter_by(
+                sku=row.sku
+            ).first()
+
+            response.append({
+                "id": row.id,
+                "component_id": component.id if component else None,
+                "sku": row.sku,
+                "qty_per_piece": row.quantity,
+                "uom": row.unit_of_measure,
+                "image_url": (
+                    component.image_url
+                    if component
+                    else row.image_url
+                )
+            })
+
+        return APIResponse.respond(response, 200)
+
+    except Exception as e:
+        return APIResponse.respond({
+            "error": str(e)
+        }, 500)

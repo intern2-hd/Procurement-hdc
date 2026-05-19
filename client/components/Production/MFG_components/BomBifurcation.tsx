@@ -34,38 +34,114 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
   const [isSearching, setIsSearching] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // new previously bom 
+const [previousBom, setPreviousBom] = useState<any[]>([]);
+const [isLoadingPreviousBom, setIsLoadingPreviousBom] = useState(false);
+
+const [manualSkuSearch, setManualSkuSearch] = useState("");
+const [manualSkuResults, setManualSkuResults] = useState<any[]>([]);
+const [manualQty, setManualQty] = useState<Record<number, number>>({});
+const [isManualSearching, setIsManualSearching] = useState(false);
+
   // --- 2. INITIALIZATION & RECONCILIATION ---
   useEffect(() => {
-    if (mainSku.is_approved) {
-      // STATE A: BOM IS APPROVED
-      // Map Level 2 WIPs from template
-      const wipNodes = bomTemplate.filter(item => item.level === 2).map(wip => ({
-        ...wip,
-        children: scannedPool.filter(s => s.parent_id === wip.component_id)
-      }));
 
-      // Map Level 1 Direct Materials from template
-      const direct = scannedPool.filter(
-  s => s.parent_id === mainSku.id && templateIds.has(s.component_id)
-);
+  if (mainSku.is_approved) {
 
-      // Remaining items that Prahlad scanned but aren't in the official BOM
-      const templateIds = new Set(bomTemplate.map(t => t.component_id));
-     const extras = scannedPool.filter(
-  s => s.parent_id === mainSku.id && !templateIds.has(s.component_id)
-);
+    // Create template lookup
+    const templateMap = new Map(
+      bomTemplate.map(t => [t.component_id, t])
+    );
 
-      setHierarchy(wipNodes);
-      setDirectMaterials(direct);
-      setUnallocated(extras);
-    } else {
-      // STATE B: BOM NOT APPROVED
-      // Everything starts in Prahlad's pool
-      setHierarchy(bomTemplate.filter(item => item.level === 2).map(w => ({ ...w, children: [] })));
-      setUnallocated(scannedPool);
-      setDirectMaterials([]);
-    }
-  }, [scannedPool, bomTemplate, mainSku.id, mainSku.is_approved]);
+    // -------------------------
+    // LEVEL 2 WIP NODES
+    // -------------------------
+    const wipNodes = bomTemplate
+      .filter(item => item.level === 2)
+      .map(wip => {
+
+        // map children from scanned pool
+        const children = scannedPool
+          .filter(s => s.parent_id === wip.component_id)
+          .map(scan => {
+
+            const templateChild =
+              wip.children?.find(
+                (c: any) => c.component_id === scan.component_id
+              );
+
+            return {
+              ...scan,
+
+              // 🔥 IMPORTANT
+              qty_per_piece:
+                templateChild?.qty_per_piece || 0
+            };
+          });
+
+        return {
+          ...wip,
+          children
+        };
+      });
+
+    // -------------------------
+    // DIRECT MATERIALS
+    // -------------------------
+    const direct = scannedPool
+      .filter(
+        s =>
+          s.parent_id === mainSku.id &&
+          templateMap.has(s.component_id)
+      )
+      .map(scan => {
+
+        const templateItem =
+          templateMap.get(scan.component_id);
+
+        return {
+          ...scan,
+
+          // 🔥 IMPORTANT
+          qty_per_piece:
+            templateItem?.qty_per_piece || 0
+        };
+      });
+
+    // -------------------------
+    // EXTRAS
+    // -------------------------
+    const extras = scannedPool.filter(
+      s =>
+        s.parent_id === mainSku.id &&
+        !templateMap.has(s.component_id)
+    );
+
+    setHierarchy(wipNodes);
+    setDirectMaterials(direct);
+    setUnallocated(extras);
+
+  } else {
+
+    setHierarchy(
+      bomTemplate
+        .filter(item => item.level === 2)
+        .map(w => ({
+          ...w,
+          children: []
+        }))
+    );
+
+    setUnallocated(scannedPool);
+    setDirectMaterials([]);
+  }
+
+}, [
+  scannedPool,
+  bomTemplate,
+  mainSku.id,
+  mainSku.is_approved
+]);
 
   // --- 3. SEARCH LOGIC ---
   useEffect(() => {
@@ -93,6 +169,114 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
     const debounceId = setTimeout(searchSubAssemblies, 400);
     return () => clearTimeout(debounceId);
   }, [searchQuery, mainSku.id]);
+
+  
+
+  // Bom api //
+  useEffect(() => {
+  const loadPreviousBom = async () => {
+
+    console.log("Loading previous BOM for mainSku:", mainSku);
+
+    if (!mainSku?.id ) return;
+
+    setIsLoadingPreviousBom(true);
+
+    try {
+      const response =
+        await ManufacturingPlanService.getPreviouslyAddedBom(
+          mainSku.id
+        );
+
+        console.log("Previous BOM Response:", response);
+
+      setPreviousBom(response || []);
+
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsLoadingPreviousBom(false);
+    }
+  };
+
+  loadPreviousBom();
+
+}, [mainSku.id, mainSku.is_approved]);
+
+
+//  Manual search for skus to add to bom
+
+useEffect(() => {
+
+  const searchSkus = async () => {
+
+    if (manualSkuSearch.trim().length < 2) {
+      setManualSkuResults([]);
+      return;
+    }
+
+    setIsManualSearching(true);
+
+    try {
+
+  const response = await ProductsService.getAllProducts({
+    search: manualSkuSearch
+  });
+
+  const filtered = response.filter((p: any) =>
+    p.id !== mainSku.id &&
+    (
+      p.sku?.toLowerCase().includes(manualSkuSearch.toLowerCase()) ||
+      p.name?.toLowerCase().includes(manualSkuSearch.toLowerCase())
+    )
+  );
+
+  setManualSkuResults(filtered);
+
+} catch (err) {
+  console.error(err);
+
+} finally {
+  setIsManualSearching(false);
+}
+  };
+
+  const debounce = setTimeout(searchSkus, 400);
+
+  return () => clearTimeout(debounce);
+
+}, [manualSkuSearch, mainSku.id]);
+
+
+const handleManualSkuAdd = (product: any) => {
+
+  const qty = manualQty[product.id];
+
+  if (!qty || qty <= 0) {
+    toast.error("Enter valid quantity");
+    return;
+  }
+
+  const newItem = {
+    line_id: `manual_${Date.now()}`,
+    component_id: product.id,
+    sku: product.sku,
+    image_url: product.image_url,
+    scanned_qty: qty,
+    actual_consumption: qty,
+    per_piece_consumption: qty,
+    uom: product.unit_of_measure,
+    parent_id: null,
+    is_manual: true
+  };
+
+  setUnallocated(prev => [...prev, newItem]);
+
+  setManualSkuSearch("");
+  setManualSkuResults([]);
+
+  toast.success("SKU added to scanned pool");
+};
 
   // --- 4. BIFURCATION ACTIONS ---
   const handleAllocate = (item: any, targetId: number) => {
@@ -133,7 +317,11 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
         direct_materials: directMaterials.map(item => ({
           line_id: item.line_id,
           component_id: item.component_id,
-          qty_per_piece: (item.actual_consumption || item.scanned_qty) / (mainSku.batch_planned_qty || 1),
+          qty_per_piece:
+item.qty_per_piece ??
+item.actual_consumption ??
+item.per_piece_consumption ??
+0,
           uom: item.uom
         })),
         hierarchy: hierarchy.map(wip => ({
@@ -144,7 +332,11 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
           children: (wip.children || []).map((child: any) => ({
             line_id: child.line_id,
             component_id: child.component_id,
-            qty_per_piece: (child.actual_consumption || child.scanned_qty) / (mainSku.batch_planned_qty || 1),
+            qty_per_piece:
+child.qty_per_piece ??
+child.actual_consumption ??
+child.per_piece_consumption ??
+0,
             uom: child.uom
           }))
         }))
@@ -234,6 +426,145 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
             <h3 className="text-[12px] font-black text-indigo-400 uppercase tracking-[0.2em]">Scanned Pool (Extras)</h3>
             <Badge className="bg-indigo-600 text-white border-none">{unallocated.length} Items</Badge>
           </div>
+
+          {/* MANUAL SKU ADD */}
+<div className="mb-6 space-y-3">
+
+  <div className="relative">
+    <Input
+      value={manualSkuSearch}
+      onChange={(e) => setManualSkuSearch(e.target.value)}
+      placeholder="Search SKU manually..."
+      className="bg-slate-900 border-slate-700 text-white"
+    />
+
+    {isManualSearching && (
+      <Loader2
+        size={16}
+        className="animate-spin absolute right-3 top-3 text-indigo-400"
+      />
+    )}
+  </div>
+
+  {manualSkuResults.length > 0 && (
+    <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden max-h-64 overflow-y-auto">
+
+      {manualSkuResults.map((res) => (
+        <div
+          key={res.id}
+          className="p-3 border-b border-slate-800 flex items-center gap-3"
+        >
+
+          <img
+            src={res.image_url || undefined}
+            className="h-10 w-10 rounded-lg object-cover border border-slate-700"
+          />
+
+          <div className="flex-1">
+            <p className="text-white text-sm font-black uppercase">
+              {res.sku}
+            </p>
+          </div>
+
+          <Input
+            type="number"
+            placeholder="Qty"
+            className="w-20 h-9 bg-black border-slate-700 text-white"
+            value={manualQty[res.id] || ""}
+            onChange={(e) =>
+              setManualQty(prev => ({
+                ...prev,
+                [res.id]: Number(e.target.value)
+              }))
+            }
+          />
+
+          <Button
+            size="sm"
+            onClick={() => handleManualSkuAdd(res)}
+          >
+            Add
+          </Button>
+        </div>
+      ))}
+
+    </div>
+  )}
+
+</div>
+
+{/* PREVIOUS BOM REFERENCE */}
+<div className="mb-6">
+
+  <div className="flex justify-between items-center mb-3">
+    <h4 className="text-[10px] font-black text-amber-400 uppercase tracking-widest">
+      Previous Approved BOM
+    </h4>
+
+    {isLoadingPreviousBom && (
+      <Loader2 size={14} className="animate-spin text-amber-400" />
+    )}
+  </div>
+
+  <div className="space-y-2 max-h-56 overflow-y-auto">
+
+    {previousBom.map((item) => (
+
+      <div
+        key={item.component_id}
+        className="p-3 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between"
+      >
+
+        <div className="flex items-center gap-3">
+
+          <img
+            src={item.image_url || undefined}
+            className="h-10 w-10 rounded-xl border border-slate-700"
+          />
+
+          <div>
+            <p className="text-white text-sm font-black uppercase">
+              {item.sku}
+            </p>
+
+            <p className="text-[10px] text-slate-400">
+              {item.qty_per_piece} {item.uom}
+            </p>
+          </div>
+
+        </div>
+
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+
+            const newItem = {
+              line_id: `prev_${Date.now()}`,
+              component_id: item.component_id,
+              sku: item.sku,
+              image_url: item.image_url,
+              scanned_qty: item.qty_per_piece,
+              actual_consumption: item.qty_per_piece,
+              per_piece_consumption: item.qty_per_piece,
+              uom: item.uom,
+              parent_id: null,
+              is_manual: true
+            };
+
+            setUnallocated(prev => [...prev, newItem]);
+
+            toast.success(`${item.sku} added`);
+          }}
+        >
+          Add
+        </Button>
+
+      </div>
+    ))}
+
+  </div>
+</div>
           
           <div className="flex-1 overflow-y-auto space-y-4 pr-2 custom-scrollbar">
             {unallocated.map((item) => (
@@ -323,7 +654,7 @@ export default function BomBifurcation({ ticketLinkId, mainSku, scannedPool, bom
                     <div className="flex items-center gap-4">
                         <div className="flex items-center gap-2 bg-white px-3 py-1 rounded-full border border-slate-200">
                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">Usage:</span>
-                           <input type="number" className="w-12 text-[12px] font-black text-emerald-600 outline-none" value={node.qty_per_piece
+                           <input type="number" className="w-12 text-[12px] font-black text-emerald-600 outline-none" value={node.qty_per_unit
 } onChange={(e) => {
                                const val = e.target.value;
                                setHierarchy(prev => prev.map(h => h.component_id === node.component_id ? {...h, qty_per_unit: parseFloat(val) || 0} : h));
@@ -369,11 +700,17 @@ function StructureRow({ item, isLocked, onRemove, onEdit }: { item: any, isLocke
                 <div className="flex items-center bg-slate-50 rounded-xl px-3 py-1 border focus-within:border-indigo-400 transition-all">
                     <Edit3 size={12} className="text-slate-300 mr-2" />
                     <input 
-                      type="number" 
-                      className="w-16 bg-transparent h-8 text-[13px] font-black text-slate-700 outline-none" 
-                      value={item.actual_consumption ?? item.scanned_qty} 
-                      onChange={(e) => onEdit(e.target.value)} 
-                    />
+  type="number"
+  className="w-16 bg-transparent h-8 text-[13px] font-black text-slate-700 outline-none"
+
+  value={
+    isLocked
+      ? (item.qty_per_piece ?? item.qty_per_unit ?? 0)
+      : (item.actual_consumption ?? item.scanned_qty ?? 0)
+  }
+
+  onChange={(e) => onEdit(e.target.value)}
+/>
                     <span className="text-[9px] font-bold text-slate-400 uppercase ml-1">{item.uom || 'PCS'}</span>
                 </div>
                 <Button onClick={onRemove} variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-rose-500 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"><X size={16} /></Button>

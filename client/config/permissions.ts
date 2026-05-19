@@ -235,6 +235,11 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/mfg_dashboard_sku",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
+  {
+    name: "Unallocated Skus",
+    url: "/worker-task-master/Unallocated_Skus_list",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
 ];
 
 export const warehouseNavLinks: NavLink[] = [

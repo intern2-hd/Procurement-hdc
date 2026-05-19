@@ -172,12 +172,17 @@ def task_creation(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
 def get_my_tasks(user_id, user_role):
     try:
-        now = datetime.now() 
+
+        now = datetime.now()
+
         tasks = (
             db.session.query(ProductionTask)
-            .options(joinedload(ProductionTask.sku)) 
+            .options(
+                joinedload(ProductionTask.sku),
+                joinedload(ProductionTask.worker)
+            )
             .filter(ProductionTask.worker_id == user_id)
-            .filter(ProductionTask.status != "completed") 
+            .filter(ProductionTask.status != "completed")
             .order_by(ProductionTask.created_at.desc())
             .all()
         )
@@ -186,55 +191,235 @@ def get_my_tasks(user_id, user_role):
             return APIResponse.respond([], 200)
 
         result = []
-        for task in tasks:
-            # 🕵️ Find active session for live time calculation
-            active_session = db.session.query(TaskSession).filter_by(
-                task_id=task.id, 
-                worker_id=user_id, 
-                status='active'
-            ).first()
 
-            # 🕒 Calculate Effort
-            accumulated_seconds = db.session.query(
-                func.sum(TaskSession.total_seconds)
-            ).filter(TaskSession.task_id == task.id).scalar() or 0
+        for task in tasks:
+
+            # =====================================================
+            # 🟢 ACTIVE SESSION
+            # =====================================================
+
+            active_session = (
+                db.session.query(TaskSession)
+                .filter_by(
+                    task_id=task.id,
+                    worker_id=user_id,
+                    status="active"
+                )
+                .first()
+            )
+
+            # =====================================================
+            # 🟢 TOTAL EFFORT CALCULATION
+            # =====================================================
+
+            accumulated_seconds = (
+                db.session.query(
+                    func.sum(TaskSession.total_seconds)
+                )
+                .filter(TaskSession.task_id == task.id)
+                .scalar()
+            ) or 0
 
             live_effort_seconds = 0
+
             if active_session:
-                live_diff = (now - active_session.start_time).total_seconds()
+                live_diff = (
+                    now - active_session.start_time
+                ).total_seconds()
+
                 live_effort_seconds = int(live_diff)
 
-            total_seconds = int(accumulated_seconds + live_effort_seconds)
+            total_seconds = int(
+                accumulated_seconds + live_effort_seconds
+            )
 
-            # 🟢 FETCH PRIORITY & WORK TYPE FROM ProductionRemark
-            # We match by sku_id and ticket_id as defined in your model indices
-           
+            # =====================================================
+            # 🟢 SEQUENTIAL FLOW INFORMATION
+            # =====================================================
+
+            sequence_info = None
+
+            if task.flow_type == "sequential" and task.group_id:
+
+                all_steps = (
+                    db.session.query(ProductionTask)
+                    .options(joinedload(ProductionTask.worker))
+                    .filter(
+                        ProductionTask.group_id == task.group_id
+                    )
+                    .order_by(
+                        ProductionTask.step_number.asc()
+                    )
+                    .all()
+                )
+
+                total_steps = len(all_steps)
+
+                previous_task = next(
+                    (
+                        x for x in all_steps
+                        if x.step_number == task.step_number - 1
+                    ),
+                    None
+                )
+
+                next_task = next(
+                    (
+                        x for x in all_steps
+                        if x.step_number == task.step_number + 1
+                    ),
+                    None
+                )
+
+                sequence_info = {
+
+                    "group_id": task.group_id,
+
+                    "current_step": task.step_number,
+
+                    "total_steps": total_steps,
+
+                    "is_last_stage": task.is_last_stage,
+
+                    # ===================================
+                    # PREVIOUS STEP
+                    # ===================================
+
+                    "previous_step": {
+
+                        "task_id": previous_task.id,
+
+                        "worker_id": previous_task.worker_id,
+
+                        "worker_name":
+                            previous_task.worker.name
+                            if previous_task.worker
+                            else "Unknown",
+
+                        "status": previous_task.status,
+
+                        "completed_qty":
+                            previous_task.completed_qty or 0,
+
+                        "assigned_qty":
+                            previous_task.assigned_qty or 0,
+
+                    } if previous_task else None,
+
+                    # ===================================
+                    # NEXT STEP
+                    # ===================================
+
+                    "next_step": {
+
+                        "task_id": next_task.id,
+
+                        "worker_id": next_task.worker_id,
+
+                        "worker_name":
+                            next_task.worker.name 
+                            if next_task.worker
+                            else "Unknown",
+
+                        "status": next_task.status,
+
+                        "completed_qty":
+                            next_task.completed_qty or 0,
+
+                        "assigned_qty":
+                            next_task.assigned_qty or 0,
+
+                    } if next_task else None,
+                }
+
+            # =====================================================
+            # 🟢 RESPONSE
+            # =====================================================
 
             result.append({
+
                 "task_id": task.id,
+
                 "ticket_id": task.ticket_id,
+
                 "sku_id": task.sku_id,
-                "sku_code": task.sku.sku if task.sku else "N/A",
-                "product_name": task.sku.name if task.sku else "Unknown",
-                "image_url": task.sku.image_url if task.sku else None,
+
+                "sku_code":
+                    task.sku.sku
+                    if task.sku
+                    else "N/A",
+
+                "product_name":
+                    task.sku.name
+                    if task.sku
+                    else "Unknown",
+
+                "image_url":
+                    task.sku.image_url
+                    if task.sku
+                    else None,
+
                 "assigned_qty": task.assigned_qty,
+
                 "completed_qty": task.completed_qty or 0,
+
                 "status": task.status,
-                # 🟢 Data from ProductionRemark with safe defaults
-                "priority": task.priority if task.priority else "medium",
-                "work_type": task.work_type if task.work_type else "production",
-                "uom": task.sku.unit_of_measure if task.sku else "Nos",
-                "created_at": task.created_at.isoformat() if task.created_at else None,
-                "current_session_start": active_session.start_time.isoformat() if active_session else None,
+
+                "priority":
+                    task.priority
+                    if task.priority
+                    else "medium",
+
+                "work_type":
+                    task.work_type
+                    if task.work_type
+                    else "production",
+
+                "flow_type":
+                    task.flow_type
+                    if task.flow_type
+                    else "parallel",
+
+                "group_id": task.group_id,
+
+                "step_number": task.step_number,
+
+                "is_last_stage": task.is_last_stage,
+
+                "uom":
+                    task.sku.unit_of_measure
+                    if task.sku
+                    else "Nos",
+
+                "created_at":
+                    task.created_at.isoformat()
+                    if task.created_at
+                    else None,
+
+                "current_session_start":
+                    active_session.start_time.isoformat()
+                    if active_session
+                    else None,
+
                 "total_effort_seconds": total_seconds,
-                "total_effort_formatted": helpers.format_seconds_to_hms(total_seconds) 
+
+                "total_effort_formatted":
+                    helpers.format_seconds_to_hms(total_seconds),
+
+                # 🟢 NEW SEQUENCE DATA
+                "sequence_info": sequence_info
             })
 
         return APIResponse.respond(result, 200)
 
     except Exception as e:
+
         db.session.rollback()
-        return HDCoError.server_error(rollback_db=True, error=e)
+
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
     
 
 
@@ -1064,3 +1249,101 @@ def admin_manage_task(user_id, user_role, task_id):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
+    
+
+
+@Production_Task_Routes.route(
+    "/worker/update-progress-qty/<int:task_id>",
+    methods=["PATCH"],
+    strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
+def update_progress_qty(user_id, user_role, task_id):
+
+    try:
+
+        data = request.get_json()
+
+        progress_qty = data.get("progress_qty")
+
+        # =====================================================
+        # VALIDATE INPUT
+        # =====================================================
+
+        if progress_qty is None:
+            return APIResponse.respond(
+                {"error": "Progress qty required"},
+                400
+            )
+
+        try:
+            progress_qty = int(progress_qty)
+        except:
+            return APIResponse.respond(
+                {"error": "Progress qty must be number"},
+                400
+            )
+
+        # =====================================================
+        # FETCH TASK
+        # =====================================================
+
+        task = db.session.get(
+            ProductionTask,
+            task_id
+        )
+
+        if not task or task.worker_id != user_id:
+            return APIResponse.respond(
+                {"error": "Task not found"},
+                404
+            )
+
+        # =====================================================
+        # VALIDATIONS
+        # =====================================================
+
+        if progress_qty < 0:
+            return APIResponse.respond(
+                {"error": "Qty cannot be negative"},
+                400
+            )
+
+        if progress_qty > (task.assigned_qty or 0):
+            return APIResponse.respond(
+                {"error": "Qty exceeds assigned quantity"},
+                400
+            )
+
+        # Prevent rollback
+        if progress_qty < (task.completed_qty or 0):
+            return APIResponse.respond(
+                {"error": "Qty cannot decrease"},
+                400
+            )
+
+        # =====================================================
+        # UPDATE PROGRESS
+        # =====================================================
+
+        task.completed_qty = progress_qty
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Progress updated",
+                "completed_qty": task.completed_qty
+            },
+            200
+        )
+
+    except Exception as e:
+
+        db.session.rollback()
+
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )

@@ -33,6 +33,9 @@ import { SwiggyServices } from "@/middleware/services/project-house/SwiggyServic
 
 import SwiggyPrintLabelDialog from "../../components/project/SwiggyPrintLabel";
 
+import SwiggyVinculumSection from "./SwiggyVinculumSection";
+import SwiggyFinalLabelDialog from "./SwiggyFinalLaeblDialog";
+
 interface Props {
   ticketId: number;
 }
@@ -69,6 +72,12 @@ const SwiggyPOSection: React.FC<Props> = ({
   const [showPrintDialog, setShowPrintDialog] =
     useState(false);
 
+
+  
+  const [
+  showFinalLabelDialog,
+  setShowFinalLabelDialog
+] = useState(false);
   // ---------------------------------------------------
   // LOAD FILES
   // ---------------------------------------------------
@@ -639,6 +648,20 @@ const SwiggyPOSection: React.FC<Props> = ({
                     Print Labels
                   </Button>
 
+                  {
+  details?.vinculum_invoice?.invoice_no && (
+
+    <Button
+      variant="secondary"
+      onClick={() =>
+        setShowFinalLabelDialog(true)
+      }
+    >
+      Final Labels
+    </Button>
+  )
+}
+
                   <Button
                     onClick={
                       handleGenerateExcel
@@ -653,6 +676,9 @@ const SwiggyPOSection: React.FC<Props> = ({
                         : "Generate Excel"
                     }
                   </Button>
+
+
+                  
 
                 </div>
 
@@ -942,6 +968,22 @@ const SwiggyPOSection: React.FC<Props> = ({
 
       </Card>
 
+      {
+  existingFile?.file_id && (
+
+    <div className="mt-8">
+
+      <SwiggyVinculumSection
+  swiggyFileId={existingFile.file_id}
+  existingInvoice={
+    details?.vinculum_invoice
+  }
+/>
+
+    </div>
+  )
+}
+
       {/* PRINT LABEL */}
 
       <SwiggyPrintLabelDialog
@@ -949,6 +991,18 @@ const SwiggyPOSection: React.FC<Props> = ({
         onClose={setShowPrintDialog}
         items={details?.items || []}
       />
+
+      <SwiggyFinalLabelDialog
+  open={showFinalLabelDialog}
+  onClose={setShowFinalLabelDialog}
+  items={details?.items || []}
+  vinculumInvoice={
+    details?.vinculum_invoice
+  }
+  poNumber={
+    details?.po_number
+  }
+/>
 
     </>
   );
