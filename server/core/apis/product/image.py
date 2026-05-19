@@ -32,9 +32,11 @@ USER_ID = os.getenv("ONEDRIVE_USER_ID")
 def upload_product_images(user_id, user_role, skuid):
     """Upload images for a specific SKU to OneDrive and update DB with public links."""
     files = request.files.getlist("images")
-    if len(files) > 5:
+    image_type = request.args.get("type", "normal")
+    max_images = 2 if image_type == "final" else 5
+    if len(files) > max_images:
         return APIResponse.respond(
-            {"error": "You can upload up to 5 images per product"}, 400
+            {"error": f"You can upload up to {max_images} images for this type"}, 400
         )
 
     try:
@@ -82,7 +84,11 @@ def upload_product_images(user_id, user_role, skuid):
                 {"error": f"Product with SKU {sku} not found"}, 404
             )
 
-        product.image_url = ",".join(public_urls)
+        if image_type == "final":
+            product.final_image_url = ",".join(public_urls)
+        else:
+            product.image_url = ",".join(public_urls)
+
         db.session.commit()
 
         return APIResponse.respond({"image_urls": public_urls}, 201)

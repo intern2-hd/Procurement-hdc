@@ -67,39 +67,33 @@ Swiggy_file_processing_resources = Blueprint(
 USER_ID = os.getenv("ONEDRIVE_USER_ID")
 
 
-
 def allowed_file(filename):
     """Check whether the uploaded file has an allowed extension."""
     allowed = current_app.config.get(
-        "ALLOWED_EXTENSIONS", {"jpg", "jpeg", "png", "webp", "pdf", "xlsx", "csv","xls"}
+        "ALLOWED_EXTENSIONS",
+        {"jpg", "jpeg", "png", "webp", "pdf", "xlsx", "csv", "xls"},
     )
     return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed
 
 
 @Swiggy_file_processing_resources.route(
-    "/upload/<int:ticket_id>",
-    methods=["POST"],
-    strict_slashes=False
+    "/upload/<int:ticket_id>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def upload_swiggy_file(user_id, user_role, ticket_id):
 
     file = request.files.get("file")
 
-    print(f"Received file: {file.filename} for ticket_id: {ticket_id} from user_id: {user_id}")
+    print(
+        f"Received file: {file.filename} for ticket_id: {ticket_id} from user_id: {user_id}"
+    )
 
     if not file:
-        return APIResponse.respond(
-            {"message": "File not found"},
-            400
-        )
+        return APIResponse.respond({"message": "File not found"}, 400)
 
     if not allowed_file(file.filename):
-        return APIResponse.respond(
-            {"message": "Invalid file format"},
-            400
-        )
+        return APIResponse.respond({"message": "Invalid file format"}, 400)
 
     try:
 
@@ -110,9 +104,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
         token = get_token()
 
         folder_id = ensure_nested_folder(
-            token,
-            "swiggy_po_files",
-            f"ticket_{ticket_id}"
+            token, "swiggy_po_files", f"ticket_{ticket_id}"
         )
 
         original_filename = secure_filename(file.filename)
@@ -163,10 +155,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
             file_name=unique_name,
         )
 
-        view_url = get_public_link(
-            token,
-            item_id
-        )["link"]["webUrl"].split("?")[0]
+        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
         download_url = view_url + "?download=1"
 
@@ -181,7 +170,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
             file_url=view_url,
             onedrive_id=item_id,
             uploaded_by=user_id,
-            processing_status="uploaded"
+            processing_status="uploaded",
         )
 
         db.session.add(swiggy_file)
@@ -198,12 +187,8 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
 
         if ext in ["xlsx", "csv", "xls"]:
 
-            extracted_data = extract_swiggy_excel_data(
-                download_url
-            )
+            extracted_data = extract_swiggy_excel_data(download_url)
             print(f"Extracted Data: {extracted_data}")
-
-        
 
         rows = extracted_data.get("items", [])
 
@@ -244,53 +229,23 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
 
             item = SwiggyPOItem(
                 file_id=swiggy_file.id,
-
                 item_code=row.get("item_code"),
-
-                product_description=row.get(
-                    "product_description"
-                ),
-
+                product_description=row.get("product_description"),
                 hsn_code=row.get("hsn_code"),
-
                 qty=row.get("qty"),
-
                 mrp=row.get("mrp"),
-
                 ship_address=row.get("ship_address"),
-
                 ship_city=row.get("ship_city"),
-
                 ship_state=row.get("ship_state"),
-
                 ship_pincode=row.get("ship_pincode"),
-
-
-                unit_base_cost=row.get(
-                    "unit_base_cost"
-                ),
-
-                taxable_value=row.get(
-                    "taxable_value"
-                ),
-
-                gst_percent=row.get(
-                    "gst_percent"
-                ),
-
-                gst_amount=row.get(
-                    "gst_amount"
-                ),
-
-                total_amount=row.get(
-                    "total_amount"
-                ),
-
+                unit_base_cost=row.get("unit_base_cost"),
+                taxable_value=row.get("taxable_value"),
+                gst_percent=row.get("gst_percent"),
+                gst_amount=row.get("gst_amount"),
+                total_amount=row.get("total_amount"),
                 sku_id=product.id if product else None,
-
                 mapping_status=mapping_status,
-
-                raw_extracted_data=row
+                raw_extracted_data=row,
             )
 
             db.session.add(item)
@@ -299,11 +254,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
         # FINAL STATUS
         # -----------------------------------
 
-        swiggy_file.mapping_status = (
-            "mapped"
-            if unmapped_count == 0
-            else "partial"
-        )
+        swiggy_file.mapping_status = "mapped" if unmapped_count == 0 else "partial"
 
         # -----------------------------------
         # FINAL COMMIT
@@ -320,36 +271,29 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
                 "rows_inserted": len(rows),
                 "mapped_count": mapped_count,
                 "unmapped_count": unmapped_count,
-                "po_number": swiggy_file.po_number
+                "po_number": swiggy_file.po_number,
             },
-            201
+            201,
         )
 
     except Exception as e:
 
         db.session.rollback()
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
-    
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @Swiggy_file_processing_resources.route(
-    "/get/<int:ticket_id>",
-    methods=["GET"],
-    strict_slashes=False
+    "/get/<int:ticket_id>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_swiggy_files(user_id, user_role, ticket_id):
 
     try:
 
         files = (
-            SwiggyPOFile.query
-            .filter_by(ticket_id=ticket_id)
+            SwiggyPOFile.query.filter_by(ticket_id=ticket_id)
             .order_by(SwiggyPOFile.id.desc())
             .all()
         )
@@ -360,81 +304,45 @@ def get_swiggy_files(user_id, user_role, ticket_id):
 
             total_items = f.items.count()
 
-            mapped_items = (
-                f.items.filter_by(mapping_status="mapped").count()
+            mapped_items = f.items.filter_by(mapping_status="mapped").count()
+
+            unmapped_items = f.items.filter_by(mapping_status="unmapped").count()
+
+            response.append(
+                {
+                    "file_id": f.id,
+                    "po_number": f.po_number,
+                    "po_date": (f.po_date.isoformat() if f.po_date else None),
+                    "vendor_name": f.vendor_name,
+                    "total_amount": f.total_amount,
+                    "source_type": f.source_type,
+                    "original_filename": f.original_filename,
+                    "file_url": f.file_url,
+                    "processing_status": f.processing_status,
+                    "mapping_status": f.mapping_status,
+                    "uploaded_at": (
+                        f.uploaded_at.isoformat() if f.uploaded_at else None
+                    ),
+                    "generated_excel_url": (f.generated_excel_url),
+                    "total_items": total_items,
+                    "mapped_items": mapped_items,
+                    "unmapped_items": unmapped_items,
+                }
             )
 
-            unmapped_items = (
-                f.items.filter_by(mapping_status="unmapped").count()
-            )
-
-            response.append({
-
-                "file_id": f.id,
-
-                "po_number": f.po_number,
-
-                "po_date": (
-                    f.po_date.isoformat()
-                    if f.po_date else None
-                ),
-
-                "vendor_name": f.vendor_name,
-
-                "total_amount": f.total_amount,
-
-                "source_type": f.source_type,
-
-                "original_filename": f.original_filename,
-
-                "file_url": f.file_url,
-
-                "processing_status": f.processing_status,
-
-                "mapping_status": f.mapping_status,
-
-                "uploaded_at": (
-                    f.uploaded_at.isoformat()
-                    if f.uploaded_at else None
-                ),
-
-                "generated_excel_url": (
-                    f.generated_excel_url
-                ),
-
-                "total_items": total_items,
-
-                "mapped_items": mapped_items,
-
-                "unmapped_items": unmapped_items,
-            })
-
-        return APIResponse.respond(
-            response,
-            200
-        )
+        return APIResponse.respond(response, 200)
 
     except Exception as e:
 
-        return HDCoError.server_error(
-            rollback_db=False,
-            error=e
-        )
-    
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @Swiggy_file_processing_resources.route(
-    "/file-details/<int:file_id>",
-    methods=["GET"],
-    strict_slashes=False
+    "/file-details/<int:file_id>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
-def get_swiggy_file_details(
-    user_id,
-    user_role,
-    file_id
-):
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def get_swiggy_file_details(user_id, user_role, file_id):
 
     try:
 
@@ -444,10 +352,7 @@ def get_swiggy_file_details(
 
         if not file:
 
-            return APIResponse.respond(
-                {"message": "File not found"},
-                404
-            )
+            return APIResponse.respond({"message": "File not found"}, 404)
 
         items_response = []
 
@@ -455,130 +360,63 @@ def get_swiggy_file_details(
 
             product = item.product
 
-            items_response.append({
-
-                # -----------------------------------
-                # SWIGGY ITEM
-                # -----------------------------------
-
-                "id": item.id,
-
-                "item_code": item.item_code,
-
-                "product_description": item.product_description,
-
-                "qty": item.qty,
-
-                "mrp": item.mrp,
-
-                "mapping_status": item.mapping_status,
-
-                # -----------------------------------
-                # SHIPPING
-                # -----------------------------------
-
-                "ship_address": item.ship_address,
-
-                "ship_city": item.ship_city,
-
-                "ship_state": item.ship_state,
-
-                "ship_pincode": item.ship_pincode,
-
-                "ship_phone": item.ship_phone,
-
-                "gst_no": item.gst_no,
-
-                # -----------------------------------
-                # PRODUCT DATA
-                # -----------------------------------
-
-                "sku_id": (
-                    product.id
-                    if product else None
-                ),
-
-                "sku_name": (
-                    product.sku
-                    if product else None
-                ),
-
-                "barcode": (
-                    product.barcode
-                    if product else None
-                ),
-
-                "image_url": (
-                    product.image_url
-                    if product else None
-                ),
-
-                "brand": (
-                    product.brand
-                    if product else None
-                ),
-
-                "category": (
-                    product.category
-                    if product else None
-                ),
-            })
+            items_response.append(
+                {
+                    # -----------------------------------
+                    # SWIGGY ITEM
+                    # -----------------------------------
+                    "id": item.id,
+                    "item_code": item.item_code,
+                    "product_description": item.product_description,
+                    "qty": item.qty,
+                    "mrp": item.mrp,
+                    "mapping_status": item.mapping_status,
+                    # -----------------------------------
+                    # SHIPPING
+                    # -----------------------------------
+                    "ship_address": item.ship_address,
+                    "ship_city": item.ship_city,
+                    "ship_state": item.ship_state,
+                    "ship_pincode": item.ship_pincode,
+                    "ship_phone": item.ship_phone,
+                    "gst_no": item.gst_no,
+                    # -----------------------------------
+                    # PRODUCT DATA
+                    # -----------------------------------
+                    "sku_id": (product.id if product else None),
+                    "sku_name": (product.sku if product else None),
+                    "barcode": (product.barcode if product else None),
+                    "image_url": (product.image_url if product else None),
+                    "category": (product.category if product else None),
+                }
+            )
 
         response = {
-
             "file_id": file.id,
-
             "po_number": file.po_number,
-
-            "po_date": (
-                file.po_date.isoformat()
-                if file.po_date else None
-            ),
-
+            "po_date": (file.po_date.isoformat() if file.po_date else None),
             "vendor_name": file.vendor_name,
-
             "total_amount": file.total_amount,
-
             "file_url": file.file_url,
-
             "processing_status": file.processing_status,
-
             "mapping_status": file.mapping_status,
-
-            "generated_excel_url": (
-                file.generated_excel_url
-            ),
-
-            "items": items_response
+            "generated_excel_url": (file.generated_excel_url),
+            "items": items_response,
         }
 
-        return APIResponse.respond(
-            response,
-            200
-        )
+        return APIResponse.respond(response, 200)
 
     except Exception as e:
 
-        return HDCoError.server_error(
-            rollback_db=False,
-            error=e
-        )
-
-
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @Swiggy_file_processing_resources.route(
-    "/generate-excel/<int:file_id>",
-    methods=["POST"],
-    strict_slashes=False
+    "/generate-excel/<int:file_id>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
-def generate_swiggy_excel(
-    user_id,
-    user_role,
-    file_id
-):
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def generate_swiggy_excel(user_id, user_role, file_id):
 
     try:
 
@@ -590,13 +428,9 @@ def generate_swiggy_excel(
 
         if not file:
 
-            return APIResponse.respond(
-                {"message": "Invalid file_id"},
-                404
-            )
-        
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
-         # ---------------------------------------------------
+        # ---------------------------------------------------
         # TICKET
         # ---------------------------------------------------
 
@@ -604,10 +438,7 @@ def generate_swiggy_excel(
 
         if not ticket:
 
-            return APIResponse.respond(
-                {"message": "Ticket not found"},
-                404
-            )
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
 
         # ---------------------------------------------------
         # STATE → SWIGGY CUSTOMER CODE
@@ -617,30 +448,21 @@ def generate_swiggy_excel(
 
         if ticket.shipped_to_state_id:
 
-            state = State.query.get(
-                ticket.shipped_to_state_id
-            )
+            state = State.query.get(ticket.shipped_to_state_id)
 
             if state and state.swiggy_customer_code:
 
-                customer_code = (
-                    state.swiggy_customer_code
-                )
+                customer_code = state.swiggy_customer_code
 
         # ---------------------------------------------------
         # ITEMS
         # ---------------------------------------------------
 
-        items = SwiggyPOItem.query.filter_by(
-            file_id=file_id
-        ).all()
+        items = SwiggyPOItem.query.filter_by(file_id=file_id).all()
 
         if not items:
 
-            return APIResponse.respond(
-                {"message": "No items found"},
-                400
-            )
+            return APIResponse.respond({"message": "No items found"}, 400)
 
         # ---------------------------------------------------
         # WORKBOOK
@@ -653,7 +475,6 @@ def generate_swiggy_excel(
         ws.title = "Swiggy Orders"
 
         columns = [
-
             "External Order Number",
             "Order Type",
             "Order Owner",
@@ -707,10 +528,8 @@ def generate_swiggy_excel(
             "lineLevelUdf3",
             "lineLevelUdf4",
             "lineLevelUdf5",
-            "Priority",
-
         ]
-        
+
         ws.append([])
         ws.append(columns)
 
@@ -718,9 +537,7 @@ def generate_swiggy_excel(
         # ORDER DATE
         # ---------------------------------------------------
 
-        order_date = datetime.now().strftime(
-            "%d-%m-%y %H:%M:%S"
-        )
+        order_date = datetime.now().strftime("%d-%m-%y %H:%M:%S")
 
         # ---------------------------------------------------
         # ROWS
@@ -739,192 +556,106 @@ def generate_swiggy_excel(
             if item.ship_address:
 
                 address_lines = [
-                    x.strip()
-                    for x in item.ship_address.split("\n")
-                    if x.strip()
+                    x.strip() for x in item.ship_address.split("\n") if x.strip()
                 ]
 
-            ship_to_name = (
-                address_lines[0]
-                if len(address_lines) > 0
-                else ""
-            )
+            ship_to_name = address_lines[0] if len(address_lines) > 0 else ""
 
-            ship_address_1 = (
-                address_lines[1]
-                if len(address_lines) > 1
-                else ""
-            )
+            ship_address_1 = address_lines[1] if len(address_lines) > 1 else ""
 
             ship_address_2 = (
-                ", ".join(address_lines[2:])
-                if len(address_lines) > 2
-                else ""
+                ", ".join(address_lines[2:]) if len(address_lines) > 2 else ""
             )
-
-           
 
             # -------------------------------------------
             # APPEND ROW
             # -------------------------------------------
 
-            ws.append([
-
-                # -----------------------------------
-                # ORDER INFO
-                # -----------------------------------
-
-                file.po_number or "",
-
-                "Prepaid",
-
-                "HAIR",
-
-                "INR",
-
-                customer_code or "",
-
-                "Offline Orders",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                # -----------------------------------
-                # SHIPPING
-                # -----------------------------------
-
-                "SWIGGY COMMERCE PRIVATE LIMITED",
-
-                ship_address_1,
-
-                ship_address_2,
-
-                "9289090710",
-
-                "Abhishek@hairdramacompany.com",
-
-                "India",
-
-                item.ship_state or "",
-
-                item.ship_city or "",
-
-                item.ship_pincode or "",
-
-                "YES",
-
-                # -----------------------------------
-                # BILLING
-                # -----------------------------------
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                # -----------------------------------
-                # EXTRA
-                # -----------------------------------
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "Gujarat-Bulk",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "Confirmed",
-
-                order_date,
-
-                # -----------------------------------
-                # PRODUCT
-                # -----------------------------------
-
-                (
-                    product.sku
-                    if product else ""
-                ),
-
-                "",
-
-                item.qty or 0,
-
-                "01",
-
-                item.mrp or "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "Normal",
-
-            ])
+            ws.append(
+                [
+                    # -----------------------------------
+                    # ORDER INFO
+                    # -----------------------------------
+                    file.po_number or "",
+                    "Prepaid",
+                    "HAIR",
+                    "INR",
+                    customer_code or "",
+                    "Offline Orders",
+                    "",
+                    "",
+                    "",
+                    "",
+                    # -----------------------------------
+                    # SHIPPING
+                    # -----------------------------------
+                    "SWIGGY COMMERCE PRIVATE LIMITED",
+                    ship_address_1,
+                    ship_address_2,
+                    "9289090710",
+                    "Abhishek@hairdramacompany.com",
+                    "India",
+                    item.ship_state or "",
+                    item.ship_city or "",
+                    item.ship_pincode or "",
+                    "YES",
+                    # -----------------------------------
+                    # BILLING
+                    # -----------------------------------
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    # -----------------------------------
+                    # EXTRA
+                    # -----------------------------------
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Gujarat-Bulk",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Confirmed",
+                    order_date,
+                    # -----------------------------------
+                    # PRODUCT
+                    # -----------------------------------
+                    (product.sku if product else ""),
+                    "",
+                    item.qty or 0,
+                    "01",
+                    item.mrp or "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Normal",
+                ]
+            )
 
         # ---------------------------------------------------
         # SAVE LOCAL
         # ---------------------------------------------------
 
-        temp_dir = os.path.join(
-            os.getcwd(),
-            "upload"
-        )
+        temp_dir = os.path.join(os.getcwd(), "upload")
 
-        os.makedirs(
-            temp_dir,
-            exist_ok=True
-        )
+        os.makedirs(temp_dir, exist_ok=True)
 
-        excel_name = (
-            f"swiggy-final-{file_id}.xlsx"
-        )
+        excel_name = f"swiggy-final-{file_id}.xlsx"
 
-        excel_path = os.path.join(
-            temp_dir,
-            excel_name
-        )
+        excel_path = os.path.join(temp_dir, excel_name)
 
         wb.save(excel_path)
 
@@ -935,9 +666,7 @@ def generate_swiggy_excel(
         token = get_token()
 
         folder_id = ensure_nested_folder(
-            token,
-            "swiggy_generated_excel",
-            f"ticket_{file.ticket_id}"
+            token, "swiggy_generated_excel", f"ticket_{file.ticket_id}"
         )
 
         item_id = upload_file_by_id(
@@ -947,10 +676,7 @@ def generate_swiggy_excel(
             file_name=excel_name,
         )
 
-        excel_url = get_public_link(
-            token,
-            item_id
-        )["link"]["webUrl"].split("?")[0]
+        excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
         os.remove(excel_path)
 
@@ -960,13 +686,9 @@ def generate_swiggy_excel(
 
         file.generated_excel_url = excel_url
 
-        file.generated_excel_filename = (
-            excel_name
-        )
+        file.generated_excel_filename = excel_name
 
-        file.generated_excel_onedrive_id = (
-            item_id
-        )
+        file.generated_excel_onedrive_id = item_id
 
         db.session.commit()
 
@@ -976,55 +698,34 @@ def generate_swiggy_excel(
 
         return APIResponse.respond(
             {
-                "message":
-                    "Swiggy Excel generated successfully",
-
+                "message": "Swiggy Excel generated successfully",
                 "excel_url": excel_url,
-
-                "file_id": file.id
+                "file_id": file.id,
             },
-            200
+            200,
         )
 
     except Exception as e:
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
-    
-
-
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @Swiggy_file_processing_resources.route(
-    "/update-file/<int:file_id>",
-    methods=["PUT"],
-    strict_slashes=False
+    "/update-file/<int:file_id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
-@role_required([1,2,3,4,5,6,7,8,9,10,11])
-def update_swiggy_file(
-    user_id,
-    user_role,
-    file_id
-):
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def update_swiggy_file(user_id, user_role, file_id):
 
     file = request.files.get("file")
 
     if not file:
 
-        return APIResponse.respond(
-            {"message": "File not found"},
-            400
-        )
+        return APIResponse.respond({"message": "File not found"}, 400)
 
     if not allowed_file(file.filename):
 
-        return APIResponse.respond(
-            {"message": "Invalid file format"},
-            400
-        )
+        return APIResponse.respond({"message": "Invalid file format"}, 400)
 
     try:
 
@@ -1036,18 +737,13 @@ def update_swiggy_file(
 
         if not swiggy_file:
 
-            return APIResponse.respond(
-                {"message": "Invalid file_id"},
-                404
-            )
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
         # ---------------------------------------------------
         # DELETE OLD ITEMS
         # ---------------------------------------------------
 
-        SwiggyPOItem.query.filter_by(
-            file_id=file_id
-        ).delete()
+        SwiggyPOItem.query.filter_by(file_id=file_id).delete()
 
         # ---------------------------------------------------
         # ONEDRIVE SETUP
@@ -1056,41 +752,22 @@ def update_swiggy_file(
         token = get_token()
 
         folder_id = ensure_nested_folder(
-            token,
-            "swiggy_po_files",
-            f"ticket_{swiggy_file.ticket_id}"
+            token, "swiggy_po_files", f"ticket_{swiggy_file.ticket_id}"
         )
 
-        original_filename = secure_filename(
-            file.filename
-        )
+        original_filename = secure_filename(file.filename)
 
-        ext = original_filename.rsplit(
-            ".", 1
-        )[1].lower()
+        ext = original_filename.rsplit(".", 1)[1].lower()
 
-        clean_name = original_filename.rsplit(
-            ".", 1
-        )[0]
+        clean_name = original_filename.rsplit(".", 1)[0]
 
-        unique_name = (
-            f"{clean_name}_{uuid4().hex[:6]}.{ext}"
-        )
+        unique_name = f"{clean_name}_{uuid4().hex[:6]}.{ext}"
 
-        temp_dir = os.path.join(
-            os.getcwd(),
-            "upload"
-        )
+        temp_dir = os.path.join(os.getcwd(), "upload")
 
-        os.makedirs(
-            temp_dir,
-            exist_ok=True
-        )
+        os.makedirs(temp_dir, exist_ok=True)
 
-        temp_path = os.path.join(
-            temp_dir,
-            unique_name
-        )
+        temp_path = os.path.join(temp_dir, unique_name)
 
         file.save(temp_path)
 
@@ -1100,22 +777,13 @@ def update_swiggy_file(
 
         if ext in ["jpg", "jpeg", "png", "webp"]:
 
-            img = Image.open(
-                temp_path
-            ).convert("RGB")
+            img = Image.open(temp_path).convert("RGB")
 
             pdf_name = f"{uuid4().hex}.pdf"
 
-            pdf_path = os.path.join(
-                temp_dir,
-                pdf_name
-            )
+            pdf_path = os.path.join(temp_dir, pdf_name)
 
-            img.save(
-                pdf_path,
-                "PDF",
-                resolution=100.0
-            )
+            img.save(pdf_path, "PDF", resolution=100.0)
 
             os.remove(temp_path)
 
@@ -1136,14 +804,9 @@ def update_swiggy_file(
             file_name=unique_name,
         )
 
-        view_url = get_public_link(
-            token,
-            item_id
-        )["link"]["webUrl"].split("?")[0]
+        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
-        download_url = (
-            view_url + "?download=1"
-        )
+        download_url = view_url + "?download=1"
 
         # ---------------------------------------------------
         # EXTRACT DATA
@@ -1155,16 +818,9 @@ def update_swiggy_file(
 
         if ext in ["xlsx", "xls", "csv"]:
 
-            extracted_data = (
-                extract_swiggy_excel_data(
-                    download_url
-                )
-            )
+            extracted_data = extract_swiggy_excel_data(download_url)
 
-        rows = extracted_data.get(
-            "items",
-            []
-        )
+        rows = extracted_data.get("items", [])
 
         # ---------------------------------------------------
         # UPDATE FILE DETAILS
@@ -1172,41 +828,21 @@ def update_swiggy_file(
 
         swiggy_file.source_type = ext
 
-        swiggy_file.original_filename = (
-            original_filename
-        )
+        swiggy_file.original_filename = original_filename
 
         swiggy_file.file_url = view_url
 
         swiggy_file.onedrive_id = item_id
 
-        swiggy_file.processing_status = (
-            "parsed"
-        )
+        swiggy_file.processing_status = "parsed"
 
-        swiggy_file.po_number = (
-            extracted_data.get(
-                "po_number"
-            )
-        )
+        swiggy_file.po_number = extracted_data.get("po_number")
 
-        swiggy_file.po_date = (
-            extracted_data.get(
-                "po_date"
-            )
-        )
+        swiggy_file.po_date = extracted_data.get("po_date")
 
-        swiggy_file.vendor_name = (
-            extracted_data.get(
-                "vendor_name"
-            )
-        )
+        swiggy_file.vendor_name = extracted_data.get("vendor_name")
 
-        swiggy_file.total_amount = (
-            extracted_data.get(
-                "total_amount"
-            )
-        )
+        swiggy_file.total_amount = extracted_data.get("total_amount")
 
         # ---------------------------------------------------
         # CREATE NEW ITEMS
@@ -1218,16 +854,10 @@ def update_swiggy_file(
         for row in rows:
 
             product = Product.query.filter_by(
-                swiggy_item_code=row.get(
-                    "item_code"
-                )
+                swiggy_item_code=row.get("item_code")
             ).first()
 
-            mapping_status = (
-                "mapped"
-                if product
-                else "unmapped"
-            )
+            mapping_status = "mapped" if product else "unmapped"
 
             if product:
                 mapped_count += 1
@@ -1235,82 +865,26 @@ def update_swiggy_file(
                 unmapped_count += 1
 
             item = SwiggyPOItem(
-
                 file_id=swiggy_file.id,
-
-                item_code=row.get(
-                    "item_code"
-                ),
-
-                product_description=row.get(
-                    "product_description"
-                ),
-
-                hsn_code=row.get(
-                    "hsn_code"
-                ),
-
-                qty=row.get(
-                    "qty"
-                ),
-
-                mrp=row.get(
-                    "mrp"
-                ),
-
-                ship_address=row.get(
-                    "ship_address"
-                ),
-
-                ship_city=row.get(
-                    "ship_city"
-                ),
-
-                ship_state=row.get(
-                    "ship_state"
-                ),
-
-                ship_pincode=row.get(
-                    "ship_pincode"
-                ),
-
-                ship_phone=row.get(
-                    "ship_phone"
-                ),
-
-                gst_no=row.get(
-                    "gst_no"
-                ),
-
-                unit_base_cost=row.get(
-                    "unit_base_cost"
-                ),
-
-                taxable_value=row.get(
-                    "taxable_value"
-                ),
-
-                gst_percent=row.get(
-                    "gst_percent"
-                ),
-
-                gst_amount=row.get(
-                    "gst_amount"
-                ),
-
-                total_amount=row.get(
-                    "total_amount"
-                ),
-
-                sku_id=(
-                    product.id
-                    if product
-                    else None
-                ),
-
+                item_code=row.get("item_code"),
+                product_description=row.get("product_description"),
+                hsn_code=row.get("hsn_code"),
+                qty=row.get("qty"),
+                mrp=row.get("mrp"),
+                ship_address=row.get("ship_address"),
+                ship_city=row.get("ship_city"),
+                ship_state=row.get("ship_state"),
+                ship_pincode=row.get("ship_pincode"),
+                ship_phone=row.get("ship_phone"),
+                gst_no=row.get("gst_no"),
+                unit_base_cost=row.get("unit_base_cost"),
+                taxable_value=row.get("taxable_value"),
+                gst_percent=row.get("gst_percent"),
+                gst_amount=row.get("gst_amount"),
+                total_amount=row.get("total_amount"),
+                sku_id=(product.id if product else None),
                 mapping_status=mapping_status,
-
-                raw_extracted_data=row
+                raw_extracted_data=row,
             )
 
             db.session.add(item)
@@ -1319,11 +893,7 @@ def update_swiggy_file(
         # UPDATE MAPPING STATUS
         # ---------------------------------------------------
 
-        swiggy_file.mapping_status = (
-            "mapped"
-            if unmapped_count == 0
-            else "partial"
-        )
+        swiggy_file.mapping_status = "mapped" if unmapped_count == 0 else "partial"
 
         # ---------------------------------------------------
         # RESET GENERATED EXCEL
@@ -1349,37 +919,19 @@ def update_swiggy_file(
 
         return APIResponse.respond(
             {
-                "message":
-                    "Swiggy file updated successfully",
-
-                "file_id":
-                    swiggy_file.id,
-
-                "file_url":
-                    view_url,
-
-                "rows_inserted":
-                    len(rows),
-
-                "mapped_count":
-                    mapped_count,
-
-                "unmapped_count":
-                    unmapped_count,
-
-                "po_number":
-                    swiggy_file.po_number
+                "message": "Swiggy file updated successfully",
+                "file_id": swiggy_file.id,
+                "file_url": view_url,
+                "rows_inserted": len(rows),
+                "mapped_count": mapped_count,
+                "unmapped_count": unmapped_count,
+                "po_number": swiggy_file.po_number,
             },
-            200
+            200,
         )
 
     except Exception as e:
 
         db.session.rollback()
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
-
-
+        return HDCoError.server_error(rollback_db=True, error=e)

@@ -37,6 +37,12 @@ export class ProductsService {
     page: number = 1,
     perPage: number = 10,
     searchTerm?: string,
+    mainTypeId?: number | null,
+    productType?: string | null,
+    categoryIds?: number[],
+    rmCategoryIds?: number[],
+    isApproved?: boolean | null,
+    approvalStage?: string | null,
   ): CancelablePromise<{
     products?: Array<Product>;
     pagination?: {
@@ -56,7 +62,21 @@ export class ProductsService {
       query: {
         page,
         per_page: perPage,
-        ...(searchTerm ? { search: searchTerm } : {}), // Include search param if present
+        ...(searchTerm ? { search: searchTerm } : {}),
+        ...(mainTypeId !== undefined && mainTypeId !== null
+          ? { main_type_id: mainTypeId }
+          : {}),
+        ...(productType ? { type: productType } : {}),
+        ...(categoryIds && categoryIds.length > 0
+          ? { category_ids: categoryIds.join(",") }
+          : {}),
+        ...(rmCategoryIds && rmCategoryIds.length > 0
+          ? { rm_category_ids: rmCategoryIds.join(",") }
+          : {}),
+        ...(isApproved !== undefined && isApproved !== null
+          ? { is_approved: String(isApproved) }
+          : {}),
+        ...(approvalStage ? { approval_stage: approvalStage } : {}),
       },
       errors: {
         500: `Internal server error.`,
@@ -90,11 +110,6 @@ export class ProductsService {
     myntra_style_id?: string;
     nykaa_style_id?: string;
     nykaa_fashion_style_id?: string;
-    /**
-     * The brand of the product.
-     */
-
-    brand?: string;
     blinkit_item_code?: string;
 
     /**
@@ -168,6 +183,7 @@ export class ProductsService {
     preferred_vendor_ids?: Array<number>;
     procurement_type_ids?: Array<number>;
     is_bundle?: boolean;
+    main_product_type_id?: number;
   }): CancelablePromise<{
     id?: number;
     name?: string;
@@ -224,11 +240,7 @@ export class ProductsService {
     asin?: string;
     nykaa_style_id?: string;
     nykaa_fashion_style_id?: string;
-    /**
-     * The brand of the product.
-     */
     blinkit_item_code?: string;
-    brand?: string;
     /**
      * The category of the product.
      */
@@ -303,6 +315,7 @@ export class ProductsService {
     preferred_vendor_ids?: Array<number>;
     procurement_type_ids?: Array<number>;
     is_bundle?: boolean;
+    main_product_type_id?: number;
   }): CancelablePromise<{
     message?: string;
   }> {
@@ -446,29 +459,26 @@ export class ProductsService {
       query: { category_id: categoryId },
     });
   }
-/**
- * Bulk update bin locations using an Excel file
- * @param file The Excel or CSV file object
- */
-public static putBulkBinUpdate(file: File): CancelablePromise<any> {
+  /**
+   * Bulk update bin locations using an Excel file
+   * @param file The Excel or CSV file object
+   */
+  public static putBulkBinUpdate(file: File): CancelablePromise<any> {
     // ❌ REMOVE: const formData = new FormData();
     // ❌ REMOVE: formData.append("file", file);
 
     return __request(OpenAPI, {
-        method: "PUT",
-        url: "/product/bulk-update-bins", 
-        // ✅ PASS A PLAIN OBJECT matching the working uploadTechFile pattern
-        formData: {
-            file: file, 
-        },
-        mediaType: "multipart/form-data",
-        errors: {
-            400: "Bad Request - Check file columns",
-            500: "Internal Server Error",
-        },
+      method: "PUT",
+      url: "/product/bulk-update-bins",
+      // ✅ PASS A PLAIN OBJECT matching the working uploadTechFile pattern
+      formData: {
+        file: file,
+      },
+      mediaType: "multipart/form-data",
+      errors: {
+        400: "Bad Request - Check file columns",
+        500: "Internal Server Error",
+      },
     });
+  }
 }
-}
-
-
-

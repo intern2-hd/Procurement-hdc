@@ -5,7 +5,15 @@ import { notFound, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { PackageX, LayoutGrid, List } from "lucide-react";
+import {
+  PackageX,
+  LayoutGrid,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+} from "lucide-react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { withAuth } from "@/components/auth/withAuth";
 import { PrintLabelDialog } from "@/components/print-label-dialog";
@@ -13,12 +21,10 @@ import {
   ProductsService,
   ProductCategoriesService,
   ProductSubCategoriesService,
-  ProductBrandsService,
   ProductSizesService,
   HsnCodesService,
   ProductsImageService,
   ProductClassificationsService,
-  ProductFabricsService,
   ProductTagsService,
   UsersService,
   ProcurementTypesService,
@@ -28,11 +34,9 @@ import { User } from "@/middleware/models/User";
 import { UploadFileDialog } from "@/components/ui/bulk-upload";
 import { Product } from "@/middleware/models/product-master/Product";
 import { ProductSubCategory } from "@/middleware/models/product-master/ProductSubCategory";
-import { ProductBrand } from "@/middleware/models/product-master/ProductBrand";
 import { ProductSize } from "@/middleware/models/product-master/ProductSize";
 import { ProductClassification } from "@/middleware/models/product-master/ProductClassification";
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
-import { ProductFabric } from "@/middleware/models/product-master/ProductFabric";
 import { HsnCode } from "@/middleware/models/product-master/HsnCode";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
@@ -42,7 +46,6 @@ import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProductCardGrid } from "@/components/product-card-grid";
 import { ProductTable } from "@/components/product-table";
-import { ProductFormDialog } from "@/components/product-create-dialog";
 import InfiniteScroll from "react-infinite-scroll-component";
 
 import { useProductDropdownStore } from "@/stores/dropdownStore";
@@ -73,7 +76,7 @@ const ProductSchema = z.object({
 
   // Optional fields
   fnsku: z.string().optional().nullable(),
-  brand: z.number().nullable().optional(),
+  fnsku: z.string().optional().nullable(),
   is_bundle: z.boolean().optional(),
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
@@ -90,7 +93,6 @@ const ProductSchema = z.object({
   color: z.string().optional(),
   size: z.number().nullable().optional(),
   hsn: z.number().nullable().optional(),
-  fabricIds: z.array(z.number()).optional(),
   tagIds: z.array(z.number()).optional(),
   unit_of_measure: z.string().optional(),
   classification: z.number().nullable().optional(),
@@ -110,7 +112,7 @@ const ProductSchema = z.object({
   moq: z.number().nullable().optional(),
   status: z.string().nullable().optional(),
   type: z.string().nullable().optional(),
-  priority: z.string().nullable().optional(),
+  type: z.string().nullable().optional(),
   value: z.string().nullable().optional(),
   utilization: z.string().nullable().optional(),
   min_stock: z.number().nullable().optional(),
@@ -120,7 +122,11 @@ const ProductSchema = z.object({
   preferred_vendor_ids: z.array(z.number()).optional(),
   procurement_type_ids: z.array(z.number()).optional(),
 
-  min_batch_qty: z.number().min(1, "Batch size must be at least 1").nullable().optional(),
+  min_batch_qty: z
+    .number()
+    .min(1, "Batch size must be at least 1")
+    .nullable()
+    .optional(),
 });
 const ProductCreateSchema = ProductSchema.superRefine((data, ctx) => {
   // 1. Check if it's a Bundle AND we are performing a Create operation
@@ -144,7 +150,6 @@ function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [noProducts, setNoProducts] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"card" | "table">("table");
   // const [dropdownsLoading, setDropdownsLoading] = useState(true);
   const setDropdowns = useProductDropdownStore((state) => state.setDropdowns);
@@ -153,8 +158,14 @@ function ProductsPage() {
   // Pagination state
   const [page, setPage] = useState<number>(1);
   const [hasMore, setHasMore] = useState<boolean>(true);
+  const [hasPrev, setHasPrev] = useState<boolean>(false);
   const [totalItems, setTotalItems] = useState<number>(0);
   const [totalPages, setTotalPages] = useState<number>(0);
+  const [activeTab, setActiveTab] = useState<
+    "pending_data" | "ready_to_approve" | "all"
+  >("pending_data");
+  const [pendingCount, setPendingCount] = useState<number>(0);
+  const [readyCount, setReadyCount] = useState<number>(0);
   const PER_PAGE = 12; // Number of items per page
   const [rawMaterialCategories, setRawMaterialCategories] = useState<
     ProductCategory[]
@@ -178,11 +189,9 @@ function ProductsPage() {
   // For create product form - Using the dropdowns from the store
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [subCategories, setSubCategories] = useState<ProductSubCategory[]>([]);
-  const [brands, setBrands] = useState<ProductBrand[]>([]);
   const [sizes, setSizes] = useState<ProductSize[]>([]);
   const [hsnCodes, setHsnCodes] = useState<HsnCode[]>([]);
   const [classification, setClassification] = useState<ProductClassification[]>([]);
-  const [fabrics, setFabrics] = useState<ProductFabric[]>([]);
   const [tags, setTags] = useState<ProductTag[]>([]);
   const [allVendors, setAllVendors] = useState<User[]>([]);
   const [procurementTypes, setProcurementTypes] = useState<ProcurementType[]>([]);
@@ -272,7 +281,7 @@ function ProductsPage() {
     { name: "length_dimension", label: "Length", type: "number", initialValue: 0 },
     { name: "remark", label: "Remark", type: "text", initialValue: "" },
     // Dropdown fields that will be handled separately for selection
-    { name: "brand", label: "Brand", type: "number", initialValue: null },
+    { name: "category", label: "Category", type: "number", initialValue: null },
     { name: "category", label: "Category", type: "number", initialValue: null },
     {
       name: "sub_category",
@@ -294,7 +303,6 @@ function ProductsPage() {
       type: "number",
       initialValue: null,
     },
-    { name: "fabricIds", label: "Fabrics", type: "array", initialValue: [] },
     { name: "tagIds", label: "Collections", type: "array", initialValue: [] },
     {
       name: "preferred_vendor_ids",
@@ -347,8 +355,8 @@ function ProductsPage() {
       initialValue: null,
     },
     {
-      name: "priority",
-      label: "Class (Priority)",
+      name: "status",
+      label: "Status",
       type: "text",
       initialValue: null,
     },
@@ -395,22 +403,18 @@ function ProductsPage() {
       const [
         cats,
         rmCats,
-        brs,
         szs,
         hsn,
         cls,
-        fabs,
         productTagsResponse,
         vendors,
         procurementTypes,
       ] = await Promise.all([
         ProductCategoriesService.getProductCategories(),
         ProductCategoriesService.getRawMaterialCategories(),
-        ProductBrandsService.getBrands(),
         ProductSizesService.getSizes(),
         HsnCodesService.getCodes(),
         ProductClassificationsService.getClassifications(),
-        ProductFabricsService.getProductFabrics(),
         ProductTagsService.getProductTags(),
         UsersService.getAllVendors(),
         ProcurementTypesService.getProcurementTypes(),
@@ -418,20 +422,17 @@ function ProductsPage() {
 
       setCategories(cats || []);
       setRawMaterialCategories(rmCats || []);
-      setBrands(brs || []);
       setSizes(szs || []);
       setHsnCodes(hsn || []);
       setClassification(cls || []);
-      setFabrics(fabs || []);
       setAllVendors(vendors || []);
       setProcurementTypes(procurementTypes || []);
       if (productTagsResponse && Array.isArray(productTagsResponse.tags)) {
         setTags(productTagsResponse.tags);
       } else {
-        setTags([]); // Fallback to an empty array if the structure is wrong
+        setTags([]);
       }
       setDropdowns({
-        globalbrands: brs,
         globalhsnCodes: hsn,
         globalclassifications: cls,
       });
@@ -444,45 +445,97 @@ function ProductsPage() {
     // }
   }, [setDropdowns]);
 
-  const loadInitialData = async (term = "") => {
-    setIsLoading(true);
-    const valid = await validationToken();
-
-    if (!valid) {
-      router.push("/auth/login");
-      return;
-    }
-
+  const loadNotApprovedCount = useCallback(async () => {
     try {
-      setProducts([]);
-      setPage(1);
+      const pendingRes = await ProductsService.getProducts(
+        1,
+        1,
+        "",
+        null,
+        null,
+        undefined,
+        undefined,
+        false,
+        "pending",
+      );
+      setPendingCount(pendingRes?.pagination?.total_items ?? 0);
 
-      const res = await ProductsService.getProducts(1, PER_PAGE, term);
-
-      if (res && res.products && res.products.length > 0) {
-        setProducts(res.products);
-        setNoProducts(false);
-        if (res.pagination) {
-          setTotalItems(res.pagination.total_items);
-          setTotalPages(res.pagination.total_pages);
-          setHasMore(res.pagination.has_next);
-        }
-      } else {
-        setNoProducts(true);
-        setHasMore(false);
-      }
-    } catch (error: any) {
-      if (error?.status === 204) {
-        setNoProducts(true);
-        setHasMore(false);
-      } else {
-        console.log(error);
-        toast.error("No products found");
-      }
-    } finally {
-      setIsLoading(false);
+      const readyRes = await ProductsService.getProducts(
+        1,
+        1,
+        "",
+        null,
+        null,
+        undefined,
+        undefined,
+        false,
+        "ready",
+      );
+      setReadyCount(readyRes?.pagination?.total_items ?? 0);
+    } catch (e) {
+      console.error("Failed to load counts", e);
     }
-  };
+  }, []);
+
+  const loadProducts = useCallback(
+    async (pageNum = 1, term = searchTerm, tab = activeTab) => {
+      setIsLoading(true);
+      const valid = await validationToken();
+      if (!valid) {
+        router.push("/auth/login");
+        return;
+      }
+      try {
+        const isApprovedVal = tab === "all" ? null : false;
+        const approvalStageVal =
+          tab === "pending_data"
+            ? "pending"
+            : tab === "ready_to_approve"
+              ? "ready"
+              : null;
+        const res = await ProductsService.getProducts(
+          pageNum,
+          PER_PAGE,
+          term.trim(),
+          null,
+          null,
+          undefined,
+          undefined,
+          isApprovedVal,
+          approvalStageVal,
+        );
+
+        if (res && res.products) {
+          setProducts(res.products);
+          setNoProducts(res.products.length === 0);
+          if (res.pagination) {
+            setTotalItems(res.pagination.total_items);
+            setTotalPages(res.pagination.total_pages);
+            setHasMore(res.pagination.has_next);
+            setHasPrev(res.pagination.has_prev);
+          }
+          setPage(pageNum);
+        } else {
+          setProducts([]);
+          setNoProducts(true);
+          setHasMore(false);
+          setHasPrev(false);
+        }
+      } catch (error: any) {
+        setProducts([]);
+        setNoProducts(true);
+        setHasMore(false);
+        setHasPrev(false);
+        if (error?.status !== 204) {
+          console.error("Fetch products failed:", error);
+          toast.error("Failed to load products");
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [validationToken, router, searchTerm, activeTab],
+  );
 
   useEffect(() => {
     const loadSkus = async () => {
@@ -510,35 +563,6 @@ function ProductsPage() {
     setBombingFormState((prev) => ({ ...prev, [key]: value }));
   };
 
-  const loadMoreData = async () => {
-    if (!hasMore || isLoading) return;
-
-    const nextPage = page + 1;
-    setIsLoading(true);
-
-    try {
-      const res = await ProductsService.getProducts(nextPage, PER_PAGE, searchTerm);
-
-      if (res && res.products && res.products.length > 0) {
-        setProducts((prev) => [...prev, ...res.products!]);
-        setPage(nextPage);
-        if (res.pagination) {
-          setHasMore(res.pagination.has_next);
-        } else {
-          setHasMore(false);
-        }
-      } else {
-        setHasMore(false);
-      }
-    } catch (error) {
-      console.error("Failed to fetch more products", error);
-      toast.error("Failed to load more products");
-      setHasMore(false);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const handleFileUpload = async (
     file: File,
     uploadType: "create" | "stock",
@@ -558,7 +582,8 @@ function ProductsPage() {
         toast.success(res.message || "Products were imported successfully.");
       }
       // Reload the product list to show changes
-      await loadInitialData();
+      loadProducts(1, searchTerm, activeTab);
+      loadNotApprovedCount();
     } catch (error: any) {
       // Display a more helpful error message from the backend if available
       const errorMessage =
@@ -574,17 +599,46 @@ function ProductsPage() {
       toast.error(result.error.errors[0].message);
       return;
     }
-    setIsSubmitting(true);
+    if (!selectedImages.current || selectedImages.current.length === 0) {
+      toast.error("At least one product image is required.");
+      return;
+    }
     const isBundle = formState.is_bundle === true;
     const hasComponents = bombingFormState.bombingData?.length > 0;
 
+    const selectedProcurementIds = formState.procurement_type_ids || [];
+    const selectedProcs = (procurementTypes || []).filter((t: any) =>
+      selectedProcurementIds.includes(t.id),
+    );
+    const isInHouseOrJobWork = selectedProcs.some((t: any) =>
+      t.name ? ["in-house", "job-work"].includes(t.name.toLowerCase()) : false,
+    );
+
+    if (isInHouseOrJobWork && !hasComponents) {
+      toast.error("BOM components are required for In-House or Job Work products.");
+      return;
+    }
+
+    if (hasComponents) {
+      const invalidComponent = bombingFormState.bombingData.find(
+        (item: any) => !item.quantity || Number(item.quantity) <= 0,
+      );
+      if (invalidComponent) {
+        toast.error(
+          `BOM component quantity for SKU ${invalidComponent.sku} must be greater than 0.`,
+        );
+        return;
+      }
+    }
+
     if (isBundle && !hasComponents) {
-      setIsSubmitting(false);
       toast.error(
         "Product is marked as a Bundle but has no components (BOM). Please add components.",
       );
       return; // Stop the save process
     }
+
+    setIsSubmitting(true);
     try {
       // 1. Create the product first to get a product ID
       const newProduct = await ProductsService.postProductCreate(formState);
@@ -640,7 +694,8 @@ function ProductsPage() {
       setFormState(initialFormState);
       selectedImages.current = [];
       setImagePreviews([]);
-      await loadInitialData();
+      loadProducts(1, searchTerm, activeTab);
+      loadNotApprovedCount();
     } catch (error: any) {
       console.error("Error saving product or images:", error);
       let errorMessage = "Failed to save product. Please try again.";
@@ -665,8 +720,9 @@ function ProductsPage() {
 
   // Initial data loading for products and all dropdowns
   useEffect(() => {
-    loadInitialData(searchTerm.trim());
-  }, [searchTerm]);
+    loadProducts(1, searchTerm.trim(), activeTab);
+    loadNotApprovedCount();
+  }, [searchTerm, activeTab, loadProducts, loadNotApprovedCount]);
 
   useEffect(() => {
     loadAllDropdownData();
@@ -708,6 +764,25 @@ function ProductsPage() {
         [field]: Boolean(value),
       }));
       return; // CRITICAL: Stop the function here.
+    }
+
+    if (field === "procurement_type_ids") {
+      const selectedIds = value as number[];
+      const procs = procurementTypes.filter((t) => selectedIds.includes(t.id));
+      const hasBOM = procs.some((t) =>
+        ["in-house", "job-work"].includes(t.name?.toLowerCase().trim()),
+      );
+      const classifName = hasBOM ? "bom" : "normal";
+      const classifId =
+        classification.find((c) => c.name?.toLowerCase().trim() === classifName)
+          ?.id || null;
+
+      setFormState((prev: any) => ({
+        ...prev,
+        procurement_type_ids: selectedIds,
+        classification: classifId,
+      }));
+      return;
     }
     // Use keyof ProductForm for field
     const fieldConfig = formFieldConfigs.find((config) => config.name === field);
@@ -782,26 +857,6 @@ function ProductsPage() {
       <div className="w-8 h-8 rounded-full border-4 border-gray-200 border-t-black-500 animate-spin"></div>
     </div>
   );
-
-  // Container for table view with scroll tracking
-  const TableContainer = () => (
-    <div className="flex flex-col">
-      <ProductTable
-        products={filteredProducts}
-        categories={categories}
-        brands={brands}
-        sub_category={subCategories}
-        sizes={sizes}
-        hsn_code={hsnCodes}
-        selectedProductIds={showPrintLabelButton}
-        onViewProduct={handleViewProduct}
-        onToggleProductSelection={handlePrintLabelCheckboxChange}
-        hasMore={hasMore}
-        onLoadMore={loadMoreData}
-        isLoading={isLoading}
-      />
-    </div>
-  );
   return (
     <div className="min-h-screen flex flex-col">
       <main className="flex-1 container py-4 md:py-8">
@@ -830,7 +885,7 @@ function ProductsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {showPrintLabelButton.length > 0 && (
+            {activeTab === "all" && showPrintLabelButton.length > 0 && (
               <Button
                 onClick={() => {
                   setShowPrintLabelDialog(true);
@@ -882,42 +937,6 @@ function ProductsPage() {
                 />
               </DialogContent>
             </Dialog>
-            {/*Dialog to create new products*/}
-            <ProductFormDialog
-              open={dialogOpen}
-              setOpen={setDialogOpen}
-              formState={formState}
-              handleFormChange={handleFormChange}
-              handleImageChange={handleImageChange}
-              handleSave={handleSaveProduct}
-              imagePreviews={imagePreviews}
-              fabrics={fabrics}
-              setFabrics={setFabrics}
-              categories={categories}
-              rawMaterialCategories={rawMaterialCategories}
-              subCategories={subCategories}
-              brands={brands}
-              sizes={sizes}
-              hsnCodes={hsnCodes}
-              classification={classification}
-              fields={formFieldConfigs.filter((field) => {
-                if (
-                  ["rm_type", "rm_shape", "rm_bin"].includes(field.name) &&
-                  formState.type !== "raw_material"
-                ) {
-                  return false;
-                }
-                return true;
-              })} // Pass the filtered configs
-              isSubmitting={isSubmitting}
-              handleBombingFormChange={handleBombingFormChange}
-              bombingFormState={bombingFormState}
-              bomingSkus={bombingSkus}
-              isLoadingSkus={isLoadingSkus}
-              bombingMessage={bombingMessage}
-              allVendors={allVendors}
-              procurementTypes={procurementTypes}
-            />
             {/* Dialog of Print Labels */}
             <Dialog
               open={showPrintLabelDialog}
@@ -936,6 +955,25 @@ function ProductsPage() {
             </Dialog>
           </div>
         </div>
+
+        <Tabs
+          value={activeTab}
+          onValueChange={(val) => {
+            setActiveTab(val as "pending_data" | "ready_to_approve" | "all");
+            setShowPrintLabelButton([]);
+          }}
+          className="w-full mb-6"
+        >
+          <TabsList className="grid w-full lg:max-w-[700px] grid-cols-1 md:grid-cols-3">
+            <TabsTrigger value="pending_data">
+              Pending Data ({pendingCount})
+            </TabsTrigger>
+            <TabsTrigger value="ready_to_approve">
+              Ready to Approve ({readyCount})
+            </TabsTrigger>
+            <TabsTrigger value="all">All Products</TabsTrigger>
+          </TabsList>
+        </Tabs>
 
         {isLoading && products.length === 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
@@ -962,41 +1000,111 @@ function ProductsPage() {
           <div className="text-center py-12 md:py-20 space-y-4">
             <PackageX className="mx-auto h-8 w-8 md:h-10 md:w-10 text-gray-400" />
             <p className="text-muted-foreground text-base md:text-lg">
-              No products in the database.
+              No products found.
             </p>
-            <Button variant="secondary" onClick={() => loadInitialData()}>
+            <Button variant="secondary" onClick={() => loadProducts(1)}>
               Reload
             </Button>
           </div>
-        ) : viewMode === "card" ? (
-          <InfiniteScroll
-            dataLength={filteredProducts.length}
-            next={loadMoreData}
-            hasMore={hasMore}
-            loader={
-              <p className="text-center text-muted-foreground py-4">
-                Loading more products...
-              </p>
-            }
-            endMessage={
-              <p className="text-center text-muted-foreground py-4">
-                {filteredProducts.length > 0
-                  ? "That's all the products!"
-                  : "No products match your search."}
-              </p>
-            }
-            scrollThreshold={0.9}
-          >
-            <ProductCardGrid
-              products={filteredProducts}
-              isLoading={isLoading}
-              onViewProduct={handleViewProduct}
-              getImageUrl={getFullImageUrl}
-            />
-          </InfiniteScroll>
         ) : (
-          // Table view without using InfiniteScroll component
-          <TableContainer />
+          <div className="relative min-h-[400px]">
+            {isLoading && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-white/60 backdrop-blur-[2px] transition-all rounded-xl">
+                <div className="flex flex-col items-center gap-3 bg-white p-6 rounded-2xl shadow-xl border border-primary/10">
+                  <Loader2 className="h-10 w-10 animate-spin text-primary" />
+                  <p className="text-sm font-semibold text-primary animate-pulse">
+                    Fetching products...
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {viewMode === "card" ? (
+              <ProductCardGrid
+                products={products}
+                isLoading={isLoading}
+                onViewProduct={handleViewProduct}
+                getImageUrl={getFullImageUrl}
+              />
+            ) : (
+              <ProductTable
+                products={products}
+                categories={categories}
+                sub_category={subCategories}
+                sizes={sizes}
+                hsn_code={hsnCodes}
+                selectedProductIds={showPrintLabelButton}
+                onViewProduct={handleViewProduct}
+                onToggleProductSelection={handlePrintLabelCheckboxChange}
+                hasMore={false}
+                onLoadMore={() => {}}
+                isLoading={isLoading}
+                showSelection={activeTab === "all"}
+              />
+            )}
+          </div>
+        )}
+
+        {/* ── Pagination ── */}
+        {!isLoading && totalPages > 1 && (
+          <div className="mt-8 flex items-center justify-between border-t pt-6 pb-10">
+            <p className="text-sm text-muted-foreground">
+              Showing{" "}
+              <span className="font-medium">{(page - 1) * PER_PAGE + 1}</span> to{" "}
+              <span className="font-medium">
+                {Math.min(page * PER_PAGE, totalItems)}
+              </span>{" "}
+              of <span className="font-medium">{totalItems}</span> results
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => loadProducts(page - 1)}
+                disabled={!hasPrev}
+                className="h-9 px-4"
+              >
+                <ChevronLeft className="mr-2 h-4 w-4" /> Previous
+              </Button>
+
+              <div className="flex items-center gap-1">
+                {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                  let pageNum;
+                  if (totalPages <= 5) {
+                    pageNum = i + 1;
+                  } else if (page <= 3) {
+                    pageNum = i + 1;
+                  } else if (page >= totalPages - 2) {
+                    pageNum = totalPages - 4 + i;
+                  } else {
+                    pageNum = page - 2 + i;
+                  }
+
+                  return (
+                    <Button
+                      key={pageNum}
+                      variant={page === pageNum ? "default" : "outline"}
+                      size="sm"
+                      className="h-9 w-9 p-0"
+                      onClick={() => loadProducts(pageNum)}
+                    >
+                      {pageNum}
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => loadProducts(page + 1)}
+                disabled={!hasMore}
+                className="h-9 px-4"
+              >
+                Next <ChevronRight className="ml-2 h-4 w-4" />
+              </Button>
+            </div>
+          </div>
         )}
       </main>
     </div>

@@ -1,84 +1,1385 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Box, Sparkles, PencilRuler, ArrowRight } from "lucide-react";
-import ProductTypeSkeleton from "@/components/productTypeSkeleton";
+import useSearchStore from "@/stores/searchStore";
+import useStore from "@/stores/authStore";
+import { toast } from "sonner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { DeleteConfirmationDialog } from "@/components/ui/confirm-delete";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/sticky-table";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  MainProductTypeService,
+  ProductCategoriesService,
+  ProductSubCategoriesService,
+  ProductSizesService,
+  HsnCodesService,
+  ProductClassificationsService,
+  ProductTagsService,
+  UsersService,
+  ProcurementTypesService,
+  ProductsService,
+  ProductsImageService,
+} from "@/middleware";
+import {
+  ProductBomingService,
+  ProductBombingSku,
+} from "@/middleware/services/product-master/ProductBomingService";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "@/components/ui/pagination";
+import {
+  ArrowLeft,
+  Plus,
+  Pencil,
+  Loader2,
+  PackageX,
+  LayoutGrid,
+  List,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import { ProductFormDialog } from "@/components/product-create-dialog";
+import { ProductTable } from "@/components/product-table";
+import { ProductCardGrid } from "@/components/product-card-grid";
+import { PrintLabelDialog } from "@/components/print-label-dialog";
+import BulkPrintLabelDialog from "@/components/BulkPrintLabelDialog";
+import { Combobox } from "@/components/ui/combobox";
+import { Switch } from "@/components/ui/switch";
+import { MultiSelect } from "@/components/ui/multi-select";
 
-const PRODUCT_TYPES = [
-  {
-    id: "sample-products",
-    title: "Sample Products",
-    description: "View and manage experimental designs and prototype samples.",
-    icon: <Sparkles className="text-amber-500" size={28} />,
-    color: "amber",
-  },
-  {
-    id: "hdc-listed",
-    title: "HDC Listed",
-    description: "Standard catalog items currently active in HairDramaCo inventory.",
-    icon: <Box className="text-blue-500" size={28} />,
-    color: "blue",
-  },
-  {
-    id: "customization",
-    title: "Customization",
-    description: "Bespoke orders and modified products tailored for specific clients.",
-    icon: <PencilRuler className="text-emerald-500" size={28} />,
-    color: "emerald",
-  },
-];
+const PER_PAGE = 20;
 
-export default function ProductTypePage() {
-  const router = useRouter();
-  const [isLoading, setIsLoading] = useState(true);
+// ─────────────────────────────────────────────────────────────
+//  SECTION 1 – Type Cards Landing
+// ─────────────────────────────────────────────────────────────
+function TypeCardsView({
+  types,
+  loading,
+  onSelectType,
+  onCreateType,
+  onEditType,
+}: {
+  types: any[];
+  loading: boolean;
+  onSelectType: (t: any) => void;
+  onCreateType: () => void;
+  onEditType: (t: any) => void;
+}) {
+  const searchTerm = useSearchStore((s) => s.searchTerm);
+  const user = useStore((s) => s.user);
+  const isRole7 = user?.role === 7;
 
-  useEffect(() => {
-    // Simulate a small delay for data transparency
-    const timer = setTimeout(() => setIsLoading(false), 800);
-    return () => clearTimeout(timer);
-  }, []);
+  const filtered = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return types;
+    return types.filter((t) => t.name?.toLowerCase().includes(term));
+  }, [types, searchTerm]);
 
-  if (isLoading) return <ProductTypeSkeleton />;
-
-  return (
-    <div className="p-6 max-w-7xl mx-auto">
-      <header className="mb-10">
-        <h1 className="text-3xl font-black uppercase tracking-tight text-slate-900 dark:text-slate-100">
-          Product Categories
-        </h1>
-        <p className="text-slate-500 dark:text-slate-400 mt-2 font-medium">
-          Select a production type to view filtered SKUs and inventory.
-        </p>
-      </header>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-        {PRODUCT_TYPES.map((type) => (
-          <div 
-            key={type.id}
-            className="group relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 rounded-[2.5rem] shadow-xl shadow-slate-200/50 dark:shadow-none hover:border-blue-500 transition-all cursor-pointer"
-            onClick={() => router.push(`/products/list?type=${type.id}`)}
-          >
-            <div className={`mb-6 p-4 inline-flex rounded-2xl bg-${type.color}-50 dark:bg-${type.color}-900/20`}>
-              {type.icon}
-            </div>
-            
-            <h3 className="text-xl font-bold mb-3 text-slate-900 dark:text-slate-100">
-              {type.title}
-            </h3>
-            
-            <p className="text-slate-500 dark:text-slate-400 text-sm leading-relaxed mb-8">
-              {type.description}
-            </p>
-
-            <Button className="w-full rounded-2xl h-12 font-bold uppercase text-[10px] tracking-widest flex justify-between items-center group-hover:bg-blue-600 transition-colors">
-              Enter Catalog
-              <ArrowRight size={16} />
-            </Button>
-          </div>
+  if (loading) {
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Card key={i} className="h-36">
+            <CardContent className="p-6 space-y-3">
+              <Skeleton className="h-5 w-3/4" />
+              <Skeleton className="h-4 w-1/2" />
+              <Skeleton className="h-3 w-full" />
+            </CardContent>
+          </Card>
         ))}
       </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Main Product Types</h1>
+        {isRole7 && (
+          <Button onClick={onCreateType}>
+            <Plus className="mr-2 h-4 w-4" /> Create Product Type
+          </Button>
+        )}
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-3">
+          <PackageX className="h-10 w-10" />
+          <p>No product types found.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          {filtered.map((type) => (
+            <Card
+              key={type.id}
+              className="cursor-pointer hover:shadow-lg hover:border-primary/50 transition-all group relative overflow-hidden"
+              onClick={() => onSelectType(type)}
+            >
+              <div
+                className={`absolute left-0 top-0 h-full w-1 rounded-l-lg ${
+                  type.id === -1 ? "bg-rose-500" : "bg-primary"
+                }`}
+              />
+              <CardContent className="p-5 pl-6">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-semibold text-base group-hover:text-primary transition-colors truncate">
+                      {type.name}
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5 mt-1">
+                      <Badge variant="secondary" className="font-mono text-xs">
+                        Prefix: {type.prefix_code || "—"}
+                      </Badge>
+                    </div>
+                    {type.description && (
+                      <p className="mt-2 text-xs text-muted-foreground line-clamp-2">
+                        {type.description}
+                      </p>
+                    )}
+                  </div>
+                  {type.id !== -1 && isRole7 && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity h-7 w-7"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditType(type);
+                      }}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+//  SECTION 2 – Product List for a Selected Type
+// ─────────────────────────────────────────────────────────────
+function TypeProductsView({
+  mainType,
+  onBack,
+}: {
+  mainType: any;
+  onBack: () => void;
+}) {
+  const router = useRouter();
+  const validationToken = useStore((s) => s.validationToken);
+  const globalSearch = useSearchStore((s) => s.searchTerm);
+
+  const [products, setProducts] = useState<any[]>([]);
+  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [hasPrev, setHasPrev] = useState(false);
+  const [totalItems, setTotalItems] = useState(0);
+  const [selectedProductType, setSelectedProductType] =
+    useState<string>("finished_goods");
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([]);
+  const [selectedRmCategoryIds, setSelectedRmCategoryIds] = useState<number[]>([]);
+
+  // View mode: card or table
+  const [viewMode, setViewMode] = useState<"card" | "table">("table");
+
+  // Print label selection
+  const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
+  const [showPrintLabelDialog, setShowPrintLabelDialog] = useState(false);
+  const [showBulkPrintLabelDialog, setShowBulkPrintLabelDialog] = useState(false);
+
+  const handleToggleProductSelection = (id: number, checked: boolean) => {
+    setSelectedProductIds((prev) =>
+      checked ? [...prev, id] : prev.filter((x) => x !== id),
+    );
+  };
+  const [createOpen, setCreateOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
+  const selectedImages = useRef<File[]>([]);
+
+  // Dropdowns
+  const [fabrics, setFabrics] = useState<any[]>([]);
+  const [categories, setCategories] = useState<any[]>([]);
+  const [subCategories, setSubCategories] = useState<any[]>([]);
+  const [sizes, setSizes] = useState<any[]>([]);
+  const [hsnCodes, setHsnCodes] = useState<any[]>([]);
+  const [classification, setClassification] = useState<any[]>([]);
+  const [tags, setTags] = useState<any[]>([]);
+  const [allVendors, setAllVendors] = useState<any[]>([]);
+  const [procurementTypes, setProcurementTypes] = useState<any[]>([]);
+  const [rawMaterialCategories, setRawMaterialCategories] = useState<any[]>([]);
+
+  // Bombing states
+  const [bomingSkus, setBombingSkus] = useState<any[]>([]);
+  const [isLoadingSkus, setIsLoadingSkus] = useState(false);
+  const [bombingMessage, setBombingMessage] = useState<any>(null);
+  const [bombingFormState, setBombingFormState] = useState<any>({
+    selectedSkus: [],
+    quantity: "",
+    unitOfMeasure: "",
+    bombingData: [],
+  });
+
+  const handleBombingFormChange = (field: string, value: any) => {
+    setBombingFormState((p: any) => ({ ...p, [field]: value }));
+  };
+
+  // SKU generation
+  const [isFetchingSku, setIsFetchingSku] = useState(false);
+
+  const formFieldConfigs = [
+    {
+      name: "sku",
+      label: "SKU (edit for variants)",
+      type: "text",
+      initialValue: "",
+    },
+    { name: "fnsku", label: "FNSKU(amazon)", type: "text", initialValue: null },
+    { name: "is_kid", label: "Kid Product", type: "checkbox", initialValue: false },
+    { name: "name", label: "Name", type: "text", initialValue: "" },
+    { name: "description", label: "Description", type: "text", initialValue: "" },
+    { name: "barcode", label: "EAN(barcode)", type: "text", initialValue: null },
+    { name: "asin", label: "ASIN(Amazon)", type: "text", initialValue: null },
+    {
+      name: "blinkit_item_code",
+      label: "Blinkit Item Code",
+      type: "text",
+      initialValue: null,
+    },
+    {
+      name: "myntra_style_id",
+      label: "Myntra Style Code",
+      type: "text",
+      initialValue: null,
+    },
+    {
+      name: "nykaa_style_id",
+      label: "Nykaa Style Code",
+      type: "text",
+      initialValue: null,
+    },
+    {
+      name: "nykaa_fashion_style_id",
+      label: "Nykaa Fashion Style Code",
+      type: "text",
+      initialValue: null,
+    },
+    { name: "color", label: "Color", type: "text", initialValue: "" },
+    {
+      name: "calculated_mrp",
+      label: "Calculated MRP",
+      type: "number",
+      initialValue: 0,
+    },
+    { name: "mrp", label: "MRP", type: "number", initialValue: 0 },
+    { name: "cop", label: "COP", type: "number", initialValue: 0 },
+    {
+      name: "landing_price",
+      label: "Landing Price",
+      type: "number",
+      initialValue: 0,
+    },
+    { name: "cogs", label: "COGS", type: "number", initialValue: 0 },
+    { name: "asp", label: "ASP", type: "number", initialValue: 0 },
+    {
+      name: "unit_of_measure",
+      label: "Unit of Measure",
+      type: "select",
+      initialValue: "",
+      options: ["Grms", "kg", "Mtr", "Nos", "PCS", "Set"],
+    },
+    { name: "material", label: "Material", type: "text", initialValue: "" },
+    { name: "rm_type", label: "RM Type", type: "text", initialValue: null },
+    { name: "rm_shape", label: "RM Shape", type: "text", initialValue: null },
+    { name: "rm_bin", label: "RM Bin", type: "text", initialValue: null },
+    { name: "weight", label: "Weight", type: "number", initialValue: 0 },
+    { name: "height_dimension", label: "Height", type: "number", initialValue: 0 },
+    { name: "width_dimension", label: "Width", type: "number", initialValue: 0 },
+    { name: "length_dimension", label: "Length", type: "number", initialValue: 0 },
+    { name: "remark", label: "Remark", type: "text", initialValue: "" },
+    { name: "category", label: "Category", type: "number", initialValue: null },
+    {
+      name: "sub_category",
+      label: "Sub Category",
+      type: "number",
+      initialValue: null,
+    },
+    {
+      name: "rm_category_id",
+      label: "RM Category",
+      type: "number",
+      initialValue: null,
+    },
+    { name: "size", label: "Size", type: "number", initialValue: null },
+    { name: "hsn", label: "HSN Code", type: "number", initialValue: null },
+    {
+      name: "classification",
+      label: "Classification",
+      type: "number",
+      initialValue: null,
+    },
+    { name: "tagIds", label: "Collections", type: "array", initialValue: [] },
+    {
+      name: "preferred_vendor_ids",
+      label: "Preferred Vendors",
+      type: "array",
+      initialValue: [],
+    },
+    {
+      name: "procurement_type_ids",
+      label: "Procurement Types",
+      type: "array",
+      initialValue: [],
+    },
+    {
+      name: "vendor_lead_time",
+      label: "Vendor lead time",
+      type: "number",
+      initialValue: null,
+    },
+    { name: "moq", label: "MOQ", type: "number", initialValue: null },
+    { name: "min_stock", label: "Min Stock", type: "number", initialValue: 5 },
+    { name: "max_stock", label: "Max Stock", type: "number", initialValue: 10 },
+    {
+      name: "available_stock",
+      label: "Available Stock",
+      type: "number",
+      initialValue: 0,
+    },
+    {
+      name: "daily_run_rate",
+      label: "Daily Run Rate (DRR)",
+      type: "number",
+      initialValue: 0,
+    },
+    { name: "status", label: "Status", type: "text", initialValue: null },
+    { name: "value", label: "Value", type: "text", initialValue: "LOW" },
+    {
+      name: "utilization",
+      label: "Utilization",
+      type: "text",
+      initialValue: "LOW",
+    },
+    {
+      name: "min_batch_qty",
+      label: "Min Batch Size (MFG)",
+      type: "number",
+      initialValue: null,
+    },
+  ];
+
+  const initialFormState = formFieldConfigs.reduce((acc, f) => {
+    (acc as any)[f.name] = f.initialValue;
+    return acc;
+  }, {} as any);
+
+  const [formState, setFormState] = useState<any>({
+    ...initialFormState,
+    value: "LOW",
+    utilization: "LOW",
+    preferred_vendor_ids: [],
+  });
+
+  useEffect(() => {
+    if (createOpen) {
+      setFormState({
+        ...initialFormState,
+        type: "finished_goods",
+        landing_price: 0,
+        value: "LOW",
+        utilization: "LOW",
+        min_stock: 5,
+        max_stock: 10,
+        available_stock: 0,
+        status: "active",
+        classification:
+          classification.find((c) => c.name?.toLowerCase() === "normal")?.id ||
+          null,
+      });
+      setImagePreviews([]);
+      selectedImages.current = [];
+      setBombingFormState({
+        selectedSkus: [],
+        quantity: "",
+        unitOfMeasure: "",
+        bombingData: [],
+      });
+      setBombingMessage(null);
+    }
+  }, [createOpen, classification]);
+
+  useEffect(() => {
+    if (createOpen) {
+      setIsLoadingSkus(true);
+      ProductBomingService.getBomingskus()
+        .then((res) => {
+          setBombingSkus(res || []);
+        })
+        .catch((err) => {
+          console.error("Failed to load SKUs in list page:", err);
+        })
+        .finally(() => {
+          setIsLoadingSkus(false);
+        });
+    }
+  }, [createOpen]);
+
+  const handleFormChange = (field: string, value: any) => {
+    if (field === "is_bundle") {
+      setFormState((p: any) => ({ ...p, [field]: Boolean(value) }));
+      return;
+    }
+
+    if (field === "cop") {
+      const v = value === "" ? null : Number(value);
+      setFormState((p: any) => ({ ...p, cop: v, landing_price: v }));
+      return;
+    }
+
+    if (field === "procurement_type_ids") {
+      const selectedIds = value as number[];
+      const procs = procurementTypes.filter((t) => selectedIds.includes(t.id));
+      const hasBOM = procs.some((t) =>
+        ["in-house", "job-work"].includes(t.name?.toLowerCase().trim()),
+      );
+      const classifName = hasBOM ? "bom" : "normal";
+      const classifId =
+        classification.find((c) => c.name?.toLowerCase().trim() === classifName)
+          ?.id || null;
+
+      setFormState((p: any) => ({
+        ...p,
+        procurement_type_ids: selectedIds,
+        classification: classifId,
+      }));
+      return;
+    }
+
+    const fc = formFieldConfigs.find((c) => c.name === field);
+    let v = value;
+    if (fc?.type === "number") v = value === "" ? null : Number(value);
+    setFormState((p: any) => ({ ...p, [field]: v }));
+  };
+
+  // Auto-fetch SKU when category, kid or size changes (only for finished goods)
+  useEffect(() => {
+    if (formState.type !== "finished_goods") {
+      return;
+    }
+    if (!formState.category || !mainType?.id || mainType.id === -1) {
+      return;
+    }
+    setIsFetchingSku(true);
+    MainProductTypeService.getNextSku(
+      mainType.id,
+      Number(formState.category),
+      !!formState.is_kid,
+      formState.size,
+    )
+      .then((res) => setFormState((p: any) => ({ ...p, sku: res.suggested_sku })))
+      .catch(() => {})
+      .finally(() => setIsFetchingSku(false));
+  }, [
+    formState.category,
+    formState.is_kid,
+    formState.size,
+    mainType?.id,
+    formState.type,
+  ]);
+
+  // Load subcategories when category changes
+  useEffect(() => {
+    if (formState.category) {
+      ProductSubCategoriesService.postProductSubCategories(
+        Number(formState.category),
+      ).then((res) => {
+        setSubCategories(res || []);
+        setFormState((p: any) => ({ ...p, sub_category: null }));
+      });
+    } else {
+      setSubCategories([]);
+    }
+  }, [formState.category]);
+
+  const loadDropdowns = useCallback(async () => {
+    try {
+      const [cats, rmCats, szs, hsn, cls, tagsRes, vendors, procs] =
+        await Promise.all([
+          ProductCategoriesService.getProductCategories(),
+          ProductCategoriesService.getRawMaterialCategories(),
+          ProductSizesService.getSizes(),
+          HsnCodesService.getCodes(),
+          ProductClassificationsService.getClassifications(),
+          ProductTagsService.getProductTags(),
+          UsersService.getAllVendors(),
+          ProcurementTypesService.getProcurementTypes(),
+        ]);
+      setCategories(cats || []);
+      setRawMaterialCategories(rmCats || []);
+      setSizes(szs || []);
+      setHsnCodes(hsn || []);
+      setClassification(cls || []);
+      setAllVendors(vendors || []);
+      setProcurementTypes(procs || []);
+      if (tagsRes?.tags) setTags(tagsRes.tags);
+    } catch (e) {
+      console.error("Dropdown load failed", e);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDropdowns();
+  }, []);
+
+  const loadProducts = useCallback(
+    async (
+      pageNum = 1,
+      productType = selectedProductType,
+      categoryIds = selectedCategoryIds,
+      rmCategoryIds = selectedRmCategoryIds,
+    ) => {
+      setIsLoadingProducts(true);
+      const valid = await validationToken();
+      if (!valid) {
+        router.push("/auth/login");
+        return;
+      }
+      try {
+        const typeFilter = productType === "all" ? null : productType;
+        const res = await ProductsService.getProducts(
+          pageNum,
+          PER_PAGE,
+          globalSearch.trim(),
+          mainType.id,
+          typeFilter,
+          categoryIds,
+          rmCategoryIds,
+        );
+        setProducts(res?.products ?? []);
+        setHasMore(res?.pagination?.has_next ?? false);
+        setHasPrev(res?.pagination?.has_prev ?? false);
+        setTotalItems(res?.pagination?.total_items ?? 0);
+        setTotalPages(res?.pagination?.total_pages ?? 1);
+        setPage(pageNum);
+      } catch (err: any) {
+        if (err?.status !== 204) toast.error("Failed to load products");
+        setProducts([]);
+        setHasMore(false);
+        setHasPrev(false);
+        setTotalPages(1);
+      } finally {
+        setIsLoadingProducts(false);
+      }
+    },
+    [
+      mainType.id,
+      globalSearch,
+      validationToken,
+      router,
+      selectedProductType,
+      selectedCategoryIds,
+      selectedRmCategoryIds,
+    ],
+  );
+
+  useEffect(() => {
+    loadProducts(
+      1,
+      selectedProductType,
+      selectedCategoryIds,
+      selectedRmCategoryIds,
+    );
+  }, [
+    mainType.id,
+    globalSearch,
+    selectedProductType,
+    selectedCategoryIds,
+    selectedRmCategoryIds,
+  ]);
+
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files) return;
+    const arr = Array.from(files).slice(0, 5);
+    selectedImages.current = arr;
+    setImagePreviews(arr.map((f) => URL.createObjectURL(f)));
+  };
+
+  const handleSaveProduct = async () => {
+    if (formState.type !== "raw_material" && !formState.category)
+      return toast.error("Please select a category");
+    if (formState.type === "raw_material" && !formState.rm_category_id)
+      return toast.error("Please select an RM category");
+    if (!formState.cop && formState.cop !== 0)
+      return toast.error("COP is required");
+    if (!selectedImages.current || selectedImages.current.length === 0) {
+      return toast.error("At least one product image is required.");
+    }
+
+    const isBundle = formState.is_bundle === true;
+    const hasComponents = bombingFormState.bombingData?.length > 0;
+
+    const selectedProcurementIds = formState.procurement_type_ids || [];
+    const selectedProcs = (procurementTypes || []).filter((t: any) =>
+      selectedProcurementIds.includes(t.id),
+    );
+    const isInHouseOrJobWork = selectedProcs.some((t: any) =>
+      t.name ? ["in-house", "job-work"].includes(t.name.toLowerCase()) : false,
+    );
+
+    if (isInHouseOrJobWork && !hasComponents) {
+      return toast.error(
+        "BOM components are required for In-House or Job Work products.",
+      );
+    }
+
+    if (hasComponents) {
+      const invalidComponent = bombingFormState.bombingData.find(
+        (item: any) => !item.quantity || Number(item.quantity) <= 0,
+      );
+      if (invalidComponent) {
+        return toast.error(
+          `BOM component quantity for SKU ${invalidComponent.sku} must be greater than 0.`,
+        );
+      }
+    }
+
+    if (isBundle && !hasComponents) {
+      toast.error(
+        "Product is marked as a Bundle but has no components (BOM). Please add components.",
+      );
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const payload = {
+        ...formState,
+        main_product_type_id: mainType.id === -1 ? null : mainType.id,
+      };
+      const newProduct = await ProductsService.postProductCreate(payload);
+      const newProductId = newProduct.id;
+
+      let successMessage = `Product ${formState.sku} created!`;
+
+      // 2. Iterate and save the 'boming data' for each selected SKU.
+      if (newProductId && bombingFormState.bombingData?.length > 0) {
+        await Promise.all(
+          bombingFormState.bombingData.map((bomItem: any) =>
+            ProductBomingService.postProductionBoming({
+              product_id: newProductId as number,
+              sku: bomItem.sku,
+              unit_of_measure: bomItem.unit_of_measure,
+              quantity: Number(bomItem.quantity),
+              image_url: bomItem.image_url,
+            }),
+          ),
+        );
+        successMessage = `Product ${formState.sku} and BOM data created successfully!`;
+      }
+
+      // 3. Upload images
+      if (newProductId && selectedImages.current.length > 0) {
+        const imgRes = await ProductsImageService.postProductImageImages(
+          newProductId,
+          selectedImages.current,
+        );
+        await ProductsService.patchProductEdit({
+          id: newProductId,
+          image_url: imgRes.image_urls.join(","),
+        });
+      }
+
+      toast.success(successMessage);
+      setCreateOpen(false);
+      setFormState({
+        ...initialFormState,
+        value: "LOW",
+        utilization: "LOW",
+        preferred_vendor_ids: [],
+      });
+      setBombingFormState({ bombingData: [], selectedSkus: [] });
+      selectedImages.current = [];
+      setImagePreviews([]);
+      loadProducts(1, selectedProductType);
+    } catch (err: any) {
+      toast.error(err?.body?.message || err?.message || "Failed to create product");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div>
+      {/* ── Header row ── */}
+      <div className="mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 sticky top-16 z-40 py-2 bg-background">
+        {/* Left: back + title */}
+        <div className="flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={onBack}>
+            <ArrowLeft className="mr-1.5 h-4 w-4" /> Back
+          </Button>
+          <div>
+            <h1 className="text-xl font-bold leading-tight">
+              {mainType.name} Products
+            </h1>
+            <p className="text-xs text-muted-foreground font-mono">
+              Prefix: {mainType.prefix_code || "—"} · {totalItems} product
+              {totalItems !== 1 ? "s" : ""}
+            </p>
+          </div>
+          {/* View toggle */}
+          <div className="flex items-center space-x-2 ml-4">
+            <LayoutGrid
+              size={16}
+              className={
+                viewMode === "card" ? "text-primary" : "text-muted-foreground"
+              }
+            />
+            <Switch
+              checked={viewMode === "table"}
+              onCheckedChange={(c) => setViewMode(c ? "table" : "card")}
+            />
+            <List
+              size={16}
+              className={
+                viewMode === "table" ? "text-primary" : "text-muted-foreground"
+              }
+            />
+          </div>
+        </div>
+
+        {/* Right: action buttons */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {isFetchingSku && (
+            <span className="text-xs text-muted-foreground flex items-center gap-1">
+              <Loader2 className="animate-spin h-3 w-3" /> Generating SKU…
+            </span>
+          )}
+          {selectedProductIds.length > 0 && (
+            <Button variant="outline" onClick={() => setShowPrintLabelDialog(true)}>
+              Print Label ({selectedProductIds.length})
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            onClick={() => setShowBulkPrintLabelDialog(true)}
+          >
+            Bulk Print Label
+          </Button>
+          <ProductFormDialog
+            open={createOpen}
+            setOpen={setCreateOpen}
+            formState={formState}
+            handleFormChange={handleFormChange}
+            handleImageChange={handleImageChange}
+            handleSave={handleSaveProduct}
+            imagePreviews={imagePreviews}
+            fabrics={fabrics}
+            setFabrics={setFabrics}
+            categories={categories}
+            rawMaterialCategories={rawMaterialCategories}
+            subCategories={subCategories}
+            sizes={sizes}
+            hsnCodes={hsnCodes}
+            classification={classification}
+            fields={formFieldConfigs.filter((f) => {
+              if (
+                ["rm_type", "rm_shape", "rm_bin"].includes(f.name) &&
+                formState.type !== "raw_material"
+              )
+                return false;
+              if (
+                [
+                  "is_kid",
+                  "category",
+                  "sub_category",
+                  "rm_category_id",
+                  "size",
+                  "hsn",
+                  "classification",
+                  "tagIds",
+                  "preferred_vendor_ids",
+                  "procurement_type_ids",
+                  "min_batch_qty",
+                  "remark",
+                  "status",
+                  "value",
+                  "utilization",
+                  "min_stock",
+                  "max_stock",
+                  "available_stock",
+                ].includes(f.name)
+              )
+                return false;
+              return true;
+            })}
+            isSubmitting={isSubmitting}
+            handleBombingFormChange={handleBombingFormChange}
+            handleBomingSkuChange={() => {}}
+            bombingFormState={bombingFormState}
+            bomingSkus={bomingSkus}
+            isLoadingSkus={isLoadingSkus}
+            bombingMessage={bombingMessage}
+            allVendors={allVendors}
+            procurementTypes={procurementTypes}
+            hideTrigger={mainType.id === -1}
+            mainType={mainType}
+          />
+        </div>
+      </div>
+
+      {/* ── Product type filter + Category filter ── */}
+      <div className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <Tabs
+          value={selectedProductType}
+          onValueChange={(val) => {
+            setSelectedProductType(val);
+            setSelectedCategoryIds([]);
+            setSelectedRmCategoryIds([]);
+            setPage(1);
+          }}
+        >
+          <TabsList className="bg-muted/50 p-1">
+            <TabsTrigger value="finished_goods" className="px-4">
+              Finished Goods
+            </TabsTrigger>
+            <TabsTrigger value="raw_material" className="px-4">
+              Raw Material
+            </TabsTrigger>
+            <TabsTrigger value="packaging" className="px-4">
+              Packaging
+            </TabsTrigger>
+            <TabsTrigger value="semi_finished" className="px-4">
+              Semi Finished
+            </TabsTrigger>
+            <TabsTrigger value="none" className="px-4 text-rose-500">
+              No Type
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto">
+          {(selectedProductType === "finished_goods" ||
+            selectedProductType === "packaging" ||
+            selectedProductType === "semi_finished" ||
+            selectedProductType === "none") && (
+            <div className="w-full md:w-64">
+              <MultiSelect
+                placeholder="Filter Categories"
+                options={[
+                  { label: "No Category", value: "-1" },
+                  ...categories.map((c) => ({
+                    label: c.name || c.code || "Unnamed Category",
+                    value: String(c.id),
+                  })),
+                ]}
+                selected={[
+                  ...(selectedCategoryIds.includes(-1)
+                    ? [{ label: "No Category", value: "-1" }]
+                    : []),
+                  ...categories
+                    .filter((c) => selectedCategoryIds.includes(c.id))
+                    .map((c) => ({
+                      label: c.name || c.code || "Unnamed Category",
+                      value: String(c.id),
+                    })),
+                ]}
+                onChange={(values) => {
+                  setSelectedCategoryIds(values.map((v) => Number(v.value)));
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
+
+          {(selectedProductType === "raw_material" ||
+            selectedProductType === "none") && (
+            <div className="w-full md:w-64">
+              <MultiSelect
+                placeholder="Filter RM Categories"
+                options={[
+                  { label: "No RM Category", value: "-1" },
+                  ...rawMaterialCategories.map((c) => ({
+                    label: c.name || c.code || "Unnamed Category",
+                    value: String(c.id),
+                  })),
+                ]}
+                selected={[
+                  ...(selectedRmCategoryIds.includes(-1)
+                    ? [{ label: "No RM Category", value: "-1" }]
+                    : []),
+                  ...rawMaterialCategories
+                    .filter((c) => selectedRmCategoryIds.includes(c.id))
+                    .map((c) => ({
+                      label: c.name || c.code || "Unnamed Category",
+                      value: String(c.id),
+                    })),
+                ]}
+                onChange={(values) => {
+                  setSelectedRmCategoryIds(values.map((v) => Number(v.value)));
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Product list area ── */}
+      <div className="relative min-h-[400px]">
+        {isLoadingProducts && (
+          <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/40 dark:bg-black/50 backdrop-blur-[4px] transition-all rounded-xl">
+            <div className="flex flex-col items-center gap-3 bg-white/90 dark:bg-zinc-900/90 p-6 rounded-2xl shadow-2xl border border-zinc-200/50 dark:border-zinc-800/50 backdrop-blur-md">
+              <Loader2 className="h-10 w-10 animate-spin text-primary" />
+              <p className="text-sm font-semibold text-primary animate-pulse">
+                Fetching products...
+              </p>
+            </div>
+          </div>
+        )}
+
+        {isLoadingProducts && products.length === 0 ? (
+          <div className="space-y-4">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <Skeleton key={i} className="h-16 w-full rounded-lg" />
+            ))}
+          </div>
+        ) : products.length === 0 && !isLoadingProducts ? (
+          <div className="flex flex-col items-center justify-center py-20 bg-muted/20 rounded-xl border-2 border-dashed">
+            <PackageX className="h-12 w-12 text-muted-foreground mb-4" />
+            <p className="text-lg font-medium text-muted-foreground">
+              No products found for this selection.
+            </p>
+          </div>
+        ) : viewMode === "card" ? (
+          <ProductCardGrid
+            products={products}
+            isLoading={isLoadingProducts}
+            onViewProduct={(id) => router.push(`/product-master/products/${id}`)}
+            getImageUrl={(path) => path}
+          />
+        ) : (
+          <ProductTable
+            products={products}
+            categories={categories}
+            sub_category={subCategories}
+            sizes={sizes}
+            hsn_code={hsnCodes}
+            selectedProductIds={selectedProductIds}
+            onViewProduct={(id) => router.push(`/product-master/products/${id}`)}
+            onToggleProductSelection={handleToggleProductSelection}
+            hasMore={false}
+            onLoadMore={() => {}} // Disabled for manual pagination
+            isLoading={isLoadingProducts}
+          />
+        )}
+      </div>
+
+      {/* ── Pagination ── */}
+      {!isLoadingProducts && totalPages > 1 && (
+        <div className="mt-8 flex items-center justify-between border-t pt-6 pb-10">
+          <p className="text-sm text-muted-foreground">
+            Showing <span className="font-medium">{(page - 1) * PER_PAGE + 1}</span>{" "}
+            to{" "}
+            <span className="font-medium">
+              {Math.min(page * PER_PAGE, totalItems)}
+            </span>{" "}
+            of <span className="font-medium">{totalItems}</span> results
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => loadProducts(page - 1)}
+              disabled={!hasPrev}
+              className="h-9 px-4"
+            >
+              <ChevronLeft className="mr-2 h-4 w-4" /> Previous
+            </Button>
+
+            <div className="flex items-center gap-1">
+              {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                let pageNum;
+                if (totalPages <= 5) {
+                  pageNum = i + 1;
+                } else if (page <= 3) {
+                  pageNum = i + 1;
+                } else if (page >= totalPages - 2) {
+                  pageNum = totalPages - 4 + i;
+                } else {
+                  pageNum = page - 2 + i;
+                }
+
+                return (
+                  <Button
+                    key={pageNum}
+                    variant={page === pageNum ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => loadProducts(pageNum)}
+                    className="h-9 w-9 p-0"
+                  >
+                    {pageNum}
+                  </Button>
+                );
+              })}
+            </div>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => loadProducts(page + 1)}
+              disabled={!hasMore}
+              className="h-9 px-4"
+            >
+              Next <ChevronRight className="ml-2 h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Print Label dialogs */}
+      <Dialog open={showPrintLabelDialog} onOpenChange={setShowPrintLabelDialog}>
+        <DialogContent
+          aria-describedby="print-label-dialog"
+          className="max-w-full sm:max-w-[95vw] md:max-w-7xl p-0 h-[90vh] md:h-auto"
+        >
+          <PrintLabelDialog
+            selectedIds={selectedProductIds}
+            setSelectedIds={setSelectedProductIds}
+            onclose={() => setShowPrintLabelDialog(false)}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={showBulkPrintLabelDialog}
+        onOpenChange={setShowBulkPrintLabelDialog}
+      >
+        <DialogContent
+          aria-describedby="bulk-print-label-dialog"
+          className="max-w-full sm:max-w-[95vw] md:max-w-5xl p-0 h-[90vh] md:h-auto"
+        >
+          <BulkPrintLabelDialog
+            onClose={() => setShowBulkPrintLabelDialog(false)}
+          />
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+//  SECTION 3 – Type Create / Edit Dialog
+// ─────────────────────────────────────────────────────────────
+function TypeDialog({
+  open,
+  onOpenChange,
+  editingType,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  editingType: any | null;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [prefixCode, setPrefixCode] = useState("");
+  const [description, setDescription] = useState("");
+  const [requiresHyphen, setRequiresHyphen] = useState(true);
+  const [requiresBarcode, setRequiresBarcode] = useState(true);
+  const [isFinishedGoodNeedApproval, setIsFinishedGoodNeedApproval] =
+    useState(true);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setName(editingType?.name ?? "");
+      setPrefixCode(editingType?.prefix_code ?? "");
+      setDescription(editingType?.description ?? "");
+      setRequiresHyphen(editingType?.requires_hyphen ?? true);
+      setRequiresBarcode(editingType?.requires_barcode ?? true);
+      setIsFinishedGoodNeedApproval(
+        editingType?.is_finished_good_need_approval ?? true,
+      );
+    }
+  }, [open, editingType]);
+
+  const handleSave = async () => {
+    if (!name.trim()) return toast.error("Name is required");
+    setSaving(true);
+    try {
+      if (editingType) {
+        await MainProductTypeService.edit(
+          editingType.id,
+          name,
+          prefixCode,
+          description,
+          requiresHyphen,
+          requiresBarcode,
+          isFinishedGoodNeedApproval,
+        );
+        toast.success("Product Type updated");
+      } else {
+        await MainProductTypeService.create({
+          name,
+          prefix_code: prefixCode,
+          description,
+          requires_hyphen: requiresHyphen,
+          requires_barcode: requiresBarcode,
+          is_finished_good_need_approval: isFinishedGoodNeedApproval,
+        });
+        toast.success("Product Type created");
+      }
+      onOpenChange(false);
+      onSaved();
+    } catch (err) {
+      toast.error("Failed to save product type");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!editingType) return;
+    try {
+      await MainProductTypeService.delete(editingType.id);
+      toast.success("Product Type deleted");
+      onOpenChange(false);
+      onSaved();
+    } catch (err: any) {
+      toast.error(`${err}`);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby="">
+        <DialogHeader>
+          <DialogTitle>
+            {editingType ? "Edit Product Type" : "Create New Product Type"}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="grid gap-4 py-4">
+          <div className="grid grid-cols-4 items-center gap-4">
+            <Label htmlFor="type-name" className="text-right">
+              Name
+            </Label>
+            <Input
+              id="type-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="col-span-3"
+            />
+          </div>
+          <div className="grid grid-cols-4 items-center gap-4">
+            <Label htmlFor="prefix-code" className="text-right">
+              Prefix Code
+            </Label>
+            <Input
+              id="prefix-code"
+              value={prefixCode}
+              onChange={(e) => setPrefixCode(e.target.value.toUpperCase())}
+              maxLength={10}
+              className="col-span-3 font-mono"
+              placeholder="e.g. SAM"
+            />
+          </div>
+          <div className="grid grid-cols-4 items-start gap-4">
+            <Label htmlFor="type-description" className="mt-2 text-right">
+              Description
+            </Label>
+            <Textarea
+              id="type-description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="col-span-3"
+              rows={3}
+            />
+          </div>
+          <div className="grid grid-cols-4 items-center gap-4">
+            <Label htmlFor="requires-hyphen" className="text-right">
+              Hyphen Required
+            </Label>
+            <div className="col-span-3 flex items-center gap-2">
+              <Switch
+                id="requires-hyphen"
+                checked={requiresHyphen}
+                onCheckedChange={setRequiresHyphen}
+              />
+              <span className="text-xs text-muted-foreground">
+                Include a hyphen before sequence number in SKUs (e.g. SAM-0001)
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 items-center gap-4">
+            <Label htmlFor="requires-barcode" className="text-right">
+              Barcode Required
+            </Label>
+            <div className="col-span-3 flex items-center gap-2">
+              <Switch
+                id="requires-barcode"
+                checked={requiresBarcode}
+                onCheckedChange={setRequiresBarcode}
+              />
+              <span className="text-xs text-muted-foreground">
+                Require EAN/barcode when creating/editing products of this type
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 items-center gap-4">
+            <Label htmlFor="need-approval" className="text-right">
+              Approval Required
+            </Label>
+            <div className="col-span-3 flex items-center gap-2">
+              <Switch
+                id="need-approval"
+                checked={isFinishedGoodNeedApproval}
+                onCheckedChange={setIsFinishedGoodNeedApproval}
+              />
+              <span className="text-xs text-muted-foreground">
+                Finished Goods of this type require approval flow (otherwise,
+                auto-approves)
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 flex justify-end gap-2">
+            {editingType && (
+              <DeleteConfirmationDialog
+                open={deleteOpen}
+                onOpenChange={setDeleteOpen}
+                onConfirm={handleDelete}
+                itemName={editingType.name}
+                strict
+                confirmPhrase="delete type permanently"
+              />
+            )}
+            <Button size="sm" onClick={handleSave} disabled={saving}>
+              {saving ? <Loader2 className="animate-spin mr-2 h-4 w-4" /> : null}
+              Save
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ROOT PAGE
+// ─────────────────────────────────────────────────────────────
+export default function ProductTypePage() {
+  const router = useRouter();
+  const validationToken = useStore((s) => s.validationToken);
+
+  const [types, setTypes] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedType, setSelectedType] = useState<any | null>(null);
+
+  // Dialog state
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingType, setEditingType] = useState<any | null>(null);
+
+  const loadTypes = async () => {
+    setLoading(true);
+    const valid = await validationToken();
+    if (!valid) {
+      router.push("/auth/login");
+      return;
+    }
+    try {
+      const res: any = await MainProductTypeService.getAll();
+      setTypes([
+        ...res,
+        {
+          id: -1,
+          name: "Not Assigned",
+          prefix_code: "N/A",
+          description: "Products with no assigned main type",
+        },
+      ]);
+    } catch {
+      toast.error("Failed to fetch product types");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTypes();
+  }, []);
+
+  const openCreateDialog = () => {
+    setEditingType(null);
+    setDialogOpen(true);
+  };
+
+  const openEditDialog = (t: any) => {
+    setEditingType(t);
+    setDialogOpen(true);
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <main className="container flex-1 py-8">
+        {selectedType ? (
+          <TypeProductsView
+            mainType={selectedType}
+            onBack={() => setSelectedType(null)}
+          />
+        ) : (
+          <TypeCardsView
+            types={types}
+            loading={loading}
+            onSelectType={setSelectedType}
+            onCreateType={openCreateDialog}
+            onEditType={openEditDialog}
+          />
+        )}
+      </main>
+
+      <TypeDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        editingType={editingType}
+        onSaved={loadTypes}
+      />
     </div>
   );
 }

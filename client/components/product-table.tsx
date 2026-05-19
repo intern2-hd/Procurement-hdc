@@ -1,5 +1,7 @@
 import { useRef, useEffect, useState } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Check, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -16,7 +18,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ProductBrand } from "@/middleware/models/product-master/ProductBrand";
 import { ProductSize } from "@/middleware/models/product-master/ProductSize";
 import { HsnCode } from "@/middleware/models/product-master/HsnCode";
 import { Product } from "@/middleware/models/product-master/Product";
@@ -27,7 +28,6 @@ import { formatDistanceToNow, differenceInMilliseconds } from "date-fns";
 interface ProductTableProps {
   products: Product[];
   categories: ProductCategory[];
-  brands: ProductBrand[];
   sub_category: ProductSubCategory[];
   sizes: ProductSize[];
   hsn_code: HsnCode[];
@@ -37,6 +37,7 @@ interface ProductTableProps {
   hasMore: boolean;
   onLoadMore: () => void;
   isLoading: boolean;
+  showSelection?: boolean;
 }
 
 interface ColumnConfig {
@@ -51,7 +52,6 @@ const STORAGE_KEY = "product-table-visible-columns";
 export const ProductTable = ({
   products,
   categories,
-  brands,
   sub_category,
   sizes,
   hsn_code,
@@ -61,6 +61,7 @@ export const ProductTable = ({
   hasMore,
   onLoadMore,
   isLoading,
+  showSelection = true,
 }: ProductTableProps) => {
   const tableEndRef = useRef<HTMLDivElement>(null);
   const role = useStore((state) => state.user?.role);
@@ -72,12 +73,6 @@ export const ProductTable = ({
     if (!categoryId) return "N/A";
     const category = categories.find((c) => c.id === categoryId);
     return category?.code || "N/A";
-  };
-
-  const getBrandName = (brandId: number | undefined) => {
-    if (!brandId) return "N/A";
-    const brand = brands.find((b) => b.id === brandId);
-    return brand?.name || "N/A";
   };
 
   const getSubCategoryName = (subCategoryId: number | undefined) => {
@@ -101,11 +96,6 @@ export const ProductTable = ({
   const columnConfigs: ColumnConfig[] = [
     { key: "sku", label: "SKU" },
     { key: "name", label: "Name" },
-    {
-      key: "brand",
-      label: "Brand",
-      render: (product) => getBrandName(product.brand),
-    },
     {
       key: "category",
       label: "Category",
@@ -180,6 +170,165 @@ export const ProductTable = ({
     { key: "remark", label: "Remark" },
     { key: "created_by", label: "Created By" },
     { key: "updated_by", label: "Updated By" },
+    {
+      key: "pending_actions",
+      label: "Pending Actions",
+      render: (product) => {
+        if (product.is_product_approved)
+          return <span className="text-emerald-600 font-medium text-xs">None</span>;
+
+        const isProcured = product.procurement_types?.some(
+          (pt: any) => pt.name === "Procured" || pt.id === 2,
+        );
+        const isInHouse = product.procurement_types?.some(
+          (pt: any) =>
+            pt.name === "In-House" ||
+            pt.name === "Job Work" ||
+            pt.id === 1 ||
+            pt.id === 3,
+        );
+
+        const stage2Missing: string[] = [];
+        if (!product.name || !product.description) stage2Missing.push("Name/Desc");
+        if (!product.mrp || !product.asp) stage2Missing.push("Pricing");
+        if (
+          !product.weight ||
+          !product.height_dimension ||
+          !product.length_dimension ||
+          !product.width_dimension
+        )
+          stage2Missing.push("Dimensions");
+        if (
+          isProcured &&
+          (!product.vendor_lead_time ||
+            !product.moq ||
+            !product.preferred_vendors ||
+            product.preferred_vendors.length === 0)
+        )
+          stage2Missing.push("Vendor details");
+        if (isInHouse && !product.min_batch_qty) stage2Missing.push("Min Batch");
+        if (isInHouse && !product.has_bom) stage2Missing.push("BOM");
+        if (!product.hsn) stage2Missing.push("HSN");
+        if (
+          !product.final_image_url ||
+          product.final_image_url.split(",").length < 2
+        )
+          stage2Missing.push("Final Images");
+
+        if (stage2Missing.length > 0) {
+          return (
+            <div className="flex flex-wrap gap-1 max-w-[200px]">
+              {stage2Missing.map((m) => (
+                <span
+                  key={m}
+                  className="px-2 py-0.5 bg-rose-100 text-rose-700 dark:bg-rose-950/30 dark:text-rose-400 border border-transparent dark:border-rose-900/50 rounded text-xs leading-tight whitespace-nowrap"
+                >
+                  {m}
+                </span>
+              ))}
+            </div>
+          );
+        }
+
+        if (product.requires_barcode !== false && !product.barcode) {
+          return (
+            <span className="px-2 py-0.5 bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400 border border-transparent dark:border-amber-900/50 rounded text-xs whitespace-nowrap">
+              Barcode
+            </span>
+          );
+        }
+
+        const stage4Missing: string[] = [];
+        if (!product.created_in_vinculum) stage4Missing.push("Vinculum");
+        if (!product.created_in_tally) stage4Missing.push("Tally");
+        if (stage4Missing.length > 0) {
+          return (
+            <div className="flex flex-wrap gap-1 max-w-[200px]">
+              {stage4Missing.map((m) => (
+                <span
+                  key={m}
+                  className="px-2 py-0.5 bg-blue-100 text-blue-700 dark:bg-blue-950/30 dark:text-blue-400 border border-transparent dark:border-blue-900/50 rounded text-xs leading-tight whitespace-nowrap"
+                >
+                  {m}
+                </span>
+              ))}
+            </div>
+          );
+        }
+
+        return (
+          <span className="px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-950/30 dark:text-purple-400 border border-transparent dark:border-purple-900/50 rounded text-xs whitespace-nowrap">
+            Approval
+          </span>
+        );
+      },
+    },
+    {
+      key: "is_product_approved",
+      label: "Approved",
+      render: (product) => {
+        let slaText = "";
+        let isOverdue = false;
+        if (!product.is_product_approved && product.created_at) {
+          const start = new Date(product.created_at);
+          // Adjust for database offset where local IST was stored as UTC
+          start.setTime(start.getTime() - 5.5 * 60 * 60 * 1000);
+          const now = new Date();
+          const diffInMs = now.getTime() - start.getTime();
+
+          if (diffInMs >= 0) {
+            isOverdue = diffInMs >= 48 * 60 * 60 * 1000;
+
+            const secs = Math.floor(diffInMs / 1000);
+            const mins = Math.floor(secs / 60);
+            const hrs = Math.floor(mins / 60);
+            const days = Math.floor(hrs / 24);
+
+            if (days > 0) {
+              const rHrs = hrs % 24;
+              const rMins = mins % 60;
+              slaText = `${days}d ${rHrs}h ${rMins}m`;
+            } else if (hrs > 0) {
+              const rMins = mins % 60;
+              slaText = `${hrs}h ${rMins}m`;
+            } else if (mins > 0) {
+              const rSecs = secs % 60;
+              slaText = `${mins}m ${rSecs}s`;
+            } else {
+              slaText = `${secs}s`;
+            }
+          }
+        }
+
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <div className="flex justify-start">
+              {product.is_product_approved ? (
+                <div className="bg-emerald-100 dark:bg-emerald-950/30 p-1 rounded-full">
+                  <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                </div>
+              ) : (
+                <div className="bg-rose-100 dark:bg-rose-950/30 p-1 rounded-full">
+                  <X className="h-3 w-3 text-rose-600 dark:text-rose-400" />
+                </div>
+              )}
+            </div>
+            {!product.is_product_approved && slaText && (
+              <span
+                className={cn(
+                  "text-[9px] font-black uppercase tracking-tighter whitespace-nowrap px-1.5 py-0.5 rounded-sm mt-0.5 border",
+                  isOverdue
+                    ? "text-rose-600 bg-rose-50 border-rose-200 animate-pulse dark:text-rose-400 dark:bg-rose-950/40 dark:border-rose-900/50"
+                    : "text-slate-500 bg-slate-100 border-slate-200 dark:text-slate-400 dark:bg-slate-800/60 dark:border-slate-700/80",
+                )}
+              >
+                {isOverdue ? `overdue by ${slaText}` : `waiting for ${slaText}`}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
   ];
 
   const defaultVisibleColumns: (keyof Product)[] = [
@@ -187,9 +336,10 @@ export const ProductTable = ({
     "name",
     "category",
     "available_stock",
-    "brand",
     "mrp",
     "asp",
+    "pending_actions",
+    "is_product_approved",
   ];
 
   const loadSavedColumns = (): (keyof Product)[] => {
@@ -290,7 +440,7 @@ export const ProductTable = ({
         <Table>
           <TableHeader className="sticky top-0 bg-background z-10">
             <TableRow>
-              {role !== undefined && [1, 4, 7].includes(role) && (
+              {role !== undefined && [1, 4, 7].includes(role) && showSelection && (
                 <TableHead>Select</TableHead>
               )}
               {columnConfigs
@@ -311,8 +461,9 @@ export const ProductTable = ({
               <TableRow>
                 <TableCell
                   colSpan={
-                    (role !== undefined && [1, 4, 7].includes(role) ? 1 : 0) +
-                    visibleColumns.length
+                    (role !== undefined && [1, 4, 7].includes(role) && showSelection
+                      ? 1
+                      : 0) + visibleColumns.length
                   }
                   className="text-center py-4 text-muted-foreground"
                 >
@@ -326,20 +477,22 @@ export const ProductTable = ({
                   className="cursor-pointer hover:bg-muted/50"
                   onClick={() => onViewProduct(product.id ?? 0)}
                 >
-                  {role !== undefined && [1, 4, 7].includes(role) && (
-                    <TableCell>
-                      <Checkbox
-                        checked={selectedProductIds.includes(product.id ?? 0)}
-                        onCheckedChange={(checked) =>
-                          onToggleProductSelection(
-                            product.id ?? 0,
-                            Boolean(checked),
-                          )
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                    </TableCell>
-                  )}
+                  {role !== undefined &&
+                    [1, 4, 7].includes(role) &&
+                    showSelection && (
+                      <TableCell>
+                        <Checkbox
+                          checked={selectedProductIds.includes(product.id ?? 0)}
+                          onCheckedChange={(checked) =>
+                            onToggleProductSelection(
+                              product.id ?? 0,
+                              Boolean(checked),
+                            )
+                          }
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      </TableCell>
+                    )}
                   {columnConfigs
                     .filter((col) => visibleColumns.includes(col.key))
                     .map((col) => (

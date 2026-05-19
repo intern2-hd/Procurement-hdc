@@ -1,5 +1,4 @@
 from core import ma
-from core.models.product.brand import Brand
 from core.models.product.classification import Classification
 from core.models.product.fabric import Fabric
 from core.models.product.hsn import hsnCode
@@ -9,6 +8,7 @@ from core.models.product.tag import Tag
 from core.models.user.user import User
 
 from core.models.product.bombing import ProductBombing
+from core.models.product.main_product_type import MainProductType
 
 
 class VendorSchema(ma.SQLAlchemyAutoSchema):
@@ -39,9 +39,9 @@ class ProductSchema(ma.SQLAlchemySchema):
     sku = ma.auto_field()
     fnsku = ma.auto_field()
     name = ma.auto_field()
-    brand = ma.auto_field()
     is_bundle = ma.auto_field()
     category = ma.auto_field()
+    main_product_type_id = ma.auto_field()
     sub_category = ma.auto_field()
     rm_category_id = ma.auto_field()
     barcode = ma.auto_field()
@@ -55,6 +55,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     techpack_pdf_filename = ma.auto_field()
     techpack_pdf_onedrive_id = ma.auto_field()
     description = ma.auto_field()
+    remark = ma.auto_field()
 
     fabrics = ma.auto_field()
     tags = ma.auto_field()
@@ -81,9 +82,9 @@ class ProductSchema(ma.SQLAlchemySchema):
 
     vendor_lead_time = ma.auto_field()
     moq = ma.auto_field()
+    min_batch_qty = ma.auto_field()
     status = ma.auto_field()
     type = ma.auto_field()
-    priority = ma.auto_field()
 
     value = ma.auto_field()
     utilization = ma.auto_field()
@@ -102,6 +103,27 @@ class ProductSchema(ma.SQLAlchemySchema):
 
     created_by = ma.auto_field()
     updated_by = ma.auto_field()
+    created_at = ma.auto_field()
+
+    is_product_approved = ma.auto_field()
+    approved_by_id = ma.auto_field()
+    approved_at = ma.auto_field()
+
+    final_image_url = ma.auto_field()
+    created_in_vinculum = ma.auto_field()
+    created_in_tally = ma.auto_field()
+    requires_barcode = ma.Method("get_requires_barcode")
+    has_bom = ma.Method("get_has_bom")
+
+    def get_requires_barcode(self, obj):
+        if obj.main_product_type:
+            return obj.main_product_type.requires_barcode
+        return True
+
+    def get_has_bom(self, obj):
+        from core.models.product.bombing import ProductBombing
+
+        return ProductBombing.has_components(obj.id)
 
 
 # import these for creating db dumps
@@ -143,19 +165,6 @@ class ProductSizeSchema(ma.SQLAlchemyAutoSchema):
 
 product_size_schema = ProductSizeSchema()
 product_sizes_schema = ProductSizeSchema(many=True)
-
-
-class ProductBrandSchema(ma.SQLAlchemyAutoSchema):
-    class Meta:
-        model = Brand
-        load_instance = True
-
-    id = ma.auto_field()
-    name = ma.auto_field()
-
-
-product_brand_schema = ProductBrandSchema()
-product_brands_schema = ProductBrandSchema(many=True)
 
 
 class hsnCodeSchema(ma.SQLAlchemySchema):
@@ -248,3 +257,21 @@ product_bombing_schema = ProductBombingSchema(many=False)
 
 # Schema for a list of objects
 product_bombings_schema = ProductBombingSchema(many=True)
+
+
+class MainProductTypeSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = MainProductType
+        load_instance = True
+
+    id = ma.auto_field()
+    name = ma.auto_field()
+    prefix_code = ma.auto_field()
+    description = ma.auto_field()
+    requires_hyphen = ma.auto_field()
+    requires_barcode = ma.auto_field()
+    is_finished_good_need_approval = ma.auto_field()
+
+
+main_product_type_schema = MainProductTypeSchema()
+main_product_types_schema = MainProductTypeSchema(many=True)

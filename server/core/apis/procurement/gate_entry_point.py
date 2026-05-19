@@ -1391,6 +1391,11 @@ def update_gate_entry_extra(user_id, user_role, id):
             entry.purchase_booking_done_at = helpers.get_ist_now()
             if not entry.closed_at:
                 entry.closed_at = helpers.get_ist_now()
+                # 🆕 Trigger Lead Time Calculation
+                try:
+                    calculate_and_update_vendor_lead_time(entry)
+                except Exception as ex:
+                    print("Error calculating vendor lead time:", ex)
 
         entry.updated_by = user_id
         sync_gate_entry_status(entry, user_id)
@@ -1401,6 +1406,76 @@ def update_gate_entry_extra(user_id, user_role, id):
     except Exception as e:
         db.session.rollback()
         return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+def calculate_and_update_vendor_lead_time(entry):
+    """
+    Calculates the actual vendor lead time (QC Done - PR Raised) and updates the Product.
+    """
+    from core.models.procurement.QC_Batch import QCBatch
+    from core.models.procurement.mr import MR
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.pr import PR
+    from core.models.product.product import Product
+
+    if not entry.po_number or not entry.identified_items:
+        return
+
+    # Find the latest QC Batch end_time
+    qc_batch = (
+        QCBatch.query.filter_by(gate_entry_id=entry.id)
+        .filter(QCBatch.end_time != None)
+        .order_by(QCBatch.end_time.desc())
+        .first()
+    )
+    if not qc_batch or not qc_batch.end_time:
+        return
+
+    qc_done_date = (
+        qc_batch.end_time.replace(tzinfo=None)
+        if qc_batch.end_time.tzinfo
+        else qc_batch.end_time
+    )
+
+    # Find the MR for this PO
+    mr_record = MR.query.filter_by(po_number=entry.po_number).first()
+    if not mr_record:
+        return
+
+    for item in entry.identified_items:
+        # identified_items contains {"sku": "HDC-...", "qty": ...}
+        sku_code = item.get("sku")
+        if not sku_code:
+            continue
+
+        # Find Product by sku code
+        product = Product.query.filter_by(sku=sku_code).first()
+        if not product:
+            continue
+
+        sku_id = product.id
+
+        pr_link = SkuPRBifurcation.query.filter_by(
+            mrid=mr_record.id, skuid=sku_id
+        ).first()
+        if not pr_link or not pr_link.prid:
+            continue
+
+        pr = PR.query.get(pr_link.prid)
+        if not pr or not pr.created_at:
+            continue
+
+        pr_raised_date = (
+            pr.created_at.replace(tzinfo=None)
+            if pr.created_at.tzinfo
+            else pr.created_at
+        )
+
+        diff = qc_done_date - pr_raised_date
+        lead_time_days = diff.days
+
+        if lead_time_days >= 0:
+            product.vendor_lead_time = lead_time_days
 
 
 @gate_entry_resource.route("/report/all", methods=["GET"])

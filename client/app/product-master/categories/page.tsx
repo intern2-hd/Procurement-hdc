@@ -42,6 +42,7 @@ export default function CategoriesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<any | null>(null);
   const [categoryCode, setCategoryCode] = useState("");
+  const [threeLetterCode, setThreeLetterCode] = useState("");
   const [categoryDescription, setCategoryDescription] = useState("");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   // ───────────────────────────────────────────────────────────────────
@@ -75,6 +76,7 @@ export default function CategoriesPage() {
   const openEditDialog = (category: any) => {
     setEditingCategory(category);
     setCategoryCode(category.code);
+    setThreeLetterCode(category.three_letter_code || "");
     setCategoryDescription(category.description || "");
     setDialogOpen(true);
   };
@@ -90,12 +92,14 @@ export default function CategoriesPage() {
           editingCategory.id,
           categoryCode,
           categoryDescription,
+          threeLetterCode,
         );
         toast.success("Category updated successfully");
       } else {
         await ProductCategoriesService.postProductCategoryCreate({
           code: categoryCode,
           description: categoryDescription,
+          three_letter_code: threeLetterCode,
         });
         toast.success("Category created successfully");
       }
@@ -103,6 +107,7 @@ export default function CategoriesPage() {
       setDialogOpen(false);
       setEditingCategory(null);
       setCategoryCode("");
+      setThreeLetterCode("");
       setCategoryDescription("");
       await loadCategories();
     } catch (error) {
@@ -143,6 +148,7 @@ export default function CategoriesPage() {
   const columns: ColumnDef<any>[] = [
     { accessorKey: "id", header: "No.", cell: ({ row }) => row.getValue("id") },
     { accessorKey: "code", header: "Category Code" },
+    { accessorKey: "three_letter_code", header: "3-Letter Code" },
     {
       accessorKey: "description",
       header: "Description",
@@ -189,6 +195,7 @@ export default function CategoriesPage() {
             onClick={() => {
               setEditingCategory(null);
               setCategoryCode("");
+              setThreeLetterCode("");
               setCategoryDescription("");
               setDialogOpen(true);
             }}
@@ -219,11 +226,20 @@ export default function CategoriesPage() {
                   className="col-span-3"
                 />
               </div>
+              <div className="grid grid-cols-4 items-center gap-4">
+                <Label htmlFor="three-letter-code" className="text-right">
+                  3-Letter Code
+                </Label>
+                <Input
+                  id="three-letter-code"
+                  value={threeLetterCode}
+                  onChange={(e) => setThreeLetterCode(e.target.value)}
+                  maxLength={10}
+                  className="col-span-3"
+                />
+              </div>
               <div className="grid grid-cols-4 items-start gap-4">
-                <Label
-                  htmlFor="category-description"
-                  className="mt-2 text-right"
-                >
+                <Label htmlFor="category-description" className="mt-2 text-right">
                   Description
                 </Label>
                 <Textarea
@@ -249,7 +265,9 @@ export default function CategoriesPage() {
                 )}
 
                 {/* SAVE BUTTON */}
-                <Button size="sm" onClick={handleSaveCategory}>Save</Button>
+                <Button size="sm" onClick={handleSaveCategory}>
+                  Save
+                </Button>
               </div>
             </div>
           </DialogContent>
