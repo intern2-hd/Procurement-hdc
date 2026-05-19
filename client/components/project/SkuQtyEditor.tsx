@@ -424,9 +424,6 @@ export default function SkuQtyEditor({
                       <div className="text-sm font-medium">
                         {getSkuLabel(item.sku_id)}
                       </div>
-                      <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                        {allSkus.find((p) => p.id === item.sku_id)?.brand || ""}
-                      </div>
                     </div>
 
                     <ChevronsUpDown className="h-4 w-4 opacity-60" />

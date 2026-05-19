@@ -1391,6 +1391,11 @@ def update_gate_entry_extra(user_id, user_role, id):
             entry.purchase_booking_done_at = helpers.get_ist_now()
             if not entry.closed_at:
                 entry.closed_at = helpers.get_ist_now()
+                # 🆕 Trigger Lead Time Calculation
+                try:
+                    calculate_and_update_vendor_lead_time(entry)
+                except Exception as ex:
+                    print("Error calculating vendor lead time:", ex)
 
         entry.updated_by = user_id
         sync_gate_entry_status(entry, user_id)
@@ -1401,6 +1406,76 @@ def update_gate_entry_extra(user_id, user_role, id):
     except Exception as e:
         db.session.rollback()
         return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+def calculate_and_update_vendor_lead_time(entry):
+    """
+    Calculates the actual vendor lead time (QC Done - PR Raised) and updates the Product.
+    """
+    from core.models.procurement.QC_Batch import QCBatch
+    from core.models.procurement.mr import MR
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.pr import PR
+    from core.models.product.product import Product
+
+    if not entry.po_number or not entry.identified_items:
+        return
+
+    # Find the latest QC Batch end_time
+    qc_batch = (
+        QCBatch.query.filter_by(gate_entry_id=entry.id)
+        .filter(QCBatch.end_time != None)
+        .order_by(QCBatch.end_time.desc())
+        .first()
+    )
+    if not qc_batch or not qc_batch.end_time:
+        return
+
+    qc_done_date = (
+        qc_batch.end_time.replace(tzinfo=None)
+        if qc_batch.end_time.tzinfo
+        else qc_batch.end_time
+    )
+
+    # Find the MR for this PO
+    mr_record = MR.query.filter_by(po_number=entry.po_number).first()
+    if not mr_record:
+        return
+
+    for item in entry.identified_items:
+        # identified_items contains {"sku": "HDC-...", "qty": ...}
+        sku_code = item.get("sku")
+        if not sku_code:
+            continue
+
+        # Find Product by sku code
+        product = Product.query.filter_by(sku=sku_code).first()
+        if not product:
+            continue
+
+        sku_id = product.id
+
+        pr_link = SkuPRBifurcation.query.filter_by(
+            mrid=mr_record.id, skuid=sku_id
+        ).first()
+        if not pr_link or not pr_link.prid:
+            continue
+
+        pr = PR.query.get(pr_link.prid)
+        if not pr or not pr.created_at:
+            continue
+
+        pr_raised_date = (
+            pr.created_at.replace(tzinfo=None)
+            if pr.created_at.tzinfo
+            else pr.created_at
+        )
+
+        diff = qc_done_date - pr_raised_date
+        lead_time_days = diff.days
+
+        if lead_time_days >= 0:
+            product.vendor_lead_time = lead_time_days
 
 
 @gate_entry_resource.route("/report/all", methods=["GET"])
@@ -1526,9 +1601,6 @@ def update_gate_entry_remarks(user_id, user_role, id):
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
-
-
-
 SLA_LIMIT_HOURS = 48
 
 
@@ -1594,10 +1666,7 @@ def is_po_pending(entry):
             entry.status == "pending_verification"
             or (
                 entry.status in ["received", None]
-                and (
-                    not entry.po_number
-                    or entry.is_physical_invoice_checked is False
-                )
+                and (not entry.po_number or entry.is_physical_invoice_checked is False)
             )
         )
         and not entry.grn_number
@@ -1609,17 +1678,11 @@ def is_grn_pending(entry):
 
     return (
         entry.po_number
+        and (entry.process_type not in ["document", "free_sample"])
         and (
-            entry.process_type not in ["document", "free_sample"]
-        )
-        and (
-            (
-                entry.status == "pending_grn"
-                and entry.is_grn_required is True
-            )
+            (entry.status == "pending_grn" and entry.is_grn_required is True)
             or (
-                entry.status in [None, ""]
-                and entry.is_physical_invoice_checked is True
+                entry.status in [None, ""] and entry.is_physical_invoice_checked is True
             )
             or entry.status == "processed"
         )
@@ -1632,12 +1695,11 @@ def is_qc_pending(entry):
 
     return (
         entry.grn_number
-        and (
-            entry.process_type not in ["document", "free_sample"]
-        )
+        and (entry.process_type not in ["document", "free_sample"])
         and entry.is_qc_required is True
         and entry.qc_completed is False
-        and entry.status in [
+        and entry.status
+        in [
             "qc_pending",
             "grn_done",
             "processed",
@@ -1648,17 +1710,12 @@ def is_qc_pending(entry):
 
 def is_pb_pending(entry):
 
-    qc_ready = (
-        entry.is_qc_required in [False, None]
-        or entry.qc_completed is True
-    )
+    qc_ready = entry.is_qc_required in [False, None] or entry.qc_completed is True
 
     standard_pb = (
         entry.po_number
         and entry.grn_number
-        and (
-            entry.process_type not in ["document", "free_sample"]
-        )
+        and (entry.process_type not in ["document", "free_sample"])
         and qc_ready
         and not entry.purchase_booking_number
     )
@@ -1671,42 +1728,26 @@ def is_pb_pending(entry):
     )
 
     status_pb = (
-        entry.status == "grn_done"
-        and qc_ready
-        and not entry.purchase_booking_number
+        entry.status == "grn_done" and qc_ready and not entry.purchase_booking_number
     )
 
-    return (
-        standard_pb
-        or skipped_grn_pb
-        or status_pb
-    )
+    return standard_pb or skipped_grn_pb or status_pb
 
 
 def is_closed(entry):
 
     standard_closed = (
-        entry.po_number
-        and entry.grn_number
-        and entry.purchase_booking_number
+        entry.po_number and entry.grn_number and entry.purchase_booking_number
     )
 
-    auto_closed = (
-        entry.process_type in [
-            "document",
-            "free_sample",
-        ]
-    )
+    auto_closed = entry.process_type in [
+        "document",
+        "free_sample",
+    ]
 
-    status_closed = (
-        entry.status == "closed"
-    )
+    status_closed = entry.status == "closed"
 
-    return (
-        standard_closed
-        or auto_closed
-        or status_closed
-    )
+    return standard_closed or auto_closed or status_closed
 
 
 def get_current_stage(entry):
@@ -1755,11 +1796,9 @@ def dashboard_overview(user_id, user_role):
         # BASE QUERY
         # ---------------------------------------------------------
 
-        query = (
-            GateEntry.query.options(
-                joinedload(GateEntry.po_invoices),
-                joinedload(GateEntry.qc_batches),
-            )
+        query = GateEntry.query.options(
+            joinedload(GateEntry.po_invoices),
+            joinedload(GateEntry.qc_batches),
         )
 
         # ---------------------------------------------------------
@@ -1770,17 +1809,13 @@ def dashboard_overview(user_id, user_role):
 
             start = parser.parse(start_date)
 
-            query = query.filter(
-                GateEntry.created_at >= start
-            )
+            query = query.filter(GateEntry.created_at >= start)
 
         if end_date:
 
             end = parser.parse(end_date)
 
-            query = query.filter(
-                GateEntry.created_at <= end
-            )
+            query = query.filter(GateEntry.created_at <= end)
 
         # ---------------------------------------------------------
         # SEARCH FILTER
@@ -1808,11 +1843,7 @@ def dashboard_overview(user_id, user_role):
         # FETCH ALL FOR SUMMARY
         # ---------------------------------------------------------
 
-        all_entries = (
-            query.order_by(
-                GateEntry.created_at.desc()
-            ).all()
-        )
+        all_entries = query.order_by(GateEntry.created_at.desc()).all()
 
         # ---------------------------------------------------------
         # FILTER BY STAGE
@@ -1838,9 +1869,7 @@ def dashboard_overview(user_id, user_role):
             1,
         )
 
-        entries = filtered_entries[
-            offset : offset + limit
-        ]
+        entries = filtered_entries[offset : offset + limit]
 
         # ---------------------------------------------------------
         # SUMMARY
@@ -1864,21 +1893,13 @@ def dashboard_overview(user_id, user_role):
 
             current_stage = get_current_stage(entry)
 
-            created_at = force_naive_datetime(
-                entry.created_at
-            )
+            created_at = force_naive_datetime(entry.created_at)
 
-            po_added_at = force_naive_datetime(
-                entry.po_number_added_at
-            )
+            po_added_at = force_naive_datetime(entry.po_number_added_at)
 
-            grn_done_at = force_naive_datetime(
-                entry.grn_done_at
-            )
+            grn_done_at = force_naive_datetime(entry.grn_done_at)
 
-            pb_done_at = force_naive_datetime(
-                entry.purchase_booking_done_at
-            )
+            pb_done_at = force_naive_datetime(entry.purchase_booking_done_at)
 
             po_stage = calculate_duration(
                 created_at,
@@ -1895,9 +1916,7 @@ def dashboard_overview(user_id, user_role):
                 pb_done_at,
             )
 
-            qc_stage = {
-                "delayed": False
-            }
+            qc_stage = {"delayed": False}
 
             if current_stage == "po_pending":
                 summary["po_pending"] += 1
@@ -1932,25 +1951,15 @@ def dashboard_overview(user_id, user_role):
 
         for entry in entries:
 
-            created_at = force_naive_datetime(
-                entry.created_at
-            )
+            created_at = force_naive_datetime(entry.created_at)
 
-            po_added_at = force_naive_datetime(
-                entry.po_number_added_at
-            )
+            po_added_at = force_naive_datetime(entry.po_number_added_at)
 
-            grn_done_at = force_naive_datetime(
-                entry.grn_done_at
-            )
+            grn_done_at = force_naive_datetime(entry.grn_done_at)
 
-            pb_done_at = force_naive_datetime(
-                entry.purchase_booking_done_at
-            )
+            pb_done_at = force_naive_datetime(entry.purchase_booking_done_at)
 
-            closed_at = force_naive_datetime(
-                entry.closed_at
-            )
+            closed_at = force_naive_datetime(entry.closed_at)
 
             po_stage = calculate_duration(
                 created_at,
@@ -1969,27 +1978,13 @@ def dashboard_overview(user_id, user_role):
 
             if entry.qc_batches:
 
-                starts = [
-                    q.start_time
-                    for q in entry.qc_batches
-                    if q.start_time
-                ]
+                starts = [q.start_time for q in entry.qc_batches if q.start_time]
 
-                ends = [
-                    q.end_time
-                    for q in entry.qc_batches
-                    if q.end_time
-                ]
+                ends = [q.end_time for q in entry.qc_batches if q.end_time]
 
-                qc_start = (
-                    min(starts)
-                    if starts else None
-                )
+                qc_start = min(starts) if starts else None
 
-                qc_end = (
-                    max(ends)
-                    if ends else None
-                )
+                qc_end = max(ends) if ends else None
 
             qc_stage = calculate_duration(
                 qc_start,
@@ -2003,15 +1998,10 @@ def dashboard_overview(user_id, user_role):
 
             total_cycle = calculate_duration(
                 created_at,
-                closed_at
-                or pb_done_at
-                or grn_done_at
-                or po_added_at,
+                closed_at or pb_done_at or grn_done_at or po_added_at,
             )
 
-            current_stage = get_current_stage(
-                entry
-            )
+            current_stage = get_current_stage(entry)
 
             sla_breached = (
                 po_stage["delayed"]
@@ -2028,28 +2018,19 @@ def dashboard_overview(user_id, user_role):
                     "parcel_name": entry.parcel_name,
                     "status": entry.status,
                     "current_stage": current_stage,
-
-                    "created_at": (
-                        created_at.isoformat()
-                        if created_at else None
-                    ),
-
+                    "created_at": (created_at.isoformat() if created_at else None),
                     "sla_breached": sla_breached,
-
                     "timeline": {
                         "po": po_stage,
                         "grn": grn_stage,
                         "qc": qc_stage,
                         "pb": pb_stage,
                     },
-
                     "total_cycle": total_cycle,
-
                     "meta": {
                         "po_number": entry.po_number,
                         "grn_number": entry.grn_number,
                         "purchase_booking_number": entry.purchase_booking_number,
-
                         "is_grn_required": entry.is_grn_required,
                         "is_qc_required": entry.is_qc_required,
                         "qc_completed": entry.qc_completed,
@@ -2059,14 +2040,12 @@ def dashboard_overview(user_id, user_role):
 
         response = {
             "summary": summary,
-
             "pagination": {
                 "page": page,
                 "limit": limit,
                 "total_count": total_count,
                 "total_pages": total_pages,
             },
-
             "rows": rows,
         }
 

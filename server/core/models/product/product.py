@@ -6,7 +6,6 @@ from core.models.user.user import User
 from sqlalchemy.ext.associationproxy import association_proxy
 from sqlalchemy import text, select, and_
 
-from .brand import Brand
 from .category.category import productCategory, RawMaterialCategory
 from .category.sub_category import productSubCategory
 from .classification import Classification
@@ -17,14 +16,6 @@ class ProductStatusEnum(enum.Enum):
     active = "Active"
     inactive = "Inactive"
     discontinued = "Discontinued"
-
-
-class PriorityEnum(enum.Enum):  # In frontend it's name is Class
-    B = "B"
-    MP = "MP"
-    MPG = "MPG"
-    PKG = "PKG"
-    RM = "RM"
 
 
 class TypeEnum(enum.Enum):
@@ -200,20 +191,39 @@ class Product(db.Model):
     description = db.Column(db.String(1000), nullable=True)
     remark = db.Column(db.String(1000), nullable=True)
 
-    brand = db.Column(db.Integer, db.ForeignKey(Brand.id), nullable=True, index=True)
     is_bundle = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    is_kid = db.Column(db.Boolean, nullable=False, default=False, index=True)
     classification = db.Column(
         db.Integer, db.ForeignKey(Classification.id), nullable=True
     )
 
     category = db.Column(
-        db.Integer, db.ForeignKey(productCategory.id), nullable=True, index=True
+        db.Integer,
+        db.ForeignKey(productCategory.id, ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
+    main_product_type_id = db.Column(
+        db.Integer,
+        db.ForeignKey("main_product_types.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    main_product_type = db.relationship(
+        "MainProductType", foreign_keys=[main_product_type_id]
+    )
+
     sub_category = db.Column(
-        db.Integer, db.ForeignKey(productSubCategory.id), nullable=True, index=True
+        db.Integer,
+        db.ForeignKey(productSubCategory.id, ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     rm_category_id = db.Column(
-        db.Integer, db.ForeignKey(RawMaterialCategory.id), nullable=True, index=True
+        db.Integer,
+        db.ForeignKey(RawMaterialCategory.id, ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     # Relationship for easy access
@@ -226,13 +236,8 @@ class Product(db.Model):
         db.String(100), nullable=True, unique=True, index=True
     )
 
-    swiggy_item_code = db.Column(
-    db.String(100),
-    nullable=True,
-    unique=True,
-    index=True
-    )
-    
+    swiggy_item_code = db.Column(db.String(100), nullable=True, unique=True, index=True)
+
     myntra_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_fashion_style_id = db.Column(db.String(50), unique=True, nullable=True)
@@ -290,15 +295,14 @@ class Product(db.Model):
     vendor_lead_time = db.Column(db.Integer, nullable=True)
     moq = db.Column(db.Integer, nullable=True)
     min_batch_qty = db.Column(db.Integer, nullable=True, server_default=text("1"))
-    
+
     # Optional: If production must always be in multiples of the batch (e.g., 7, 14, 21)
-    is_batch_multiple_only = db.Column(db.Boolean, default=False, server_default=text("false"))
-    
+    is_batch_multiple_only = db.Column(
+        db.Boolean, default=False, server_default=text("false")
+    )
+
     status = db.Column(db.Enum(ProductStatusEnum), nullable=True)
     type = db.Column(db.Enum(TypeEnum), nullable=True, index=True)
-    priority = db.Column(
-        db.Enum(PriorityEnum), nullable=True
-    )  # In frontend it's name is Class
     value = db.Column(
         db.Enum(ProductValueEnum),
         nullable=True,
@@ -335,19 +339,39 @@ class Product(db.Model):
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
 
     # NEW: Toggle for BOM requirement in procure
-    has_bom = db.Column(db.Boolean, default=False, server_default=text("false"), index=True)
-     
+    has_bom = db.Column(
+        db.Boolean, default=False, server_default=text("false"), index=True
+    )
+
     is_bom_approved = db.Column(db.Boolean, default=False)
     bom_approved_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     bom_approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
+    is_product_approved = db.Column(
+        db.Boolean, default=False, server_default=text("false")
+    )
+    approved_by_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    product_approved_by = db.relationship("User", foreign_keys=[approved_by_id])
+
+    final_image_url = db.Column(db.Text, nullable=True)
+    created_in_vinculum = db.Column(
+        db.Boolean, default=False, server_default=text("false")
+    )
+    created_in_tally = db.Column(
+        db.Boolean, default=False, server_default=text("false")
+    )
+
     # tall Bom approval details for easy access in UI and reports
     is_bom_updated_tally = db.Column(db.Boolean, default=False)
-    bom_updated_tally_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    bom_updated_tally_by = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=True
+    )
     bom_updated_tally_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
-    approved_by_user = db.relationship("User", foreign_keys=[bom_approved_by])  
-    tally_author = db.relationship('User', foreign_keys=[bom_updated_tally_by])
+    approved_by_user = db.relationship("User", foreign_keys=[bom_approved_by])
+    tally_author = db.relationship("User", foreign_keys=[bom_updated_tally_by])
 
     @classmethod
     def get_by_id(cls, _id):
@@ -400,8 +424,11 @@ class Product(db.Model):
             cls.name,
             cls.mrp,
             cls.bin,
-            cls.min_batch_qty
-        ).where((cls.status != ProductStatusEnum.discontinued) | (cls.status.is_(None)))
+            cls.min_batch_qty,
+        ).where(
+            (cls.is_product_approved == True)
+            & ((cls.status != ProductStatusEnum.discontinued) | (cls.status.is_(None)))
+        )
 
         # Fixed typo: changed 'excute' to 'execute'
         rows = db.session.execute(stmt).all()
@@ -424,7 +451,7 @@ class Product(db.Model):
                 "bin": r.bin,
                 "mrp": float(r.mrp or 0),
                 "name": r.name,
-                "min_batch_qty":r.min_batch_qty
+                "min_batch_qty": r.min_batch_qty,
             }
             for r in rows
         ]
@@ -447,7 +474,7 @@ class Product(db.Model):
             cls.rawmaterial_size,
             cls.rawmaterial_type,
             cls.shape_design,
-            cls.rm_bin
+            cls.rm_bin,
         ).where(
             and_(cls.type == TypeEnum.raw_material, cls.rm_category_id == category_id)
         )
@@ -471,8 +498,7 @@ class Product(db.Model):
                     "rawmaterial_size": r.rawmaterial_size,
                     "rawmaterial_type": r.rawmaterial_type,
                     "shape_design": r.shape_design,
-                    "rm_bin": r.rm_bin
-                    
+                    "rm_bin": r.rm_bin,
                 }
             )
 

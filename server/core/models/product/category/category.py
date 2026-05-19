@@ -7,6 +7,7 @@ class productCategory(db.Model):
     __tablename__ = "product_category"
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     code = db.Column(db.String(100), nullable=False, unique=True, index=True)
+    three_letter_code = db.Column(db.String(10), nullable=True, index=True)
     description = db.Column(db.String(1000), nullable=True)
 
     # for backend only

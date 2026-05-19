@@ -23,16 +23,14 @@ import {
   ProductSizesService,
   ProductSubCategoriesService,
   ProductsService,
-  ProductFabricsService,
   ProductTagsService,
   ProductCategory,
-  ProductBrandsService,
   HsnCodesService,
   ProductClassificationsService,
   ProductsImageService,
   UsersService,
   ProcurementTypesService,
-  // Added to fetch BOM data
+  MainProductTypeService,
 } from "@/middleware";
 import {
   ProductBombingSku,
@@ -65,7 +63,6 @@ import { toast } from "sonner";
 import { z, ZodError } from "zod";
 import { Combobox } from "@/components/ui/combobox";
 import { MultiSelect } from "@/components/ui/multi-select";
-import { ProductFabric } from "@/middleware/models/product-master/ProductFabric";
 import { ProductTag } from "@/middleware/models/product-master/ProductTag";
 import { ProcurementType } from "@/middleware/models/product-master/ProcurementType";
 import { useProductDropdownStore } from "@/stores/dropdownStore";
@@ -96,6 +93,7 @@ type MessageState = {
 const productSchema = z.object({
   sku: z.string().min(1, "SKU is required"),
   id: z.number().optional(),
+  main_product_type_id: z.number().nullable().optional(),
   name: z.string().nullable().optional(),
 
   // Required fields
@@ -105,7 +103,6 @@ const productSchema = z.object({
   asp: z.number().nullable().optional(),
 
   // Nullable optional fields based on selectedX logic
-  brand: z.number().nullable().optional(),
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
   rm_category_id: z.number().nullable().optional(),
@@ -124,7 +121,6 @@ const productSchema = z.object({
   nykaa_style_id: z.string().nullable().optional(),
   nykaa_fashion_style_id: z.string().nullable().optional(),
   color: z.string().nullable().optional(),
-  fabricIds: z.array(z.number()).nullable().optional(),
   tagIds: z.array(z.number()).nullable().optional(),
   preferred_vendor_ids: z.array(z.number()).optional(),
   procurement_type_ids: z.array(z.number()).optional(),
@@ -145,7 +141,6 @@ const productSchema = z.object({
   moq: z.number().nullable().optional(),
   status: z.string().nullable().optional(),
   type: z.string().nullable().optional(),
-  priority: z.string().nullable().optional(),
   value: z.string().nullable().optional(),
   utilization: z.string().nullable().optional(),
   min_stock: z.number().nullable().optional(),
@@ -154,7 +149,14 @@ const productSchema = z.object({
   daily_run_rate: z.number().nullable().optional(),
   stock_updated_at: z.string().nullable().optional(),
 
-  min_batch_qty: z.number().min(1, "Batch size must be at least 1").nullable().optional(),
+  min_batch_qty: z
+    .number()
+    .min(1, "Batch size must be at least 1")
+    .nullable()
+    .optional(),
+  created_in_vinculum: z.boolean().nullable().optional(),
+  created_in_tally: z.boolean().nullable().optional(),
+  is_product_approved: z.boolean().nullable().optional(),
 });
 
 const bomingSchema = z.object({
@@ -184,16 +186,15 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const id = Number(productParamsid);
 
   // Loaded dropdowns
-  let { globalbrands, globalhsnCodes, globalclassifications } =
-    useProductDropdownStore();
+  let { globalhsnCodes, globalclassifications } = useProductDropdownStore();
 
   const [product, setProduct] = useState<any | null>(null);
   const defaultFormState: ProductForm = {
     sku: "",
     fnsku: "",
     id: id,
+    main_product_type_id: null,
     name: "",
-    brand: 0,
     category: 0,
     sub_category: 0,
     rm_category_id: null,
@@ -209,7 +210,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     color: "",
     size: 0,
     hsn: 0,
-    fabricIds: [],
     tagIds: [],
     preferred_vendor_ids: [],
     owner: null,
@@ -233,7 +233,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     moq: 0,
     status: "",
     type: "",
-    priority: "",
     value: "LOW",
     utilization: "LOW",
     min_stock: 5,
@@ -242,6 +241,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     daily_run_rate: 0,
     stock_updated_at: null,
     min_batch_qty: 1,
+    created_in_vinculum: false,
+    created_in_tally: false,
+    is_product_approved: false,
   };
 
   const bomingFormState: bomingForm = {
@@ -257,9 +259,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [isLoadingSkus, setIsLoadingSkus] = useState(false);
   const [bombingMessage, setBombingMessage] = useState<
     | {
-      type: string;
-      text: string;
-    }
+        type: string;
+        text: string;
+      }
     | undefined
   >(undefined);
 
@@ -275,13 +277,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [formState, setFormState] = useState<ProductForm>(defaultFormState);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [subCategories, setSubCategories] = useState([]);
-  const [brands, setBrands] = useState<any[]>([]);
   const [sizes, setSizes] = useState<ProductSize[]>([]);
   const [hsnCodes, setHsnCodes] = useState<any[]>([]);
   const [classifications, setClassifications] = useState<any[]>([]);
-  const [fabrics, setFabrics] = useState<ProductFabric[]>([]);
-  const [selectedFabrics, setSelectedFabrics] = useState<number[]>([]);
-  const [productFabrics, setProductFabrics] = useState<any[]>([]);
   const [selectedTags, setSelectedTags] = useState<number[]>([]);
   const [productTags, setProductTags] = useState<ProductTag[]>([]);
   const [allTags, setAllTags] = useState<ProductTag[]>([]);
@@ -299,12 +297,16 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   >([]);
   // New state to hold product bombing data
   const [productBombingData, setProductBombingData] = useState<any[]>([]);
+  const [mainProductTypes, setMainProductTypes] = useState<any[]>([]);
 
   const [isCarouselOpen, setIsCarouselOpen] = useState(false);
   const [carouselImages, setCarouselImages] = useState<string[]>([]);
 
   // Image Upload
-  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [uploadingType, setUploadingType] = useState<"normal" | "final" | null>(
+    null,
+  );
+  const isUploadingImages = uploadingType !== null;
   const [isDeletingImages, setIsDeletingImages] = useState(false);
   const [isLoadingImages, setIsLoadingImages] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -324,6 +326,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const [bomLoading, setBomLoading] = useState(false);
 
   const [editSaving, setEditSaving] = useState(false);
+  const [approvalSaving, setApprovalSaving] = useState(false);
 
   const [productFiles, setProductFiles] = useState<
     { filename: string; url: string; onedrive_id: string }[]
@@ -480,13 +483,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     { id: "packaging", name: "Packaging" },
     { id: "semi_finished", name: "Semi Finished(WIP)" },
   ];
-  const priorityOptions = [
-    { id: "B", name: "B" },
-    { id: "MP", name: "MP" },
-    { id: "MPG", name: "MPG" },
-    { id: "PKG", name: "PKG" },
-    { id: "RM", name: "RM" },
-  ];
   const valueOptions = [
     { id: "HIGH", name: "High" },
     { id: "LOW", name: "Low" },
@@ -509,78 +505,89 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     isUserValid();
   }, []);
 
-  const selectedCategory: any = categories.find(
+  const selectedMainProductType = (mainProductTypes || []).find(
+    (t: any) =>
+      t.id === (formState.main_product_type_id ?? product?.main_product_type_id),
+  );
+
+  const selectedCategory: any = (categories || []).find(
     (cat: any) => cat.id === product?.category,
   );
-  const selectedRMCategory: any = rawMaterialCategories.find(
+  const selectedRMCategory: any = (rawMaterialCategories || []).find(
     (rm) => rm.id === product?.rm_category_id,
   );
-  const selectedSubcategory: any = subCategories.find(
+  const selectedSubcategory: any = (subCategories || []).find(
     (sub: any) => sub.id === product?.sub_category,
   );
-  const selectedBrand: any = brands.find((b: any) => b.id === product?.brand);
-  const selectedSize: any = sizes.find((s: any) => s.id === product?.size);
-  const selectedHsn: any = hsnCodes.find((h: any) => h.id === product?.hsn);
-  const selectedClassification: any = classifications.find(
+  const selectedSize: any = (sizes || []).find((s: any) => s.id === product?.size);
+  const selectedHsn: any = (hsnCodes || []).find((h: any) => h.id === product?.hsn);
+  const selectedClassification: any = (classifications || []).find(
     (c: any) => c.id === product?.classification,
   );
-  const selectedStatus: any = statusOptions.find(
+  const selectedType: any = (typeOptions || []).find(
+    (t: any) => t.id == product?.type,
+  );
+  const selectedStatus: any = (statusOptions || []).find(
     (s: any) => s.id == product?.status,
   );
-  const selectedType: any = typeOptions.find((t: any) => t.id == product?.type);
-  const selectedPriority: any = priorityOptions.find(
-    (p: any) => p.id == product?.priority,
-  );
+
   const [isDragging, setIsDragging] = useState(false);
 
   // as we have shopify urls and not local endpoints
   // const getFullImageUrl = (path: string) => `${OpenAPI.BASE}${path}`;
   const getFullImageUrl = (path: string) => `${path}`;
-  const imageUrls = product?.image_url
+  const normalImageUrls = product?.image_url
     ? product.image_url
-      .split(",")
-      .filter((path: string) => path.trim() !== "")
-      .map((path: string) => getFullImageUrl(path.trim()))
+        .split(",")
+        .filter((path: string) => path.trim() !== "")
+        .map((path: string) => getFullImageUrl(path.trim()))
     : [];
+
+  const finalImageUrls = product?.final_image_url
+    ? product.final_image_url
+        .split(",")
+        .filter((path: string) => path.trim() !== "")
+        .map((path: string) => getFullImageUrl(path.trim()))
+    : [];
+
+  const imageUrls = Array.from(new Set([...normalImageUrls, ...finalImageUrls]));
 
   // Load dropdowns of the product
   const loadDropdowns = async () => {
     setDropdownsLoading(true);
     if (globalhsnCodes.length == 0) {
-      [globalbrands, globalhsnCodes, globalclassifications] = await Promise.all([
-        ProductBrandsService.getBrands(),
+      const [hsn_res, cls_res] = await Promise.all([
         HsnCodesService.getCodes(),
         ProductClassificationsService.getClassifications(),
       ]);
+      globalhsnCodes = hsn_res;
+      globalclassifications = cls_res;
     }
 
     try {
-      const [cats, rmCats, szs, fabs, vendors, procurementTypes] =
+      const [cats, rmCats, szs, vendors, procurementTypes, mainTypes] =
         await Promise.all([
           ProductCategoriesService.getProductCategories(),
           ProductCategoriesService.getRawMaterialCategories(),
           ProductSizesService.getSizes(),
-          ProductFabricsService.getProductFabrics(),
           UsersService.getAllVendors(), // Fetch vendors
           ProcurementTypesService.getProcurementTypes(),
+          MainProductTypeService.getAll(),
         ]);
-      setCategories(cats);
+      setCategories(cats || []);
       setRawMaterialCategories(rmCats || []);
-      setBrands(globalbrands);
-      setSizes(szs);
-      setHsnCodes(globalhsnCodes);
-      setClassifications(globalclassifications);
-      setFabrics(fabs);
-      setAllVendors(vendors); // Set vendors
-      setProcurementTypes(procurementTypes);
+      setSizes(szs || []);
+      setHsnCodes(globalhsnCodes || []);
+      setClassifications(globalclassifications || []);
+      setAllVendors(vendors || []); // Set vendors
+      setProcurementTypes(procurementTypes || []);
+      setMainProductTypes(mainTypes || []);
       console.log("Dropdowns loaded successfully", {
         categories: cats,
         rawMaterialCategories: rmCats,
-        brands: globalbrands,
         sizes: szs,
         hsnCodes: globalhsnCodes,
         classifications: globalclassifications,
-        fabrics: fabs,
         vendors: vendors,
         procurementTypes: procurementTypes,
       });
@@ -589,28 +596,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       toast.error("Failed to load form options.");
     } finally {
       setDropdownsLoading(false); // Finish loading
-    }
-  };
-
-  const loadProductFabrics = async (productId: number) => {
-    try {
-      const response = await ProductFabricsService.getProductFabricList(productId);
-
-      if (response && Array.isArray(response.fabrics)) {
-        setProductFabrics(response.fabrics);
-        const fabricIds = response.fabrics?.map((fabric: any) => fabric.id);
-        setSelectedFabrics(fabricIds);
-        setFormState((prev: any) => ({
-          ...prev,
-          fabricIds: fabricIds,
-        }));
-      }
-    } catch (error) {
-      console.error("Failed to load product fabrics", error);
-      const message = error instanceof Error ? error.message : "Unknown error";
-      toast.error(`Failed to load product fabrics: ${message}`);
-      setProductFabrics([]);
-      setSelectedFabrics([]);
     }
   };
 
@@ -706,8 +691,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       const fallbackUrls =
         product?.image_url && product.image_url.trim() !== ""
           ? product.image_url
-            .split(",")
-            .filter((path: string) => path && path.trim() !== "")
+              .split(",")
+              .filter((path: string) => path && path.trim() !== "")
           : [];
       setProductImages(fallbackUrls);
     } finally {
@@ -793,16 +778,25 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     setImagePreviewUrls(processedFiles.map((file) => URL.createObjectURL(file)));
   };
 
-  const uploadImages = async () => {
+  const uploadImages = async (type: "normal" | "final" = "normal") => {
     if (selectedFiles.length === 0) return;
 
-    setIsUploadingImages(true);
+    if (type === "final" && selectedFiles.length !== 2) {
+      toast.error("You must upload exactly 2 images for Final Images");
+      return;
+    }
+
+    setUploadingType(type);
     try {
       // Convert File[] to Blob[] as required by your service
       const blobs: Blob[] = selectedFiles?.map((file) => file as Blob);
 
       // Use your existing ProductsImageService
-      const response = await ProductsImageService.postProductImageImages(id, blobs);
+      const response = await ProductsImageService.postProductImageImages(
+        id,
+        blobs,
+        type,
+      );
 
       if (response && response.image_urls) {
         toast.success(`${response.image_urls.length} images uploaded successfully`);
@@ -813,7 +807,11 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         // Reload product data to get updated image URLs in the main product object
         const updatedProduct = await ProductsService.getProductGet(id);
         setProduct(updatedProduct);
-        setFormState(updatedProduct);
+        setFormState((prev: any) => ({
+          ...prev,
+          image_url: updatedProduct.image_url,
+          final_image_url: updatedProduct.final_image_url,
+        }));
 
         // Clear selected files and previews
         setSelectedFiles([]);
@@ -829,7 +827,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       console.error("Error uploading images:", error);
       toast.error(error.message || "Failed to upload images. Please try again.");
     } finally {
-      setIsUploadingImages(false);
+      setUploadingType(null);
     }
   };
   const handlePaste = useCallback(
@@ -978,64 +976,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     );
   }
 
-  // useEffect(() => {
-  //   if (!id) return;
-  //   setLoading(true);
-
-  //   const fetchData = async () => {
-  //     try {
-  //       const [productData, allTagsResponse] = await Promise.all([
-  //         ProductsService.getProductGet(Number(id)),
-  //         ProductTagsService.getProductTags(), // Fetch all tags for the dropdown
-  //       ]);
-
-  //       if (!productData) {
-  //         router.replace("/404");
-  //         return;
-  //       }
-
-  //       setProduct(productData);
-  //       setFormState(productData);
-
-  //       if (
-  //         productData.preferred_vendors &&
-  //         Array.isArray(productData.preferred_vendors)
-  //       ) {
-  //         const vendorIds = productData.preferred_vendors.map(
-  //           (vendor: any) => vendor.id,
-  //         );
-  //         setFormState((prevState: any) => ({
-  //           ...prevState,
-  //           preferred_vendor_ids: vendorIds,
-  //         }));
-  //       }
-
-  //       // --- NEW: Set all tags for the dropdown component ---
-  //       if (allTagsResponse && Array.isArray(allTagsResponse.tags)) {
-  //         setAllTags(allTagsResponse.tags);
-  //       }
-
-  //       await loadDropdowns();
-  //       if (productData.category) {
-  //         const subs = await ProductSubCategoriesService.postProductSubCategories(
-  //           productData.category,
-  //         );
-  //         setSubCategories(subs || []);
-  //       }
-
-  //       await loadProductFabrics(id);
-  //       await loadProductTags(id); // This will now also set the initial owner
-  //       await loadProductBombingData(id); // Uncomment if BOM is needed
-  //     } catch (error) {
-  //       console.error("Failed to load initial data", error);
-  //       toast.error("Failed to load product data.");
-  //     } finally {
-  //       setLoading(false);
-  //     }
-  //   };
-
-  //   fetchData();
-  // }, [id]);
   // Listen for paste events to upload images
   // This useEffect binds the paste listener to your specific image div
   useEffect(() => {
@@ -1115,7 +1055,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
           setSubCategories(subs || []);
         }
 
-        await loadProductFabrics(id);
         await loadProductTags(id); // This will now also set the initial owner
         await loadProductBombingData(id);
       } catch (error) {
@@ -1138,7 +1077,91 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   }, [formState?.category]);
 
   const handleChange = (field: keyof ProductForm, value: any) => {
+    if (field === "procurement_type_ids") {
+      const selectedIds = value as number[];
+      const procs = procurementTypes.filter((t) => selectedIds.includes(t.id));
+      const hasBOM = procs.some((t) =>
+        ["in-house", "job-work"].includes(t.name?.toLowerCase().trim()),
+      );
+      const classifName = hasBOM ? "bom" : "normal";
+      const classifId =
+        classifications.find((c) => c.name?.toLowerCase().trim() === classifName)
+          ?.id || null;
+
+      setFormState((prev: any) => ({
+        ...prev,
+        procurement_type_ids: selectedIds,
+        classification: classifId,
+      }));
+      return;
+    }
     setFormState((prev: any) => ({ ...prev, [field]: value }));
+  };
+
+  const checkStageReadiness = () => {
+    if (!product || !formState)
+      return { stage2Missing: [], isBarcodeMissing: false, isReadyForSync: false };
+
+    const isProcured = (formState.procurement_type_ids ?? []).some((id: number) => {
+      const type = procurementTypes?.find((t: any) => t.id === id);
+      return type?.name === "Procured" || id === 2;
+    });
+
+    const isInHouse = (formState.procurement_type_ids ?? []).some((id: number) => {
+      const type = procurementTypes?.find((t: any) => t.id === id);
+      return (
+        type?.name === "In-House" ||
+        type?.name === "Job-work" ||
+        id === 1 ||
+        id === 3
+      );
+    });
+
+    const stage2Missing: string[] = [];
+    if (!formState.name || !formState.description) stage2Missing.push("Name/Desc");
+    if (!formState.mrp || !formState.asp) stage2Missing.push("Pricing");
+    if (
+      !formState.weight ||
+      !formState.height_dimension ||
+      !formState.length_dimension ||
+      !formState.width_dimension
+    )
+      stage2Missing.push("Dimensions");
+
+    if (
+      isProcured &&
+      (!formState.vendor_lead_time ||
+        !formState.moq ||
+        !formState.preferred_vendor_ids ||
+        formState.preferred_vendor_ids.length === 0)
+    )
+      stage2Missing.push("Vendor details");
+    if (isInHouse && !formState.min_batch_qty) stage2Missing.push("Min Batch");
+
+    if (!formState.hsn) stage2Missing.push("HSN");
+
+    // Check BOM for In-House / Job Work
+    const hasBOM =
+      (productBombingData && productBombingData.length > 0) ||
+      (bombingFormState.bombingData && bombingFormState.bombingData.length > 0);
+    if (isInHouse && !hasBOM) {
+      stage2Missing.push("BOM");
+    }
+
+    // Check final images count
+    const finalImagesCount = formState.final_image_url
+      ? formState.final_image_url
+          .split(",")
+          .filter((url: string) => url.trim() !== "").length
+      : 0;
+    if (finalImagesCount < 2) stage2Missing.push("Final Images");
+
+    const requiresBarcode = formState.requires_barcode !== false;
+    const isBarcodeMissing = requiresBarcode && !formState.barcode;
+
+    const isReadyForSync = stage2Missing.length === 0 && !isBarcodeMissing;
+
+    return { stage2Missing, isBarcodeMissing, isReadyForSync };
   };
 
   const handleBombingFormChange = (field: string, value: any) => {
@@ -1150,7 +1173,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const handleEditToggle = () => setIsEditing(true);
   const handleCancel = () => {
     setFormState(product);
-    loadProductFabrics(id); // Reset to original fabrics
     loadProductTags(id);
     setIsEditing(false);
     loadProductBombingData(id); // reset BOM data too
@@ -1194,9 +1216,30 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     }
   }, [product]);
 
-  const handleSave = async () => {
+  const handleSave = async (forceApprove = false) => {
     try {
-      setEditSaving(true);
+      // If product is already approved, prevent saving if required fields are removed
+      if (product.is_product_approved) {
+        const { isReadyForSync, stage2Missing, isBarcodeMissing } =
+          checkStageReadiness();
+        if (!isReadyForSync) {
+          toast.error(
+            `Approved products require all mandatory fields: ${[
+              ...stage2Missing,
+              isBarcodeMissing ? "Barcode" : "",
+            ]
+              .filter(Boolean)
+              .join(", ")}`,
+          );
+          return;
+        }
+      }
+
+      if (forceApprove) {
+        setApprovalSaving(true);
+      } else {
+        setEditSaving(true);
+      }
 
       let autoUpdatedName = formState.name || "";
 
@@ -1204,7 +1247,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         // Check if explicitly monitored RM fields changed
         const rmFields = ["color", "rm_type", "rm_shape", "rm_category_id", "size"];
         let hasRMFieldChanged = false;
-        
+
         rmFields.forEach((field) => {
           if (product[field] !== formState[field as keyof ProductForm]) {
             hasRMFieldChanged = true;
@@ -1213,92 +1256,134 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
         // 1. Strictly rebuild the name if it's RM and those specific fields modified
         if (
-             hasRMFieldChanged && 
-             (autoUpdatedName.toUpperCase().includes("RM-") || 
-              formState.type === "Raw Material" || 
-              formState.type === "raw_material")
-           ) {
-            
-            const colorStr = formState.color ? String(formState.color).trim().toUpperCase() : "";
-            const rmTypeStr = formState.rm_type ? String(formState.rm_type).trim().toUpperCase() : "";
-            const rmShapeStr = formState.rm_shape ? String(formState.rm_shape).trim().toUpperCase() : "";
-            
-            const rmCatObj = rawMaterialCategories?.find((rm: any) => rm.id === formState.rm_category_id);
-            const rmCatStr = rmCatObj ? String(rmCatObj.code || rmCatObj.name || "").trim().toUpperCase() : "";
-            
-            const sizeObj = sizes?.find((s: any) => s.id === formState.size);
-            const sizeStr = sizeObj ? String(sizeObj.name || "").trim().toUpperCase() : "";
+          hasRMFieldChanged &&
+          (autoUpdatedName.toUpperCase().includes("RM-") ||
+            formState.type === "Raw Material" ||
+            formState.type === "raw_material")
+        ) {
+          const colorStr = formState.color
+            ? String(formState.color).trim().toUpperCase()
+            : "";
+          const rmTypeStr = formState.rm_type
+            ? String(formState.rm_type).trim().toUpperCase()
+            : "";
+          const rmShapeStr = formState.rm_shape
+            ? String(formState.rm_shape).trim().toUpperCase()
+            : "";
 
-            const parts = [
-              "RM",
-              colorStr,
-              rmTypeStr,
-              rmShapeStr,
-              rmCatStr,
-              sizeStr
-            ].filter((part) => part !== null && part !== undefined && part !== "");
+          const rmCatObj = rawMaterialCategories?.find(
+            (rm: any) => rm.id === formState.rm_category_id,
+          );
+          const rmCatStr = rmCatObj
+            ? String(rmCatObj.code || rmCatObj.name || "")
+                .trim()
+                .toUpperCase()
+            : "";
 
-            autoUpdatedName = parts.join("-");
-            
+          const sizeObj = sizes?.find((s: any) => s.id === formState.size);
+          const sizeStr = sizeObj
+            ? String(sizeObj.name || "")
+                .trim()
+                .toUpperCase()
+            : "";
+
+          const parts = [
+            "RM",
+            colorStr,
+            rmTypeStr,
+            rmShapeStr,
+            rmCatStr,
+            sizeStr,
+          ].filter((part) => part !== null && part !== undefined && part !== "");
+
+          autoUpdatedName = parts.join("-");
         } else {
-            // 2. Fallback smart replacer for non-RM products (like Finished Goods)
-            const textReplacements: { oldStr: string; newStr: string }[] = [];
+          // 2. Fallback smart replacer for non-RM products (like Finished Goods)
+          const textReplacements: { oldStr: string; newStr: string }[] = [];
 
-            const textFields = ["rm_type", "rm_shape", "color", "material", "rm_bin", "unit_of_measure", "sku"];
-            textFields.forEach((field) => {
-              const oldVal = product[field];
-              const newVal = formState[field as keyof ProductForm];
-              if (oldVal && newVal && oldVal !== newVal) {
-                textReplacements.push({ oldStr: String(oldVal).trim(), newStr: String(newVal).trim() });
-              }
-            });
-
-            if (product.size !== formState.size) {
-              const oldSizeObj = sizes?.find((s: any) => s.id === product.size);
-              const newSizeObj = sizes?.find((s: any) => s.id === formState.size);
-              if (oldSizeObj?.name && newSizeObj?.name) {
-                textReplacements.push({ oldStr: oldSizeObj.name, newStr: newSizeObj.name });
-              }
+          const textFields = [
+            "rm_type",
+            "rm_shape",
+            "color",
+            "material",
+            "rm_bin",
+            "unit_of_measure",
+            "sku",
+          ];
+          textFields.forEach((field) => {
+            const oldVal = product[field];
+            const newVal = formState[field as keyof ProductForm];
+            if (oldVal && newVal && oldVal !== newVal) {
+              textReplacements.push({
+                oldStr: String(oldVal).trim(),
+                newStr: String(newVal).trim(),
+              });
             }
+          });
 
-            textReplacements.forEach(({ oldStr, newStr }) => {
-              if (oldStr && newStr) {
-                const escapedOldVal = oldStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                const wordRegex = new RegExp(`\\b${escapedOldVal}\\b`, 'i');
-                
-                const replaceFunc = (match: string) => {
-                  if (match === match.toUpperCase()) return newStr.toUpperCase();
-                  if (match === match.toLowerCase()) return newStr.toLowerCase();
-                  return newStr;
-                };
+          if (product.size !== formState.size) {
+            const oldSizeObj = sizes?.find((s: any) => s.id === product.size);
+            const newSizeObj = sizes?.find((s: any) => s.id === formState.size);
+            if (oldSizeObj?.name && newSizeObj?.name) {
+              textReplacements.push({
+                oldStr: oldSizeObj.name,
+                newStr: newSizeObj.name,
+              });
+            }
+          }
 
-                if (wordRegex.test(autoUpdatedName)) {
-                  autoUpdatedName = autoUpdatedName.replace(wordRegex, replaceFunc);
-                } else {
-                  const fallbackRegex = new RegExp(escapedOldVal, 'i');
-                  if (fallbackRegex.test(autoUpdatedName)) {
-                    autoUpdatedName = autoUpdatedName.replace(fallbackRegex, replaceFunc);
-                  }
+          textReplacements.forEach(({ oldStr, newStr }) => {
+            if (oldStr && newStr) {
+              const escapedOldVal = oldStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const wordRegex = new RegExp(`\\b${escapedOldVal}\\b`, "i");
+
+              const replaceFunc = (match: string) => {
+                if (match === match.toUpperCase()) return newStr.toUpperCase();
+                if (match === match.toLowerCase()) return newStr.toLowerCase();
+                return newStr;
+              };
+
+              if (wordRegex.test(autoUpdatedName)) {
+                autoUpdatedName = autoUpdatedName.replace(wordRegex, replaceFunc);
+              } else {
+                const fallbackRegex = new RegExp(escapedOldVal, "i");
+                if (fallbackRegex.test(autoUpdatedName)) {
+                  autoUpdatedName = autoUpdatedName.replace(
+                    fallbackRegex,
+                    replaceFunc,
+                  );
                 }
               }
-            });
+            }
+          });
         }
       }
 
       const sanitizedFormState = {
         ...formState,
         name: autoUpdatedName,
-        color: typeof formState.color === "string" ? formState.color.toUpperCase() : formState.color,
-        rm_type: typeof formState.rm_type === "string" ? formState.rm_type.toUpperCase() : formState.rm_type,
-        rm_shape: typeof formState.rm_shape === "string" ? formState.rm_shape.toUpperCase() : formState.rm_shape,
+        color:
+          typeof formState.color === "string"
+            ? formState.color.toUpperCase()
+            : formState.color,
+        rm_type:
+          typeof formState.rm_type === "string"
+            ? formState.rm_type.toUpperCase()
+            : formState.rm_type,
+        rm_shape:
+          typeof formState.rm_shape === "string"
+            ? formState.rm_shape.toUpperCase()
+            : formState.rm_shape,
         mrp: formState.mrp ?? 0,
         cop: formState.cop ?? 0,
         asp: formState.asp ?? 0,
-        fabricIds: selectedFabrics,
         tagIds: selectedTags,
         owner: selectedOwner,
         preferred_vendor_ids: formState.preferred_vendor_ids ?? [],
         procurement_type_ids: formState.procurement_type_ids ?? [],
+        is_product_approved: forceApprove
+          ? true
+          : formState.is_product_approved ?? false,
       };
 
       const parsedForm = productSchema.parse(sanitizedFormState);
@@ -1306,16 +1391,20 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       const adjustedForm = {
         id: Number(id),
         ...parsedForm,
-        brand: parsedForm.brand ? String(parsedForm.brand) : null,
         category: parsedForm.category ? String(parsedForm.category) : null,
-        sub_category: parsedForm.sub_category ? String(parsedForm.sub_category) : null,
-        rm_category_id: parsedForm.rm_category_id ? String(parsedForm.rm_category_id) : null,
+        sub_category: parsedForm.sub_category
+          ? String(parsedForm.sub_category)
+          : null,
+        rm_category_id: parsedForm.rm_category_id
+          ? String(parsedForm.rm_category_id)
+          : null,
         hsn: parsedForm.hsn ? String(parsedForm.hsn) : null,
-        classification: parsedForm.classification ? String(parsedForm.classification) : null,
+        classification: parsedForm.classification
+          ? String(parsedForm.classification)
+          : null,
         size: parsedForm.size ? String(parsedForm.size) : null,
         status: parsedForm.status ? String(parsedForm.status) : null,
         type: parsedForm.type ? String(parsedForm.type) : null,
-        priority: parsedForm.priority ? String(parsedForm.priority) : null,
         imageUrls: productImages,
         is_bundle: formState.is_bundle,
 
@@ -1331,10 +1420,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       });
 
       // 2. Then save the product
-      await ProductsService.patchProductEdit(adjustedForm as any);
+      const updateRes = await ProductsService.patchProductEdit(adjustedForm as any);
 
       const reloadedProduct = await ProductsService.getProductGet(id);
-      await loadProductFabrics(id);
       await loadProductTags(id);
       await loadProductBombingData(id); // Reload BOM table
 
@@ -1364,6 +1452,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       }
     } finally {
       setEditSaving(false);
+      setApprovalSaving(false);
     }
   };
 
@@ -1414,12 +1503,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   }
   if (!product || !formState) return null;
 
-  // Prepare fabric options for MultiSelect
-  const fabricOptions = fabrics?.map((fabric: any) => ({
-    label: `${fabric.code} - ${fabric.name}`,
-    value: String(fabric.id),
-  }));
-
   return (
     <div className="p-6 space-y-6">
       <div className="flex justify-between items-start">
@@ -1441,7 +1524,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         <div className="flex gap-2">
           {isEditing ? (
             <>
-              <Button onClick={handleSave} disabled={editSaving}>
+              <Button
+                onClick={() => handleSave(false)}
+                disabled={editSaving || approvalSaving}
+              >
                 {editSaving ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
@@ -1476,6 +1562,215 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
           )}
         </div>
       </div>
+
+      {/* --- ERP SYNC & APPROVAL CARD --- */}
+      {(() => {
+        const { stage2Missing, isBarcodeMissing, isReadyForSync } =
+          checkStageReadiness();
+
+        if (product.is_product_approved) {
+          const isActive = product.status?.toLowerCase() === "active";
+          return (
+            <Card
+              className={`border ${
+                isActive
+                  ? "border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20"
+                  : "border-slate-200 bg-slate-50 dark:bg-slate-900/20"
+              }`}
+            >
+              <CardContent className="p-6 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`p-2 rounded-full ${
+                      isActive
+                        ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600"
+                        : "bg-slate-200 dark:bg-slate-800 text-slate-600"
+                    }`}
+                  >
+                    <svg
+                      className="w-5 h-5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M5 13l4 4L19 7"
+                      />
+                    </svg>
+                  </div>
+                  <div>
+                    <h3
+                      className={`font-semibold ${
+                        isActive
+                          ? "text-emerald-800 dark:text-emerald-300"
+                          : "text-slate-800 dark:text-slate-300"
+                      }`}
+                    >
+                      Product Approved
+                    </h3>
+                    <p
+                      className={`text-xs ${
+                        isActive
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-slate-600 dark:text-slate-400"
+                      }`}
+                    >
+                      {isActive
+                        ? "This SKU is active and live across Tally, Vinculum, and local catalogs."
+                        : "This SKU is approved but currently not live based on its status."}
+                    </p>
+                  </div>
+                </div>
+                <Badge
+                  variant={isActive ? "default" : "destructive"}
+                  className={isActive ? "bg-emerald-600 text-white" : ""}
+                >
+                  {isActive
+                    ? "ACTIVE & LIVE"
+                    : product.status?.toUpperCase() || "APPROVED"}
+                </Badge>
+              </CardContent>
+            </Card>
+          );
+        }
+
+        return (
+          <Card className="border-slate-200 dark:border-slate-800 bg-card">
+            <CardContent className="space-y-4">
+              {!isReadyForSync ? (
+                // LOCKED STATE (Prerequisites missing)
+                <div className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg flex items-start gap-3">
+                  <span className="text-lg">🔒</span>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                      ERP Sync Locked
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Before syncing to ERP, you must fill all core fields:{" "}
+                      <span className="font-semibold text-rose-600 dark:text-rose-400">
+                        {[...stage2Missing, isBarcodeMissing ? "Barcode" : ""]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </span>
+                      .
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                // SYNC STATE (Ready)
+                <div className="space-y-4">
+                  <p className="text-xs text-muted-foreground">
+                    Product data is complete.{" "}
+                    {!isEditing &&
+                      "To update sync status or approve this SKU, please click the Edit button above."}
+                  </p>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Vinculum Checkbox */}
+                    <div className="flex items-center space-x-3 p-3 border rounded-lg bg-card">
+                      <input
+                        type="checkbox"
+                        id="created_in_vinculum"
+                        checked={
+                          isEditing
+                            ? formState.created_in_vinculum ?? false
+                            : product.created_in_vinculum ?? false
+                        }
+                        disabled={
+                          !isEditing ||
+                          product.created_in_vinculum === true ||
+                          editSaving ||
+                          approvalSaving
+                        }
+                        onChange={(e) =>
+                          handleChange("created_in_vinculum", e.target.checked)
+                        }
+                        className="h-5 w-5 rounded border-gray-300 text-primary cursor-pointer disabled:cursor-not-allowed"
+                      />
+                      <label
+                        htmlFor="created_in_vinculum"
+                        className="flex flex-col cursor-pointer"
+                      >
+                        <span className="text-sm font-semibold">
+                          Registered in Vinculum
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {product.created_in_vinculum
+                            ? "✓ Locked & Synced"
+                            : isEditing
+                              ? "Pending registration (Click to update)"
+                              : "Pending registration (Enter Edit Mode to update)"}
+                        </span>
+                      </label>
+                    </div>
+
+                    {/* Tally Checkbox */}
+                    <div className="flex items-center space-x-3 p-3 border rounded-lg bg-card">
+                      <input
+                        type="checkbox"
+                        id="created_in_tally"
+                        checked={
+                          isEditing
+                            ? formState.created_in_tally ?? false
+                            : product.created_in_tally ?? false
+                        }
+                        disabled={
+                          !isEditing ||
+                          product.created_in_tally === true ||
+                          editSaving ||
+                          approvalSaving
+                        }
+                        onChange={(e) =>
+                          handleChange("created_in_tally", e.target.checked)
+                        }
+                        className="h-5 w-5 rounded border-gray-300 text-primary cursor-pointer disabled:cursor-not-allowed"
+                      />
+                      <label
+                        htmlFor="created_in_tally"
+                        className="flex flex-col cursor-pointer"
+                      >
+                        <span className="text-sm font-semibold">
+                          Registered in Tally ERP
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {product.created_in_tally
+                            ? "✓ Locked & Synced"
+                            : isEditing
+                              ? "Pending registration (Click to update)"
+                              : "Pending registration (Enter Edit Mode to update)"}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Approve Button */}
+                  {isEditing &&
+                    formState.created_in_vinculum &&
+                    formState.created_in_tally &&
+                    canEditOrDelete && (
+                      <div className="pt-2 border-t flex justify-end">
+                        <Button
+                          onClick={() => handleSave(true)}
+                          disabled={editSaving || approvalSaving}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2 rounded-lg flex items-center gap-2 transition-all duration-200 transform hover:scale-[1.02]"
+                        >
+                          {approvalSaving ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            "✓ Approve Product to Live"
+                          )}
+                        </Button>
+                      </div>
+                    )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       <Card>
         <CardHeader>
@@ -1551,6 +1846,32 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
           <div className="flex-1 space-y-4">
             <CardContent className="space-y-4">
               <div className="space-y-2">
+                <Label className="font-semibold">Product Main Type:</Label>
+                {isEditing ? (
+                  <Combobox
+                    options={mainProductTypes.map((t: any) => ({
+                      label: t.name || t.code || "Unnamed Main Type",
+                      value: String(t.id),
+                    }))}
+                    value={
+                      formState.main_product_type_id
+                        ? String(formState.main_product_type_id)
+                        : undefined
+                    }
+                    onChange={(value) =>
+                      handleChange("main_product_type_id", Number(value))
+                    }
+                    placeholder="Select main product type"
+                  />
+                ) : (
+                  <p className="text-muted-foreground">
+                    {selectedMainProductType?.name ??
+                      selectedMainProductType?.prefix_code ??
+                      "N/A"}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-2">
                 <Label className="font-semibold">Category:</Label>
                 {isEditing ? (
                   <Combobox
@@ -1612,30 +1933,11 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                       handleChange("sub_category", Number(value))
                     }
                     placeholder="Select sub category"
-                  // disabled={!formState.category || subCategories.length === 0}
+                    // disabled={!formState.category || subCategories.length === 0}
                   />
                 ) : (
                   <p className="text-muted-foreground">
                     {selectedSubcategory?.code ?? "N/A"}
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <Label className="font-semibold">Brand:</Label>
-                {isEditing ? (
-                  <Combobox
-                    options={brands?.map((brand: any) => ({
-                      label: brand.name,
-                      value: String(brand.id),
-                    }))}
-                    value={formState.brand ? String(formState.brand) : undefined}
-                    onChange={(value) => handleChange("brand", Number(value))}
-                    placeholder="Select brand"
-                  />
-                ) : (
-                  <p className="text-muted-foreground">
-                    {selectedBrand?.name ?? "N/A"}
                   </p>
                 )}
               </div>
@@ -1690,14 +1992,17 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     placeholder="e.g. 7"
                     value={formState.min_batch_qty ?? ""}
                     onChange={(e) => {
-                      const val = e.target.value === "" ? null : Number(e.target.value);
+                      const val =
+                        e.target.value === "" ? null : Number(e.target.value);
                       handleChange("min_batch_qty", val);
                     }}
                     className="w-full"
                   />
                 ) : (
                   <p className="text-muted-foreground">
-                    {product?.min_batch_qty ? `${product.min_batch_qty} units` : "1 (Default)"}
+                    {product?.min_batch_qty
+                      ? `${product.min_batch_qty} units`
+                      : "1 (Default)"}
                   </p>
                 )}
                 {isEditing && (
@@ -1733,31 +2038,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 )}
               </div>
 
-              {/* Fabrics MultiSelect */}
-              <div className="space-y-2">
-                <Label className="font-semibold">Fabrics:</Label>
-                {isEditing ? (
-                  <MultiSelect
-  // Use optional chaining or fallback to empty array
-  options={fabricOptions || []} 
-  selected={(fabricOptions || []).filter((opt) =>
-    selectedFabrics?.includes(Number(opt.value))
-  )}
-  onChange={(selected) => {
-    const fabricIds = selected?.map((item) => Number(item.value));
-    setSelectedFabrics(fabricIds);
-    handleChange("fabricIds", fabricIds);
-  }}
-  placeholder="Select fabrics"
-/>
-                ) : (
-                  <p className="text-muted-foreground">
-                    {productFabrics && productFabrics.length > 0
-                      ? productFabrics?.map((f: any) => f.name).join(", ")
-                      : "No fabrics selected"}
-                  </p>
-                )}
-              </div>
               <div className="space-y-2">
                 <Label className="font-semibold">Preferred Vendors:</Label>
                 {isEditing ? (
@@ -1956,27 +2236,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 )}
               </div>
 
-              {/* Priority (Class) */}
-              <div className="space-y-2">
-                <Label className="font-semibold">Class (Priority):</Label>
-                {isEditing ? (
-                  <Combobox
-                    options={priorityOptions?.map((priority: any) => ({
-                      label: priority.name,
-                      value: String(priority.id),
-                    }))}
-                    value={
-                      formState.priority ? String(formState.priority) : undefined
-                    }
-                    onChange={(value) => handleChange("priority", value)}
-                    placeholder="Select Class"
-                  />
-                ) : (
-                  <p className="text-muted-foreground">
-                    {selectedPriority?.name ?? "N/A"}
-                  </p>
-                )}
-              </div>
               {/* Value */}
               <div className="space-y-2">
                 <Label className="font-semibold">Value:</Label>
@@ -2067,8 +2326,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                       disabled={isLoadingImages}
                     >
                       <RefreshCw
-                        className={`w-4 h-4 ${isLoadingImages ? "animate-spin" : ""
-                          }`}
+                        className={`w-4 h-4 ${
+                          isLoadingImages ? "animate-spin" : ""
+                        }`}
                       />
                     </Button>
                   </div>
@@ -2081,8 +2341,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                   ref={imagePreviewRef} // <-- 1. Add the ref
                   tabIndex={0} // <-- 2. Make it focusable
                   onClick={handleImageAreaClick} // <-- 3. Add click handler
-                  className={`relative p-4 border-dashed border-2 ${isDragging ? "border-primary bg-primary/10" : "border-border"
-                    } focus:outline-none focus:ring-2 focus:ring-primary`}
+                  className={`relative p-4 border-dashed border-2 ${
+                    isDragging ? "border-primary bg-primary/10" : "border-border"
+                  } focus:outline-none focus:ring-2 focus:ring-primary`}
                   onDragEnter={handleDragEnter}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
@@ -2110,7 +2371,17 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     {/* File Upload */}
                     {/* File Upload */}
                     <div className="space-y-2">
-                      <Label className="text-sm font-medium">Add New Images:</Label>
+                      <div className="flex items-center justify-between">
+                        <Label className="text-sm font-medium">
+                          Add New Images:
+                        </Label>
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] text-muted-foreground font-normal border-dashed animate-pulse"
+                        >
+                          Ctrl+V to Paste
+                        </Badge>
+                      </div>
 
                       {/* Standard input (mobile devices will open camera if capture is supported) */}
                       <input
@@ -2168,13 +2439,45 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                             </div>
                           ))}
                         </div>
-                        <div className="flex gap-2">
+                        <div className="grid grid-cols-1 gap-2 w-full mt-3">
+                          <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              onClick={() => uploadImages("normal")}
+                              disabled={isUploadingImages}
+                              className="flex-1"
+                            >
+                              {uploadingType === "normal" ? (
+                                <>
+                                  <RefreshCw className="w-4 h-4 mr-1 animate-spin" />
+                                  Uploading...
+                                </>
+                              ) : (
+                                <>
+                                  <Upload className="w-4 h-4 mr-1" />
+                                  Upload Standard
+                                </>
+                              )}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={cancelImageSelection}
+                              disabled={isUploadingImages}
+                              className="px-4"
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+
                           <Button
+                            variant="secondary"
                             size="sm"
-                            onClick={uploadImages}
+                            onClick={() => uploadImages("final")}
                             disabled={isUploadingImages}
+                            className="w-full"
                           >
-                            {isUploadingImages ? (
+                            {uploadingType === "final" ? (
                               <>
                                 <RefreshCw className="w-4 h-4 mr-1 animate-spin" />
                                 Uploading...
@@ -2182,18 +2485,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                             ) : (
                               <>
                                 <Upload className="w-4 h-4 mr-1" />
-                                Upload {selectedFiles.length} Image
-                                {selectedFiles.length > 1 ? "s" : ""}
+                                Upload Final Images (Requires 2)
                               </>
                             )}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={cancelImageSelection}
-                            disabled={isUploadingImages}
-                          >
-                            Cancel
                           </Button>
                         </div>
                       </div>
@@ -2237,13 +2531,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                   {isDragging && (
                     <div className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-md z-10">
                       <p className="font-semibold text-primary">Drop images here</p>
-                    </div>
-                  )}
-
-                  {/* 5. ADD THE NEW "PASTE" OVERLAY */}
-                  {showPasteMessage && !isDragging && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-white rounded-md z-10 pointer-events-none">
-                      <p className="font-semibold">Press Ctrl+V to paste image</p>
                     </div>
                   )}
                 </Card>

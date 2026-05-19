@@ -8,7 +8,6 @@ from itertools import zip_longest
 
 import pandas as pd
 from core import db, cache
-from core.models.product.brand import Brand
 from core.models.product.category.category import productCategory, RawMaterialCategory
 from core.models.product.category.sub_category import productSubCategory
 from core.models.product.classification import Classification
@@ -29,6 +28,7 @@ from core.models.product.product import (
 from core.models.user.user import User
 from core.models.product.size import Size
 from core.models.product.tag import Tag
+from core.models.product.main_product_type import MainProductType
 from flask import request
 
 from .barcode import clean_barcode
@@ -79,13 +79,13 @@ def _audit(event: str, import_id: str = None, **kv):
 # --------------------------------------------------------------------------- #
 # maps csv-column-name → (model, lookup_attr, product_column)
 _FK_FIELDS = {
-    "brand": (Brand, "name", "brand"),
     "classification": (Classification, "name", "classification"),
     "category": (productCategory, "code", "category"),
     "rm_category": (RawMaterialCategory, "code", "rm_category_id"),
     "sub_category": (productSubCategory, "code", "sub_category"),
     "size": (Size, "name", "size"),
     "hsn": (hsnCode, "code", "hsn"),
+    "main_product_type": (MainProductType, "name", "main_product_type_id"),
 }
 
 _FK_CACHE: dict[Tuple[str, str], int] = {}
@@ -316,6 +316,8 @@ def _validate_and_prepare_dataframe(
         keep_cols.append(procurement_types_col)
     if "rm_category" in df.columns:
         keep_cols.append("rm_category")
+    if "main_product_type" in df.columns:
+        keep_cols.append("main_product_type")
     df = df[keep_cols].dropna(subset=[col_map["sku"]])
 
     # Validate MRP for new SKUs
@@ -873,6 +875,12 @@ def _prepare_product_data(
         fk_id = _resolve_fk("rm_category", rm_val)
         if fk_id is not None:
             d["rm_category_id"] = fk_id
+
+    mpt_val = rec.get("main_product_type")
+    if not _is_empty(mpt_val):
+        fk_id = _resolve_fk("main_product_type", mpt_val)
+        if fk_id is not None:
+            d["main_product_type_id"] = fk_id
 
     d.setdefault("extra_new_flags", new_flags)
     return d

@@ -53,7 +53,6 @@ def _export_with_single_query():
             p.moq,
             p.status,
             p.type,
-            p.priority,
             p.value,
             p.utilization,
             p.min_stock,
@@ -62,14 +61,13 @@ def _export_with_single_query():
             p.daily_run_rate,
             p.asp,
             p.bin,
-            -- Get related data via JOINs
-            b.name as brand,
             c.name as classification,
             cat.code as category,
             sub_cat.code as sub_category,
             rm_cat.code as rm_category,
             s.name as size,
             h.code as hsn,
+            mpt.name as main_product_type,
             -- Aggregate tags and fabrics
             STRING_AGG(DISTINCT t.name, ',') as tag_names,
             STRING_AGG(DISTINCT t.owners, ',') as tag_owners,
@@ -77,13 +75,13 @@ def _export_with_single_query():
             STRING_AGG(DISTINCT v.name, ',') as preferred_vendors,
             STRING_AGG(DISTINCT proc_types.name, ',') as procurement_types
         FROM products p
-        LEFT JOIN brands b ON p.brand = b.id
         LEFT JOIN classifications c ON p.classification = c.id
         LEFT JOIN product_category cat ON p.category = cat.id
         LEFT JOIN product_sub_category sub_cat ON p.sub_category = sub_cat.id
         LEFT JOIN raw_material_category rm_cat ON p.rm_category_id = rm_cat.id
         LEFT JOIN product_size s ON p.size = s.id
         LEFT JOIN hsn_code h ON p.hsn = h.id
+        LEFT JOIN main_product_types mpt ON p.main_product_type_id = mpt.id
         LEFT JOIN product_tags pt ON p.id = pt.product_id
         LEFT JOIN tags t ON pt.tag_id = t.id
         LEFT JOIN product_fabrics pf ON p.id = pf.product_id
@@ -121,7 +119,6 @@ def _export_with_single_query():
         p.moq,
         p.status,
         p.type,
-        p.priority,
         p.value,
         p.utilization,
         p.min_stock,
@@ -130,13 +127,13 @@ def _export_with_single_query():
         p.daily_run_rate,
         p.asp,
         p.bin,
-        b.name,
         c.name,
         cat.code,
         sub_cat.code,
         rm_cat.code,
         s.name,
-        h.code
+        h.code,
+        mpt.name
     ORDER BY p.id
     """
     )
@@ -159,11 +156,11 @@ def _export_with_single_query():
         "cop",
         "description",
         "remark",
-        "brand",
         "classification",
         "category",
         "sub_category",
         "rm_category",
+        "main_product_type",
         "barcode",
         "myntra_style_id",
         "asin",
@@ -191,7 +188,6 @@ def _export_with_single_query():
         "moq",
         "status",
         "type",
-        "priority",
         "value",
         "utilization",
         "min_stock",
@@ -215,11 +211,11 @@ def _export_with_single_query():
                 row.cop or "",
                 row.description or "",
                 row.remark or "",
-                row.brand or "",
                 row.classification or "",
                 row.category or "",
                 row.sub_category or "",
                 row.rm_category or "",
+                row.main_product_type or "",
                 row.barcode or "",
                 row.myntra_style_id or "",
                 row.asin or "",
@@ -247,7 +243,6 @@ def _export_with_single_query():
                 row.moq or "",
                 row.status or "",
                 row.type or "",
-                row.priority or "",
                 row.value or "",
                 row.utilization or "",
                 row.min_stock or "",

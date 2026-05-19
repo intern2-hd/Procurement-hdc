@@ -10,6 +10,7 @@ class ProductCategorySchema(ma.SQLAlchemySchema):
 
     id = ma.auto_field()
     code = ma.auto_field()
+    three_letter_code = ma.auto_field()
     description = ma.auto_field()
 
     # for backend only

@@ -19,10 +19,6 @@ export type Product = {
    * The name of the product.
    */
   name?: string;
-  /**
-   * The brand of the product.
-   */
-  brand?: number;
   is_bundle?: boolean;
   /**
    * The category of the product.
@@ -82,7 +78,7 @@ export type Product = {
   fnsku?: string;
   myntra_style_id?: string;
   asin?: string;
-  blinkit_item_code:string;
+  blinkit_item_code: string;
   nykaa_style_id?: string;
   nykaa_fashion_style_id?: string;
   mrp?: number;
@@ -106,4 +102,16 @@ export type Product = {
   daily_run_rate?: number | null;
   stock_updated_at?: string | null;
   preferred_vendors?: Vendor[] | null;
+  is_product_approved?: boolean;
+  approved_by_id?: number;
+  approved_at?: string;
+  created_at?: string;
+  min_batch_qty?: number;
+  procurement_types?: { id: number; name: string }[] | null;
+  final_image_url?: string;
+  created_in_vinculum?: boolean;
+  created_in_tally?: boolean;
+  requires_barcode?: boolean;
+  has_bom?: boolean;
+  pending_actions?: string;
 };

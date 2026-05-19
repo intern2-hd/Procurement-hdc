@@ -4,14 +4,12 @@ import { MRLocation } from "@/middleware/models/procurement/MRLocation";
 import { MRReason } from "@/middleware/models/procurement/MRReason";
 import { MRType } from "@/middleware/models/procurement/MRType";
 import { User } from "@/middleware/models/User";
-import {Opr,PurchaseOrderRemark} from "@/middleware/models/procurement/Opr"
+import { Opr, PurchaseOrderRemark } from "@/middleware/models/procurement/Opr";
 
 interface ProductDropdownStoreState {
-  globalbrands: any[];
   globalhsnCodes: any[];
   globalclassifications: any[];
   setDropdowns: (data: {
-    globalbrands: any[];
     globalhsnCodes: any[];
     globalclassifications: any[];
   }) => void;
@@ -20,12 +18,11 @@ interface ProductDropdownStoreState {
 }
 
 export const useProductDropdownStore = create<ProductDropdownStoreState>((set) => ({
-  globalbrands: [],
   globalhsnCodes: [],
   globalclassifications: [],
   hasLoaded: false,
-  setDropdowns: ({ globalbrands, globalhsnCodes, globalclassifications }) =>
-    set({ globalbrands, globalhsnCodes, globalclassifications }),
+  setDropdowns: ({ globalhsnCodes, globalclassifications }) =>
+    set({ globalhsnCodes, globalclassifications }),
   setHasLoaded: (loaded) => set({ hasLoaded: loaded }),
 }));
 
@@ -72,5 +69,5 @@ export const useProcurementDropdownStore = create<ProcurementDropdownStoreState>
       })),
 
     setHasLoaded: (loaded: boolean) => set({ hasLoaded: loaded }),
-  })
+  }),
 );

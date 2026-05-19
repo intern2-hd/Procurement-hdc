@@ -16,7 +16,6 @@ export type { ProductSubCategory } from "./models/product-master/ProductSubCateg
 export type { ProductUpdateDeleteResponse } from "./models/product-master/ProductUpdateDeleteResponse";
 
 export { HsnCodesService } from "./services/product-master/HsnCodesService";
-export { ProductBrandsService } from "./services/product-master/ProductBrandsService";
 export { ProductCategoriesService } from "./services/product-master/ProductCategoriesService";
 export { ProductsService } from "./services/product-master/ProductsService";
 export { ProductSizesService } from "./services/product-master/ProductSizesService";
@@ -29,6 +28,7 @@ export { ProductFabricsService } from "./services/product-master/ProductFabricsS
 export { ProductClassificationsService } from "./services/product-master/ProductClassificationService";
 export { ProductTagsService } from "./services/product-master/ProductTagsService";
 export { ProcurementTypesService } from "./services/product-master/ProcurementTypesService";
+export { MainProductTypeService } from "./services/product-master/MainProductTypeService";
 export * from "./services/dashboard/dashboardService";
 export * from "./services/dashboard/SalesServices";
 export * from "./services/project-house/pendencyServices";
