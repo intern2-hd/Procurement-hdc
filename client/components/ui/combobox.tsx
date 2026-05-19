@@ -13,11 +13,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 export type ComboboxOption = {
   value: string;
@@ -33,7 +29,7 @@ interface ComboboxProps {
   onChange?: (value: string) => void;
   value?: string;
   className?: string;
-  disabled?: boolean
+  disabled?: boolean;
 }
 
 export function Combobox({
@@ -45,7 +41,7 @@ export function Combobox({
   onChange,
   value = "",
   className,
-  disabled = false
+  disabled = false,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false);
   const [searchTerm, setSearchTerm] = React.useState("");
@@ -66,7 +62,9 @@ export function Combobox({
     if (!searchTerm) return options;
 
     return options.filter((option) =>
-      option.label.toLowerCase().includes(searchTerm.toLowerCase()),
+      String(option.label || "")
+        .toLowerCase()
+        .includes(searchTerm.toLowerCase()),
     );
   }, [options, searchTerm]);
 
