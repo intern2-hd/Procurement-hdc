@@ -932,10 +932,18 @@ def ticket_created_email(ticket, created_by_name):
     </html>
     """
 
+def extract_blinkit_rows(file_path):
 
-def extract_blinkit_rows(file_url):
-    response = requests.get(file_url)
-    df = pd.read_excel(BytesIO(response.content))
+    print("READING FILE:", file_path)
+
+    # Read Excel directly from local file
+    df = pd.read_excel(
+        file_path,
+        engine="openpyxl"
+    )
+
+    print("COLUMNS:", df.columns.tolist())
+    print("TOTAL ROWS:", len(df))
 
     rows = []
 
@@ -949,26 +957,37 @@ def extract_blinkit_rows(file_url):
         unit_cost_raw = r.get("Landing Rate")
 
         # Normalize item code
-        item_code = str(item_code_raw).replace(".0", "").strip()
+        item_code = (
+            str(item_code_raw)
+            .replace(".0", "")
+            .strip()
+        )
 
-        # Skip header/footer rows
-        if item_code.lower() in ["nan", "", "total", "total amount"]:
+        # Skip invalid/header/footer rows
+        if item_code.lower() in [
+            "nan",
+            "",
+            "total",
+            "total amount"
+        ]:
             continue
 
         # -----------------------
-        # FIX 1: Quantity
+        # Quantity
         # -----------------------
         qty = None
-        if pd.notna(qty_raw):
-            try:
-                qty = int(float(qty_raw))  # handles 162.0 → 162
-            except:
-                qty = None
+
+        try:
+            if pd.notna(qty_raw):
+                qty = int(float(qty_raw))
+        except:
+            qty = None
 
         # -----------------------
-        # FIX 2: MRP
+        # MRP
         # -----------------------
         mrp = None
+
         try:
             if pd.notna(mrp_raw):
                 mrp = float(mrp_raw)
@@ -976,11 +995,27 @@ def extract_blinkit_rows(file_url):
             mrp = None
 
         # -----------------------
-        # FIX 3: Barcode keep as string (avoid integer overflow)
+        # Barcode
         # -----------------------
         barcode = None
+
         if pd.notna(upc_raw):
-            barcode = str(upc_raw).replace(".0", "").strip()
+            barcode = (
+                str(upc_raw)
+                .replace(".0", "")
+                .strip()
+            )
+
+        # -----------------------
+        # Unit Cost
+        # -----------------------
+        unit_cost = None
+
+        try:
+            if pd.notna(unit_cost_raw):
+                unit_cost = float(unit_cost_raw)
+        except:
+            unit_cost = None
 
         rows.append(
             {
@@ -989,11 +1024,15 @@ def extract_blinkit_rows(file_url):
                 "mrp": mrp,
                 "barcode": barcode,
                 "product_description": (
-                    str(desc_raw).strip() if pd.notna(desc_raw) else None
+                    str(desc_raw).strip()
+                    if pd.notna(desc_raw)
+                    else None
                 ),
-                "unit_cost": float(unit_cost_raw) if pd.notna(unit_cost_raw) else None,
+                "unit_cost": unit_cost,
             }
         )
+
+    print("FINAL ROWS:", len(rows))
 
     return rows
 

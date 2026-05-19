@@ -31,6 +31,12 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
   const [totalElapsedTime, setTotalElapsedTime] = useState(task.total_effort_seconds || 0);
   const [remark, setRemark] = useState("");
   const [isSendingRemark, setIsSendingRemark] = useState(false);
+
+  const [isUpdatingQty, setIsUpdatingQty] = useState(false);
+
+  const [progressQty, setProgressQty] = useState<string>(
+  task.completed_qty ? String(task.completed_qty) : ""
+);
   
   const isInProgress = task.status === "in_progress";
 
@@ -104,6 +110,46 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
     setIsSendingRemark(false);
   }
 };
+
+const handleUpdateQty = async () => {
+
+  if (!task?.task_id) {
+    toast.error("Task ID missing");
+    return;
+  }
+
+  try {
+
+    setIsUpdatingQty(true);
+
+    const qtyNumber = Number(progressQty);
+
+    await ProductionTaskServices.updateTaskProgressQty(
+      task.task_id,
+      qtyNumber
+    );
+
+    // ✅ update local task qty instantly
+    task.completed_qty = qtyNumber;
+
+    toast.success("Progress updated");
+
+  } catch (err: any) {
+
+    console.error(err);
+
+    toast.error(
+      err?.body?.error ||
+      "Failed to update quantity"
+    );
+
+  } finally {
+
+    setIsUpdatingQty(false);
+
+  }
+};
+
   return (
     <div className={`bg-white rounded-[1.5rem] md:rounded-[2.5rem] border transition-all duration-300 overflow-hidden flex flex-col shadow-xl ${
       isInProgress ? 'border-blue-500 ring-2 md:ring-4 ring-blue-500/10' : 'border-slate-100'
@@ -201,14 +247,306 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
           </div>
         </div>
 
+
+        {/* 🔢 UPDATE PROGRESS QTY */}
+<div className="space-y-2">
+
+  <label className="text-[9px] md:text-[10px] font-black uppercase text-slate-400 tracking-widest">
+    Update Completed Qty
+  </label>
+
+  <div className="flex gap-2">
+
+    <Input
+  type="number"
+  inputMode="numeric"
+  pattern="[0-9]*"
+  max={task.assigned_qty}
+  value={progressQty}
+  onChange={(e) => setProgressQty(e.target.value)}
+  placeholder="Qty"
+  className="
+    h-14 md:h-16
+    rounded-2xl
+    bg-slate-50 dark:bg-slate-800
+    border-none
+    shadow-inner
+
+    text-center
+    text-2xl
+    md:text-3xl
+    font-black
+
+    focus:ring-2
+    focus:ring-blue-500
+
+    transition-all
+    duration-300
+
+    text-slate-900
+    dark:text-white
+
+    placeholder:text-slate-300
+    dark:placeholder:text-slate-500
+  "
+/>
+
+    <Button
+      type="button"
+      disabled={isUpdatingQty}
+      onClick={handleUpdateQty}
+      className="
+        h-12 md:h-14
+        px-6
+        rounded-2xl
+        bg-blue-600
+        hover:bg-blue-700
+        text-white
+        font-black
+        shadow-lg
+        shadow-blue-500/20
+        transition-all
+        active:scale-95
+      "
+    >
+      {isUpdatingQty ? "..." : "ADD"}
+    </Button>
+
+  </div>
+
+</div>
+
         {/* 📊 PROGRESS INFO */}
-        <div className="bg-slate-50 p-4 rounded-2xl flex items-center justify-between">
-            <div className="flex items-center gap-2">
-                <Activity size={16} className="text-blue-500" />
-                <span className="text-[10px] font-black text-slate-500 uppercase">Work Progress</span>
-            </div>
-            <span className="text-sm font-black text-slate-900">{task.completed_qty || 0} / {task.assigned_qty} {task.uom || 'Nos'}</span>
+       {/* 📊 PROGRESS INFO */}
+<div className="bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl space-y-3">
+
+  {/* HEADER */}
+  <div className="flex items-center justify-between">
+
+    <div className="flex items-center gap-2">
+      <Activity size={16} className="text-blue-500" />
+
+      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+        Work Progress
+      </span>
+    </div>
+
+    <span className="text-sm font-black text-slate-900 dark:text-white">
+      {Number(progressQty || 0)} / {task.assigned_qty} {task.uom || "Nos"}
+    </span>
+
+  </div>
+
+  {/* PROGRESS BAR */}
+  <div className="w-full h-4 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+
+    <div
+      className="
+        h-full
+        bg-gradient-to-r
+        from-blue-500
+        to-emerald-500
+        rounded-full
+        transition-all
+        duration-500
+      "
+      style={{
+        width: `${
+          Math.min(
+            (Number(progressQty || 0) / task.assigned_qty) * 100,
+            100
+          )
+        }%`
+      }}
+    />
+
+  </div>
+
+  {/* PERCENT */}
+  <div className="text-right">
+
+    <span className="text-xs font-black text-blue-600 dark:text-blue-400">
+
+      {Math.min(
+        Math.round(
+          (Number(progressQty || 0) / task.assigned_qty) * 100
+        ),
+        100
+      )}%
+
+    </span>
+
+  </div>
+
+</div>
+
+{/* 🔀 SEQUENTIAL FLOW TRACKER */}
+{task.flow_type === "sequential" && task.sequence_info && (
+
+  <div className="rounded-[1.5rem] border border-blue-100 bg-gradient-to-br from-blue-50 to-white p-4 md:p-5 shadow-sm">
+
+    {/* HEADER */}
+    <div className="flex items-center justify-between mb-4">
+
+      <div>
+        <p className="text-[10px] font-black uppercase tracking-[0.2em] text-blue-500">
+          Production Sequence
+        </p>
+
+        <h3 className="text-xl font-black text-slate-900 leading-none mt-1">
+          Step {task.sequence_info.current_step} / {task.sequence_info.total_steps}
+        </h3>
+      </div>
+
+      {task.sequence_info.is_last_stage && (
+        <div className="bg-emerald-500 text-white text-[10px] font-black uppercase px-3 py-2 rounded-full shadow-lg">
+          Final Stage
         </div>
+      )}
+
+    </div>
+
+    {/* STEP FLOW */}
+    <div className="space-y-3">
+
+      {/* PREVIOUS STEP */}
+      {task.sequence_info.previous_step && (
+
+        <div className="bg-white border border-slate-100 rounded-2xl p-4">
+
+          <div className="flex items-center justify-between">
+
+            <div className="space-y-1">
+
+              <p className="text-[9px] uppercase font-black tracking-widest text-slate-400">
+                Previous Worker
+              </p>
+
+              <h4 className="font-black text-slate-900 text-base">
+                {task.sequence_info.previous_step.worker_name}
+              </h4>
+
+              <div className="flex items-center gap-2">
+
+                <Badge className="bg-slate-900 text-white rounded-full px-2 py-0.5 text-[9px] uppercase">
+                  {task.sequence_info.previous_step.status}
+                </Badge>
+
+              </div>
+
+            </div>
+
+            <div className="text-right">
+
+              <p className="text-[9px] uppercase font-black text-slate-400 tracking-wider">
+                Completed
+              </p>
+
+              <p className="text-2xl font-black text-blue-600 leading-none">
+                {task.sequence_info.previous_step.completed_qty}
+              </p>
+
+              <p className="text-[10px] text-slate-400">
+                / {task.sequence_info.previous_step.assigned_qty}
+              </p>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      )}
+
+      {/* CURRENT STEP */}
+      <div className="bg-blue-600 rounded-2xl p-4 text-white shadow-xl shadow-blue-500/20">
+
+        <div className="flex items-center justify-between">
+
+          <div>
+
+            <p className="text-[9px] uppercase font-black tracking-widest text-blue-100">
+              Current Stage
+            </p>
+
+            <h4 className="text-xl font-black">
+              YOU
+            </h4>
+
+          </div>
+
+          <div className="text-right">
+
+            <p className="text-[9px] uppercase font-black text-blue-100">
+              Progress
+            </p>
+
+            <p className="text-2xl font-black leading-none">
+              {task.completed_qty || 0}
+            </p>
+
+            <p className="text-[10px] text-blue-100">
+              / {task.assigned_qty}
+            </p>
+
+          </div>
+
+        </div>
+
+      </div>
+
+      {/* NEXT STEP */}
+      {task.sequence_info.next_step && (
+
+        <div className="bg-white border border-slate-100 rounded-2xl p-4">
+
+          <div className="flex items-center justify-between">
+
+            <div className="space-y-1">
+
+              <p className="text-[9px] uppercase font-black tracking-widest text-slate-400">
+                Next Worker
+              </p>
+
+              <h4 className="font-black text-slate-900 text-base">
+                {task.sequence_info.next_step.worker_name}
+              </h4>
+
+              <Badge className="bg-amber-500 text-white rounded-full px-2 py-0.5 text-[9px] uppercase">
+                {task.sequence_info.next_step.status}
+              </Badge>
+
+            </div>
+
+            <div className="text-right">
+
+              <p className="text-[9px] uppercase font-black text-slate-400 tracking-wider">
+                Waiting Qty
+              </p>
+
+              <p className="text-2xl font-black text-amber-500 leading-none">
+                {task.sequence_info.next_step.completed_qty}
+              </p>
+
+              <p className="text-[10px] text-slate-400">
+                / {task.sequence_info.next_step.assigned_qty}
+              </p>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      )}
+
+    </div>
+
+  </div>
+
+)}
+
+        
 
         {/* 🕹️ ACTION BUTTONS */}
         <div className="pt-2">

@@ -1236,7 +1236,12 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 "is_qc_complete": link.is_qc_complete,
                 "is_vinculum_updated": link.is_vinculum_updated,
                 "issued_qty": link.issued_qty,
-                "completed_qty": link.completed_qty
+                "completed_qty": link.completed_qty,
+
+                # main Product part
+                "is_Bom_Apporved_Procure": product.is_bom_approved,
+                "is_Bom_Apporved_tally": product.is_bom_updated_tally,
+
             })
 
         return APIResponse.respond(result, 200)
