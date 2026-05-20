@@ -1589,13 +1589,15 @@ def get_sla(user_id, user_role, id):
                 purchased = float(pl_item.purchased_qty or 0)
                 requested = float(pl_item.requested_qty or 0)
 
-                # Only flag as breached if purchased quantity is less than 80% of requested quantity
-                threshold_pct = 0.80
-                has_breached = requested > 0 and (purchased / requested) < threshold_pct
+                # Flag as breached if purchased quantity is less than requested quantity (no threshold)
+                has_breached = requested > 0 and purchased < requested
 
                 if has_breached:
                     pending_qty = requested - purchased
                     overdue = (today - deadline).days
+                    purchase_status = (
+                        "partially_purchased" if purchased > 0 else "not_purchased_yet"
+                    )
                     # Detect in-process qty via transactions that have gate entries
                     in_process_qty = 0.0
                     for txn2, detail2 in item_tracks.get(pl_item.id, []):
@@ -1627,6 +1629,7 @@ def get_sla(user_id, user_role, id):
                             "due_date": get_view_date(deadline),
                             "context": ctx,
                             "pending_qty": pending_qty,
+                            "purchase_status": purchase_status,
                             "vendor_name": None,
                             "transaction_id": None,
                         }

@@ -79,7 +79,7 @@ class Payment(db.Model):
         index=True,
     )
 
-    remarks = db.Column(db.String(500), nullable=True)
+    remarks = db.Column(db.String(1500), nullable=True)
 
     # SLA Timestamps
     reviewed_at = db.Column(db.DateTime(), nullable=True)

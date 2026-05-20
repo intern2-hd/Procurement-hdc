@@ -157,4 +157,22 @@ export class PaymentStatusService {
       errors: { 500: "Internal Server Error" },
     });
   }
+
+  /** Update remarks for a single payment */
+  public static updateRemarks(
+    id: number,
+    remarks: string,
+  ): CancelablePromise<{
+    message: string;
+    id: number;
+    remarks: string | null;
+    activity_log: string | null;
+  }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/procurement/payments/update-remarks",
+      body: { id, remarks },
+      errors: { 400: "Bad Request", 404: "Not Found" },
+    });
+  }
 }

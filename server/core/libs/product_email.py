@@ -43,6 +43,53 @@ def format_creation_time(created_val):
     return f"{time_str} {day}{suffix} {month}, {year}"
 
 
+def format_duration(start_dt, end_dt):
+    if not start_dt or not end_dt:
+        return "N/A"
+
+    if isinstance(start_dt, str):
+        try:
+            start_dt = datetime.datetime.strptime(start_dt, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            try:
+                start_dt = datetime.datetime.fromisoformat(start_dt)
+            except ValueError:
+                return "N/A"
+
+    if isinstance(end_dt, str):
+        try:
+            end_dt = datetime.datetime.strptime(end_dt, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            try:
+                end_dt = datetime.datetime.fromisoformat(end_dt)
+            except ValueError:
+                return "N/A"
+
+    if hasattr(start_dt, "tzinfo") and start_dt.tzinfo is not None:
+        start_dt = start_dt.replace(tzinfo=None)
+    if hasattr(end_dt, "tzinfo") and end_dt.tzinfo is not None:
+        end_dt = end_dt.replace(tzinfo=None)
+
+    diff = end_dt - start_dt
+    total_seconds = int(diff.total_seconds())
+    if total_seconds < 0:
+        return "0m"
+
+    days = total_seconds // 86400
+    hours = (total_seconds % 86400) // 3600
+    minutes = (total_seconds % 3600) // 60
+
+    parts = []
+    if days > 0:
+        parts.append(f"{days}d")
+    if hours > 0:
+        parts.append(f"{hours}h")
+    if minutes > 0 or not parts:
+        parts.append(f"{minutes}m")
+
+    return " ".join(parts)
+
+
 def get_pending_stage_info(product):
     """
     Evaluates the current state of a Finished Goods product and returns:
@@ -80,51 +127,52 @@ def get_pending_stage_info(product):
         if creator and creator.email:
             creator_email = creator.email.strip()
     if not creator_email:
-        creator_email = "shiva@hairdramacompany.com"  # Fallback admin
+        creator_email = "admin@admin.com"  # Fallback admin
 
     # --- STAGE 2: Core Data Audits ---
     stage2_pending = {}
 
     # A. Name & Description (Mitva Shah)
-    if (
-        not product.name
-        or not product.name.strip()
-        or not product.description
-        or not product.description.strip()
-    ):
-        stage2_pending["mitva.shah@hairdramacompany.com"] = stage2_pending.get(
-            "mitva.shah@hairdramacompany.com", []
-        ) + ["Name & Description"]
+    mitva_pending = []
+    if not product.name or not product.name.strip():
+        mitva_pending.append("Product Name")
+    if not product.description or not product.description.strip():
+        mitva_pending.append("Product Description")
+    if mitva_pending:
+        stage2_pending["mitva.shah@hairdramacompany.com"] = (
+            stage2_pending.get("mitva.shah@hairdramacompany.com", []) + mitva_pending
+        )
 
     # B. MRP, ASP, Collections (Aarti)
     has_tags = len(product.tag_links) > 0 if product.tag_links else False
-    if (
-        not product.mrp
-        or product.mrp <= 0
-        or not product.asp
-        or product.asp <= 0
-        or not has_tags
-    ):
-        stage2_pending["aarti@hairdramacompany.com"] = stage2_pending.get(
-            "aarti@hairdramacompany.com", []
-        ) + ["MRP, ASP & Collections"]
+    aarti_pending = []
+    if not product.mrp or product.mrp <= 0:
+        aarti_pending.append("MRP")
+    if not product.asp or product.asp <= 0:
+        aarti_pending.append("ASP")
+    if not has_tags:
+        aarti_pending.append("Collections (Tags)")
+    if aarti_pending:
+        stage2_pending["aarti@hairdramacompany.com"] = (
+            stage2_pending.get("aarti@hairdramacompany.com", []) + aarti_pending
+        )
 
     # C. COGS, Weight, Height, Length, Width (Creator)
-    if (
-        not product.cogs
-        or product.cogs <= 0
-        or not product.weight
-        or product.weight <= 0
-        or not product.height_dimension
-        or product.height_dimension <= 0
-        or not product.length_dimension
-        or product.length_dimension <= 0
-        or not product.width_dimension
-        or product.width_dimension <= 0
-    ):
-        stage2_pending[creator_email] = stage2_pending.get(creator_email, []) + [
-            "COGS & Sizing Dimensions (Weight, Height, Length, Width)"
-        ]
+    creator_pending = []
+    if not product.cogs or product.cogs <= 0:
+        creator_pending.append("COGS")
+    if not product.weight or product.weight <= 0:
+        creator_pending.append("Weight")
+    if not product.height_dimension or product.height_dimension <= 0:
+        creator_pending.append("Height")
+    if not product.length_dimension or product.length_dimension <= 0:
+        creator_pending.append("Length")
+    if not product.width_dimension or product.width_dimension <= 0:
+        creator_pending.append("Width")
+    if creator_pending:
+        stage2_pending[creator_email] = (
+            stage2_pending.get(creator_email, []) + creator_pending
+        )
 
     # D. Sourcing (Bhavin Solanki) - Only if "Procured" (ID 2)
     is_procured = any(
@@ -137,16 +185,18 @@ def get_pending_stage_info(product):
         else False
     )
     if is_procured:
-        if (
-            not product.vendor_lead_time
-            or product.vendor_lead_time <= 0
-            or not product.moq
-            or product.moq <= 0
-            or not has_vendors
-        ):
-            stage2_pending["bhavin.solanki@resolutecorp.in"] = stage2_pending.get(
-                "bhavin.solanki@resolutecorp.in", []
-            ) + ["Vendor Details (Lead Time, MOQ, Preferred Vendor)"]
+        bhavin_pending = []
+        if not product.vendor_lead_time or product.vendor_lead_time <= 0:
+            bhavin_pending.append("Vendor Lead Time")
+        if not product.moq or product.moq <= 0:
+            bhavin_pending.append("MOQ")
+        if not has_vendors:
+            bhavin_pending.append("Preferred Vendor Details")
+        if bhavin_pending:
+            stage2_pending["bhavin.solanki@resolutecorp.in"] = (
+                stage2_pending.get("bhavin.solanki@resolutecorp.in", [])
+                + bhavin_pending
+            )
 
     # E. BOM (Creator) - Only if Job-work or In-house (IDs 1, 3)
     is_inhouse_or_jobwork = any(
@@ -351,6 +401,9 @@ def send_individual_sla_mail(product, recipient, items, stage):
     else:
         return
 
+    # Calculate total SLA time taken since creation
+    sla_time_taken = format_duration(product.created_at, datetime.datetime.utcnow())
+
     mail_body = f"""
     <html>
     <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
@@ -360,9 +413,10 @@ def send_individual_sla_mail(product, recipient, items, stage):
         <div style="background-color: #f9f9f9; padding: 15px; border-left: 4px solid #c62828; margin: 15px 0;">
             {detail_msg}
         </div>
-        <p>Please log in to the HairDrama Product Master portal to complete your pending task.</p>
+        <p><b>Total SLA time taken since creation:</b> {sla_time_taken}</p>
+        <p>Please log in to the Procure portal to complete your pending task.</p>
         <br>
-        <p style="font-size: 0.9em; color: #777;">Regards,<br>HairDrama Company Portal</p>
+        <p style="font-size: 0.9em; color: #777;">Regards,<br>Procure Portal</p>
     </body>
     </html>
     """
@@ -787,3 +841,370 @@ def send_daily_approval_reminder():
         "combined_sent": sent_combined_count,
         "individual_sent": sent_individual_count,
     }, 200
+
+
+def send_stage_transition_notification(product_id, stage_before):
+    """
+    Triggers stage transition notifications asynchronously in a background thread.
+    """
+
+    def thread_task():
+        with app.app_context():
+            try:
+                logging.info(
+                    f"Checking stage transition for product ID {product_id} (before: {stage_before})"
+                )
+                product = Product.query.get(product_id)
+                if not product:
+                    return
+
+                # Verify Finished Goods Type
+                is_fg = False
+                if product.type:
+                    if isinstance(product.type, str):
+                        is_fg = product.type.lower() in (
+                            "finished_goods",
+                            "finished goods",
+                        )
+                    elif hasattr(product.type, "value"):
+                        is_fg = product.type.value.lower() in (
+                            "finished goods",
+                            "finished_goods",
+                        )
+                    else:
+                        is_fg = str(product.type).lower() in (
+                            "finished_goods",
+                            "finished goods",
+                        )
+
+                if not is_fg or product.is_product_approved:
+                    return
+
+                stage_after, pending_after = get_pending_stage_info(product)
+
+                # Send email only if stage has progressed (stage_after > stage_before)
+                # and both stage_before and stage_after are valid integers
+                if (
+                    stage_before is not None
+                    and stage_after is not None
+                    and stage_after > stage_before
+                ):
+
+                    logging.info(
+                        f"Stage transition detected for SKU {product.sku}: {stage_before} -> {stage_after}"
+                    )
+
+                    recipients = list(pending_after.keys())
+                    if not recipients:
+                        return
+
+                    stage_desc_map = {
+                        2: "Stage 2 (Core Data Completion)",
+                        3: "Stage 3 (Barcode Registration)",
+                        4: "Stage 4 (ERP Integration Sync)",
+                        5: "Stage 5 (Final Approval)",
+                    }
+                    stage_desc = stage_desc_map.get(stage_after, f"Stage {stage_after}")
+
+                    # Build table rows from pending_after
+                    table_rows = ""
+                    for idx, (email, fields) in enumerate(pending_after.items()):
+                        fields_list = ", ".join(fields)
+                        table_rows += f"""
+                        <tr style="background-color: { '#f9f9f9' if idx % 2 == 0 else '#ffffff' };">
+                            <td style="padding: 10px; border: 1px solid #ddd; font-weight: bold; color: #333;">{email}</td>
+                            <td style="padding: 10px; border: 1px solid #ddd; color: #c62828;">{fields_list}</td>
+                        </tr>
+                        """
+
+                    # Calculate current SLA time
+                    sla_time_taken = format_duration(
+                        product.created_at, datetime.datetime.utcnow()
+                    )
+
+                    # Fetch creator details
+                    creator_name = "N/A"
+                    if product.created_by:
+                        creator = User.query.get(product.created_by)
+                        if creator:
+                            creator_name = (
+                                creator.name
+                                or creator.email
+                                or f"User ID {product.created_by}"
+                            )
+
+                    created_at_str = format_creation_time(product.created_at)
+
+                    from core.libs.mr_email import setup_mail
+
+                    mail = setup_mail()
+
+                    mail_body = f"""
+                    <html>
+                    <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                        <h2 style="color: #1565c0; border-bottom: 2px solid #1565c0; padding-bottom: 8px;">
+                            Action Required: SKU moved to {stage_desc}
+                        </h2>
+                        <p>Hello Team,</p>
+                        <p>The Finished Goods SKU <b style="font-family: monospace; font-size: 1.1em; color: #1565c0;">{product.sku}</b> has progressed and is now pending at <b>{stage_desc}</b>.</p>
+
+                        <h3 style="color: #333;">Product Details:</h3>
+                        <table style="width: 100%; max-width: 600px; border-collapse: collapse; margin-bottom: 20px;">
+                            <tr>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9; width: 180px;">SKU</td>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace; font-size: 1.1em; color: #1565c0; font-weight: bold;">{product.sku}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Created At</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{created_at_str}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Created By</td>
+                                <td style="padding: 8px; border: 1px solid #ddd;">{creator_name}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Current SLA Time</td>
+                                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">{sla_time_taken}</td>
+                            </tr>
+                        </table>
+
+                        <h3 style="color: #1565c0;">Pending Stage Action Requirements:</h3>
+                        <table style="width: 100%; max-width: 600px; border-collapse: collapse;">
+                            <thead>
+                                <tr style="background-color: #1565c0; color: white;">
+                                    <th style="padding: 10px; border: 1px solid #ddd; text-align: left; width: 250px;">Action Person</th>
+                                    <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Pending Data / Fields</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {table_rows}
+                            </tbody>
+                        </table>
+
+                        <p style="margin-top: 20px;">Please check the product master in the Procure portal to configure or verify the required operational data.</p>
+                        <br>
+                        <p style="font-size: 0.9em; color: #777;">Regards,<br>Procure Portal Team</p>
+                    </body>
+                    </html>
+                    """
+
+                    msg = Message(
+                        subject=f"Action Required: SKU {product.sku} moved to {stage_desc}",
+                        recipients=recipients,
+                        cc=[],
+                        html=mail_body,
+                    )
+                    mail.send(msg)
+                    logging.info(
+                        f"Stage transition combined email sent for SKU {product.sku} to {recipients} (no CC)"
+                    )
+            except Exception as thread_err:
+                logging.error(
+                    f"Background thread error in send_stage_transition_notification: {thread_err}"
+                )
+
+    bg_thread = threading.Thread(target=thread_task)
+    bg_thread.start()
+
+
+def send_product_approval_notification(product_id):
+    """
+    Triggers SKU approval notification email asynchronously in a background thread.
+    """
+
+    def thread_task():
+        with app.app_context():
+            try:
+                logging.info(
+                    f"Sending product approval email for product ID {product_id}"
+                )
+                product = Product.query.get(product_id)
+                if not product or not product.is_product_approved:
+                    return
+
+                # Recipient lists from environment variables
+                recipients_env = os.getenv("PRODUCT_APPROVAL_RECIPIENTS")
+                if recipients_env:
+                    recipients = [
+                        email.strip()
+                        for email in recipients_env.split(",")
+                        if email.strip()
+                    ]
+                else:
+                    recipients = [
+                        "tulsiram.prajapat@hairdramacompany.com",
+                        "shiva@hairdramacompany.com",
+                    ]
+
+                cc_env = os.getenv("PRODUCT_APPROVAL_CC")
+                if cc_env:
+                    cc_list = [
+                        email.strip() for email in cc_env.split(",") if email.strip()
+                    ]
+                else:
+                    cc_list = [
+                        "vivek.pawar@hairdramacompany.com",
+                        "priyanka@hairdramacompany.com",
+                    ]
+
+                # Format creation / approval times
+                created_at_str = format_creation_time(product.created_at)
+                approved_at_str = format_creation_time(
+                    product.approved_at or datetime.datetime.utcnow()
+                )
+
+                # Calculate total SLA time taken for approval
+                total_sla_taken = format_duration(
+                    product.created_at,
+                    product.approved_at or datetime.datetime.utcnow(),
+                )
+
+                # Fetch creator and approver names
+                creator_name = "N/A"
+                if product.created_by:
+                    creator = User.query.get(product.created_by)
+                    if creator:
+                        creator_name = (
+                            creator.name
+                            or creator.email
+                            or f"User ID {product.created_by}"
+                        )
+
+                approver_name = "N/A"
+                if product.approved_by_id:
+                    approver = User.query.get(product.approved_by_id)
+                    if approver:
+                        approver_name = (
+                            approver.name
+                            or approver.email
+                            or f"User ID {product.approved_by_id}"
+                        )
+
+                # Fetch Category and Size names
+                category_name = "N/A"
+                if product.category:
+                    try:
+                        cat = productCategory.query.get(product.category)
+                        if cat:
+                            category_name = cat.name or "N/A"
+                    except Exception:
+                        category_name = str(product.category)
+
+                size_name = "N/A"
+                if product.size:
+                    try:
+                        from core.models.product.size import Size
+
+                        sz = Size.query.get(product.size)
+                        if sz:
+                            size_name = sz.name or "N/A"
+                    except Exception:
+                        size_name = str(product.size)
+
+                from core.libs.mr_email import setup_mail
+
+                mail = setup_mail()
+
+                mail_body = f"""
+                <html>
+                <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                    <h2 style="color: #2e7d32; border-bottom: 2px solid #2e7d32; padding-bottom: 8px;">
+                        SKU Approved & Live
+                    </h2>
+                    <p>Hello Team,</p>
+                    <p>We are pleased to inform you that the Finished Goods SKU <b style="font-family: monospace; font-size: 1.1em; color: #2e7d32;">{product.sku}</b> has been fully approved and is now live across all platforms (Vinculum, Tally, and catalogs).</p>
+
+                    <h3 style="color: #333;">Product Live Configuration Details:</h3>
+                    <table style="width: 100%; max-width: 600px; border-collapse: collapse; margin-bottom: 20px;">
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9; width: 180px;">SKU</td>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace; font-size: 1.1em; color: #2e7d32; font-weight: bold;">{product.sku}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Product Name</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{product.name or 'N/A'}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Category</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{category_name}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Size</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{size_name}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Color</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{product.color or 'N/A'}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Material</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{product.material or 'N/A'}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Weight</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{product.weight or 'N/A'}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Dimensions (L x W x H)</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{product.length_dimension or 0} x {product.width_dimension or 0} x {product.height_dimension or 0}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">MRP</td>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">₹{product.mrp or 0}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">ASP</td>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">₹{product.asp or 0}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">HSN</td>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace;">{product.hsn or 'N/A'}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Barcode</td>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace;">{product.barcode or 'N/A'}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Created At</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{created_at_str}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Created By</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{creator_name}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Approved At</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{approved_at_str}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #f9f9f9;">Approved By</td>
+                            <td style="padding: 8px; border: 1px solid #ddd;">{approver_name}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; background-color: #e8f5e9; color: #2e7d32;">Total SLA Taken</td>
+                            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; color: #2e7d32;">{total_sla_taken}</td>
+                        </tr>
+                    </table>
+                    <br>
+                    <p style="font-size: 0.9em; color: #777;">Regards,<br>Procure Portal Team</p>
+                </body>
+                </html>
+                """
+
+                msg = Message(
+                    subject=f"SKU Approved & Live - {product.sku}",
+                    recipients=recipients,
+                    cc=cc_list,
+                    html=mail_body,
+                )
+                mail.send(msg)
+                logging.info(
+                    f"Approval email sent for SKU {product.sku} to {recipients} with CC to {cc_list}"
+                )
+            except Exception as e:
+                logging.error(
+                    f"Failed sending approval email for product {product_id}: {e}"
+                )
+
+    bg_thread = threading.Thread(target=thread_task)
+    bg_thread.start()
