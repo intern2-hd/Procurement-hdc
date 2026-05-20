@@ -271,6 +271,60 @@ def bulk_set_jb_number(user_id, user_role):
 
 
 # ---------------------------------------------------------------------------
+# UPDATE REMARKS (edit remarks for a single payment)
+# ---------------------------------------------------------------------------
+@payment_status_resources.route(
+    "/update-remarks", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 7, 10])
+def update_payment_remarks(user_id, user_role):
+    """
+    Update remarks on a single payment and log the change.
+    Body: { "id": 123, "remarks": "new remark text" }
+    """
+    try:
+        data = request.json
+        payment_id = data.get("id")
+        new_remarks = data.get("remarks", "").strip()
+
+        if not payment_id:
+            return HDCoError.bad_request("Payment id is required.")
+
+        if len(new_remarks) > 1500:
+            return HDCoError.bad_request("Remarks cannot exceed 1500 characters.")
+
+        payment = Payment.query.get(payment_id)
+        if not payment:
+            return HDCoError.not_found("Payment not found.")
+
+        old_remarks = payment.remarks or ""
+        payment.remarks = new_remarks if new_remarks else None
+
+        user = User.query.get(user_id)
+        user_email = user.email if user else f"User {user_id}"
+
+        if old_remarks != new_remarks:
+            log_msg = f"Remarks updated from '{old_remarks[:180]}{'...' if len(old_remarks) > 180 else ''}' to '{new_remarks[:180]}{'...' if len(new_remarks) > 180 else ''}'"
+            payment.add_log(log_msg, user_email=user_email)
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Remarks updated successfully.",
+                "id": payment.id,
+                "remarks": payment.remarks,
+                "activity_log": payment.activity_log,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+# ---------------------------------------------------------------------------
 # BULK TALLY NUMBER (Advance → Tally Updated)
 # ---------------------------------------------------------------------------
 @payment_status_resources.route("/bulk-tally", methods=["PATCH"], strict_slashes=False)

@@ -71,7 +71,9 @@ import {
   ChevronDown,
   AlertCircle,
   History,
+  Pencil,
 } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import { PendencyUploadDialog } from "@/components/ui/pendency-upload";
 import {
@@ -436,6 +438,7 @@ interface PaymentTypeTableProps {
   onToggleSelect: (id: number) => void;
   onToggleAll: (ids: number[]) => void;
   onViewLogs: (refNo: string, logs: string | null) => void;
+  onEditRemarks: (item: PaymentStatusItem) => void;
 }
 
 const PaymentTypeTable = ({
@@ -446,6 +449,7 @@ const PaymentTypeTable = ({
   onToggleSelect,
   onToggleAll,
   onViewLogs,
+  onEditRemarks,
 }: PaymentTypeTableProps) => {
   if (items.length === 0) {
     return (
@@ -616,10 +620,22 @@ const PaymentTypeTable = ({
                 </TableCell>
                 {showRemarks && (
                   <TableCell
-                    className="text-xs text-muted-foreground max-w-[200px] truncate"
+                    className="text-xs text-muted-foreground max-w-[200px]"
                     title={item.remarks || ""}
                   >
-                    {item.remarks || "-"}
+                    <div className="flex items-center gap-1">
+                      <span className="truncate">{item.remarks || "-"}</span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditRemarks(item);
+                        }}
+                        className="shrink-0 p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
+                        title="Edit remarks"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    </div>
                   </TableCell>
                 )}
                 {showTallyNo && (
@@ -808,6 +824,7 @@ interface PaymentTabContentProps {
     resolutionMap?: Record<number, number>,
   ) => void;
   onViewLogs: (refNo: string, logs: string | null) => void;
+  onEditRemarks: (item: PaymentStatusItem) => void;
 }
 
 const PaymentTabContent = ({
@@ -821,6 +838,7 @@ const PaymentTabContent = ({
   onDownload,
   onClosePayment,
   onViewLogs,
+  onEditRemarks,
 }: PaymentTabContentProps) => {
   const [activeType, setActiveType] = useState<PaymentType>(visibleTypes[0]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -1003,6 +1021,7 @@ const PaymentTabContent = ({
         onToggleSelect={toggleSelect}
         onToggleAll={toggleAll}
         onViewLogs={onViewLogs}
+        onEditRemarks={onEditRemarks}
       />
     </div>
   );
@@ -1044,6 +1063,19 @@ const DepartmentSpendingPage = () => {
     open: false,
     logs: null,
     refNo: "",
+  });
+
+  // Remarks editing state
+  const [remarksDialog, setRemarksDialog] = useState<{
+    open: boolean;
+    item: PaymentStatusItem | null;
+    value: string;
+    saving: boolean;
+  }>({
+    open: false,
+    item: null,
+    value: "",
+    saving: false,
   });
 
   const [resolutionIssues, setResolutionIssues] = useState<any[]>([]);
@@ -1129,6 +1161,23 @@ const DepartmentSpendingPage = () => {
       }
     })();
   }, [selectedYear, activeTab]);
+
+  const handleSaveRemarks = async () => {
+    if (!remarksDialog.item) return;
+    setRemarksDialog((prev) => ({ ...prev, saving: true }));
+    try {
+      const res = await PaymentStatusService.updateRemarks(
+        remarksDialog.item.id,
+        remarksDialog.value.trim(),
+      );
+      toast.success(res.message || "Remarks updated.");
+      setRemarksDialog({ open: false, item: null, value: "", saving: false });
+      fetchPaymentStatusData();
+    } catch (err: any) {
+      toast.error(err.body?.message || "Failed to update remarks.");
+      setRemarksDialog((prev) => ({ ...prev, saving: false }));
+    }
+  };
 
   const handleDownload = async (
     ids: number[],
@@ -1461,6 +1510,14 @@ const DepartmentSpendingPage = () => {
               onViewLogs={(refNo, logs) =>
                 setLogsDialogData({ open: true, refNo, logs })
               }
+              onEditRemarks={(item) =>
+                setRemarksDialog({
+                  open: true,
+                  item,
+                  value: item.remarks || "",
+                  saving: false,
+                })
+              }
             />
           </TabsContent>
         ))}
@@ -1630,6 +1687,68 @@ const DepartmentSpendingPage = () => {
         logs={logsDialogData.logs}
         paymentRefNo={logsDialogData.refNo}
       />
+
+      {/* Edit Remarks Dialog */}
+      <Dialog
+        open={remarksDialog.open}
+        onOpenChange={(open) => {
+          if (!open)
+            setRemarksDialog({ open: false, item: null, value: "", saving: false });
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit Remarks</DialogTitle>
+            <DialogDescription>
+              {remarksDialog.item
+                ? `${getPoOrRef(remarksDialog.item)} — ${
+                    remarksDialog.item.party_name
+                  }`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Textarea
+              value={remarksDialog.value}
+              onChange={(e) => {
+                if (e.target.value.length <= 1000) {
+                  setRemarksDialog((prev) => ({ ...prev, value: e.target.value }));
+                }
+              }}
+              placeholder="Enter remarks..."
+              rows={5}
+              className="resize-none text-sm"
+              maxLength={1500}
+            />
+            <p className="text-[10px] text-muted-foreground text-right">
+              {remarksDialog.value.length}/1500
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setRemarksDialog({
+                  open: false,
+                  item: null,
+                  value: "",
+                  saving: false,
+                })
+              }
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSaveRemarks}
+              disabled={remarksDialog.saving}
+            >
+              {remarksDialog.saving ? "Saving…" : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Vendor Resolution Dialog */}
       <Dialog

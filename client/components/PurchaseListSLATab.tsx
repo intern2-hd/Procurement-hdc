@@ -26,7 +26,7 @@ const STAGES = [
     icon: ShoppingCart,
     color: "text-purple-600 dark:text-purple-400",
     bg: "bg-purple-500/10 border-purple-500/20",
-    desc: "SLA: past deadline & purchased quantity is < 80% of requested quantity",
+    desc: "SLA: past deadline & purchased quantity is less than requested quantity",
     raw_only: true,
   },
   {
@@ -272,10 +272,30 @@ function StagePanel({
   isRawMaterials: boolean;
 }) {
   const Icon = stage.icon;
-  const isEmpty = items.length === 0;
+
+  // Filter state for not_purchased stage
+  type PurchaseFilter = "all" | "partially_purchased" | "not_purchased_yet";
+  const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>("all");
+
+  // Counts for filter pills
+  const partialCount = items.filter(
+    (i) => i.purchase_status === "partially_purchased",
+  ).length;
+  const notYetCount = items.filter(
+    (i) => i.purchase_status === "not_purchased_yet",
+  ).length;
+
+  // Apply filter
+  const filteredItems =
+    stage.key === "not_purchased" && purchaseFilter !== "all"
+      ? items.filter((i) => i.purchase_status === purchaseFilter)
+      : items;
+
+  const isEmpty = filteredItems.length === 0;
+  const totalEmpty = items.length === 0;
 
   // Sort by overdue_days desc
-  const sorted = [...items].sort((a, b) => b.overdue_days - a.overdue_days);
+  const sorted = [...filteredItems].sort((a, b) => b.overdue_days - a.overdue_days);
 
   return (
     <div className="space-y-3">
@@ -304,25 +324,62 @@ function StagePanel({
           <span
             className={cn(
               "text-sm font-black px-2.5 py-0.5 rounded-full border",
-              isEmpty
+              totalEmpty
                 ? "bg-green-500/10 text-green-600 border-green-500/20"
                 : "bg-red-500/10 text-red-600 border-red-500/20",
             )}
           >
-            {isEmpty ? "✓ Clear" : items.length}
+            {totalEmpty ? "✓ Clear" : filteredItems.length}
           </span>
         </div>
       </div>
 
-      {stage.key === "not_purchased" && (
-        <div className="p-3 rounded-xl bg-purple-500/5 border border-purple-500/10 text-[11px] text-purple-600 dark:text-purple-400 flex items-start gap-2 shadow-sm">
-          <span className="text-sm">💡</span>
-          <p className="font-semibold leading-relaxed">
-            <strong>80% Purchase Tolerance Applied:</strong> Items where{" "}
-            <strong>80% or more</strong> of the requested quantity has been
-            purchased are considered completed and are excluded from this SLA breach
-            tracker.
-          </p>
+      {/* Not Purchased filter pills */}
+      {stage.key === "not_purchased" && items.length > 0 && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wide">
+            Filter:
+          </span>
+          {[
+            { key: "all" as PurchaseFilter, label: "All", count: items.length },
+            {
+              key: "partially_purchased" as PurchaseFilter,
+              label: "Partially Purchased",
+              count: partialCount,
+            },
+            {
+              key: "not_purchased_yet" as PurchaseFilter,
+              label: "Not Purchased Yet",
+              count: notYetCount,
+            },
+          ].map((f) => (
+            <button
+              key={f.key}
+              onClick={() => setPurchaseFilter(f.key)}
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all",
+                purchaseFilter === f.key
+                  ? f.key === "partially_purchased"
+                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 shadow-sm"
+                    : f.key === "not_purchased_yet"
+                      ? "bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30 shadow-sm"
+                      : "bg-purple-500/15 text-purple-700 dark:text-purple-400 border-purple-500/30 shadow-sm"
+                  : "bg-muted/40 text-muted-foreground border-border hover:bg-muted",
+              )}
+            >
+              {f.label}
+              <span
+                className={cn(
+                  "px-1.5 py-0 rounded-full text-[9px] font-black",
+                  purchaseFilter === f.key
+                    ? "bg-current/20"
+                    : "bg-muted text-muted-foreground",
+                )}
+              >
+                {f.count}
+              </span>
+            </button>
+          ))}
         </div>
       )}
 
