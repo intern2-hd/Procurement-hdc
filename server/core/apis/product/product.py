@@ -291,6 +291,12 @@ def edit(user_id, user_role):
     if not product:
         return APIResponse.respond({"message": "Product does not exist"}, 404)
 
+    # Capture state before edits
+    was_approved = product.is_product_approved
+    from core.libs.product_email import get_pending_stage_info
+
+    stage_before, _ = get_pending_stage_info(product)
+
     payload.pop("id", None)
     payload["updated_by"] = user_id
 
@@ -404,6 +410,22 @@ def edit(user_id, user_role):
 
         db.session.commit()
         cache.clear()
+
+        # Trigger notifications based on approval or stage transition
+        try:
+            is_approved_now = product.is_product_approved
+            if not was_approved and is_approved_now:
+                from core.libs.product_email import send_product_approval_notification
+
+                send_product_approval_notification(product.id)
+            elif not is_approved_now:
+                from core.libs.product_email import send_stage_transition_notification
+
+                send_stage_transition_notification(product.id, stage_before)
+        except Exception as mail_err:
+            import logging
+
+            logging.error(f"Non-blocking SKU edit mail trigger error: {str(mail_err)}")
 
         return APIResponse.respond(product_schema.dump(product), 200)
 

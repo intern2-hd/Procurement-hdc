@@ -158,15 +158,25 @@ export default function PickView({ picklistId }: PickViewProps) {
               {/* Content Section */}
               <div className="p-6 space-y-4">
                 <div className="flex justify-between items-start gap-2">
-                  <div className="space-y-1">
-                    <h3 className="font-bold text-lg leading-tight truncate w-40">
+                  {/* Added flex-1 and min-w-0 to make truncation responsive to the screen size */}
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <h3
+                      className={cn(
+                        "font-bold leading-tight transition-all duration-300",
+                        isActive
+                          ? "text-base whitespace-normal break-words" // Wraps to show full name when tapped
+                          : "text-lg truncate", // Keeps original 1-line truncation when inactive
+                      )}
+                    >
                       {item.name}
                     </h3>
-                    <p className="text-primary font-mono font-black text-sm">
+                    <p className="text-primary font-mono font-black text-sm truncate">
                       {item.sku}
                     </p>
                   </div>
-                  <div className="text-right">
+
+                  {/* Added shrink-0 to prevent the Bin column from getting squished */}
+                  <div className="text-right shrink-0 ml-2">
                     <p className="text-[10px] uppercase font-bold text-muted-foreground">
                       Bin
                     </p>

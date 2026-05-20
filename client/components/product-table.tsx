@@ -271,8 +271,11 @@ export const ProductTable = ({
         let isOverdue = false;
         if (!product.is_product_approved && product.created_at) {
           const start = new Date(product.created_at);
-          // Adjust for database offset where local IST was stored as UTC
-          start.setTime(start.getTime() - 5.5 * 60 * 60 * 1000);
+          // Adjust for database offset only if local IST was stored as UTC without offset
+          const hasTimezone = /([+-]\d{2}:?\d{2}|Z)$/.test(product.created_at);
+          if (!hasTimezone) {
+            start.setTime(start.getTime() - 5.5 * 60 * 60 * 1000);
+          }
           const now = new Date();
           const diffInMs = now.getTime() - start.getTime();
 
@@ -348,7 +351,17 @@ export const ProductTable = ({
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as (keyof Product)[];
-        return parsed.length > 0 ? parsed : defaultVisibleColumns;
+        if (parsed.length > 0) {
+          // Ensure "pending_actions" and "is_product_approved" are default selected
+          const merged = [...parsed];
+          if (!merged.includes("pending_actions")) {
+            merged.push("pending_actions");
+          }
+          if (!merged.includes("is_product_approved")) {
+            merged.push("is_product_approved");
+          }
+          return merged;
+        }
       }
     } catch (error) {
       console.error("Failed to load column config", error);
