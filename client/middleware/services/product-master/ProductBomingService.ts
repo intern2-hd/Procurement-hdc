@@ -70,6 +70,17 @@ export class ProductBomingService {
     });
   }
 
+   public static getNewBomingByProductId(productId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/product/bombing/get-Modified-Bom-Data/${productId}`,
+      errors: {
+        403: `No bombing found for this product.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
   public static patchBomingEdit(body: BomingEditPayload): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PATCH",
@@ -77,6 +88,17 @@ export class ProductBomingService {
       body: body,
       errors: {
         400: `Missing required fields, or a component SKU is not Finished Goods or Packaging.`,
+        403: `No bombing found for this product.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static approveBom(productId: number,): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/product/bombing/approve/${productId}`,
+      errors: {
         403: `No bombing found for this product.`,
         500: `Internal server error.`,
       },

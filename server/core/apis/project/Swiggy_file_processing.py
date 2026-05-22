@@ -452,6 +452,7 @@ def get_swiggy_file_details(user_id, user_role, file_id):
             "mapping_status": file.mapping_status,
             "generated_excel_url": (file.generated_excel_url),
             "items": items_response,
+            "vinculum_invoice": vinculum_response,
         }
 
         return APIResponse.respond(response, 200)
@@ -652,79 +653,140 @@ def generate_swiggy_excel(user_id, user_role, file_id):
             # APPEND ROW
             # -------------------------------------------
 
-            ws.append(
-                [
-                    # -----------------------------------
-                    # ORDER INFO
-                    # -----------------------------------
-                    file.po_number or "",
-                    "Prepaid",
-                    "HAIR",
-                    "INR",
-                    customer_code or "",
-                    "Offline Orders",
-                    "",
-                    "",
-                    "",
-                    "",
-                    # -----------------------------------
-                    # SHIPPING
-                    # -----------------------------------
-                    "SCOOTSY LOGISTICS PRIVATE LIMITED",
-                    ship_address_1,
-                    ship_address_2,
-                    ship_phone,
-                    "Podsproc.blr@swiggy.in",
-                    "India",
-                    item.ship_state or "",
-                    item.ship_city or "",
-                    item.ship_pincode or "",
-                    "YES",
-                    # -----------------------------------
-                    # BILLING
-                    # -----------------------------------
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    # -----------------------------------
-                    # EXTRA
-                    # -----------------------------------
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "Gujarat-Bulk",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "Confirmed",
-                    order_date,
-                    # -----------------------------------
-                    # PRODUCT
-                    # -----------------------------------
-                    (product.sku if product else ""),
-                    "",
-                    item.qty or 0,
-                    "01",
-                    item.unit_base_cost or "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "Normal",
-                ]
-            )
+            ws.append([
+
+                # -----------------------------------
+                # ORDER INFO
+                # -----------------------------------
+
+                file.po_number or "",
+
+                "Prepaid",
+
+                "HAIR",
+
+                "INR",
+
+                customer_code or "",
+
+                "Offline Orders",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                # -----------------------------------
+                # SHIPPING
+                # -----------------------------------
+
+                "SCOOTSY LOGISTICS PRIVATE LIMITED",
+
+                ship_address_1,
+
+                ship_address_2,
+
+                ship_phone,
+
+                "Podsproc.blr@swiggy.in",
+
+                "India",
+
+                item.ship_state or "",
+
+                item.ship_city or "",
+
+                item.ship_pincode or "",
+
+                "YES",
+
+                # -----------------------------------
+                # BILLING
+                # -----------------------------------
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                # -----------------------------------
+                # EXTRA
+                # -----------------------------------
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "Gujarat-Bulk",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "Confirmed",
+
+                order_date,
+
+                # -----------------------------------
+                # PRODUCT
+                # -----------------------------------
+
+                (
+                    product.sku
+                    if product else ""
+                ),
+
+                "",
+
+                item.qty or 0,
+
+                "01",
+
+                item.unit_base_cost or "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "",
+
+                "Normal",
+
+            ])
 
         # ---------------------------------------------------
         # SAVE LOCAL

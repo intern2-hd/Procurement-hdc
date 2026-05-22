@@ -146,6 +146,9 @@ const SwiggyPOSection: React.FC<Props> = ({
           String(fileId)
         );
 
+        console.log("File Details:", response);
+        
+
       setDetails(response);
 
     } catch (err) {
