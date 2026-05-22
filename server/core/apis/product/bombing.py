@@ -10,69 +10,152 @@ from core.models.product.product import Product, TypeEnum
 from .schemas import product_bombing_schema, product_bombings_schema
 from core.models.product.product import Product
 
+from core.models.product.BOMMaterial import BOMMaterial
+
+from core.libs.helpers import get_ist_now
+
 product_bombing_resource = Blueprint("product_bombing_resource", __name__)
 
 
-@product_bombing_resource.route("/create", methods=["POST"], strict_slashes=False)
+@product_bombing_resource.route(
+    "/create",
+    methods=["POST"],
+    strict_slashes=False,
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def create(user_id, user_role):
-    """create a new Product Bombing record."""
-    payload = request.get_json()
-    product_id = payload.get("product_id")
-    skus = payload.get("sku") or payload.get("skus")
-    unit_of_measure = payload.get("unit_of_measure")
-    quantity = payload.get("quantity")
 
-    image_url = payload.get("image_url")  # Optional field, default to None
+    try:
 
-    if not all(
-        [
-            product_id,
-            skus,
-            quantity,
-        ]
-    ):
+        payload = request.get_json()
+        
 
-        print("payload", payload)
-        return APIResponse.respond({"message": "missing required fields"}, 400)
-    parent_product = Product.get_by_id(product_id)
-    if not parent_product:
-        return APIResponse.respond(
-            {"message": f"Parent Product ID {product_id} not found."}, 404
-        )
 
-    if parent_product.is_bundle:
-        # 2. If parent is a bundle, check component type
-        component_product = Product.get_by_sku(skus)
+
+        product_id = payload.get("product_id")
+        sku = payload.get("sku")
+        quantity = payload.get("quantity")
+        uom = payload.get("unit_of_measure")
+        level = payload.get("level", 1)
+
+        if not product_id or not sku or quantity is None:
+            return APIResponse.respond(
+                {"message": "Missing required fields"},
+                400,
+            )
+
+        # =========================================
+        # PARENT PRODUCT
+        # =========================================
+
+        parent_product = Product.get_by_id(product_id)
+
+        if not parent_product:
+            return APIResponse.respond(
+                {"message": "Parent product not found"},
+                404,
+            )
+
+
+        try:
+            quantity = float(quantity)
+        except (TypeError, ValueError):
+            return APIResponse.respond(
+                {"message": "Quantity must be a number"},
+                400,
+            )    
+
+        # =========================================
+        # COMPONENT PRODUCT
+        # =========================================
+
+        component_product = Product.get_by_sku(sku)
 
         if not component_product:
             return APIResponse.respond(
-                {"message": f"Component SKU '{skus}' not found in product database."},
+                {"message": f"SKU '{sku}' not found"},
+                404,
+            )
+
+        # =========================================
+        # BUNDLE VALIDATION
+        # =========================================
+
+        if parent_product.is_bundle:
+
+            allowed_types = [
+                TypeEnum.finished_goods.value,
+                TypeEnum.packaging.value,
+            ]
+
+            if component_product.type.value not in allowed_types:
+
+                return APIResponse.respond(
+                    {
+                        "message": (
+                            f"Bundle component '{sku}' "
+                            f"must be FG or Packaging"
+                        )
+                    },
+                    400,
+                )
+
+        # =========================================
+        # DUPLICATE CHECK
+        # =========================================
+
+        existing = BOMMaterial.query.filter_by(
+            parent_id=product_id,
+            component_id=component_product.id,
+        ).first()
+
+        if existing:
+            return APIResponse.respond(
+                {"message": "Component already exists in BOM"},
                 400,
             )
 
-        # Check if the component's type is FINISHED_GOODS or PACKAGING
-        allowed_types = [TypeEnum.finished_goods.value, TypeEnum.packaging.value]
-        if component_product.type.value not in allowed_types:
-            return APIResponse.respond(
-                {
-                    "message": f"Bundle component SKU '{skus}' must be a Finished Goods or Packaging product (is {component_product.type.value})."
-                },
-                400,
-            )
-    try:
-        product_boming = ProductBombing.create(
-            product_id=product_id,
-            sku=skus,
-            unit_of_measure=unit_of_measure,
-            quantity=quantity,
-            image_url=image_url,
+        # =========================================
+        # CREATE BOM
+        # =========================================
+
+        bom_material = BOMMaterial(
+            parent_id=product_id,
+            component_id=component_product.id,
+            qty_per_unit=quantity,
+            uom=uom,
+            level=level,
+            created_by=user_id,
+            created_at=get_ist_now(),
         )
-        return APIResponse.respond(product_bombing_schema.dump(product_boming), 201)
+
+        db.session.add(bom_material)
+
+        # =========================================
+        # MARK BOM AS NOT APPROVED
+        # =========================================
+
+        parent_product.is_bom_approved = True
+        parent_product.bom_approved_by = user_id
+        parent_product.bom_approved_at = get_ist_now()
+        parent_product.has_bom = True
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "BOM component added successfully",
+                "id": bom_material.id,
+            },
+            201,
+        )
 
     except Exception as e:
-        HDCoError.server_error(rollback_db=True, error=e)
+        HDCoError.server_error(
+            rollback_db=True,
+            error=e,
+        )
 
 
 @product_bombing_resource.route(
@@ -81,7 +164,7 @@ def create(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def get_by_product(user_id, user_role, product_id):
-    """Get all products Bombing records."""
+    """Get Single  products Bombing records."""
 
     try:
         record = ProductBombing.get_by_product(product_id)
@@ -93,6 +176,189 @@ def get_by_product(user_id, user_role, product_id):
 
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+@product_bombing_resource.route(
+    "/get-Modified-Bom-Data/<int:product_id>",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def get_NewBomingByProductId(user_id, user_role, product_id):
+
+    """
+    Get BOM for a product.
+
+    Logic:
+    - If BOM approved -> use BOMMaterial
+    - Else -> use ProductBombing (legacy draft)
+    """
+
+    try:
+
+        # =========================================
+        # PRODUCT VALIDATION
+        # =========================================
+
+        product = Product.get_by_id(product_id)
+
+        if not product:
+            return APIResponse.respond(
+                {"message": "Product not found"},
+                404,
+            )
+
+        response = []
+
+        # =========================================
+        # APPROVED BOM
+        # =========================================
+
+        if product.is_bom_approved:
+
+            records = (
+                BOMMaterial.query
+                .filter_by(parent_id=product_id)
+                .order_by(BOMMaterial.level.asc())
+                .all()
+            )
+
+            for row in records:
+
+                component = row.component
+
+                has_child_bom = (
+                    BOMMaterial.query
+                    .filter_by(parent_id=component.id)
+                    .first()
+                    is not None
+                )
+
+                response.append({
+                    "id": row.id,
+
+                    # product relation
+                    "product_id": row.parent_id,
+                    "component_id": row.component_id,
+
+                    # product info
+                    "sku": component.sku,
+                    "name": component.name,
+                    "image_url": component.image_url,
+                    "type": (
+                        component.type.value
+                        if component.type
+                        else None
+                    ),
+
+                    # bom info
+                    "quantity": row.qty_per_unit,
+                    "unit_of_measure": (
+                        row.uom
+                        or component.unit_of_measure
+                    ),
+                    "level": row.level,
+
+                    # hierarchy
+                    "has_child_bom": has_child_bom,
+
+                    # state
+                    "source": "bom_material",
+                    "is_bom_approved": True,
+                })
+
+        # =========================================
+        # DRAFT / LEGACY BOM
+        # =========================================
+
+        else:
+
+            records = ProductBombing.get_by_product(product_id)
+
+            for row in records:
+
+                component = Product.get_by_sku(row.sku)
+
+                has_child_bom = False
+
+                if component:
+
+                    has_child_bom = (
+                        BOMMaterial.query
+                        .filter_by(parent_id=component.id)
+                        .first()
+                        is not None
+                    )
+
+                response.append({
+                    "id": row.id,
+
+                    # product relation
+                    "product_id": row.product_id,
+                    "component_id": (
+                        component.id
+                        if component
+                        else None
+                    ),
+
+                    # product info
+                    "sku": row.sku,
+                    "name": (
+                        component.name
+                        if component
+                        else None
+                    ),
+
+                    # IMPORTANT
+                    # fetch image from products table
+                    "image_url": (
+                        component.image_url
+                        if component
+                        else row.image_url
+                    ),
+
+                    "type": (
+                        component.type.value
+                        if component and component.type
+                        else None
+                    ),
+
+                    # bom info
+                    "quantity": row.quantity,
+
+                    # IMPORTANT
+                    # fetch UOM from products
+                    "unit_of_measure": (
+                        component.unit_of_measure
+                        if component
+                        else row.unit_of_measure
+                    ),
+
+                    # legacy rows default level
+                    "level": 1,
+
+                    # hierarchy
+                    "has_child_bom": has_child_bom,
+
+                    # state
+                    "source": "product_bombing",
+                    "is_bom_approved": False,
+                })
+
+        return APIResponse.respond(
+            response,
+            200,
+        )
+
+    except Exception as e:
+        HDCoError.server_error(
+            rollback_db=True,
+            error=e,
+        )
+
+
 
 
 @product_bombing_resource.route("/get_all", methods=["GET"], strict_slashes=False)
@@ -109,97 +375,326 @@ def get_all_bombing(user_id, user_role):
         HDCoError.server_error(rollback_db=True, error=e)
 
 
-@product_bombing_resource.route("/edit", methods=["PATCH"], strict_slashes=False)
+
+
+@product_bombing_resource.route(
+    "/edit",
+    methods=["PATCH"],
+    strict_slashes=False,
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def edit_bombing(user_id, user_role):
-    payload = request.get_json()
 
-    product_id = payload.get("product_id")
-    incoming_boming_list = payload.get("bombing", [])  # <-- FE final state
-    parent_product = Product.get_by_id(product_id)
-    if not parent_product:
-        return APIResponse.respond(
-            {"message": f"Parent Product ID {product_id} not found."}, 404
+    try:
+
+        payload = request.get_json()
+
+        product_id = payload.get("product_id")
+        incoming_boming_list = payload.get("bombing", [])
+
+        # =========================================
+        # PRODUCT VALIDATION
+        # =========================================
+
+        parent_product = Product.get_by_id(product_id)
+
+        if not parent_product:
+
+            return APIResponse.respond(
+                {"message": "Parent product not found"},
+                404,
+            )
+
+        # =========================================
+        # CHECK IF NEW BOM EXISTS
+        # =========================================
+
+        existing_bom_material = (
+            BOMMaterial.query
+            .filter_by(parent_id=product_id)
+            .first()
         )
 
-    if parent_product.is_bundle:
-        # Collect all unique SKUs in the incoming list
-        incoming_skus = {
-            item.get("sku") for item in incoming_boming_list if item.get("sku")
-        }
+        # =====================================================
+        # CASE 1
+        # OLD ProductBombing BOM
+        # → convert to BOMMaterial
+        # =====================================================
 
-        # Check all component SKUs at once (using the helper method we discussed)
-        # Assumes Product.get_type_by_skus(skus) is implemented in Product model
-        sku_types = Product.get_type_by_skus(list(incoming_skus))
+        if not existing_bom_material:
 
-        for sku in incoming_skus:
-            component_type = sku_types.get(sku)
+            # delete old migrated rows if any
+            BOMMaterial.query.filter_by(
+                parent_id=product_id
+            ).delete()
 
-            # Check 1: Component existence in the product master
-            if not component_type:
-                return APIResponse.respond(
-                    {
-                        "message": f"Component SKU '{sku}' not found in product master during BOM validation."
-                    },
-                    400,
+            for item in incoming_boming_list:
+
+                component_product = Product.get_by_sku(
+                    item.get("sku")
                 )
 
-            # Check 2: Component type is Finished Goods or Packaging
-            allowed_types = [TypeEnum.finished_goods.value, TypeEnum.packaging.value]
-            if component_type.value not in allowed_types:
-                return APIResponse.respond(
-                    {
-                        "message": f"Bundle component SKU '{sku}' must be a Finished Goods or Packaging product (is {component_type.value})."
-                    },
-                    400,
+                if not component_product:
+                    continue
+
+                new_row = BOMMaterial(
+                    parent_id=product_id,
+                    component_id=component_product.id,
+                    qty_per_unit=item.get("quantity", 0),
+                    uom=item.get("unit_of_measure"),
+                    level=item.get("level", 1),
+                    created_by=user_id,
+                    created_at=get_ist_now(),
                 )
-    try:
-        # fetch all existing for this product
-        existing = ProductBombing.query.filter_by(product_id=product_id).all()
-        existing_id_map = {row.id: row for row in existing}
 
-        incoming_ids = {
-            item.get("id") for item in incoming_boming_list if item.get("id")
-        }
-
-        # delete removed
-        for existing_id, existing_row in existing_id_map.items():
-            if existing_id not in incoming_ids:
-                db.session.delete(existing_row)
-
-        # update + create
-        for item in incoming_boming_list:
-            bom_id = item.get("id")
-            print("Processing item:", item)
-
-            if bom_id and bom_id in existing_id_map:
-                # UPDATE existing
-                record = existing_id_map[bom_id]
-                record.unit_of_measure = item.get(
-                    "unit_of_measure", record.unit_of_measure
-                )
-                record.quantity = item.get("quantity", record.quantity)
-                record.image_url = item.get("image_url", record.image_url)
-
-            else:
-                # CREATE new
-                new_row = ProductBombing(
-                    product_id=product_id,
-                    sku=item.get("sku"),
-                    unit_of_measure=item.get("unit_of_measure"),
-                    quantity=item.get("quantity", 0),
-                    image_url=item.get("image_url"),
-                )
                 db.session.add(new_row)
 
-        db.session.commit()
-        print("Updated all records:", existing_id_map)
+        # =====================================================
+        # CASE 2
+        # EXISTING BOMMaterial
+        # → update normally
+        # =====================================================
 
-        return APIResponse.respond({"message": "BOM updated successfully"}, 200)
+        else:
+
+            existing = (
+                BOMMaterial.query
+                .filter_by(parent_id=product_id)
+                .all()
+            )
+
+            existing_map = {
+                row.id: row
+                for row in existing
+            }
+
+            incoming_ids = {
+                item.get("id")
+                for item in incoming_boming_list
+                if item.get("id")
+            }
+
+            # =========================================
+            # DELETE REMOVED
+            # =========================================
+
+            for existing_id, existing_row in existing_map.items():
+
+                if existing_id not in incoming_ids:
+
+                    db.session.delete(existing_row)
+
+            # =========================================
+            # UPDATE + CREATE
+            # =========================================
+
+            for item in incoming_boming_list:
+
+                bom_id = item.get("id")
+
+                component_product = Product.get_by_sku(
+                    item.get("sku")
+                )
+
+                if not component_product:
+                    continue
+
+                # =====================================
+                # UPDATE
+                # =====================================
+
+                if bom_id and bom_id in existing_map:
+
+                    record = existing_map[bom_id]
+
+                    record.component_id = component_product.id
+
+                    record.qty_per_unit = item.get(
+                        "quantity",
+                        record.qty_per_unit,
+                    )
+
+                    record.uom = item.get(
+                        "unit_of_measure",
+                        record.uom,
+                    )
+
+                    record.level = item.get(
+                        "level",
+                        record.level,
+                    )
+
+                    record.updated_by = user_id
+                    record.updated_at = get_ist_now()
+
+                # =====================================
+                # CREATE
+                # =====================================
+
+                else:
+
+                    new_row = BOMMaterial(
+                        parent_id=product_id,
+                        component_id=component_product.id,
+                        qty_per_unit=item.get("quantity", 0),
+                        uom=item.get("unit_of_measure"),
+                        level=item.get("level", 1),
+                        created_by=user_id,
+                        created_at=get_ist_now(),
+                    )
+
+                    db.session.add(new_row)
+
+        # =========================================
+        # RESET APPROVAL AFTER EDIT
+        # =========================================
+
+        parent_product.is_bom_approved = True
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "BOM updated successfully"},
+            200,
+        )
 
     except Exception as e:
-        HDCoError.server_error(rollback_db=True, error=e)
+
+        HDCoError.server_error(
+            rollback_db=True,
+            error=e,
+        )
+
+
+
+@product_bombing_resource.route(
+    "/approve/<int:product_id>",
+    methods=["PATCH"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def approve_bom(user_id, user_role, product_id):
+
+    """
+    Approve BOM.
+
+    Logic:
+    1. If BOMMaterial already exists:
+        -> only approve
+
+    2. If BOMMaterial does not exist:
+        -> migrate ProductBombing data
+        -> create BOMMaterial rows
+        -> approve BOM
+    """
+
+    try:
+
+        # =========================================
+        # PRODUCT VALIDATION
+        # =========================================
+
+        product = Product.get_by_id(product_id)
+
+        if not product:
+
+            return APIResponse.respond(
+                {"message": "Product not found"},
+                404,
+            )
+
+        # =========================================
+        # CHECK BOMMaterial EXISTS
+        # =========================================
+
+        existing_bom = (
+            BOMMaterial.query
+            .filter_by(parent_id=product_id)
+            .first()
+        )
+
+        # =====================================================
+        # CASE 1
+        # NO BOMMaterial
+        # → migrate ProductBombing
+        # =====================================================
+
+        if not existing_bom:
+
+            old_bom_rows = (
+                ProductBombing.query
+                .filter_by(product_id=product_id)
+                .all()
+            )
+
+            if not old_bom_rows:
+
+                return APIResponse.respond(
+                    {
+                        "message": (
+                            "No BOM found to approve"
+                        )
+                    },
+                    400,
+                )
+
+            for row in old_bom_rows:
+
+                component_product = Product.get_by_sku(
+                    row.sku
+                )
+
+                if not component_product:
+                    continue
+
+                new_bom = BOMMaterial(
+                    parent_id=product_id,
+                    component_id=component_product.id,
+
+                    qty_per_unit=row.quantity,
+
+                    uom=(
+                        component_product.unit_of_measure
+                        or row.unit_of_measure
+                    ),
+
+                    level=1,
+
+                    created_by=user_id,
+                    created_at=get_ist_now(),
+                )
+
+                db.session.add(new_bom)
+
+        # =====================================================
+        # APPROVE BOM
+        # =====================================================
+
+        product.is_bom_approved = True
+
+        product.bom_approved_by = user_id
+
+        product.bom_approved_at = get_ist_now()
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": (
+                    "BOM approved successfully"
+                )
+            },
+            200,
+        )
+
+    except Exception as e:
+
+        HDCoError.server_error(
+            rollback_db=True,
+            error=e,
+        )
 
 
 @product_bombing_resource.route("/delete", methods=["DELETE"], strict_slashes=False)

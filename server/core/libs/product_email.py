@@ -319,6 +319,7 @@ def _send_new_sku_creation_email_sync(product):
         "vivek.pawar@hairdramacompany.com",
         "priyanka@hairdramacompany.com",
         "shiva@hairdramacompany.com",
+        "utsav@hairdramacompany.com",
     ]
 
     mail_body = f"""

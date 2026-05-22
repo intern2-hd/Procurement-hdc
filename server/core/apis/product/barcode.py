@@ -125,7 +125,7 @@ def print_barcode(user, role):
             []
         )
         
-        myntra_style_id = "123456"
+        myntra_style_id = "36918279"
         # =========================================================
         # CREATE PDF
         # =========================================================
@@ -275,7 +275,7 @@ def print_barcode(user, role):
 
                     x_offset=margin_x,
                     y_offset=margin_y,
-                    # myntra_style_id=myntra_style_id
+                    myntra_style_id=myntra_style_id
                 )
 
             # =====================================================
