@@ -4,6 +4,7 @@ from sqlalchemy.orm import joinedload
 from core.models.product.category_sequence import CategorySequence
 from core.models.product.main_product_type import MainProductType
 from core.models.product.category.category import productCategory
+from core.models.product.BOMMaterial import BOMMaterial
 
 from core import db, cache
 from core.libs.exceptions import HDCoError
@@ -314,6 +315,10 @@ def edit(user_id, user_role):
     column_keys = {col.name for col in Product.__table__.columns}
     column_data = {k: v for k, v in payload.items() if k in column_keys}
 
+    column_data.pop("is_bom_approved", None)
+    column_data.pop("bom_approved_by", None)
+    column_data.pop("bom_approved_at", None)
+
     # --- Step 1.5: Convert "null"/"" to None for DB compatibility ---
     for key in column_data:
         if isinstance(column_data[key], str) and column_data[key].lower() == "null":
@@ -335,7 +340,16 @@ def edit(user_id, user_role):
         is_bundle_intended = column_data.get("is_bundle", product.is_bundle)
         if is_bundle_intended:
             # We assume ProductBombing.has_components is available for efficiency
-            if not ProductBombing.has_components(product.id):
+            has_old_bom = ProductBombing.has_components(product.id)
+
+            has_new_bom = (
+            BOMMaterial.query
+           .filter_by(parent_id=product.id)
+           .first()
+            is not None
+            )
+
+            if not  has_old_bom and not has_new_bom:
                 db.session.rollback()
                 return APIResponse.respond(
                     {
@@ -345,7 +359,23 @@ def edit(user_id, user_role):
                 )
 
             # Check 2: Finished Goods Type (All components must be Finished Goods)
-            component_skus = ProductBombing.get_component_skus(product.id)
+            component_skus = []
+
+            bom_materials = BOMMaterial.query.filter_by(parent_id=product.id).all()
+
+            if bom_materials:
+                component_skus = [
+                    row.component.sku
+                    for row in bom_materials
+                    if row.component
+                ]
+            else:
+                component_skus = ProductBombing.get_component_skus(
+                    product.id
+                )
+                
+
+
 
             # Assuming Product.get_type_by_skus(skus) is implemented in Product model
             sku_types = Product.get_type_by_skus(component_skus)
@@ -598,8 +628,11 @@ def list_products(user_id, user_role):
                     Product.min_batch_qty != None,
                     Product.min_batch_qty > 0,
                     db.exists().where(ProductBombing.product_id == Product.id),
+                    # BOM Material exists
+                    db.session.query(BOMMaterial.id).filter(BOMMaterial.parent_id == Product.id).exists()
                 ),
             )
+            
 
             # Barcode condition: either we have a barcode, or the main product type doesn't require one
             barcode_cond = db.or_(
@@ -730,6 +763,8 @@ def list_products(user_id, user_role):
             },
         }
 
+        print("Response data prepared with pagination info:", response["pagination"])
+
         # Add pagination links
         if paginated_products.has_next:
             response["pagination"]["next_page"] = url_for(
@@ -751,6 +786,13 @@ def list_products(user_id, user_role):
         return APIResponse.respond(response, 200)
 
     except Exception as e:
+        import traceback
+
+        print("\n========== ERROR ==========")
+        print(str(e))
+        traceback.print_exc()
+        print("========== END ERROR ==========\n")
+
         # Log specific error
         HDCoError.server_error(rollback_db=False, error=e)
         return APIResponse.respond({"message": "Internal Server Error"}, 500)

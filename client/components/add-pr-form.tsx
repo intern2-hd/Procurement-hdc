@@ -449,7 +449,18 @@ export default function AddPRForm({
             return;
           }
 
-          const bomData = bomDataMap[i] || [];
+          const allBomData = bomDataMap[i] || [];
+
+// selected items only
+const selectedBomData = allBomData.filter(
+  (item: any) => item.is_selected,
+);
+
+// if nothing selected -> send all
+const finalBomData =
+  selectedBomData.length > 0
+    ? selectedBomData
+    : allBomData;
 
           // Correct the bom_data payload to use the 'sku' key
 
@@ -464,7 +475,7 @@ export default function AddPRForm({
             Vendor_rate: jobWorkItem.vendor_rate,
             remarks: jobWorkItem.remarks,
             // Now send the corrected BOM data
-            bomData: bomDataMap[i] || [],
+            bomData: finalBomData,
           };
 
           console.log("Submitting Job Work item:", jobWorkPayload);
@@ -509,7 +520,7 @@ export default function AddPRForm({
 
   const fetchBomData = async (skuId: number, rowIndex: number) => {
     try {
-      const res = await ProductBomingService.getBomingByProductId(skuId);
+      const res = await ProductBomingService.getNewBomingByProductId(skuId);
       if (res && res.length > 0) {
         console.log(`BOM data for row ${rowIndex}`, res);
         setBomDataMap((prev) => ({ ...prev, [rowIndex]: res }));
@@ -1791,118 +1802,230 @@ export default function AddPRForm({
                             )}
                           />
                         </div>
-                        <div>
-                          {bomDataMap[index]?.length > 0 ? (
-                            <div>
-                              <p className="text-green-600">BOM Data Found</p>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              className="text-blue-600 underline"
-                              onClick={() => setShowBomDialogIndex(index)}
-                            >
-                              Add BOM Data
-                            </button>
-                          )}
+                       <div className="w-full col-span-full space-y-4">
+  {bomDataMap[index]?.length > 0 ? (
+    <div>
+      <p className="text-green-600 font-medium">
+        BOM Data Found
+      </p>
+    </div>
+  ) : (
+    <button
+      type="button"
+      className="text-blue-600 underline"
+      onClick={() => setShowBomDialogIndex(index)}
+    >
+      Add BOM Data
+    </button>
+  )}
 
-                          {bomDataMap[index]?.length > 0 && (
-                            <div className="mt-4">
-                              <h4 className="font-semibold">Selected BOM SKUs</h4>
-                              <table className="w-full table-auto border">
-                                <thead>
-                                  <tr>
-                                    <th className="border px-2 py-1">SKU</th>
-                                    <th className="border px-2 py-1">
-                                      Unit of Measure
-                                    </th>
-                                    <th className="border px-2 py-1">Quantity</th>
-                                    <th className="border px-2 py-1">Image</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {bomDataMap[index].map(
-                                    (bomItem: any, i: number) => (
-                                      <tr key={i}>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.sku}
-                                        </td>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.unit_of_measure}
-                                        </td>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.quantity}
-                                        </td>
-                                        <td className="border px-2 py-1">
-                                          {bomItem.image_url ? (
-                                            <img
-                                              src={bomItem.image_url}
-                                              alt={bomItem.sku}
-                                              className="w-12 h-12 object-cover"
-                                            />
-                                          ) : (
-                                            <span>N/A</span>
-                                          )}
-                                        </td>
-                                      </tr>
-                                    ),
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
+  {/* ========================================================= */}
+  {/* SELECTED BOM TABLE */}
+  {/* ========================================================= */}
 
-                          {showBomDialogIndex === index && (
-                            <Dialog
-                              open={true}
-                              onOpenChange={(open) =>
-                                !open && setShowBomDialogIndex(null)
-                              }
-                            >
-                              <DialogContent className="max-w-2xl">
-                                <DialogHeader>
-                                  <DialogTitle>
-                                    Add BOM Data for Row {index}
-                                  </DialogTitle>
-                                </DialogHeader>
+  {bomDataMap[index]?.length > 0 && (
+    <div className="mt-4 overflow-x-auto rounded-md border">
+      <div className="flex items-center justify-between border-b bg-gray-50 px-4 py-2">
+        <h4 className="font-semibold">
+          Selected BOM SKUs
+        </h4>
 
-                                <JobBomSelectionDialog
-                                  bomingSkus={allSkus} // Pass the list of available SKUs
-                                  bombingFormState={bomDataMap[index] || []}
-                                  handleBombingFormChange={(updatedData) => {
-                                    setBomDataMap((prev) => ({
-                                      ...prev,
-                                      [index]: updatedData,
-                                    }));
-                                  }}
-                                  isLoadingSkus={false} // Set as needed
-                                  bombingMessage=""
-                                />
+        {/* SELECT ALL OPTION */}
+        <div className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={
+              bomDataMap[index]?.every(
+                (item: any) => item.is_selected,
+              ) || false
+            }
+            onChange={(e) => {
+              const checked = e.target.checked;
 
-                                <div className="flex justify-end mt-4 space-x-4">
-                                  <Button
-                                    variant="outline"
-                                    onClick={() => setShowBomDialogIndex(null)}
-                                  >
-                                    Cancel
-                                  </Button>
+              const updatedBom =
+                bomDataMap[index].map(
+                  (item: any) => ({
+                    ...item,
+                    is_selected: checked,
+                  }),
+                );
 
-                                  <Button
-                                    onClick={() => {
-                                      form.setValue(
-                                        `other_job_work.${index}.bom_data`,
-                                        bomDataMap[index],
-                                      );
-                                      setShowBomDialogIndex(null);
-                                    }}
-                                  >
-                                    Save BOM Data
-                                  </Button>
-                                </div>
-                              </DialogContent>
-                            </Dialog>
-                          )}
-                        </div>
+              setBomDataMap((prev) => ({
+                ...prev,
+                [index]: updatedBom,
+              }));
+
+              form.setValue(
+                `other_job_work.${index}.bom_data`,
+                updatedBom,
+              );
+            }}
+          />
+
+          <span>Select All</span>
+        </div>
+      </div>
+
+      <table className="w-full table-auto">
+        <thead className="bg-gray-100">
+          <tr>
+            <th className="border px-3 py-2 text-center">
+              Select
+            </th>
+
+            <th className="border px-3 py-2 text-left">
+              SKU
+            </th>
+
+            <th className="border px-3 py-2 text-left">
+              Unit of Measure
+            </th>
+
+            <th className="border px-3 py-2 text-left">
+              Quantity
+            </th>
+
+            <th className="border px-3 py-2 text-left">
+              Image
+            </th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {bomDataMap[index].map(
+            (bomItem: any, i: number) => (
+              <tr key={i}>
+                {/* SELECT OPTION */}
+                <td className="border px-3 py-2 text-center">
+                  <input
+                    type="checkbox"
+                    checked={
+                      bomItem.is_selected || false
+                    }
+                    onChange={(e) => {
+                      const updatedBom =
+                        bomDataMap[index].map(
+                          (
+                            item: any,
+                            idx: number,
+                          ) => {
+                            if (idx !== i)
+                              return item;
+
+                            return {
+                              ...item,
+                              is_selected:
+                                e.target.checked,
+                            };
+                          },
+                        );
+
+                      setBomDataMap((prev) => ({
+                        ...prev,
+                        [index]: updatedBom,
+                      }));
+
+                      form.setValue(
+                        `other_job_work.${index}.bom_data`,
+                        updatedBom,
+                      );
+                    }}
+                  />
+                </td>
+
+                <td className="border px-3 py-2">
+                  {bomItem.sku}
+                </td>
+
+                <td className="border px-3 py-2">
+                  {bomItem.unit_of_measure}
+                </td>
+
+                <td className="border px-3 py-2">
+                  {bomItem.quantity}
+                </td>
+
+                <td className="border px-3 py-2">
+                  {bomItem.image_url ? (
+                    <img
+                      src={bomItem.image_url}
+                      alt={bomItem.sku}
+                      className="w-12 h-12 rounded object-cover"
+                    />
+                  ) : (
+                    <span>N/A</span>
+                  )}
+                </td>
+              </tr>
+            ),
+          )}
+        </tbody>
+      </table>
+    </div>
+  )}
+
+  {/* ========================================================= */}
+  {/* BOM DIALOG */}
+  {/* ========================================================= */}
+
+  {showBomDialogIndex === index && (
+    <Dialog
+      open={true}
+      onOpenChange={(open) =>
+        !open && setShowBomDialogIndex(null)
+      }
+    >
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            Add BOM Data for Row {index}
+          </DialogTitle>
+        </DialogHeader>
+
+        <JobBomSelectionDialog
+          bomingSkus={allSkus}
+          bombingFormState={
+            bomDataMap[index] || []
+          }
+          handleBombingFormChange={(
+            updatedData,
+          ) => {
+            setBomDataMap((prev) => ({
+              ...prev,
+              [index]: updatedData,
+            }));
+          }}
+          isLoadingSkus={false}
+          bombingMessage=""
+        />
+
+        <div className="flex justify-end mt-4 space-x-4">
+          <Button
+            variant="outline"
+            onClick={() =>
+              setShowBomDialogIndex(null)
+            }
+          >
+            Cancel
+          </Button>
+
+          <Button
+            onClick={() => {
+              form.setValue(
+                `other_job_work.${index}.bom_data`,
+                bomDataMap[index],
+              );
+
+              setShowBomDialogIndex(null);
+            }}
+          >
+            Save BOM Data
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )}
+</div>
 
                         {/* Action Buttons */}
                         <div className="flex gap-2">

@@ -1500,7 +1500,7 @@ def update_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
             comparison = {
                 "po_number": {
                     "po": swiggy_file.po_number,
-                    "invoice": extracted.get("external_order_no"),
+                    "invoice": extracted.get("po_number"),
                     "match": po_match,
                 },
                 "gst_no": {"po": po_gst, "invoice": invoice_gst, "match": gst_match},
