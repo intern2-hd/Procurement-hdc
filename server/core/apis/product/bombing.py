@@ -386,176 +386,298 @@ def get_all_bombing(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def edit_bombing(user_id, user_role):
 
+    """
+    Edit BOM
+
+    Frontend sends FINAL state.
+
+    Backend:
+    - update existing rows
+    - create new rows
+    - delete removed rows
+    - preserve row ids
+    - preserve history
+    - auto approve BOM
+    """
+
     try:
 
         payload = request.get_json()
 
-        product_id = payload.get("product_id")
-        incoming_boming_list = payload.get("bombing", [])
+        product_id = payload.get(
+            "product_id"
+        )
+
+        incoming_boming_list = payload.get(
+            "bombing",
+            [],
+        )
 
         # =========================================
-        # PRODUCT VALIDATION
+        # VALIDATION
         # =========================================
 
-        parent_product = Product.get_by_id(product_id)
+        if not product_id:
+
+            return APIResponse.respond(
+                {
+                    "message":
+                        "product_id is required"
+                },
+                400,
+            )
+
+        parent_product = Product.get_by_id(
+            product_id
+        )
 
         if not parent_product:
 
             return APIResponse.respond(
-                {"message": "Parent product not found"},
+                {
+                    "message":
+                        "Parent product not found"
+                },
                 404,
             )
 
         # =========================================
-        # CHECK IF NEW BOM EXISTS
+        # BUNDLE VALIDATION
         # =========================================
 
-        existing_bom_material = (
-            BOMMaterial.query
-            .filter_by(parent_id=product_id)
-            .first()
-        )
+        if parent_product.is_bundle:
 
-        # =====================================================
-        # CASE 1
-        # OLD ProductBombing BOM
-        # → convert to BOMMaterial
-        # =====================================================
+            incoming_skus = {
+                item.get("sku")
+                for item in incoming_boming_list
+                if item.get("sku")
+            }
 
-        if not existing_bom_material:
+            sku_types = Product.get_type_by_skus(
+                list(incoming_skus)
+            )
 
-            # delete old migrated rows if any
-            BOMMaterial.query.filter_by(
-                parent_id=product_id
-            ).delete()
+            allowed_types = [
+                TypeEnum.finished_goods.value,
+                TypeEnum.packaging.value,
+            ]
 
-            for item in incoming_boming_list:
+            for sku in incoming_skus:
 
-                component_product = Product.get_by_sku(
-                    item.get("sku")
+                component_type = sku_types.get(
+                    sku
                 )
 
-                if not component_product:
-                    continue
+                if not component_type:
+
+                    return APIResponse.respond(
+                        {
+                            "message":
+                                f"SKU '{sku}' not found"
+                        },
+                        400,
+                    )
+
+                if (
+                    component_type.value
+                    not in allowed_types
+                ):
+
+                    return APIResponse.respond(
+                        {
+                            "message":
+                                (
+                                    f"Bundle component "
+                                    f"'{sku}' must be "
+                                    f"Finished Goods "
+                                    f"or Packaging"
+                                )
+                        },
+                        400,
+                    )
+
+        # =========================================
+        # EXISTING BOM ROWS
+        # =========================================
+
+        existing_rows = (
+            BOMMaterial.query
+            .filter_by(parent_id=product_id)
+            .all()
+        )
+
+        existing_map = {
+            row.id: row
+            for row in existing_rows
+        }
+
+        # =========================================
+        # INCOMING IDS
+        # =========================================
+
+        incoming_ids = {
+            item.get("id")
+            for item in incoming_boming_list
+            if item.get("id")
+        }
+
+        # =========================================
+        # DELETE REMOVED ROWS
+        # =========================================
+
+        for existing_id, existing_row in (
+            existing_map.items()
+        ):
+
+            if existing_id not in incoming_ids:
+
+                db.session.delete(
+                    existing_row
+                )
+
+        # =========================================
+        # UPDATE + CREATE
+        # =========================================
+
+        for item in incoming_boming_list:
+
+            bom_id = item.get("id")
+
+            sku = item.get("sku")
+
+            if not sku:
+                continue
+
+            component_product = (
+                Product.get_by_sku(sku)
+            )
+
+            if not component_product:
+                continue
+
+            # =====================================
+            # SAFE QUANTITY
+            # =====================================
+
+            quantity = item.get(
+                "quantity",
+                0,
+            )
+
+            try:
+                quantity = float(quantity)
+            except Exception:
+                quantity = 0
+
+            # =====================================
+            # UPDATE EXISTING
+            # =====================================
+
+            if (
+                bom_id
+                and bom_id in existing_map
+            ):
+
+                record = existing_map[
+                    bom_id
+                ]
+
+                record.component_id = (
+                    component_product.id
+                )
+
+                record.qty_per_unit = (
+                    quantity
+                )
+
+                record.uom = (
+                    item.get(
+                        "unit_of_measure"
+                    )
+                    or component_product.unit_of_measure
+                )
+
+                record.level = item.get(
+                    "level",
+                    record.level,
+                )
+
+                record.updated_by = (
+                    user_id
+                )
+
+                record.updated_at = (
+                    get_ist_now()
+                )
+
+            # =====================================
+            # CREATE NEW
+            # =====================================
+
+            else:
 
                 new_row = BOMMaterial(
+
+                    # parent
                     parent_id=product_id,
-                    component_id=component_product.id,
-                    qty_per_unit=item.get("quantity", 0),
-                    uom=item.get("unit_of_measure"),
-                    level=item.get("level", 1),
+
+                    # component
+                    component_id=(
+                        component_product.id
+                    ),
+
+                    # qty
+                    qty_per_unit=quantity,
+
+                    # metadata
+                    uom=(
+                        item.get(
+                            "unit_of_measure"
+                        )
+                        or component_product.unit_of_measure
+                    ),
+
+                    level=item.get(
+                        "level",
+                        1,
+                    ),
+
                     created_by=user_id,
-                    created_at=get_ist_now(),
+
+                    created_at=(
+                        get_ist_now()
+                    ),
                 )
 
                 db.session.add(new_row)
 
-        # =====================================================
-        # CASE 2
-        # EXISTING BOMMaterial
-        # → update normally
-        # =====================================================
-
-        else:
-
-            existing = (
-                BOMMaterial.query
-                .filter_by(parent_id=product_id)
-                .all()
-            )
-
-            existing_map = {
-                row.id: row
-                for row in existing
-            }
-
-            incoming_ids = {
-                item.get("id")
-                for item in incoming_boming_list
-                if item.get("id")
-            }
-
-            # =========================================
-            # DELETE REMOVED
-            # =========================================
-
-            for existing_id, existing_row in existing_map.items():
-
-                if existing_id not in incoming_ids:
-
-                    db.session.delete(existing_row)
-
-            # =========================================
-            # UPDATE + CREATE
-            # =========================================
-
-            for item in incoming_boming_list:
-
-                bom_id = item.get("id")
-
-                component_product = Product.get_by_sku(
-                    item.get("sku")
-                )
-
-                if not component_product:
-                    continue
-
-                # =====================================
-                # UPDATE
-                # =====================================
-
-                if bom_id and bom_id in existing_map:
-
-                    record = existing_map[bom_id]
-
-                    record.component_id = component_product.id
-
-                    record.qty_per_unit = item.get(
-                        "quantity",
-                        record.qty_per_unit,
-                    )
-
-                    record.uom = item.get(
-                        "unit_of_measure",
-                        record.uom,
-                    )
-
-                    record.level = item.get(
-                        "level",
-                        record.level,
-                    )
-
-                    record.updated_by = user_id
-                    record.updated_at = get_ist_now()
-
-                # =====================================
-                # CREATE
-                # =====================================
-
-                else:
-
-                    new_row = BOMMaterial(
-                        parent_id=product_id,
-                        component_id=component_product.id,
-                        qty_per_unit=item.get("quantity", 0),
-                        uom=item.get("unit_of_measure"),
-                        level=item.get("level", 1),
-                        created_by=user_id,
-                        created_at=get_ist_now(),
-                    )
-
-                    db.session.add(new_row)
-
         # =========================================
-        # RESET APPROVAL AFTER EDIT
+        # UPDATE PRODUCT BOM FLAGS
         # =========================================
+
+        parent_product.has_bom = True
 
         parent_product.is_bom_approved = True
+
+        parent_product.bom_approved_by = (
+            user_id
+        )
+
+        parent_product.bom_approved_at = (
+            get_ist_now()
+        )
+
+        # =========================================
+        # COMMIT
+        # =========================================
 
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "BOM updated successfully"},
+            {
+                "message":
+                    "BOM updated successfully"
+            },
             200,
         )
 
