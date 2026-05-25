@@ -587,16 +587,18 @@ def list_products(user_id, user_role):
                 ),
             )
 
-            # In-House or Job Work requires min_batch_qty (ID 1, 3) and at least one BOM component
+            # In-House or Job Work requires min_batch_qty (ID 1, 3) or at least one BOM component
             inhouse_cond = db.or_(
                 db.not_(
                     Product.procurement_type_links.any(
                         ProductProcurementType.procurement_type_id.in_([1, 3])
                     )
                 ),
-                db.and_(
-                    Product.min_batch_qty != None,
-                    Product.min_batch_qty > 0,
+                db.or_(
+                    db.and_(
+                        Product.min_batch_qty != None,
+                        Product.min_batch_qty > 0,
+                    ),
                     db.exists().where(ProductBombing.product_id == Product.id),
                 ),
             )
