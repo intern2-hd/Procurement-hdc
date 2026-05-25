@@ -114,6 +114,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     created_in_tally = ma.auto_field()
     requires_barcode = ma.Method("get_requires_barcode")
     has_bom = ma.Method("get_has_bom")
+    is_bom_approved = ma.auto_field()
 
     def get_requires_barcode(self, obj):
         if obj.main_product_type:

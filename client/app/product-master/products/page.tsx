@@ -506,6 +506,8 @@ function ProductsPage() {
         );
 
         if (res && res.products) {
+
+          console.log("Fetched products:", res.products);
           setProducts(res.products);
           setNoProducts(res.products.length === 0);
           if (res.pagination) {
