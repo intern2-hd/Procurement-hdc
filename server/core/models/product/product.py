@@ -188,8 +188,8 @@ class Product(db.Model):
     techpack_pdf_filename = db.Column(db.String(300), nullable=True)
     techpack_pdf_onedrive_id = db.Column(db.String(200), nullable=True)
 
-    description = db.Column(db.String(1000), nullable=True)
-    remark = db.Column(db.String(1000), nullable=True)
+    description = db.Column(db.String(2000), nullable=True)
+    remark = db.Column(db.String(2000), nullable=True)
 
     is_bundle = db.Column(db.Boolean, nullable=False, default=False, index=True)
     is_kid = db.Column(db.Boolean, nullable=False, default=False, index=True)
