@@ -182,6 +182,7 @@ const OverviewSkeleton = () => (
 
 /* ═════════════════ MAIN COMPONENT ═════════════════ */
 export default function TicketOverview() {
+  const [filterDepartment, setFilterDepartment] = useState("All");
   const [filterType, setFilterType] = useState("All");
   const [filterOwner, setFilterOwner] = useState("All");
   const [filterView, setFilterView] = useState<"all" | "main" | "sub">("all");
@@ -214,18 +215,96 @@ export default function TicketOverview() {
     return flattenAll(overview.tickets);
   }, [overview]);
 
+  const handleDepartmentChange = (dept: string) => {
+    setFilterDepartment(dept);
+    if (filterType !== "All") {
+      let pool = allFlat;
+      if (dept !== "All") {
+        pool = pool.filter(
+          (t) => t.assigned_department?.toLowerCase() === dept.toLowerCase(),
+        );
+      }
+      const typeSet = new Set(pool.map((t) => t.ticket_type).filter(Boolean));
+      if (!typeSet.has(filterType)) {
+        setFilterType("All");
+      }
+    }
+  };
+
+  /* ── Unique departments from actual data ── */
+  const availableDepartments = useMemo(() => {
+    if (!allFlat.length) return [];
+    const deptSet = new Set(
+      allFlat.map((t) => t.assigned_department).filter((d): d is string => !!d),
+    );
+    return Array.from(deptSet).sort();
+  }, [allFlat]);
+
   /* ── Unique ticket types from actual data ── */
   const availableTypes = useMemo(() => {
     if (!allFlat.length) return [];
-    const typeSet = new Set(allFlat.map((t) => t.ticket_type).filter(Boolean));
+    let pool = allFlat;
+    if (filterDepartment !== "All") {
+      pool = pool.filter(
+        (t) =>
+          t.assigned_department?.toLowerCase() === filterDepartment.toLowerCase(),
+      );
+    }
+    const typeSet = new Set(pool.map((t) => t.ticket_type).filter(Boolean));
     return Array.from(typeSet).sort();
-  }, [allFlat]);
+  }, [allFlat, filterDepartment]);
+
+  /* ── Dynamic ticket type counts based on active filters (except type filter itself) ── */
+  const dynamicTypeCounts = useMemo(() => {
+    if (!overview || !allFlat.length) return {};
+    let pool = allFlat;
+
+    if (filterDepartment !== "All") {
+      pool = pool.filter(
+        (t) =>
+          t.assigned_department?.toLowerCase() === filterDepartment.toLowerCase(),
+      );
+    }
+
+    if (filterOwner !== "All") {
+      const oid = Number(filterOwner);
+      pool = pool.filter((t) => t.owner_id === oid);
+    }
+
+    if (filterView === "main") {
+      pool = pool.filter((t) => t.parent_id === null);
+    } else if (filterView === "sub") {
+      pool = pool.filter((t) => t.parent_id !== null);
+    }
+
+    const counts: Record<string, number> = {};
+    for (const t of pool) {
+      if (t.ticket_type) {
+        counts[t.ticket_type] = (counts[t.ticket_type] || 0) + 1;
+      }
+    }
+
+    // Ensure the currently selected filterType is present in the object (with 0 if not found)
+    if (filterType !== "All" && !(filterType in counts)) {
+      counts[filterType] = 0;
+    }
+
+    return counts;
+  }, [allFlat, filterDepartment, filterOwner, filterView, filterType, overview]);
 
   /* ── Client-side filtering ── */
   const filtered = useMemo(() => {
     if (!overview) return [];
 
     let pool = allFlat;
+
+    // 0. Filter by department
+    if (filterDepartment !== "All") {
+      pool = pool.filter(
+        (t) =>
+          t.assigned_department?.toLowerCase() === filterDepartment.toLowerCase(),
+      );
+    }
 
     // 1. Filter by ticket_type
     if (filterType !== "All") {
@@ -278,6 +357,12 @@ export default function TicketOverview() {
   /* ── Filtered stats (reactive to filters) ── */
   const filteredStats = useMemo(() => {
     let pool = allFlat;
+    if (filterDepartment !== "All") {
+      pool = pool.filter(
+        (t) =>
+          t.assigned_department?.toLowerCase() === filterDepartment.toLowerCase(),
+      );
+    }
     if (filterType !== "All") {
       pool = pool.filter((t) => t.ticket_type === filterType);
     }
@@ -286,9 +371,27 @@ export default function TicketOverview() {
       pool = pool.filter((t) => t.owner_id === oid);
     }
 
-    const main = pool.filter((t) => t.parent_id === null).length;
-    const sub = pool.filter((t) => t.parent_id !== null).length;
+    const mainPool = pool.filter((t) => t.parent_id === null);
+    const subPool = pool.filter((t) => t.parent_id !== null);
+
+    const main = mainPool.length;
+    const sub = subPool.length;
     const overdue = pool.filter((t) => t.sla?.is_overdue).length;
+
+    const mainOverdue = mainPool.filter((t) => t.sla?.is_overdue).length;
+    const subOverdue = subPool.filter((t) => t.sla?.is_overdue).length;
+
+    const mainOverdueDays = mainPool
+      .filter((t) => t.sla?.is_overdue && t.sla.days_to_deadline !== null)
+      .map((t) => t.sla.days_to_deadline as number);
+    const mainOldestOverdue =
+      mainOverdueDays.length > 0 ? Math.min(...mainOverdueDays) : null;
+
+    const subOverdueDays = subPool
+      .filter((t) => t.sla?.is_overdue && t.sla.days_to_deadline !== null)
+      .map((t) => t.sla.days_to_deadline as number);
+    const subOldestOverdue =
+      subOverdueDays.length > 0 ? Math.min(...subOverdueDays) : null;
 
     const ownerMap: Record<
       number,
@@ -340,8 +443,45 @@ export default function TicketOverview() {
       }))
       .sort((a, b) => b.total_overdue - a.total_overdue);
 
-    return { main, sub, overdue, owners, total: pool.length };
-  }, [allFlat, filterType, filterOwner]);
+    const mainAges = mainPool
+      .map((t) => t.sla?.age_hours)
+      .filter((h) => h !== null && h !== undefined) as number[];
+    const mainAvgAge =
+      mainAges.length > 0
+        ? mainAges.reduce((a, b) => a + b, 0) / mainAges.length
+        : null;
+
+    const subAges = subPool
+      .map((t) => t.sla?.age_hours)
+      .filter((h) => h !== null && h !== undefined) as number[];
+    const subAvgAge =
+      subAges.length > 0
+        ? subAges.reduce((a, b) => a + b, 0) / subAges.length
+        : null;
+
+    const totalAges = pool
+      .map((t) => t.sla?.age_hours)
+      .filter((h) => h !== null && h !== undefined) as number[];
+    const totalAvgAge =
+      totalAges.length > 0
+        ? totalAges.reduce((a, b) => a + b, 0) / totalAges.length
+        : null;
+
+    return {
+      main,
+      sub,
+      overdue,
+      mainOverdue,
+      subOverdue,
+      mainOldestOverdue,
+      subOldestOverdue,
+      mainAvgAge,
+      subAvgAge,
+      totalAvgAge,
+      owners,
+      total: pool.length,
+    };
+  }, [allFlat, filterDepartment, filterType, filterOwner]);
 
   /* ── Unique owners for dropdown ── */
   const ownerOptions = useMemo(() => {
@@ -372,7 +512,8 @@ export default function TicketOverview() {
     setSortDir((prev) => (prev === "delay-first" ? "left-first" : "delay-first"));
   };
 
-  const hasActiveFilter = filterType !== "All" || filterOwner !== "All";
+  const hasActiveFilter =
+    filterDepartment !== "All" || filterType !== "All" || filterOwner !== "All";
 
   if (isLoading) {
     return (
@@ -413,6 +554,7 @@ export default function TicketOverview() {
               variant="ghost"
               size="sm"
               onClick={() => {
+                setFilterDepartment("All");
                 setFilterType("All");
                 setFilterOwner("All");
                 setFilterView("all");
@@ -436,37 +578,122 @@ export default function TicketOverview() {
       </div>
 
       {/* ═══ Summary Cards ═══ */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <SummaryCard
           icon={<TicketCheck className="h-5 w-5" />}
           label="Open Main Tickets"
-          value={filteredStats.main}
           accent="blue"
-        />
+        >
+          <div className="flex items-baseline gap-2 mt-1">
+            <span className="text-3xl font-bold text-foreground tabular-nums">
+              {filteredStats.main}
+            </span>
+            <span className="text-xs text-muted-foreground">total open</span>
+          </div>
+          <div className="flex items-center gap-2 mt-2 text-xs flex-wrap">
+            <span className="inline-flex items-center gap-1 font-semibold text-red-600 dark:text-red-400">
+              <AlertTriangle className="h-3 w-3" />
+              {filteredStats.mainOverdue} overdue
+            </span>
+            {filteredStats.mainOldestOverdue !== null && (
+              <>
+                <span className="text-muted-foreground">•</span>
+                <span className="text-muted-foreground font-medium flex items-center gap-1">
+                  <Clock className="h-3 w-3" />
+                  {Math.abs(filteredStats.mainOldestOverdue)}d overdue
+                </span>
+              </>
+            )}
+            {filteredStats.mainAvgAge !== null && (
+              <>
+                <span className="text-muted-foreground">•</span>
+                <span
+                  className="text-muted-foreground font-medium flex items-center gap-1"
+                  title="Average age of open main tickets"
+                >
+                  <Timer className="h-3 w-3" />
+                  {formatHours(filteredStats.mainAvgAge)} avg age
+                </span>
+              </>
+            )}
+          </div>
+        </SummaryCard>
+
         <SummaryCard
           icon={<GitBranch className="h-5 w-5" />}
           label="Open Sub Tickets"
-          value={filteredStats.sub}
           accent="violet"
-        />
-        <SummaryCard
-          icon={<AlertTriangle className="h-5 w-5" />}
-          label="Overdue"
-          value={filteredStats.overdue}
-          accent="red"
-        />
+        >
+          <div className="flex items-baseline gap-2 mt-1">
+            <span className="text-3xl font-bold text-foreground tabular-nums">
+              {filteredStats.sub}
+            </span>
+            <span className="text-xs text-muted-foreground">total open</span>
+          </div>
+          <div className="flex items-center gap-2 mt-2 text-xs flex-wrap">
+            <span className="inline-flex items-center gap-1 font-semibold text-red-600 dark:text-red-400">
+              <AlertTriangle className="h-3 w-3" />
+              {filteredStats.subOverdue} overdue
+            </span>
+            {filteredStats.subOldestOverdue !== null && (
+              <>
+                <span className="text-muted-foreground">•</span>
+                <span className="text-muted-foreground font-medium flex items-center gap-1">
+                  <Clock className="h-3 w-3" />
+                  {Math.abs(filteredStats.subOldestOverdue)}d overdue
+                </span>
+              </>
+            )}
+            {filteredStats.subAvgAge !== null && (
+              <>
+                <span className="text-muted-foreground">•</span>
+                <span
+                  className="text-muted-foreground font-medium flex items-center gap-1"
+                  title="Average age of open sub tickets"
+                >
+                  <Timer className="h-3 w-3" />
+                  {formatHours(filteredStats.subAvgAge)} avg age
+                </span>
+              </>
+            )}
+          </div>
+        </SummaryCard>
+
         <SummaryCard
           icon={<Users className="h-5 w-5" />}
           label="Active Owners"
-          value={filteredStats.owners.length}
           accent="emerald"
-        />
+        >
+          <div className="flex items-baseline gap-2 mt-1">
+            <span className="text-3xl font-bold text-foreground tabular-nums">
+              {filteredStats.owners.length}
+            </span>
+            <span className="text-xs text-muted-foreground">active</span>
+          </div>
+          <div className="flex items-center gap-2 mt-2 text-xs flex-wrap">
+            <span className="text-muted-foreground">
+              Total open: {filteredStats.total}
+            </span>
+            {filteredStats.totalAvgAge !== null && (
+              <>
+                <span className="text-muted-foreground">•</span>
+                <span
+                  className="text-muted-foreground font-medium flex items-center gap-1"
+                  title="Average age of all open tickets"
+                >
+                  <Timer className="h-3 w-3" />
+                  {formatHours(filteredStats.totalAvgAge)} avg age
+                </span>
+              </>
+            )}
+          </div>
+        </SummaryCard>
       </div>
 
       {/* ═══ Ticket Type Breakdown ═══ */}
-      {Object.keys(summary.by_type).length > 0 && (
+      {Object.keys(dynamicTypeCounts).length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {Object.entries(summary.by_type)
+          {Object.entries(dynamicTypeCounts)
             .sort(([, a], [, b]) => b - a)
             .map(([type, count]) => (
               <button
@@ -501,6 +728,21 @@ export default function TicketOverview() {
           <Filter className="h-4 w-4" />
           <span className="font-medium">Filters</span>
         </div>
+
+        {/* Department */}
+        <Select value={filterDepartment} onValueChange={handleDepartmentChange}>
+          <SelectTrigger className="w-[180px]">
+            <SelectValue placeholder="Department" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="All">All Departments</SelectItem>
+            {availableDepartments.map((d) => (
+              <SelectItem key={d} value={d}>
+                {d}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
         {/* Ticket Type */}
         <Select value={filterType} onValueChange={setFilterType}>
@@ -727,12 +969,12 @@ export default function TicketOverview() {
 function SummaryCard({
   icon,
   label,
-  value,
+  children,
   accent,
 }: {
   icon: React.ReactNode;
   label: string;
-  value: number;
+  children: React.ReactNode;
   accent: "blue" | "violet" | "red" | "emerald";
 }) {
   const colors: Record<string, string> = {
@@ -757,9 +999,7 @@ function SummaryCard({
         </span>
         {icon}
       </div>
-      <span className="text-3xl font-bold text-foreground tabular-nums">
-        {value}
-      </span>
+      {children}
     </div>
   );
 }
