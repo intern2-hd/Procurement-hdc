@@ -79,6 +79,7 @@ export interface BundleProduct {
   calculated_available_qty: number; // Max number of bundles that can be assembled
 
   bom_components: BomComponent[];
+  is_bundle?: boolean;
 }
 export type BundleInventoryResponse = BundleProduct[];
 
@@ -428,6 +429,13 @@ export class DashboardService {
       url: "/api/dashboard/inventory/bundles",
       // Crucially, the 'query' object is now EMPTY (or not included)
       // as we don't want to send end_date, product_type, etc.
+    });
+  }
+
+  public static getIndividualSkus(): CancelablePromise<BundleProduct[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/dashboard/inventory/individual-skus",
     });
   }
 
