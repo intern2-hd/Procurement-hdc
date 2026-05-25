@@ -513,9 +513,8 @@ def get_procurement_decision_making(user_id, user_role):
             "PO Create to PO Review": "Bhavin",
             "PO Review to PO Approve": "Vivek",
             "PO Approve to PO Release": "Bhaskar",
-            "Inward to Physical Invoice Check": "Abhishek Chavada",
-            "Invoice Checked to GRN & QC Done": "Shavez",
-            "QC Done to Purchase Booking": "Inder",
+            "Gate Entry to GRN/QC Done": "Shavez",
+            "GRN/QC Done to Purchase Booking": "Inder",
         }
 
         if raised_ids:
@@ -801,9 +800,11 @@ def get_procurement_decision_making(user_id, user_role):
         ge_out = sum(1 for ge in gate_entries if not ge.is_inward)
 
         ge_closed = sum(
-            1 for ge in gate_entries if ge.status.lower() == "closed" or ge.closed_at
+            1
+            for ge in gate_entries
+            if ge.is_inward and (ge.status.lower() == "closed" or ge.closed_at)
         )
-        ge_pending = len(gate_entries) - ge_closed
+        ge_pending = ge_in - ge_closed
 
         # Pre-fetch PO due dates to check reliability
         ge_po_numbers = list(set([ge.po_number for ge in gate_entries if ge.po_number]))
@@ -823,6 +824,14 @@ def get_procurement_decision_making(user_id, user_role):
         ge_within_sla_count = 0
         ge_crossed_sla_count = 0
 
+        inward_seconds = []
+        booking_seconds = []
+        vendor_invoice_seconds = []
+        inward_within_count = 0
+        inward_crossed_count = 0
+        booking_within_count = 0
+        booking_crossed_count = 0
+
         ge_times_overall = defaultdict(list)
         ge_times_within_sla = defaultdict(list)
         ge_times_crossed_sla = defaultdict(list)
@@ -840,6 +849,7 @@ def get_procurement_decision_making(user_id, user_role):
         total_deliveries = 0
         on_time_deliveries = 0
         late_deliveries = 0
+        total_internal_sla_met = 0
 
         ge_ids = [ge.id for ge in gate_entries]
         qc_batches = (
@@ -861,6 +871,9 @@ def get_procurement_decision_making(user_id, user_role):
                     due_date = ge_po_due_map[ge.po_number]
                     inward_date = ge.in_time.date()
                     v_name = ge.vendor_name or ge.parcel_name or "Unknown Vendor"
+                    v_name = v_name.strip() if v_name else "Unknown Vendor"
+                    if not v_name:
+                        v_name = "Unknown Vendor"
 
                     total_deliveries += 1
                     if inward_date <= due_date:
@@ -872,16 +885,6 @@ def get_procurement_decision_making(user_id, user_role):
 
             if ge.closed_at and ge.in_time:
                 diff = (ge.closed_at - ge.in_time).total_seconds()
-
-                # Check internal SLA metric for vendor reliability
-                if (
-                    not ge.is_provisional_vendor
-                    and ge.po_number
-                    and ge.po_number in ge_po_due_map
-                ):
-                    v_name = ge.vendor_name or ge.parcel_name or "Unknown Vendor"
-                    if diff <= (48 * 3600):
-                        vendor_reliability[v_name]["internal_sla_met"] += 1
 
                 if diff >= 0:
                     # Calculate QC Done time for this GE
@@ -895,10 +898,15 @@ def get_procurement_decision_making(user_id, user_role):
                     if not qc_done_at and ge.qc_completed:
                         qc_done_at = ge.updated_at
 
-                    # Determine when both GRN and QC are finished
+                    # Determine when both GRN and QC are finished based on QC requirement
+                    is_qc = ge.is_qc_required if ge.is_qc_required is not None else True
+
                     grn_qc_done_at = None
-                    if ge.grn_done_at and qc_done_at:
-                        grn_qc_done_at = max(ge.grn_done_at, qc_done_at)
+                    if is_qc:
+                        if ge.grn_done_at and qc_done_at:
+                            grn_qc_done_at = max(ge.grn_done_at, qc_done_at)
+                    else:
+                        grn_qc_done_at = ge.grn_done_at
 
                     # For Challan flow, we wait for invoice. We exclude this wait time from overall SLA.
                     invoice_wait_seconds = 0
@@ -907,10 +915,36 @@ def get_procurement_decision_making(user_id, user_role):
                             invoice_wait_seconds = (
                                 ge.invoice_received_at - grn_qc_done_at
                             ).total_seconds()
+                            vendor_invoice_seconds.append(invoice_wait_seconds)
 
                     # Adjusted diff for SLA (Internal Process Time)
                     adjusted_diff = max(0, diff - invoice_wait_seconds)
                     ge_seconds.append(adjusted_diff)
+
+                    # Check internal SLA metric for vendor reliability (using adjusted_diff)
+                    if (
+                        not ge.is_provisional_vendor
+                        and ge.po_number
+                        and ge.po_number in ge_po_due_map
+                    ):
+                        v_name = ge.vendor_name or ge.parcel_name or "Unknown Vendor"
+                        v_name = v_name.strip() if v_name else "Unknown Vendor"
+                        if not v_name:
+                            v_name = "Unknown Vendor"
+
+                        if adjusted_diff <= (48 * 3600):
+                            vendor_reliability[v_name]["internal_sla_met"] += 1
+                            total_internal_sla_met += 1
+
+                    # Inward SLA check
+                    if grn_qc_done_at:
+                        inward_diff = (grn_qc_done_at - ge.in_time).total_seconds()
+                        if inward_diff >= 0:
+                            inward_seconds.append(inward_diff)
+                            if inward_diff <= (48 * 3600):
+                                inward_within_count += 1
+                            else:
+                                inward_crossed_count += 1
 
                     # Start of Booking stage
                     # If challan flow, start after invoice received and grn/qc done
@@ -924,19 +958,25 @@ def get_procurement_decision_making(user_id, user_role):
                         else:
                             booking_start_at = ge.invoice_received_at
 
+                    # Booking SLA check
+                    pb_end_at = ge.purchase_booking_done_at or ge.closed_at
+                    if booking_start_at and pb_end_at:
+                        booking_diff = (pb_end_at - booking_start_at).total_seconds()
+                        if booking_diff >= 0:
+                            booking_seconds.append(booking_diff)
+                            if booking_diff <= (48 * 3600):
+                                booking_within_count += 1
+                            else:
+                                booking_crossed_count += 1
+
                     ge_stages = [
                         (
-                            "Inward to Physical Invoice Check",
+                            "Gate Entry to GRN/QC Done",
                             ge.in_time,
-                            ge.physical_invoice_checked_at,
-                        ),
-                        (
-                            "Invoice Checked to GRN & QC Done",
-                            ge.physical_invoice_checked_at,
                             grn_qc_done_at,
                         ),
                         (
-                            "QC Done to Purchase Booking",
+                            "GRN/QC Done to Purchase Booking",
                             booking_start_at,
                             ge.purchase_booking_done_at or ge.closed_at,
                         ),
@@ -970,6 +1010,7 @@ def get_procurement_decision_making(user_id, user_role):
                                 if m_s >= 0
                                 else "N/A"
                             ),
+                            "actionable_person": ACTIONABLE_PERSONS.get(m_n, "N/A"),
                         }
 
                     if adjusted_diff <= (48 * 3600):
@@ -998,6 +1039,7 @@ def get_procurement_decision_making(user_id, user_role):
                                     if m_s >= 0
                                     else "N/A"
                                 ),
+                                "actionable_person": ACTIONABLE_PERSONS.get(m_n, "N/A"),
                             }
                     else:
                         ge_crossed_sla_count += 1
@@ -1025,6 +1067,7 @@ def get_procurement_decision_making(user_id, user_role):
                                     if m_s >= 0
                                     else "N/A"
                                 ),
+                                "actionable_person": ACTIONABLE_PERSONS.get(m_n, "N/A"),
                             }
 
         # Vendor Scorecard Format
@@ -1053,12 +1096,84 @@ def get_procurement_decision_making(user_id, user_role):
             reverse=True,
         )
 
+        avg_inward = (
+            sum(inward_seconds) / len(inward_seconds) if inward_seconds else None
+        )
+        avg_booking = (
+            sum(booking_seconds) / len(booking_seconds) if booking_seconds else None
+        )
+        avg_invoice = (
+            sum(vendor_invoice_seconds) / len(vendor_invoice_seconds)
+            if vendor_invoice_seconds
+            else None
+        )
+
         ge_metrics = {
             "total_inward": ge_in,
             "total_outward": ge_out,
             "closed": ge_closed,
             "pending": ge_pending,
             "locations": [{"name": k, "count": v} for k, v in location_stats.items()],
+            "inward_sla": {
+                "within_count": inward_within_count,
+                "crossed_count": inward_crossed_count,
+                "avg_time": (
+                    format_delta(datetime.timedelta(seconds=avg_inward))
+                    if avg_inward is not None
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(datetime.timedelta(seconds=min(inward_seconds)))
+                    if inward_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(datetime.timedelta(seconds=max(inward_seconds)))
+                    if inward_seconds
+                    else "N/A"
+                ),
+            },
+            "booking_sla": {
+                "within_count": booking_within_count,
+                "crossed_count": booking_crossed_count,
+                "avg_time": (
+                    format_delta(datetime.timedelta(seconds=avg_booking))
+                    if avg_booking is not None
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(datetime.timedelta(seconds=min(booking_seconds)))
+                    if booking_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(datetime.timedelta(seconds=max(booking_seconds)))
+                    if booking_seconds
+                    else "N/A"
+                ),
+            },
+            "vendor_invoice_delay": {
+                "avg_time": (
+                    format_delta(datetime.timedelta(seconds=avg_invoice))
+                    if avg_invoice is not None
+                    else "N/A"
+                ),
+                "min_time": (
+                    format_delta(
+                        datetime.timedelta(seconds=min(vendor_invoice_seconds))
+                    )
+                    if vendor_invoice_seconds
+                    else "N/A"
+                ),
+                "max_time": (
+                    format_delta(
+                        datetime.timedelta(seconds=max(vendor_invoice_seconds))
+                    )
+                    if vendor_invoice_seconds
+                    else "N/A"
+                ),
+                "count": len(vendor_invoice_seconds),
+            },
             "overall": {
                 "avg_time": (
                     format_delta(
@@ -1138,6 +1253,11 @@ def get_procurement_decision_making(user_id, user_role):
                 "total_measured": total_deliveries,
                 "on_time": on_time_deliveries,
                 "late": late_deliveries,
+                "internal_sla_score": (
+                    round((total_internal_sla_met / total_deliveries) * 100, 1)
+                    if total_deliveries > 0
+                    else 0.0
+                ),
                 "scorecard": vendor_scorecard,  # Return all vendors
             },
         }

@@ -624,6 +624,20 @@ const ProcurementDecisionDashboard = () => {
                   <span>Max: {gate_entry_metrics?.within_sla?.max_time}</span>
                 </div>
               </div>
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] space-y-1">
+                <div className="flex justify-between font-bold text-slate-500">
+                  <span>INWARD (GRN/QC):</span>
+                  <span className="text-emerald-600">
+                    {gate_entry_metrics?.inward_sla?.within_count || 0} met
+                  </span>
+                </div>
+                <div className="flex justify-between font-bold text-slate-500">
+                  <span>BOOKING (PB):</span>
+                  <span className="text-emerald-600">
+                    {gate_entry_metrics?.booking_sla?.within_count || 0} met
+                  </span>
+                </div>
+              </div>
             </CardContent>
           </Card>
 
@@ -660,6 +674,20 @@ const ProcurementDecisionDashboard = () => {
                   <span>Max: {gate_entry_metrics?.crossed_sla?.max_time}</span>
                 </div>
               </div>
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] space-y-1">
+                <div className="flex justify-between font-bold text-slate-500">
+                  <span>INWARD (GRN/QC):</span>
+                  <span className="text-rose-600">
+                    {gate_entry_metrics?.inward_sla?.crossed_count || 0} crossed
+                  </span>
+                </div>
+                <div className="flex justify-between font-bold text-slate-500">
+                  <span>BOOKING (PB):</span>
+                  <span className="text-rose-600">
+                    {gate_entry_metrics?.booking_sla?.crossed_count || 0} crossed
+                  </span>
+                </div>
+              </div>
             </CardContent>
           </Card>
 
@@ -692,6 +720,28 @@ const ProcurementDecisionDashboard = () => {
                 Min: {gate_entry_metrics?.overall?.min_time} | Max:{" "}
                 {gate_entry_metrics?.overall?.max_time}
               </p>
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] space-y-1">
+                <div className="flex justify-between font-bold text-slate-500">
+                  <span>INWARD AVG:</span>
+                  <span className="text-slate-800 dark:text-slate-200">
+                    {gate_entry_metrics?.inward_sla?.avg_time || "N/A"}
+                  </span>
+                </div>
+                <div className="flex justify-between font-bold text-slate-500">
+                  <span>BOOKING AVG:</span>
+                  <span className="text-slate-800 dark:text-slate-200">
+                    {gate_entry_metrics?.booking_sla?.avg_time || "N/A"}
+                  </span>
+                </div>
+                {gate_entry_metrics?.vendor_invoice_delay?.count > 0 && (
+                  <div className="flex justify-between font-bold text-slate-400 pt-0.5">
+                    <span>VND INVOICE WAIT:</span>
+                    <span>
+                      {gate_entry_metrics?.vendor_invoice_delay?.avg_time}
+                    </span>
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
 
