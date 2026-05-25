@@ -204,22 +204,12 @@ def get_pending_stage_info(product):
         pt.id in (1, 3) or (pt.name and pt.name.lower() in ("in-house", "job-work"))
         for pt in product.procurement_types
     )
-    has_new_bom = BOMMaterial.query.filter_by(parent_id=product.id).first() is not None
+    has_bom = BOMMaterial.query.filter_by(parent_id=product.id).first() is not None
 
-    # =========================================
-    # CHECK LEGACY BOM TABLE
-    # =========================================
-
-    has_old_bom = ProductBombing.query.filter_by(product_id=product.id).first() is not None
-
-    has_bom = has_new_bom or has_old_bom
     if is_inhouse_or_jobwork and not has_bom:
         stage2_pending[creator_email] = stage2_pending.get(creator_email, []) + [
             "Bill of Materials (BOM) components"
         ]
-     
-
-
 
     # F. Min Batch Qty (Preksha) - Only if In-house (ID 1)
     is_inhouse = any(
