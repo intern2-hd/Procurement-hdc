@@ -122,9 +122,10 @@ class ProductSchema(ma.SQLAlchemySchema):
         return True
 
     def get_has_bom(self, obj):
-        from core.models.product.bombing import ProductBombing
+        from core.models.product.BOMMaterial import BOMMaterial
 
-        return ProductBombing.has_components(obj.id)
+        has_new_bom = BOMMaterial.query.filter_by(parent_id=obj.id).first() is not None
+        return has_new_bom
 
 
 # import these for creating db dumps
