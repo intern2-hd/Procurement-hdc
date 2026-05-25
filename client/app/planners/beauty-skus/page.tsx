@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
+import useStore from "@/stores/authStore";
 import {
   PlannerService,
   PlannerDrop,
@@ -27,10 +28,10 @@ import {
   Trash2,
   Plus,
   Calendar,
-  Save,
   Loader2,
   Search,
   AlertTriangle,
+  Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { format, formatDistanceToNow, isPast, parseISO } from "date-fns";
@@ -90,12 +91,19 @@ const SkuHoverImage = ({
 };
 
 const BeautySkuPlanner = () => {
+  const user = useStore((s) => s.user);
+  // Editors: role 7, or specific user IDs 270 or 268
+  const canEdit = user?.role === 7 || user?.id === 270 || user?.id === 268;
+
   const [drops, setDrops] = useState<PlannerDrop[]>([]);
   const [savedSkus, setSavedSkus] = useState<PlannerSavedSku[]>([]);
   const [bundleDetails, setBundleDetails] = useState<Record<string, BundleProduct>>(
     {},
   );
   const [allBundles, setAllBundles] = useState<BundleProduct[]>([]);
+  const [allIndividualSkus, setAllIndividualSkus] = useState<BundleProduct[]>([]);
+  const [addIndivSkuOpen, setAddIndivSkuOpen] = useState(false);
+  const [indivSkuSearch, setIndivSkuSearch] = useState("");
   const [receipts, setReceipts] = useState<Record<string, Record<number, number>>>(
     {},
   );
@@ -103,7 +111,6 @@ const BeautySkuPlanner = () => {
     Record<string, Record<number, number>>
   >({});
   const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [addSkuOpen, setAddSkuOpen] = useState(false);
   const [skuSearch, setSkuSearch] = useState("");
@@ -137,6 +144,7 @@ const BeautySkuPlanner = () => {
         skusData,
         plannerData,
         bundleInvData,
+        individualSkusData,
         tallySyncRes,
         stockSyncRes,
       ] = await Promise.all([
@@ -144,17 +152,22 @@ const BeautySkuPlanner = () => {
         PlannerService.getSavedSkus(),
         PlannerService.getPlannerData(),
         DashboardService.getBundleInventory(),
+        DashboardService.getIndividualSkus(),
         InventoryService.getLastUploadTime(),
         OrderSkuService.getLastStockUploadTime(),
       ]);
       setDrops(dropsRes.drops);
       setSavedSkus(skusData);
       setAllBundles(bundleInvData);
+      setAllIndividualSkus(individualSkusData);
       setLastTallySyncTime(tallySyncRes.last_upload_time);
       setLastStockSyncTime(stockSyncRes.last_stock_upload_time);
 
       const bundleMap: Record<string, BundleProduct> = {};
       bundleInvData.forEach((b) => {
+        bundleMap[b.sku] = b;
+      });
+      individualSkusData.forEach((b) => {
         bundleMap[b.sku] = b;
       });
       setBundleDetails(bundleMap);
@@ -229,6 +242,7 @@ const BeautySkuPlanner = () => {
             compSOH: Record<string, number>;
             compETA: Record<string, number>;
             maxProd: number;
+            limitingComponents: string[];
           }
         >;
       }
@@ -268,28 +282,46 @@ const BeautySkuPlanner = () => {
         const currentCompSOH: Record<string, number> = {};
         const currentCompETA: Record<string, number> = {};
 
-        let maxProd = Infinity;
         const dispQty = dispatches[String(bundle.id)]?.[drop.id] || 0;
 
+        // Pass 1: Find max produceable based on ETA (soh + drop incoming)
+        let maxProd = Infinity;
         bundle.bom_components.forEach((comp) => {
           const otherDispatched =
             (totalDispatchedInDrop[comp.component_sku] || 0) -
             dispQty * comp.required_qty;
-          const avail = (pool[comp.component_sku] ?? 0) - otherDispatched;
+          const etaAvail = (pool[comp.component_sku] ?? 0) - otherDispatched;
+          const compMax = Math.floor(Math.max(0, etaAvail) / comp.required_qty);
+          if (compMax < maxProd) {
+            maxProd = compMax;
+          }
+        });
+        if (maxProd === Infinity) maxProd = 0;
 
-          currentCompSOH[comp.component_sku] = avail;
-          currentCompETA[comp.component_sku] = avail;
+        // Pass 2: Calculate SOH (before receipts) vs ETA (after receipts) and identify limiting factor
+        const limitingComponents: string[] = [];
+        bundle.bom_components.forEach((comp) => {
+          const incoming = receipts[comp.component_sku]?.[drop.id] || 0;
+          const otherDispatched =
+            (totalDispatchedInDrop[comp.component_sku] || 0) -
+            dispQty * comp.required_qty;
+          const etaAvail = (pool[comp.component_sku] ?? 0) - otherDispatched;
+          const sohAvail = etaAvail - incoming;
 
-          maxProd = Math.min(
-            maxProd,
-            Math.floor(Math.max(0, avail) / comp.required_qty),
-          );
+          currentCompSOH[comp.component_sku] = sohAvail;
+          currentCompETA[comp.component_sku] = etaAvail;
+
+          const compMax = Math.floor(Math.max(0, etaAvail) / comp.required_qty);
+          if (compMax === maxProd) {
+            limitingComponents.push(comp.component_sku);
+          }
         });
 
         result[drop.id].bundles[s.sku] = {
           compSOH: currentCompSOH,
           compETA: currentCompETA,
-          maxProd: maxProd === Infinity ? 0 : maxProd,
+          maxProd: maxProd,
+          limitingComponents: limitingComponents,
         };
       });
 
@@ -408,16 +440,21 @@ const BeautySkuPlanner = () => {
     }
   };
 
-  const handleAddSku = async (sku: string) => {
+  const handleAddSku = async (sku: string, isIndividual: boolean = false) => {
     if (busy) return;
     setBusy(true);
     try {
       await PlannerService.addSkuToPlanner(sku);
       const updated = await PlannerService.getSavedSkus();
       setSavedSkus(updated);
-      setAddSkuOpen(false);
-      setSkuSearch("");
-      toast.success(`Bundle ${sku} added`);
+      if (isIndividual) {
+        setAddIndivSkuOpen(false);
+        setIndivSkuSearch("");
+      } else {
+        setAddSkuOpen(false);
+        setSkuSearch("");
+      }
+      toast.success(`${isIndividual ? "SKU" : "Bundle"} ${sku} added`);
     } catch {
       toast.error("Failed to add SKU");
     } finally {
@@ -439,68 +476,6 @@ const BeautySkuPlanner = () => {
     }
   };
 
-  const handleSaveAll = async () => {
-    if (busy) return;
-
-    // Check for any existing conflicts globally before saving
-    let hasConflicts = false;
-    sortedDrops.forEach((d) => {
-      savedSkus.forEach((s) => {
-        const b = bundleDetails[s.sku];
-        if (!b) return;
-        const max = calculatedData[d.id]?.bundles[s.sku]?.maxProd ?? 0;
-        const planned = dispatches[String(b.id)]?.[d.id] ?? 0;
-        if (planned > max) {
-          hasConflicts = true;
-        }
-      });
-    });
-
-    if (hasConflicts) {
-      toast.error("Please resolve over-planned dispatches before saving.");
-      return;
-    }
-
-    setIsSaving(true);
-    setBusy(true);
-    try {
-      const promises: Promise<any>[] = [];
-      Object.entries(receipts).forEach(([sku, dropMap]) => {
-        Object.entries(dropMap).forEach(([dropId, qty]) => {
-          if (qty > 0)
-            promises.push(
-              PlannerService.updatePlannerData({
-                type: "receipt",
-                component_sku: sku,
-                drop_id: Number(dropId),
-                quantity: qty,
-              }),
-            );
-        });
-      });
-      Object.entries(dispatches).forEach(([bundleId, dropMap]) => {
-        Object.entries(dropMap).forEach(([dropId, qty]) => {
-          if (qty > 0)
-            promises.push(
-              PlannerService.updatePlannerData({
-                type: "dispatch",
-                bundle_sku_id: Number(bundleId),
-                drop_id: Number(dropId),
-                quantity: qty,
-              }),
-            );
-        });
-      });
-      await Promise.all(promises);
-      toast.success("All data saved");
-    } catch {
-      toast.error("Save failed");
-    } finally {
-      setIsSaving(false);
-      setBusy(false);
-    }
-  };
-
   const availableBundles = useMemo(() => {
     const saved = new Set(savedSkus.map((s) => s.sku));
     return allBundles
@@ -514,6 +489,20 @@ const BeautySkuPlanner = () => {
         );
       });
   }, [allBundles, savedSkus, skuSearch]);
+
+  const availableIndividualSkus = useMemo(() => {
+    const saved = new Set(savedSkus.map((s) => s.sku));
+    return allIndividualSkus
+      .filter((b) => !saved.has(b.sku))
+      .filter((b) => {
+        if (!indivSkuSearch) return true;
+        const q = indivSkuSearch.toLowerCase();
+        return (
+          (b.sku || "").toLowerCase().includes(q) ||
+          (b.name || "").toLowerCase().includes(q)
+        );
+      });
+  }, [allIndividualSkus, savedSkus, indivSkuSearch]);
 
   const expiredDrops = useMemo(() => {
     return sortedDrops.filter(
@@ -570,77 +559,134 @@ const BeautySkuPlanner = () => {
             )}
           </div>
         </div>
-        <div className="flex gap-3 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap">
+          {!canEdit && (
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground bg-muted px-2.5 py-1 rounded-full border">
+              <Lock className="h-3 w-3" />
+              Read-only
+            </span>
+          )}
           {/* Add Drop */}
-          <Popover open={addDropOpen} onOpenChange={setAddDropOpen}>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-2" disabled={busy}>
-                <Calendar className="h-4 w-4" /> Add Drop
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0">
-              <CalendarComponent
-                mode="single"
-                onSelect={(d) => d && handleAddDrop(d)}
-              />
-            </PopoverContent>
-          </Popover>
+          {canEdit && (
+            <Popover open={addDropOpen} onOpenChange={setAddDropOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-2"
+                  disabled={busy}
+                >
+                  <Calendar className="h-4 w-4" /> Add Drop
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0">
+                <CalendarComponent
+                  mode="single"
+                  onSelect={(d) => d && handleAddDrop(d)}
+                />
+              </PopoverContent>
+            </Popover>
+          )}
           {/* Add Bundle */}
-          <Popover open={addSkuOpen} onOpenChange={setAddSkuOpen}>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-2" disabled={busy}>
-                <Plus className="h-4 w-4" /> Add Bundle
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-[350px] p-0" align="end">
-              <div className="p-3 border-b">
-                <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30">
-                  <Search className="h-4 w-4 text-muted-foreground" />
-                  <input
-                    className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                    placeholder="Search SKU or name..."
-                    value={skuSearch}
-                    onChange={(e) => setSkuSearch(e.target.value)}
-                  />
-                </div>
-              </div>
-              <ScrollArea className="max-h-[250px]">
-                {availableBundles.length === 0 ? (
-                  <div className="p-4 text-center text-sm text-muted-foreground">
-                    No bundles available
+          {canEdit && (
+            <Popover open={addSkuOpen} onOpenChange={setAddSkuOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-2"
+                  disabled={busy}
+                >
+                  <Plus className="h-4 w-4" /> Add Bundle
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-[350px] p-0" align="end">
+                <div className="p-3 border-b">
+                  <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30">
+                    <Search className="h-4 w-4 text-muted-foreground" />
+                    <input
+                      className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                      placeholder="Search SKU or name..."
+                      value={skuSearch}
+                      onChange={(e) => setSkuSearch(e.target.value)}
+                    />
                   </div>
-                ) : (
-                  availableBundles.map((b) => (
-                    <button
-                      key={b.id}
-                      className="w-full text-left px-4 py-2.5 hover:bg-muted/50 transition-colors border-b last:border-0"
-                      onClick={() => handleAddSku(b.sku)}
-                    >
-                      <span className="font-mono text-xs text-primary font-semibold">
-                        {b.sku}
-                      </span>
-                      <span className="block text-xs text-muted-foreground truncate">
-                        {b.name}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </ScrollArea>
-            </PopoverContent>
-          </Popover>
-          <Button
-            onClick={handleSaveAll}
-            disabled={isSaving || busy}
-            size="sm"
-            className="gap-2"
-          >
-            {isSaving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}{" "}
-            Save All
-          </Button>
+                </div>
+                <ScrollArea className="max-h-[250px]">
+                  {availableBundles.length === 0 ? (
+                    <div className="p-4 text-center text-sm text-muted-foreground">
+                      No bundles available
+                    </div>
+                  ) : (
+                    availableBundles.map((b) => (
+                      <button
+                        key={b.id}
+                        className="w-full text-left px-4 py-2.5 hover:bg-muted/50 transition-colors border-b last:border-0"
+                        onClick={() => handleAddSku(b.sku, false)}
+                      >
+                        <span className="font-mono text-xs text-primary font-semibold">
+                          {b.sku}
+                        </span>
+                        <span className="block text-xs text-muted-foreground truncate">
+                          {b.name}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </ScrollArea>
+              </PopoverContent>
+            </Popover>
+          )}
+          {/* Add SKU */}
+          {canEdit && (
+            <Popover open={addIndivSkuOpen} onOpenChange={setAddIndivSkuOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-2"
+                  disabled={busy}
+                >
+                  <Plus className="h-4 w-4" /> Add SKU
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-[350px] p-0" align="end">
+                <div className="p-3 border-b">
+                  <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30">
+                    <Search className="h-4 w-4 text-muted-foreground" />
+                    <input
+                      className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                      placeholder="Search SKU or name..."
+                      value={indivSkuSearch}
+                      onChange={(e) => setIndivSkuSearch(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <ScrollArea className="max-h-[250px]">
+                  {availableIndividualSkus.length === 0 ? (
+                    <div className="p-4 text-center text-sm text-muted-foreground">
+                      No SKUs available
+                    </div>
+                  ) : (
+                    availableIndividualSkus.map((b) => (
+                      <button
+                        key={b.id}
+                        className="w-full text-left px-4 py-2.5 hover:bg-muted/50 transition-colors border-b last:border-0"
+                        onClick={() => handleAddSku(b.sku, true)}
+                      >
+                        <span className="font-mono text-xs text-primary font-semibold">
+                          {b.sku}
+                        </span>
+                        <span className="block text-xs text-muted-foreground truncate">
+                          {b.name}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </ScrollArea>
+              </PopoverContent>
+            </Popover>
+          )}
         </div>
       </div>
 
@@ -651,17 +697,18 @@ const BeautySkuPlanner = () => {
           <span className="text-sm text-amber-800 dark:text-amber-300">
             {expiredDrops.length} drop(s) have passed dates.
           </span>
-          {expiredDrops.map((d) => (
-            <Button
-              key={d.id}
-              variant="outline"
-              size="sm"
-              className="text-xs border-amber-400 text-amber-700"
-              onClick={() => setDeleteDropTarget(d)}
-            >
-              Delete Drop {d.drop_number} ({d.expected_date})
-            </Button>
-          ))}
+          {canEdit &&
+            expiredDrops.map((d) => (
+              <Button
+                key={d.id}
+                variant="outline"
+                size="sm"
+                className="text-xs border-amber-400 text-amber-700"
+                onClick={() => setDeleteDropTarget(d)}
+              >
+                Delete Drop {d.drop_number} ({d.expected_date})
+              </Button>
+            ))}
         </div>
       )}
 
@@ -689,15 +736,17 @@ const BeautySkuPlanner = () => {
                     <span className="font-bold text-base">
                       Drop {drop.drop_number}
                     </span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-destructive/60 hover:text-destructive"
-                      onClick={() => setDeleteDropTarget(drop)}
-                      disabled={busy}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
+                    {canEdit && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-destructive/60 hover:text-destructive"
+                        onClick={() => setDeleteDropTarget(drop)}
+                        disabled={busy}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    )}
                   </div>
                   {/* Receive Date */}
                   <div className="flex items-center gap-2 mb-1">
@@ -710,7 +759,7 @@ const BeautySkuPlanner = () => {
                           variant="ghost"
                           size="sm"
                           className="h-6 text-xs gap-1 px-1.5"
-                          disabled={busy}
+                          disabled={busy || !canEdit}
                         >
                           <Calendar className="h-3 w-3" />
                           {drop.expected_date
@@ -742,7 +791,7 @@ const BeautySkuPlanner = () => {
                           variant="ghost"
                           size="sm"
                           className="h-6 text-xs gap-1 px-1.5"
-                          disabled={busy}
+                          disabled={busy || !canEdit}
                         >
                           <Calendar className="h-3 w-3" />
                           {drop.dispatch_date
@@ -829,7 +878,7 @@ const BeautySkuPlanner = () => {
                         type="number"
                         className="h-8 text-center w-[90px] mx-auto"
                         value={receipts[comp.component_sku]?.[drop.id] || ""}
-                        disabled={busy}
+                        disabled={busy || !canEdit}
                         onChange={(e) => {
                           const qty = parseInt(e.target.value) || 0;
                           setReceipts((prev) => ({
@@ -843,6 +892,11 @@ const BeautySkuPlanner = () => {
                         onBlur={() =>
                           handleSaveReceipt(comp.component_sku, drop.id)
                         }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                          }
+                        }}
                       />
                     </TableCell>
                   ))}
@@ -900,24 +954,33 @@ const BeautySkuPlanner = () => {
                     </div>
                   </HoverCardContent>
                 </HoverCard>
-                <div>
-                  <span className="font-bold text-primary text-base mr-3">
-                    {s.sku}
-                  </span>
-                  <span className="text-sm font-medium text-foreground">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-primary text-base">{s.sku}</span>
+                  {bundle.is_bundle ? (
+                    <span className="text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
+                      Bundle
+                    </span>
+                  ) : (
+                    <span className="text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                      SKU
+                    </span>
+                  )}
+                  <span className="text-sm font-medium text-foreground ml-1">
                     {s.name}
                   </span>
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                onClick={() => handleRemoveSku(s.id, s.sku)}
-                disabled={busy}
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
+              {canEdit && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                  onClick={() => handleRemoveSku(s.id, s.sku)}
+                  disabled={busy}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              )}
             </div>
 
             <Table>
@@ -953,9 +1016,16 @@ const BeautySkuPlanner = () => {
                           ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
                           : "—"}
                       </div>
-                      <div className="grid grid-cols-2 divide-x divide-muted border-t text-[11px] font-semibold bg-muted/40">
-                        <div className="py-1">SOH</div>
-                        <div className="py-1">QTY</div>
+                      <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
+                        <div className="py-1 text-slate-400 dark:text-slate-500">
+                          SOH
+                        </div>
+                        <div
+                          className="py-1 text-primary"
+                          title="Quantity (SOH + Drop Receipt)"
+                        >
+                          QTY (SOH+Drop)
+                        </div>
                       </div>
                     </TableHead>
                   ))}
@@ -963,48 +1033,66 @@ const BeautySkuPlanner = () => {
               </TableHeader>
               <TableBody>
                 {/* Component rows */}
-                {bundle.bom_components.map((comp) => (
-                  <TableRow key={comp.component_sku} className="hover:bg-muted/10">
-                    <TableCell className="sticky left-0 bg-card z-10">
-                      <SkuHoverImage
-                        sku={comp.component_sku}
-                        imageUrl={comp.image_url}
-                      />
-                    </TableCell>
-                    <TableCell className="text-sm">{comp.component_name}</TableCell>
-                    <TableCell className="text-center font-bold text-primary">
-                      {comp.required_qty}
-                    </TableCell>
-                    <TableCell className="text-center text-muted-foreground">
-                      {comp.available_qty}
-                    </TableCell>
-                    {sortedDrops.map((drop) => {
-                      const dd = calculatedData[drop.id]?.bundles[s.sku];
-                      const soh = dd?.compSOH[comp.component_sku] ?? 0;
-                      const eta = dd?.compETA[comp.component_sku] ?? 0;
-                      return (
-                        <React.Fragment key={drop.id}>
-                          <TableCell
-                            className={cn(
-                              "text-center border-l-2 border-muted text-sm",
-                              soh < 0 && "text-destructive font-bold",
-                            )}
-                          >
-                            {soh}
-                          </TableCell>
-                          <TableCell
-                            className={cn(
-                              "text-center text-sm",
-                              eta < 0 && "text-destructive font-bold",
-                            )}
-                          >
-                            {eta}
-                          </TableCell>
-                        </React.Fragment>
-                      );
-                    })}
-                  </TableRow>
-                ))}
+                {bundle.bom_components.map((comp) => {
+                  return (
+                    <TableRow
+                      key={comp.component_sku}
+                      className="hover:bg-muted/10"
+                    >
+                      <TableCell className="sticky left-0 bg-card z-10">
+                        <div className="flex items-center gap-1.5">
+                          <SkuHoverImage
+                            sku={comp.component_sku}
+                            imageUrl={comp.image_url}
+                          />
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {comp.component_name}
+                      </TableCell>
+                      <TableCell className="text-center font-bold text-primary">
+                        {comp.required_qty}
+                      </TableCell>
+                      <TableCell className="text-center text-muted-foreground">
+                        {comp.available_qty}
+                      </TableCell>
+                      {sortedDrops.map((drop) => {
+                        const dd = calculatedData[drop.id]?.bundles[s.sku];
+                        const soh = dd?.compSOH[comp.component_sku] ?? 0;
+                        const eta = dd?.compETA[comp.component_sku] ?? 0;
+                        const isLimiting = dd?.limitingComponents?.includes(
+                          comp.component_sku,
+                        );
+                        return (
+                          <React.Fragment key={drop.id}>
+                            <TableCell
+                              className={cn(
+                                "text-center border-l-2 border-muted text-sm",
+                                soh < 0
+                                  ? "text-destructive font-bold"
+                                  : "text-slate-400 dark:text-slate-500",
+                                isLimiting && "bg-amber-500/10 dark:bg-amber-500/5",
+                              )}
+                            >
+                              {soh}
+                            </TableCell>
+                            <TableCell
+                              className={cn(
+                                "text-center text-sm",
+                                eta < 0 ? "text-destructive font-bold" : "",
+                                isLimiting
+                                  ? "bg-amber-500/20 dark:bg-amber-500/10 font-bold text-amber-700 dark:text-amber-400"
+                                  : "text-foreground",
+                              )}
+                            >
+                              {eta}
+                            </TableCell>
+                          </React.Fragment>
+                        );
+                      })}
+                    </TableRow>
+                  );
+                })}
 
                 {/* Max Produceable row */}
                 <TableRow className="bg-amber-50/60 dark:bg-amber-950/20 border-t-2">
@@ -1053,7 +1141,7 @@ const BeautySkuPlanner = () => {
                           className="h-9 text-center font-bold text-primary bg-white mx-auto w-[100px]"
                           value={dispatches[String(bundle.id)]?.[drop.id] || ""}
                           placeholder={`max ${maxP}`}
-                          disabled={busy}
+                          disabled={busy || !canEdit}
                           onFocus={() => {
                             originalQtyRef.current =
                               dispatches[String(bundle.id)]?.[drop.id] || 0;
@@ -1124,6 +1212,11 @@ const BeautySkuPlanner = () => {
                               handleSaveDispatch(bundle.id, drop.id);
                             }
                           }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.currentTarget.blur();
+                            }
+                          }}
                         />
                       </TableCell>
                     );
@@ -1185,9 +1278,11 @@ const BeautySkuPlanner = () => {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel Change</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => {
+              onClick={async () => {
                 if (!pendingConflict) return;
                 isAcceptedRef.current = true;
+
+                // Adjust dispatches in client state
                 setDispatches((prev) => {
                   const next = { ...prev };
                   pendingConflict.conflicts.forEach((c) => {
@@ -1199,11 +1294,41 @@ const BeautySkuPlanner = () => {
                   });
                   return next;
                 });
-                // Optimistically save the trigger dispatch; conflicted ones can be saved via Save All
-                handleSaveDispatch(
-                  pendingConflict.triggerBundleId,
-                  pendingConflict.triggerDropId,
-                );
+
+                // Auto-save edited item + all adjusted conflicts in database
+                setBusy(true);
+                try {
+                  const promises = [
+                    PlannerService.updatePlannerData({
+                      type: "dispatch",
+                      bundle_sku_id: pendingConflict.triggerBundleId,
+                      drop_id: pendingConflict.triggerDropId,
+                      quantity:
+                        dispatches[String(pendingConflict.triggerBundleId)]?.[
+                          pendingConflict.triggerDropId
+                        ] || 0,
+                    }),
+                  ];
+
+                  pendingConflict.conflicts.forEach((c) => {
+                    promises.push(
+                      PlannerService.updatePlannerData({
+                        type: "dispatch",
+                        bundle_sku_id: c.bundleId,
+                        drop_id: c.dropId,
+                        quantity: c.newMax,
+                      }),
+                    );
+                  });
+
+                  await Promise.all(promises);
+                  toast.success("Dispatches updated and saved successfully");
+                } catch (err) {
+                  console.error("Failed to auto-save adjusted dispatches:", err);
+                  toast.error("Failed to auto-save adjusted dispatches");
+                } finally {
+                  setBusy(false);
+                }
               }}
             >
               Yes, Auto-Adjust

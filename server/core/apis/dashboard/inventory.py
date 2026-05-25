@@ -17,6 +17,7 @@ from core.models.product.product import (
     ProductStatusEnum,
 )
 from core.models.product.bombing import ProductBombing, ProductBOM
+from core.models.product.BOMMaterial import BOMMaterial
 from core.models.product.tag import Tag
 from core.models.product.category.category import productCategory
 from core.models.product.category.sub_category import productSubCategory
@@ -32,6 +33,49 @@ import datetime
 from core.models.sales.sales_data import ProductMTDSales
 
 inventory_dashboard_bp = Blueprint("inventory_dashboard_bp", __name__)
+
+
+def get_direct_components(
+    parent_id, product_by_id, product_by_sku, new_bom_map, product_bom_map, old_bom_map
+):
+    # 1. Check BOMMaterial (new)
+    if parent_id in new_bom_map and len(new_bom_map[parent_id]) > 0:
+        return [
+            {
+                "component_id": bm.component_id,
+                "qty_per_unit": bm.qty_per_unit,
+                "level": bm.level or 1,
+            }
+            for bm in new_bom_map[parent_id]
+        ]
+
+    # 2. Check ProductBOM (tally/intermediate)
+    if parent_id in product_bom_map and len(product_bom_map[parent_id]) > 0:
+        return [
+            {
+                "component_id": pbom.component_id,
+                "qty_per_unit": pbom.qty_per_unit,
+                "level": pbom.level or 1,
+            }
+            for pbom in product_bom_map[parent_id]
+        ]
+
+    # 3. Check ProductBombing (old)
+    if parent_id in old_bom_map and len(old_bom_map[parent_id]) > 0:
+        components = []
+        for pb in old_bom_map[parent_id]:
+            comp_prod = product_by_sku.get(pb.sku)
+            if comp_prod:
+                components.append(
+                    {
+                        "component_id": comp_prod.id,
+                        "qty_per_unit": pb.quantity,
+                        "level": 1,
+                    }
+                )
+        return components
+
+    return []
 
 
 # --- REFACTORED HELPER FUNCTION (FROM YOUR 'AFTER' CODE) ---
@@ -1108,98 +1152,124 @@ def get_bundle_inventory(user_id, user_role):
     """
 
     # 1. Base Query: Find ALL Active/Non-Inactive Bundle Products
-
-    # We only filter by is_bundle=True and active/null status
-    base_bundle_query = Product.query.filter(
-        Product.is_bundle == True,
-        or_(
-            Product.status != "inactive",
-            Product.status == None,
-        ),
-    )
-
-    # Extract IDs for use in subsequent queries
-    bundle_ids_subquery = base_bundle_query.with_entities(Product.id).subquery()
-
-    # Alias for the BOM components (Product table again)
-    Component = aliased(Product)
-
-    # 2. Component Data CTE (Calculates Limiting Count)
-
-    component_data_cte = (
-        db.session.query(
-            ProductBombing.product_id,  # The ID of the main bundle
-            ProductBombing.sku.label("component_sku"),
-            ProductBombing.quantity.label("required_qty"),
-            Component.name.label("component_name"),
-            Component.available_stock.label("available_qty"),
-            Component.image_url.label("component_image_url"),
-            # Calculate how many bundles this component *limits* us to.
-            func.floor(
-                cast(Component.available_stock, Float)
-                / func.nullif(cast(ProductBombing.quantity, Float), 0)
-            ).label("limiting_count"),
-        )
-        # Join to Product (Component) to get its available_stock and name
-        .join(Component, ProductBombing.sku == Component.sku)
-        # Filter to only include components of the bundles we care about
-        .filter(ProductBombing.product_id.in_(bundle_ids_subquery)).cte(
-            "component_data_cte"
-        )
-    )
-
-    # 3. Final Query: Aggregate and find MIN limiting count
-
-    final_query = (
-        db.session.query(
-            Product.id,
-            Product.sku,
-            Product.name,
-            Product.image_url,
-            Product.available_stock,
-            # Find the minimum of the calculated limiting counts
-            func.min(component_data_cte.c.limiting_count).label(
-                "calculated_available_qty"
+    base_bundle_query = (
+        Product.query.filter(
+            Product.is_bundle == True,
+            or_(
+                Product.status != "inactive",
+                Product.status == None,
             ),
-            # Aggregate all component data into a JSON array for the expanded view
-            func.jsonb_agg(
-                func.jsonb_build_object(
-                    "component_sku",
-                    component_data_cte.c.component_sku,
-                    "component_name",
-                    component_data_cte.c.component_name,
-                    "required_qty",
-                    component_data_cte.c.required_qty,
-                    "available_qty",
-                    component_data_cte.c.available_qty,
-                    "image_url",
-                    component_data_cte.c.component_image_url,
-                )
-            ).label("bom_components"),
         )
-        .filter(Product.id.in_(bundle_ids_subquery))
-        .outerjoin(component_data_cte, Product.id == component_data_cte.c.product_id)
-        .group_by(
-            Product.id,
-            Product.sku,
-            Product.name,
-            Product.image_url,
-            Product.available_stock,
-        )
-        .order_by(Product.name)  # Order by name for consistency
+        .order_by(Product.name)
         .all()
     )
 
-    # 4. Format the final response (as per TypeScript interface)
+    # Pre-fetch maps for components resolution
+    new_bom_map = {}
+    for bm in BOMMaterial.query.all():
+        new_bom_map.setdefault(bm.parent_id, []).append(bm)
+
+    product_bom_map = {}
+    for pbom in ProductBOM.query.all():
+        product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+
+    old_bom_map = {}
+    for pb in ProductBombing.query.all():
+        old_bom_map.setdefault(pb.product_id, []).append(pb)
+
+    all_products = Product.query.all()
+    product_by_id = {p.id: p for p in all_products}
+    product_by_sku = {p.sku: p for p in all_products}
 
     response_data = []
-    for row in final_query:
-        # If calculated_available_qty is None (no BOM or no components found), default to 0
-        calculated_qty = (
-            int(row.calculated_available_qty)
-            if row.calculated_available_qty is not None
-            else 0
+    for b in base_bundle_query:
+        direct = get_direct_components(
+            b.id,
+            product_by_id,
+            product_by_sku,
+            new_bom_map,
+            product_bom_map,
+            old_bom_map,
         )
+
+        bom_components = []
+        calculated_qty = 99999999
+        for comp in direct:
+            comp_prod = product_by_id.get(comp["component_id"])
+            if comp_prod:
+                avail = comp_prod.available_stock or 0
+                req = comp["qty_per_unit"]
+                bom_components.append(
+                    {
+                        "component_sku": comp_prod.sku,
+                        "component_name": comp_prod.name,
+                        "required_qty": req,
+                        "available_qty": avail,
+                        "image_url": comp_prod.image_url,
+                    }
+                )
+                if req > 0:
+                    limiting = int(avail // req)
+                    if limiting < calculated_qty:
+                        calculated_qty = limiting
+
+        if calculated_qty == 99999999:
+            calculated_qty = 0
+
+        response_data.append(
+            {
+                "id": b.id,
+                "sku": b.sku,
+                "name": b.name,
+                "image_url": b.image_url,
+                "available_qty": b.available_stock or 0,
+                "calculated_available_qty": calculated_qty,
+                "bom_components": bom_components,
+                "is_bundle": True,
+            }
+        )
+
+    return APIResponse.respond(response_data, 200)
+
+
+@inventory_dashboard_bp.route("/inventory/individual-skus", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+@cache.cached(timeout=900, query_string=True)
+def get_individual_skus(user_id, user_role):
+    """
+    Fetches ALL individual (non-bundle) finished goods that are active and not discontinued,
+    formatted as virtual bundles where each SKU is its own sole component.
+    """
+    query = Product.query.filter(
+        Product.is_bundle == False,
+        Product.type == TypeEnum.finished_goods,
+        and_(
+            Product.status != ProductStatusEnum.discontinued,
+            or_(
+                Product.status != ProductStatusEnum.discontinued,
+                Product.status.is_(None),
+            ),
+        ),
+    )
+
+    individual_products = query.order_by(Product.name).all()
+
+    response_data = []
+    for row in individual_products:
+        # Since it has no BOM, its calculated available qty is simply its own available stock
+        available_qty = row.available_stock or 0
+
+        # We return a virtual BOM containing itself as the sole component
+        bom_components = [
+            {
+                "component_sku": row.sku,
+                "component_name": row.name,
+                "required_qty": 1.0,
+                "available_qty": available_qty,
+                "image_url": row.image_url,
+            }
+        ]
 
         response_data.append(
             {
@@ -1207,9 +1277,10 @@ def get_bundle_inventory(user_id, user_role):
                 "sku": row.sku,
                 "name": row.name,
                 "image_url": row.image_url,
-                "available_qty": row.available_stock or 0,
-                "calculated_available_qty": calculated_qty,
-                "bom_components": row.bom_components or [],
+                "available_qty": available_qty,
+                "calculated_available_qty": available_qty,
+                "bom_components": bom_components,
+                "is_bundle": False,
             }
         )
 
@@ -1427,21 +1498,28 @@ def get_normalized_mtd_demand():
 def resolve_bundle_demand(mtd_map):
     resolved = {}
 
-    products = (
-        Product.query.filter(Product.sku.in_(mtd_map.keys()))
-        .with_entities(Product.id, Product.sku, Product.is_bundle)
-        .all()
-    )
+    products = Product.query.filter(Product.sku.in_(mtd_map.keys())).all()
 
     bundle_ids = [p.id for p in products if p.is_bundle]
 
-    bom_rows = ProductBombing.query.filter(
-        ProductBombing.product_id.in_(bundle_ids)
-    ).all()
+    # Pre-fetch maps for fallback resolving
+    new_bom_map = {}
+    for bm in BOMMaterial.query.filter(BOMMaterial.parent_id.in_(bundle_ids)).all():
+        new_bom_map.setdefault(bm.parent_id, []).append(bm)
 
-    bom_map = {}
-    for b in bom_rows:
-        bom_map.setdefault(b.product_id, []).append(b)
+    product_bom_map = {}
+    for pbom in ProductBOM.query.filter(ProductBOM.parent_id.in_(bundle_ids)).all():
+        product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+
+    old_bom_map = {}
+    for pb in ProductBombing.query.filter(
+        ProductBombing.product_id.in_(bundle_ids)
+    ).all():
+        old_bom_map.setdefault(pb.product_id, []).append(pb)
+
+    all_products = Product.query.all()
+    product_by_id = {p.id: p for p in all_products}
+    product_by_sku = {p.sku: p for p in all_products}
 
     prod_lookup = {p.sku: p for p in products}
 
@@ -1451,10 +1529,24 @@ def resolve_bundle_demand(mtd_map):
             continue
 
         if prod.is_bundle:
-            for c in bom_map.get(prod.id, []):
-                resolved.setdefault(c.sku, {"target": 0, "sales": 0})
-                resolved[c.sku]["target"] += data["target"] * c.quantity
-                resolved[c.sku]["sales"] += data["sales"] * c.quantity
+            direct = get_direct_components(
+                prod.id,
+                product_by_id,
+                product_by_sku,
+                new_bom_map,
+                product_bom_map,
+                old_bom_map,
+            )
+            for c in direct:
+                comp_prod = product_by_id.get(c["component_id"])
+                if comp_prod:
+                    resolved.setdefault(comp_prod.sku, {"target": 0, "sales": 0})
+                    resolved[comp_prod.sku]["target"] += (
+                        data["target"] * c["qty_per_unit"]
+                    )
+                    resolved[comp_prod.sku]["sales"] += (
+                        data["sales"] * c["qty_per_unit"]
+                    )
         else:
             resolved.setdefault(sku, {"target": 0, "sales": 0})
             resolved[sku]["target"] += data["target"]
@@ -1478,7 +1570,17 @@ def get_sku_master(sku_demand_map):
         .correlate(Product)
     )
 
-    has_bom_sq = exists().where(ProductBOM.parent_id == Product.id).correlate(Product)
+    has_bom_sq = (
+        exists()
+        .where(
+            or_(
+                ProductBOM.parent_id == Product.id,
+                BOMMaterial.parent_id == Product.id,
+                ProductBombing.product_id == Product.id,
+            )
+        )
+        .correlate(Product)
+    )
 
     rows = (
         db.session.query(
@@ -1536,7 +1638,123 @@ def sku_planning_view(user_id, user_role):
     return APIResponse.respond({"data": results, "warnings": warnings}, 200)
 
 
-from sqlalchemy.orm import aliased
+def resolve_raw_materials_requirements(
+    production_plan,
+    product_by_id,
+    product_by_sku,
+    new_bom_map,
+    product_bom_map,
+    old_bom_map,
+):
+    raw_requirements = {}
+    queue = [(p_id, needed_qty, 1) for p_id, needed_qty in production_plan]
+
+    while queue:
+        p_id, needed_qty, depth = queue.pop(0)
+        if needed_qty <= 0 or depth > 10:
+            continue
+
+        direct = get_direct_components(
+            p_id,
+            product_by_id,
+            product_by_sku,
+            new_bom_map,
+            product_bom_map,
+            old_bom_map,
+        )
+
+        for c in direct:
+            comp_id = c["component_id"]
+            comp_qty = needed_qty * c["qty_per_unit"]
+            comp_prod = product_by_id.get(comp_id)
+            if not comp_prod:
+                continue
+
+            if comp_prod.type and comp_prod.type.value == "Raw Material":
+                raw_requirements[comp_id] = (
+                    raw_requirements.get(comp_id, 0.0) + comp_qty
+                )
+            else:
+                available_wip = comp_prod.available_stock or 0
+                wip_needed = max(0.0, comp_qty - available_wip)
+                if wip_needed > 0:
+                    queue.append((comp_id, wip_needed, depth + 1))
+
+    return raw_requirements
+
+
+def build_bom_tree_list(
+    parent_id,
+    net_req,
+    depth,
+    path,
+    product_by_id,
+    product_by_sku,
+    new_bom_map,
+    product_bom_map,
+    old_bom_map,
+    results_list,
+    visited=None,
+):
+    if visited is None:
+        visited = set()
+
+    if parent_id in visited or depth > 10:
+        return
+    visited.add(parent_id)
+
+    direct = get_direct_components(
+        parent_id,
+        product_by_id,
+        product_by_sku,
+        new_bom_map,
+        product_bom_map,
+        old_bom_map,
+    )
+
+    for c in direct:
+        comp_id = c["component_id"]
+        qty_per_unit = c["qty_per_unit"]
+        comp_qty = net_req * qty_per_unit
+        comp_prod = product_by_id.get(comp_id)
+        if not comp_prod:
+            continue
+
+        stock = float(comp_prod.available_stock or 0.0)
+        gap = max(0.0, comp_qty - stock)
+
+        current_path = f"{path}.{comp_id}" if path else str(comp_id)
+
+        results_list.append(
+            {
+                "sku": comp_prod.sku,
+                "name": comp_prod.name,
+                "image_url": comp_prod.image_url,
+                "level": f"L-{depth}",
+                "uom": comp_prod.unit_of_measure,
+                "qty_per_unit": qty_per_unit,
+                "total_required": round(comp_qty, 2),
+                "available_stock": stock,
+                "net_required": round(gap, 2),
+                "path": current_path,
+            }
+        )
+
+        wip_needed = max(0.0, comp_qty - stock)
+        if comp_prod.type and comp_prod.type.value != "Raw Material" and wip_needed > 0:
+            build_bom_tree_list(
+                comp_id,
+                wip_needed,
+                depth + 1,
+                current_path,
+                product_by_id,
+                product_by_sku,
+                new_bom_map,
+                product_bom_map,
+                old_bom_map,
+                results_list,
+                visited.copy(),
+            )
 
 
 @inventory_dashboard_bp.route("/production/raw-materials", methods=["GET"])
@@ -1564,171 +1782,96 @@ def raw_material_view(user_id, user_role):
     if not production_plan:
         return APIResponse.respond([], 200)
 
-    from sqlalchemy import values, column, Integer, Float
+    # Pre-fetch maps for components resolution
+    new_bom_map = {}
+    for bm in BOMMaterial.query.all():
+        new_bom_map.setdefault(bm.parent_id, []).append(bm)
 
-    p_data = (
-        values(column("p_id", Integer), column("p_net", Float))
-        .data(production_plan)
-        .alias("p_data")
+    product_bom_map = {}
+    for pbom in ProductBOM.query.all():
+        product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+
+    old_bom_map = {}
+    for pb in ProductBombing.query.all():
+        old_bom_map.setdefault(pb.product_id, []).append(pb)
+
+    all_products = Product.query.all()
+    product_by_id = {p.id: p for p in all_products}
+    product_by_sku = {p.sku: p for p in all_products}
+
+    raw_reqs = resolve_raw_materials_requirements(
+        production_plan,
+        product_by_id,
+        product_by_sku,
+        new_bom_map,
+        product_bom_map,
+        old_bom_map,
     )
 
-    # --- WIP-AWARE RECURSIVE CTE ---
-    # Anchor: Level 1 components
-    bom_tree = (
-        db.session.query(
-            ProductBOM.component_id.label("component_id"),
-            (ProductBOM.qty_per_unit * p_data.c.p_net).label("needed_qty"),
-        )
-        .join(p_data, p_data.c.p_id == ProductBOM.parent_id)
-        .cte("bom_tree", recursive=True)
-    )
+    results = []
+    for comp_id, total_req in raw_reqs.items():
+        comp_prod = product_by_id.get(comp_id)
+        if comp_prod:
+            results.append(
+                {
+                    "sku": comp_prod.sku,
+                    "name": comp_prod.name,
+                    "image_url": comp_prod.image_url,
+                    "uom": comp_prod.unit_of_measure,
+                    "total_required": round(total_req, 2),
+                    "available_stock": comp_prod.available_stock or 0,
+                    "net_required": max(
+                        0.0, round(total_req - (comp_prod.available_stock or 0), 2)
+                    ),
+                }
+            )
 
-    # Recursive part: Subtract stock of the parent before exploding to children
-    ParentProd = aliased(Product)
-    bom_tree = bom_tree.union_all(
-        db.session.query(
-            ProductBOM.component_id,
-            # (Required for parent - Parent's stock) * qty_per_unit
-            (
-                func.greatest(
-                    0,
-                    bom_tree.c.needed_qty
-                    - func.coalesce(ParentProd.available_stock, 0),
-                )
-                * ProductBOM.qty_per_unit
-            ).label("needed_qty"),
-        )
-        .join(bom_tree, ProductBOM.parent_id == bom_tree.c.component_id)
-        .join(ParentProd, ParentProd.id == ProductBOM.parent_id)
-    )
-
-    # Aggregate ONLY raw materials
-    results = (
-        db.session.query(
-            Product.sku,
-            Product.name,
-            Product.image_url,
-            Product.unit_of_measure,
-            Product.available_stock,
-            func.sum(bom_tree.c.needed_qty).label("total_required"),
-        )
-        .join(bom_tree, Product.id == bom_tree.c.component_id)
-        .filter(Product.type == "raw_material")
-        .group_by(Product.id)
-        .all()
-    )
-
-    return APIResponse.respond(
-        [
-            {
-                "sku": r.sku,
-                "name": r.name,
-                "image_url": r.image_url,
-                "uom": r.unit_of_measure,
-                "total_required": round(r.total_required, 2),
-                "available_stock": r.available_stock or 0,
-                "net_required": max(
-                    0, round(r.total_required - (r.available_stock or 0), 2)
-                ),
-            }
-            for r in results
-        ],
-        200,
-    )
+    return APIResponse.respond(results, 200)
 
 
 @inventory_dashboard_bp.route("/production/bom-tree/<string:sku>", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
 def get_bom_tree(user_id, user_role, sku):
-    from sqlalchemy import literal
-
     parent_prod = Product.query.filter_by(sku=sku).first()
     if not parent_prod:
         return APIResponse.respond([], 200)
 
-    # Pre-calculated Net Required from Frontend
     net_required_input = request.args.get("net_required", type=float) or 0.0
 
-    ParentProd = aliased(Product)
+    # Pre-fetch maps for components resolution
+    new_bom_map = {}
+    for bm in BOMMaterial.query.all():
+        new_bom_map.setdefault(bm.parent_id, []).append(bm)
 
-    # ---------- WIP-AWARE Recursive BOM CTE ----------
-    # Anchor: direct children of the Finished Good
-    bom_cte = (
-        db.session.query(
-            ProductBOM.component_id.label("component_id"),
-            ProductBOM.qty_per_unit.label("qty_per_unit"),
-            ProductBOM.parent_id.label("parent_id"),
-            literal(1).label("depth"),
-            # renamed to cumulative_qty to match your final query expectations
-            (net_required_input * ProductBOM.qty_per_unit).label("cumulative_qty"),
-            cast(ProductBOM.component_id, db.String).label("path"),
-        )
-        .filter(ProductBOM.parent_id == parent_prod.id)
-        .cte(name="bom_tree", recursive=True)
+    product_bom_map = {}
+    for pbom in ProductBOM.query.all():
+        product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+
+    old_bom_map = {}
+    for pb in ProductBombing.query.all():
+        old_bom_map.setdefault(pb.product_id, []).append(pb)
+
+    all_products = Product.query.all()
+    product_by_id = {p.id: p for p in all_products}
+    product_by_sku = {p.sku: p for p in all_products}
+
+    results_list = []
+    build_bom_tree_list(
+        parent_prod.id,
+        net_required_input,
+        1,
+        "",
+        product_by_id,
+        product_by_sku,
+        new_bom_map,
+        product_bom_map,
+        old_bom_map,
+        results_list,
     )
 
-    # Recursive children: Subtract parent's stock before exploding
-    bom_cte = bom_cte.union_all(
-        db.session.query(
-            ProductBOM.component_id,
-            ProductBOM.qty_per_unit,
-            ProductBOM.parent_id,
-            (bom_cte.c.depth + 1).label("depth"),
-            # (Requirement for parent - what we already have in stock) * qty_per_unit
-            (
-                func.greatest(
-                    0,
-                    bom_cte.c.cumulative_qty
-                    - func.coalesce(ParentProd.available_stock, 0),
-                )
-                * ProductBOM.qty_per_unit
-            ).label("cumulative_qty"),
-            (bom_cte.c.path + "." + cast(ProductBOM.component_id, db.String)).label(
-                "path"
-            ),
-        )
-        .join(bom_cte, ProductBOM.parent_id == bom_cte.c.component_id)
-        .join(ParentProd, ParentProd.id == ProductBOM.parent_id)
-        .filter(bom_cte.c.depth < 10)
-    )
+    results_list.sort(key=lambda x: x["path"])
+    for item in results_list:
+        item.pop("path", None)
 
-    # Final Select
-    rows = (
-        db.session.query(
-            Product.sku,
-            Product.name,
-            Product.image_url,
-            Product.unit_of_measure.label("uom"),
-            Product.available_stock,
-            bom_cte.c.qty_per_unit,
-            bom_cte.c.cumulative_qty,
-            bom_cte.c.depth,
-        )
-        .join(Product, Product.id == bom_cte.c.component_id)
-        .order_by(bom_cte.c.path)
-        .all()
-    )
-
-    results = []
-    for r in rows:
-        # total_req is now the pre-calculated cumulative_qty from the CTE
-        total_req = float(r.cumulative_qty or 0)
-        stock = float(r.available_stock or 0)
-        gap = max(0, total_req - stock)
-
-        results.append(
-            {
-                "sku": r.sku,
-                "name": r.name,
-                "image_url": r.image_url,
-                "level": f"L-{r.depth}",
-                "uom": r.uom,
-                "qty_per_unit": r.qty_per_unit,
-                "total_required": round(total_req, 2),
-                "available_stock": stock,
-                "net_required": round(gap, 2),  # This is the "SHORT" value in your UI
-            }
-        )
-
-    return APIResponse.respond(results, 200)
+    return APIResponse.respond(results_list, 200)

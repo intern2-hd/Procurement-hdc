@@ -631,12 +631,6 @@ const ProcurementDecisionDashboard = () => {
                     {gate_entry_metrics?.inward_sla?.within_count || 0} met
                   </span>
                 </div>
-                <div className="flex justify-between font-bold text-slate-500">
-                  <span>BOOKING (PB):</span>
-                  <span className="text-emerald-600">
-                    {gate_entry_metrics?.booking_sla?.within_count || 0} met
-                  </span>
-                </div>
               </div>
             </CardContent>
           </Card>
@@ -681,12 +675,6 @@ const ProcurementDecisionDashboard = () => {
                     {gate_entry_metrics?.inward_sla?.crossed_count || 0} crossed
                   </span>
                 </div>
-                <div className="flex justify-between font-bold text-slate-500">
-                  <span>BOOKING (PB):</span>
-                  <span className="text-rose-600">
-                    {gate_entry_metrics?.booking_sla?.crossed_count || 0} crossed
-                  </span>
-                </div>
               </div>
             </CardContent>
           </Card>
@@ -725,12 +713,6 @@ const ProcurementDecisionDashboard = () => {
                   <span>INWARD AVG:</span>
                   <span className="text-slate-800 dark:text-slate-200">
                     {gate_entry_metrics?.inward_sla?.avg_time || "N/A"}
-                  </span>
-                </div>
-                <div className="flex justify-between font-bold text-slate-500">
-                  <span>BOOKING AVG:</span>
-                  <span className="text-slate-800 dark:text-slate-200">
-                    {gate_entry_metrics?.booking_sla?.avg_time || "N/A"}
                   </span>
                 </div>
                 {gate_entry_metrics?.vendor_invoice_delay?.count > 0 && (
