@@ -19,7 +19,6 @@ from core.models.product.product import (
     TypeEnum,
     ProductProcurementType,
 )
-from core.models.product.bombing import ProductBombing
 from core.models.product.tag import Tag
 from flask import Blueprint, request, url_for
 
@@ -339,17 +338,11 @@ def edit(user_id, user_role):
 
         is_bundle_intended = column_data.get("is_bundle", product.is_bundle)
         if is_bundle_intended:
-            # We assume ProductBombing.has_components is available for efficiency
-            has_old_bom = ProductBombing.has_components(product.id)
-
             has_new_bom = (
-            BOMMaterial.query
-           .filter_by(parent_id=product.id)
-           .first()
-            is not None
+                BOMMaterial.query.filter_by(parent_id=product.id).first() is not None
             )
 
-            if not  has_old_bom and not has_new_bom:
+            if not has_new_bom:
                 db.session.rollback()
                 return APIResponse.respond(
                     {
@@ -359,23 +352,10 @@ def edit(user_id, user_role):
                 )
 
             # Check 2: Finished Goods Type (All components must be Finished Goods)
-            component_skus = []
-
             bom_materials = BOMMaterial.query.filter_by(parent_id=product.id).all()
-
-            if bom_materials:
-                component_skus = [
-                    row.component.sku
-                    for row in bom_materials
-                    if row.component
-                ]
-            else:
-                component_skus = ProductBombing.get_component_skus(
-                    product.id
-                )
-                
-
-
+            component_skus = [
+                row.component.sku for row in bom_materials if row.component
+            ]
 
             # Assuming Product.get_type_by_skus(skus) is implemented in Product model
             sku_types = Product.get_type_by_skus(component_skus)
@@ -629,12 +609,12 @@ def list_products(user_id, user_role):
                         Product.min_batch_qty != None,
                         Product.min_batch_qty > 0,
                     ),
-                    db.exists().where(ProductBombing.product_id == Product.id),
                     # BOM Material exists
-                    db.session.query(BOMMaterial.id).filter(BOMMaterial.parent_id == Product.id).exists()
+                    db.session.query(BOMMaterial.id)
+                    .filter(BOMMaterial.parent_id == Product.id)
+                    .exists(),
                 ),
             )
-            
 
             # Barcode condition: either we have a barcode, or the main product type doesn't require one
             barcode_cond = db.or_(
