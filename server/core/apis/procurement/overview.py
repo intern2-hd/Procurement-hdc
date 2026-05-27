@@ -794,7 +794,12 @@ def get_procurement_decision_making(user_id, user_role):
         # 2. Gate Entry Metrics
         # -------------------------------------------------------------
         gate_entries = GateEntry.query.filter(
-            GateEntry.in_time >= start_dt, GateEntry.in_time <= end_dt
+            GateEntry.in_time >= start_dt,
+            GateEntry.in_time <= end_dt,
+            or_(
+                GateEntry.process_type == None,
+                GateEntry.process_type.notin_(["document", "free_sample"]),
+            ),
         ).all()
         ge_in = sum(1 for ge in gate_entries if ge.is_inward)
         ge_out = sum(1 for ge in gate_entries if not ge.is_inward)
@@ -825,12 +830,9 @@ def get_procurement_decision_making(user_id, user_role):
         ge_crossed_sla_count = 0
 
         inward_seconds = []
-        booking_seconds = []
         vendor_invoice_seconds = []
         inward_within_count = 0
         inward_crossed_count = 0
-        booking_within_count = 0
-        booking_crossed_count = 0
 
         ge_times_overall = defaultdict(list)
         ge_times_within_sla = defaultdict(list)
@@ -939,17 +941,17 @@ def get_procurement_decision_making(user_id, user_role):
                     # Inward SLA check
                     if grn_qc_done_at:
                         inward_diff = (grn_qc_done_at - ge.in_time).total_seconds()
-                        if inward_diff >= 0:
-                            inward_seconds.append(inward_diff)
-                            if inward_diff <= (48 * 3600):
-                                inward_within_count += 1
-                            else:
-                                inward_crossed_count += 1
+                        inward_diff = max(0.0, inward_diff)
+                        inward_seconds.append(inward_diff)
+                        if inward_diff <= (48 * 3600):
+                            inward_within_count += 1
+                        else:
+                            inward_crossed_count += 1
 
                     # Start of Booking stage
                     # If challan flow, start after invoice received and grn/qc done
-                    # If regular flow, start after grn/qc done
-                    booking_start_at = grn_qc_done_at
+                    # If regular flow, start after grn/qc done (or in_time as fallback)
+                    booking_start_at = grn_qc_done_at or ge.in_time
                     if ge.is_challan_flow and ge.invoice_received_at:
                         if grn_qc_done_at:
                             booking_start_at = max(
@@ -957,17 +959,6 @@ def get_procurement_decision_making(user_id, user_role):
                             )
                         else:
                             booking_start_at = ge.invoice_received_at
-
-                    # Booking SLA check
-                    pb_end_at = ge.purchase_booking_done_at or ge.closed_at
-                    if booking_start_at and pb_end_at:
-                        booking_diff = (pb_end_at - booking_start_at).total_seconds()
-                        if booking_diff >= 0:
-                            booking_seconds.append(booking_diff)
-                            if booking_diff <= (48 * 3600):
-                                booking_within_count += 1
-                            else:
-                                booking_crossed_count += 1
 
                     ge_stages = [
                         (
@@ -1099,9 +1090,6 @@ def get_procurement_decision_making(user_id, user_role):
         avg_inward = (
             sum(inward_seconds) / len(inward_seconds) if inward_seconds else None
         )
-        avg_booking = (
-            sum(booking_seconds) / len(booking_seconds) if booking_seconds else None
-        )
         avg_invoice = (
             sum(vendor_invoice_seconds) / len(vendor_invoice_seconds)
             if vendor_invoice_seconds
@@ -1134,23 +1122,11 @@ def get_procurement_decision_making(user_id, user_role):
                 ),
             },
             "booking_sla": {
-                "within_count": booking_within_count,
-                "crossed_count": booking_crossed_count,
-                "avg_time": (
-                    format_delta(datetime.timedelta(seconds=avg_booking))
-                    if avg_booking is not None
-                    else "N/A"
-                ),
-                "min_time": (
-                    format_delta(datetime.timedelta(seconds=min(booking_seconds)))
-                    if booking_seconds
-                    else "N/A"
-                ),
-                "max_time": (
-                    format_delta(datetime.timedelta(seconds=max(booking_seconds)))
-                    if booking_seconds
-                    else "N/A"
-                ),
+                "within_count": 0,
+                "crossed_count": 0,
+                "avg_time": "N/A",
+                "min_time": "N/A",
+                "max_time": "N/A",
             },
             "vendor_invoice_delay": {
                 "avg_time": (

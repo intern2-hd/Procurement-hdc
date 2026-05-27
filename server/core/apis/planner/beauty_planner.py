@@ -13,6 +13,15 @@ from core.libs.response import APIResponse
 
 planner_bp = Blueprint("planner", __name__)
 
+# Allowed editors: role 7, or user IDs 270, 268
+PLANNER_EDITOR_ROLES = [7]
+PLANNER_EDITOR_USER_IDS = [270, 268]
+
+
+def _can_edit_planner(user_id, user_role):
+    """Return True if the user is allowed to modify planner data."""
+    return user_role in PLANNER_EDITOR_ROLES or user_id in PLANNER_EDITOR_USER_IDS
+
 
 def _renumber_drops():
     """Renumber all drops based on expected_date ascending order."""
@@ -48,6 +57,8 @@ def get_drops(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def create_drop(user_id, user_role):
+    if not _can_edit_planner(user_id, user_role):
+        return APIResponse.respond({"message": "Read-only access"}, 403)
     data = request.json
     if not data.get("expected_date"):
         return APIResponse.respond({"error": "expected_date is required"}, 400)
@@ -68,6 +79,8 @@ def create_drop(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def delete_drop(user_id, user_role, drop_id):
+    if not _can_edit_planner(user_id, user_role):
+        return APIResponse.respond({"message": "Read-only access"}, 403)
     drop = PlannerDrop.query.get(drop_id)
     if not drop:
         return APIResponse.respond({"error": "Drop not found"}, 404)
@@ -86,6 +99,8 @@ def delete_drop(user_id, user_role, drop_id):
 @role_required([1, 2, 3, 5, 7, 10])
 def update_drop(user_id, user_role, drop_id):
     """Update a drop's expected_date and/or dispatch_date. Renumbers after date change."""
+    if not _can_edit_planner(user_id, user_role):
+        return APIResponse.respond({"message": "Read-only access"}, 403)
     from datetime import date as date_type
 
     data = request.json
@@ -149,6 +164,8 @@ def get_planner_skus(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def add_planner_sku(user_id, user_role):
+    if not _can_edit_planner(user_id, user_role):
+        return APIResponse.respond({"message": "Read-only access"}, 403)
     data = request.json
     product = Product.query.filter_by(sku=data.get("sku")).first()
     if not product:
@@ -165,6 +182,8 @@ def add_planner_sku(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def remove_planner_sku(user_id, user_role, sku_id):
+    if not _can_edit_planner(user_id, user_role):
+        return APIResponse.respond({"message": "Read-only access"}, 403)
     sku = BeautyPlannerSKU.query.get(sku_id)
     if sku:
         PlannerBundleDispatch.query.filter_by(bundle_sku_id=sku.product_id).delete()
@@ -220,6 +239,8 @@ def get_planner_data(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def update_planner_data(user_id, user_role):
+    if not _can_edit_planner(user_id, user_role):
+        return APIResponse.respond({"message": "Read-only access"}, 403)
     data = request.json
 
     if data["type"] == "receipt":
