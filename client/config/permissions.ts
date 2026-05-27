@@ -154,6 +154,11 @@ export const projectNavLinks: NavLink[] = [
     url: "/project-house/pendency",
     roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
+  {
+    name: "Pendency-Dispatches",
+    url: "/project-house/PendingDispatched",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
 ];
 
 export const dashboardNavLinks: NavLink[] = [

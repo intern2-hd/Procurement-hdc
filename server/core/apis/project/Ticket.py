@@ -3681,3 +3681,331 @@ def get_unallocated_production_skus(user_id, user_role):
             rollback_db=False,
             error=e,
         )
+
+
+
+@ticket_resources.route(
+    "/pending-dispatch",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def pending_dispatch_dashboard(user_id, user_role):
+
+    try:
+
+        # ✅ Marketing Ticket Types
+        marketing_types = [
+            "NPD",
+            "PMN",
+            "Gate-Pass(GP Returnable)",
+            "Customization",
+            "Order",
+        ]
+
+        # ✅ Customer Query Types
+        customer_query_types = [
+            "PMN-Customer-Query",
+            "Customization-Customer-Query",
+            "Gate-Pass-Customer-Query",
+            "Order-Customer-Query",
+            "NPD-Customer-Query",
+        ]
+
+        valid_ticket_types = (
+            marketing_types + customer_query_types
+        )
+
+        # ✅ Show completed tickets
+        # from 26-May-2025 onwards
+        start_date = datetime.strptime(
+            "2026-05-26",
+            "%Y-%m-%d",
+        )
+
+        print("========== DEBUG START ==========")
+
+        all_completed = (
+            db.session.query(Ticket)
+            .filter(
+                Ticket.status.ilike("Completed")
+            )
+            .all()
+        )
+
+        print(
+            "Completed Tickets Count:",
+            len(all_completed),
+        )
+
+        for t in all_completed:
+            print({
+                "project_id": t.project_id,
+                "status": t.status,
+                "ticket_type": t.ticket_type,
+                "is_dispatched": t.is_dispatched,
+                "completion_date": t.completion_date,
+            })
+
+        print("========== DEBUG END ==========")
+
+        # ✅ Main Query
+        query = (
+            db.select(Ticket)
+            .options(
+                selectinload(Ticket.skus)
+                .selectinload(TicketSku.sku)
+            )
+            .filter(
+                Ticket.parent_id == None,
+
+                Ticket.status.ilike("Completed"),
+
+                Ticket.ticket_type.in_(
+                    valid_ticket_types
+                ),
+
+                or_(
+                    Ticket.is_dispatched == False,
+                    Ticket.is_dispatched.is_(None),
+                ),
+
+                Ticket.completion_date != None,
+
+                Ticket.completion_date >= start_date,
+            )
+            .order_by(
+                Ticket.completion_date.desc()
+            )
+        )
+
+        tickets = (
+            db.session.execute(query)
+            .scalars()
+            .all()
+        )
+
+        response = []
+
+        for t in tickets:
+
+            response.append(
+                {
+                    "project_id": t.project_id,
+                    "project_name": t.project_name,
+
+                    "ticket_type": t.ticket_type,
+
+                    "status": t.status,
+
+                    "state": t.state,
+
+                    "owner_id": t.owner_id,
+
+                    "requester_id": t.requester_id,
+
+                    "created_at": (
+                        t.created_at.strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        )
+                        if t.created_at
+                        else None
+                    ),
+
+                    "completion_date": (
+                        t.completion_date.strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        )
+                        if t.completion_date
+                        else None
+                    ),
+
+                    "deadline_date": (
+                        t.deadline_date.strftime(
+                            "%Y-%m-%d"
+                        )
+                        if t.deadline_date
+                        else None
+                    ),
+
+                    "customer_name": t.customer_name,
+
+                    "customer_phone": t.customer_phone,
+
+                    "customer_address": (
+                        t.customer_address
+                    ),
+
+                    "customer_pincode": (
+                        t.customer_pincode
+                    ),
+
+                    "channel": t.channel,
+
+                    "currency": t.currency,
+
+                    "remarks": t.remarks,
+
+                    "status_remarks": (
+                        t.status_remarks
+                    ),
+
+                    "is_dispatched": (
+                        t.is_dispatched
+                    ),
+
+                    "is_dispatched_at": (
+                        t.is_dispatched_at.strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        )
+                        if t.is_dispatched_at
+                        else None
+                    ),
+
+                    "is_dispatched_by": (
+                        t.is_dispatched_by
+                    ),
+
+                    "skus": [
+                        {
+                            "sku_id": s.sku_id,
+
+                            "sku_name": (
+                                s.sku.sku
+                                if s.sku
+                                else None
+                            ),
+
+                            "qty": s.qty,
+
+                            "uom": s.uom,
+
+                            "sent_qty": (
+                                s.sent_qty or 0
+                            ),
+
+                            "completion_qty": (
+                                s.completion_qty or 0
+                            ),
+
+                            "bin": (
+                                s.sku.bin
+                                if s.sku
+                                else None
+                            ),
+                        }
+                        for s in t.skus
+                    ],
+                }
+            )
+
+        return APIResponse.respond(
+            response,
+            200,
+        )
+
+    except Exception as e:
+
+        return HDCoError.server_error(
+            rollback_db=False,
+            error=e,
+        )        
+
+
+
+@ticket_resources.route(
+    "/<int:project_id>/mark-dispatched",
+    methods=["PUT"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def mark_ticket_dispatched(
+    user_id,
+    user_role,
+    project_id,
+):
+
+    try:
+
+        ticket = db.session.get(
+            Ticket,
+            project_id,
+        )
+
+        if not ticket:
+            return APIResponse.respond(
+                {
+                    "message": "Ticket not found"
+                },
+                404,
+            )
+
+        # ✅ Already dispatched
+        if ticket.is_dispatched:
+            return APIResponse.respond(
+                {
+                    "message": "Ticket already dispatched"
+                },
+                400,
+            )
+
+        # ✅ Update Dispatch Status
+        ticket.is_dispatched = True
+
+        ticket.is_dispatched_at = (
+            helpers.get_ist_now()
+        )
+
+        ticket.is_dispatched_by = user_id
+
+        # ✅ Audit
+        ticket.updated_by = user_id
+
+        ticket.updated_at = (
+            helpers.get_ist_now()
+        )
+
+        # ✅ Activity Log
+        ticket.add_log(
+            message="Ticket marked as dispatched",
+            user_email=None,
+        )
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Ticket marked as dispatched successfully",
+
+                "data": {
+                    "project_id": ticket.project_id,
+
+                    "is_dispatched": ticket.is_dispatched,
+
+                    "is_dispatched_at": (
+                        ticket.is_dispatched_at.strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        )
+                        if ticket.is_dispatched_at
+                        else None
+                    ),
+
+                    "is_dispatched_by": (
+                        ticket.is_dispatched_by
+                    ),
+                },
+            },
+            200,
+        )
+
+    except Exception as e:
+
+        db.session.rollback()
+
+        return HDCoError.server_error(
+            rollback_db=False,
+            error=e,
+        )
+

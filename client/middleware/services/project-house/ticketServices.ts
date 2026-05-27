@@ -370,4 +370,33 @@ export class TicketServices {
     },
   });
 }
+public static getPendingDispatchTickets(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/pending-dispatch`,
+
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static markTicketDispatched(
+  projectId: number
+): CancelablePromise<any> {
+  return __request(OpenAPI, {
+    method: "PUT",
+
+    url: `/project/ticket/${projectId}/mark-dispatched`,
+
+    errors: {
+      400: `Ticket already dispatched.`,
+      403: `Forbidden: Token missing or invalid.`,
+      404: `Ticket not found.`,
+      500: `Internal server error.`,
+    },
+  });
+}
 }

@@ -4005,3 +4005,271 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
     return extracted
 
 
+
+
+# Content tIcket mail integration../
+def social_ticket_created_email(
+    ticket,
+    created_by_name,
+):
+
+    return f"""
+    <html>
+      <body style="
+        font-family: Arial, sans-serif;
+        background:#f4f6f9;
+        padding:20px;
+      ">
+
+        <div style="
+          max-width:650px;
+          margin:auto;
+          background:#ffffff;
+          border-radius:10px;
+          padding:30px;
+          border:1px solid #e5e7eb;
+        ">
+
+          <h2 style="
+            color:#2563eb;
+            margin-bottom:20px;
+          ">
+            📱 New Content Ticket Assigned
+          </h2>
+
+          <table style="
+            width:100%;
+            border-collapse:collapse;
+          ">
+
+            <tr>
+              <td style="padding:8px 0;">
+                <strong>Ticket Number:</strong>
+              </td>
+
+              <td>
+                {ticket.ticket_number}
+              </td>
+            </tr>
+
+            
+
+            <tr>
+              <td style="padding:8px 0;">
+                <strong>Subject:</strong>
+              </td>
+
+              <td>
+                {ticket.subject}
+              </td>
+            </tr>
+
+            <tr>
+              <td style="padding:8px 0;">
+                <strong>Priority:</strong>
+              </td>
+
+              <td>
+                {ticket.priority}
+              </td>
+            </tr>
+
+            <tr>
+              <td style="padding:8px 0;">
+                <strong>Status:</strong>
+              </td>
+
+              <td>
+                {ticket.status}
+              </td>
+            </tr>
+
+            
+
+            <tr>
+              <td style="padding:8px 0;">
+                <strong>Deadline:</strong>
+              </td>
+
+              <td>
+                {ticket.deadline_date or "N/A"}
+              </td>
+            </tr>
+
+            <tr>
+              <td style="padding:8px 0;">
+                <strong>Created By:</strong>
+              </td>
+
+              <td>
+                {created_by_name}
+              </td>
+            </tr>
+
+          </table>
+
+          <hr style="
+            margin:25px 0;
+            border:none;
+            border-top:1px solid #e5e7eb;
+          " />
+
+          <h3 style="margin-bottom:10px;">
+            📝 Description
+          </h3>
+
+          <div style="
+            background:#f9fafb;
+            padding:15px;
+            border-radius:8px;
+            line-height:1.6;
+            color:#374151;
+          ">
+            {ticket.description or "No description provided"}
+          </div>
+
+          {
+            f'''
+            <div style="margin-top:20px;">
+              <a href="{ticket.source_link}"
+                 style="
+                    display:inline-block;
+                    background:#2563eb;
+                    color:white;
+                    text-decoration:none;
+                    padding:10px 16px;
+                    border-radius:8px;
+                 ">
+                Open Source Link
+              </a>
+            </div>
+            '''
+            if ticket.source_link
+            else ""
+          }
+
+          <p style="
+            margin-top:35px;
+            color:#6b7280;
+            font-size:12px;
+          ">
+            HairDrama Internal Social Ticketing System
+          </p>
+
+        </div>
+      </body>
+    </html>
+    """
+
+
+
+def social_ticket_update_email(
+    ticket,
+    changes,
+    updated_by_name,
+):
+
+    changes_html = "".join([
+        f"""
+        <li style="margin-bottom:8px;">
+            {change}
+        </li>
+        """
+        for change in changes
+    ])
+
+    return f"""
+    <html>
+
+      <body style="
+        font-family: Arial, sans-serif;
+        background:#f3f4f6;
+        padding:20px;
+      ">
+
+        <div style="
+          max-width:650px;
+          margin:auto;
+          background:white;
+          border-radius:10px;
+          padding:30px;
+          border:1px solid #e5e7eb;
+        ">
+
+          <h2 style="
+            color:#2563eb;
+            margin-bottom:20px;
+          ">
+            🔄 Social Ticket Updated
+          </h2>
+
+          <p>
+            <strong>Ticket:</strong>
+            {ticket.ticket_number}
+          </p>
+
+          <p>
+            <strong>Subject:</strong>
+            {ticket.subject}
+          </p>
+
+          <p>
+            <strong>Updated By:</strong>
+            {updated_by_name}
+          </p>
+
+          <p>
+            <strong>Current Status:</strong>
+            {ticket.status}
+          </p>
+
+          <hr style="
+            margin:25px 0;
+            border:none;
+            border-top:1px solid #e5e7eb;
+          " />
+
+          <h3>
+            📝 Changes Made
+          </h3>
+
+          <ul style="
+            line-height:1.7;
+            color:#374151;
+          ">
+            {changes_html}
+          </ul>
+
+          <div style="
+            margin-top:25px;
+            padding:15px;
+            background:#f9fafb;
+            border-radius:8px;
+          ">
+
+            <strong>Description:</strong>
+
+            <p style="
+              margin-top:10px;
+              color:#4b5563;
+              line-height:1.6;
+            ">
+              {ticket.description or "No description"}
+            </p>
+
+          </div>
+
+          <p style="
+            margin-top:35px;
+            font-size:12px;
+            color:#6b7280;
+          ">
+            HairDrama Internal Social Ticketing System
+          </p>
+
+        </div>
+
+      </body>
+
+    </html>
+    """

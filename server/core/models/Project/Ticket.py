@@ -120,6 +120,17 @@ class Ticket(db.Model):
     # Format: [timestamp] message (by user_email)
     activity_log = db.Column(db.Text, nullable=True)
 
+    # dispatched staus 
+    is_dispatched = db.Column(db.Boolean, default=False)
+
+    is_dispatched_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    is_dispatched_by = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id"),
+        nullable=True,
+    )
+
     # Relationships (Existing fields)
     sku = db.relationship("Product")
     requester = db.relationship("User", foreign_keys=[requester_id])
