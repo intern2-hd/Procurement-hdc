@@ -23,6 +23,7 @@ interface SocialTicket {
   status: string;
   priority: string;
   created_at: string;
+  updated_at: string;
   deadline_date?: string;
   created_by?: { name: string | null; email: string };
   assigned_agent?: { id: number; name: string | null; email: string };
@@ -40,6 +41,9 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("Raised");
   const [selectedDescription, setSelectedDescription] = useState<string | null>(null);
+
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [selectedUser, setSelectedUser] = useState<string>("all");
   
   // Dynamic Column State
   const [showRemarksCol, setShowRemarksCol] = useState(false);
@@ -52,9 +56,45 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
 
   const tabs = ["Raised", "Accepted", "Completed","Closed", "Cancelled"];
 
-  const filteredTickets = useMemo(() => {
-    return tickets.filter(t => t.status.trim() === activeTab);
-  }, [tickets, activeTab]);
+ const filteredTickets = useMemo(() => {
+  return tickets.filter((t) => {
+    // Status Filter
+    const matchesStatus =
+      t.status.trim() === activeTab;
+
+    // Global Search
+    const search = globalSearch.toLowerCase();
+
+    const matchesSearch =
+      !search ||
+      t.ticket_number
+        ?.toLowerCase()
+        .includes(search) ||
+      t.subject
+        ?.toLowerCase()
+        .includes(search) ||
+      t.description
+        ?.toLowerCase()
+        .includes(search);
+
+    // Owner Filter
+    const matchesUser =
+      selectedUser === "all" ||
+      String(t.assigned_agent?.id) ===
+        selectedUser;
+
+    return (
+      matchesStatus &&
+      matchesSearch &&
+      matchesUser
+    );
+  });
+}, [
+  tickets,
+  activeTab,
+  globalSearch,
+  selectedUser,
+]);
 
   const filteredUsers = useMemo(() => {
     return allUsers.filter(u => 
@@ -145,6 +185,111 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
       </div>
 
       {/* Table Container */}
+      
+      {/* Search + Filters */}
+<div className="flex flex-col lg:flex-row gap-4 items-stretch lg:items-center justify-between">
+
+  {/* Global Search */}
+  <div className="relative w-full lg:max-w-md">
+    <Search
+      className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
+      size={18}
+    />
+
+    <input
+      type="text"
+      placeholder="Search by SOC Number, Subject..."
+      value={globalSearch}
+      onChange={(e) =>
+        setGlobalSearch(e.target.value)
+      }
+      className="
+        w-full
+        pl-11
+        pr-4
+        py-3
+        rounded-2xl
+        border
+        border-gray-200
+        dark:border-gray-700
+        bg-white
+        dark:bg-gray-800
+        text-sm
+        dark:text-white
+        outline-none
+        focus:ring-2
+        focus:ring-blue-500
+        transition-all
+      "
+    />
+  </div>
+
+  {/* Owner Filter */}
+  <div className="flex items-center gap-3">
+
+    <select
+      value={selectedUser}
+      onChange={(e) =>
+        setSelectedUser(e.target.value)
+      }
+      className="
+        px-4
+        py-3
+        rounded-2xl
+        border
+        border-gray-200
+        dark:border-gray-700
+        bg-white
+        dark:bg-gray-800
+        text-sm
+        dark:text-white
+        outline-none
+        focus:ring-2
+        focus:ring-blue-500
+        min-w-[240px]
+      "
+    >
+      <option value="all">
+        All Owners
+      </option>
+
+      {allUsers.map((user) => (
+        <option
+          key={user.id}
+          value={user.id}
+        >
+          {user.name || user.email}
+        </option>
+      ))}
+    </select>
+
+    {(globalSearch ||
+      selectedUser !== "all") && (
+      <button
+        onClick={() => {
+          setGlobalSearch("");
+          setSelectedUser("all");
+        }}
+        className="
+          px-4
+          py-3
+          rounded-2xl
+          bg-red-50
+          dark:bg-red-900/20
+          text-red-600
+          dark:text-red-400
+          text-sm
+          font-bold
+          hover:opacity-80
+          transition-all
+        "
+      >
+        Clear
+      </button>
+    )}
+  </div>
+</div>
+
       <div className="bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-2xl overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[1400px]">
@@ -156,6 +301,7 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
                 <th className="px-6 py-4 font-bold">Requester</th>
                 <th className="px-6 py-4 font-bold">Owner</th>
                 <th className="px-6 py-4 font-bold">Timeline</th>
+                <th className="px-6 py-4 font-bold">Last Updated</th>
                 <th className="px-6 py-4 font-bold">Status</th>
                 {showRemarksCol && <th className="px-6 py-4 font-bold">Latest Remark</th>}
                 <th className="px-6 py-4 text-center font-bold">Priority</th>
@@ -271,6 +417,28 @@ const SocialTicketTable = ({ tickets, allUsers, onRefresh }: Props) => {
         </div>
       );
     })()}
+  </div>
+</td>
+
+{/* UPDATED AT COLUMN */}
+<td className="px-6 py-5">
+  <div className="flex flex-col gap-1">
+    
+    <div className="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+      <RefreshCcw size={11} />
+      
+      <span className="font-semibold">
+        {ticket.updated_at
+          ? formatDateGlobal(ticket.updated_at)
+          : "Not Updated"}
+      </span>
+    </div>
+
+    {/* Optional Relative Label */}
+    <span className="text-[10px] uppercase tracking-wide text-blue-500 font-bold">
+      Latest Activity
+    </span>
+    
   </div>
 </td>
 

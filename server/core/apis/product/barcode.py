@@ -24,6 +24,7 @@ from core.libs.barcode import (
     draw_FBA_UAE_label,
     draw_swiggy_final_label,
     mm_to_points,
+    draw_blinkit_final_label
 )
 
 product_barcode_resources = Blueprint(
@@ -197,6 +198,12 @@ def print_barcode(user, role):
 
                 width_mm = 100
                 height_mm = 150
+
+            if btype == "blinkit_final_label":
+
+                width_mm = 100
+                height_mm = 150
+
 
             # =====================================================
             # CONVERT TO POINTS
@@ -393,6 +400,41 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                 )
+
+            
+            elif btype == "blinkit_final_label":
+                draw_blinkit_final_label(
+                    c,
+                    width,
+                    height,
+
+                    sku = sku[i],
+                    item_code = (
+                        swiggy_item_code[i]
+                        if i < len(swiggy_item_code)
+                        else ""
+                    ),
+                    mrp=(
+                        price[i]
+                        if i < len(price)
+                        else ""
+                    ),
+
+                    qty=(
+                        quantity[i]
+                        if i < len(quantity)
+                        else 1
+                    ),
+
+                    barcode_data = barcode[i],
+
+                    copies = 1,
+
+                    x_offset = margin_x,
+                    y_offset = margin_y,
+
+                )
+                  
 
             # =====================================================
             # FBA UAE
