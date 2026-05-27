@@ -200,6 +200,68 @@ valid.push({
     }
   };
 
+
+  const handleGenerateBlinkitFinalLabel =
+  async () => {
+    if (isPrinting) return;
+
+    if (!rows.length) {
+      toast.error(
+        "No rows available to print"
+      );
+      return;
+    }
+
+    setIsPrinting(true);
+
+    try {
+      const response =
+        await PrintLabelService.generateLabel({
+          sku: rows.map((r) => r.sku),
+
+          price: rows.map((r) => r.price),
+
+          quantity: rows.map(
+            (r) => r.qty
+          ),
+
+          productName: rows.map(
+            (r) => r.productName
+          ),
+
+          // IMPORTANT
+          swiggy_item_code: rows.map(
+            (r) => r.itemCode
+          ),
+
+          barcode: rows.map(
+            (r) => r.barcode
+          ),
+
+          category: rows.map(
+            (r) => r.category
+          ),
+
+          // NEW TYPE
+          barcodetype: rows.map(
+            () => "blinkit_final_label"
+          ),
+        });
+
+      PrintLabelService.openPdf(
+        response
+      );
+    } catch (e) {
+      console.error(e);
+
+      toast.error(
+        "Failed to generate Blinkit labels"
+      );
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
   // -------------------------------------------------------------
   // UI
   // -------------------------------------------------------------
@@ -283,14 +345,28 @@ valid.push({
           )}
         </div>
 
-        <DialogFooter>
-          <Button
-            disabled={rows.length === 0 || isPrinting}
-            onClick={handleGenerateLabel}
-          >
-            {isPrinting ? "Generating..." : "Print Labels"}
-          </Button>
-        </DialogFooter>
+       <DialogFooter className="gap-2">
+  {/* General Labels */}
+  <Button
+    variant="outline"
+    disabled={rows.length === 0 || isPrinting}
+    onClick={handleGenerateLabel}
+  >
+    {isPrinting
+      ? "Generating..."
+      : "Print Labels"}
+  </Button>
+
+  {/* Blinkit Final Label */}
+  <Button
+    disabled={rows.length === 0 || isPrinting}
+    onClick={handleGenerateBlinkitFinalLabel}
+  >
+    {isPrinting
+      ? "Generating..."
+      : "Blinkit Final Label"}
+  </Button>
+</DialogFooter>
       </DialogContent>
       
     </Dialog>
@@ -299,6 +375,4 @@ valid.push({
 
     
   );
-
-  
 }
