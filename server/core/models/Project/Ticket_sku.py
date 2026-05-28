@@ -17,6 +17,11 @@ class TicketSku(db.Model):
     completion_qty = db.Column(db.Integer, nullable=True)
     uom = db.Column(db.String(50), nullable=True)  # optional, can copy from SKU
 
+    sent_qty_added_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    completion_qty_added_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
     ticket = db.relationship("Ticket", backref="skus")
     sku = db.relationship("Product")
 
