@@ -111,7 +111,10 @@ export type Product = {
   final_image_url?: string;
   created_in_vinculum?: boolean;
   created_in_tally?: boolean;
-  requires_barcode?: boolean;
+  requires_barcode_sku?: boolean;
+  requires_dimensions?: boolean;
   has_bom?: boolean;
   pending_actions?: string;
+  competitor_price?: number | null;
+  min_launch_qty?: number | null;
 };

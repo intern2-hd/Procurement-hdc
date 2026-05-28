@@ -158,22 +158,40 @@ def get_pending_stage_info(product):
             stage2_pending.get("aarti@hairdramacompany.com", []) + aarti_pending
         )
 
-    # C. COGS, Weight, Height, Length, Width (Creator)
+    # C. COGS, Weight, Height, Length, Width
     creator_pending = []
     if not product.cogs or product.cogs <= 0:
         creator_pending.append("COGS")
-    if not product.weight or product.weight <= 0:
-        creator_pending.append("Weight")
-    if not product.height_dimension or product.height_dimension <= 0:
-        creator_pending.append("Height")
-    if not product.length_dimension or product.length_dimension <= 0:
-        creator_pending.append("Length")
-    if not product.width_dimension or product.width_dimension <= 0:
-        creator_pending.append("Width")
+
+    dimensions_pending = []
+    if product.requires_dimensions is not False:
+        if not product.weight or product.weight <= 0:
+            dimensions_pending.append("Weight")
+        if not product.height_dimension or product.height_dimension <= 0:
+            dimensions_pending.append("Height")
+        if not product.length_dimension or product.length_dimension <= 0:
+            dimensions_pending.append("Length")
+        if not product.width_dimension or product.width_dimension <= 0:
+            dimensions_pending.append("Width")
+
     if creator_pending:
         stage2_pending[creator_email] = (
             stage2_pending.get(creator_email, []) + creator_pending
         )
+
+    if dimensions_pending:
+        dimensions_email = (
+            "nagji@hairdramacompany.com" if product.is_bundle else creator_email
+        )
+        stage2_pending[dimensions_email] = (
+            stage2_pending.get(dimensions_email, []) + dimensions_pending
+        )
+
+    # C.5 Procurement Type (Creator)
+    if not product.procurement_types:
+        stage2_pending[creator_email] = stage2_pending.get(creator_email, []) + [
+            "Procurement Type"
+        ]
 
     # D. Sourcing (Bhavin Solanki) - Only if "Procured" (ID 2)
     is_procured = any(
@@ -236,38 +254,52 @@ def get_pending_stage_info(product):
             "sanket@hairdramacompany.com", []
         ) + ["Final Images (Minimum 2 required)"]
 
+    # --- PARALLEL DATA (Required for final approval, sent at every stage) ---
+    parallel_pending = {}
+    if not product.competitor_price:
+        parallel_pending["manali@hairdramacompany.com"] = [
+            "Competitor Price / Sweet Spot Price"
+        ]
+    if not product.min_launch_qty:
+        parallel_pending["aarti@hairdramacompany.com"] = ["Min Launch Qty"]
+
+    def merge_parallel(target_dict):
+        for k, v in parallel_pending.items():
+            target_dict[k] = target_dict.get(k, []) + v
+        return target_dict
+
     # If anything in Stage 2 is pending, block later stages
     if stage2_pending:
-        return 2, stage2_pending
+        return 2, merge_parallel(stage2_pending)
 
     # --- STAGE 3: Barcode Check ---
-    requires_barcode = True
-    if (
-        product.main_product_type
-        and product.main_product_type.requires_barcode is False
-    ):
-        requires_barcode = False
+    requires_barcode = product.requires_barcode_sku is not False
 
     if requires_barcode and (not product.barcode or not product.barcode.strip()):
         barcode_pending = {
             "nagji@hairdramacompany.com": ["Barcode Registration"],
             "tulsiram.prajapat@hairdramacompany.com": ["Barcode Registration"],
         }
-        return 3, barcode_pending
+        return 3, merge_parallel(barcode_pending)
 
     # --- STAGE 4: ERP Integrations (Vinculum & Tally) ---
     erp_pending = {}
     if not product.created_in_vinculum:
-        erp_pending["nagji@hairdramacompany.com"] = ["Register in Vinculum"]
+        erp_pending["sabina.shaikh@hairdramacompany.com"] = ["Register in Vinculum"]
+        erp_pending["nagji@hairdramacompany.com"] = ["Register in Vinculum (Backup)"]
     if not product.created_in_tally:
         erp_pending["tulsiram.prajapat@hairdramacompany.com"] = [
             "Register in Tally ERP"
         ]
+        erp_pending["bhaskar@hairdramacompany.com"] = ["Register in Tally ERP"]
 
     if erp_pending:
-        return 4, erp_pending
+        return 4, merge_parallel(erp_pending)
 
-    # --- STAGE 5: Final Approval ---
+    # --- STAGE 5: Final Approval & Parallel Data ---
+    if parallel_pending:
+        return 5, parallel_pending
+
     if not product.is_product_approved:
         approval_pending = {
             "tulsiram.prajapat@hairdramacompany.com": ["Final Product Approval to Live"]
