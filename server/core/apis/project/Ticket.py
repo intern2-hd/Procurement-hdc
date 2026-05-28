@@ -1880,6 +1880,17 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 db.session.add(ticket_sku_item)
                 updated_count += 1
 
+                # If completed quantity matches or exceeds assigned quantity in the ticket, mark QC and Vinculum complete
+                if ticket_sku_item.completion_qty >= ticket_sku_item.qty:
+                    mfg_links = db.session.query(ManufacturingTicketLink).filter(
+                        ManufacturingTicketLink.ticket_id == ticket_id,
+                        ManufacturingTicketLink.sku_id == sku_id
+                    ).all()
+                    for mfg_link in mfg_links:
+                        mfg_link.is_qc_complete = True
+                        mfg_link.is_vinculum_updated = True
+                        db.session.add(mfg_link)
+
                 # Collect for email only if qty > 0
                 if int(received_qty) > 0:
 
@@ -1921,6 +1932,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 if product:
                     product.bin = new_bin.strip()
                     db.session.add(product)
+
         if should_lock_ticket:
             ticket.is_locked = True
             db.session.add(ticket)
