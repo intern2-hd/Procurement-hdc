@@ -266,7 +266,16 @@ export const getResponseBody = async (response: Response): Promise<any> => {
         );
         if (isJSON) {
           return await response.json();
-        } else if (contentType.toLowerCase().includes("application/pdf")) {
+        } else if (
+          contentType.toLowerCase().includes("application/pdf") ||
+          contentType
+            .toLowerCase()
+            .includes(
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ) ||
+          contentType.toLowerCase().includes("application/octet-stream") ||
+          contentType.toLowerCase().includes("application/zip")
+        ) {
           return await response.blob();
         } else {
           return await response.text();

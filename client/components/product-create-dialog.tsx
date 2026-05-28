@@ -599,17 +599,57 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     )}
 
                     {/* 4. Kid Product & 5. Size */}
-                    <div className="flex items-center space-x-2 pt-8">
-                      <Checkbox
-                        id="is_kid"
-                        checked={!!formState.is_kid}
-                        onCheckedChange={(checked) =>
-                          handleFormChange("is_kid", !!checked)
-                        }
-                      />
-                      <Label htmlFor="is_kid" className="cursor-pointer">
-                        Kid Product
-                      </Label>
+                    <div className="flex flex-col space-y-4 pt-4">
+                      <div className="flex items-center space-x-2">
+                        <Checkbox
+                          id="is_kid"
+                          checked={!!formState.is_kid}
+                          onCheckedChange={(checked) =>
+                            handleFormChange("is_kid", !!checked)
+                          }
+                        />
+                        <Label htmlFor="is_kid" className="cursor-pointer">
+                          Kid Product
+                        </Label>
+                      </div>
+
+                      {mainType?.is_finished_good_need_approval && (
+                        <>
+                          <div className="flex items-center space-x-2">
+                            <Checkbox
+                              id="requires_barcode_sku"
+                              checked={
+                                formState.requires_barcode_sku ??
+                                mainType?.requires_barcode !== false
+                              }
+                              onCheckedChange={(checked) =>
+                                handleFormChange("requires_barcode_sku", !!checked)
+                              }
+                            />
+                            <Label
+                              htmlFor="requires_barcode_sku"
+                              className="cursor-pointer"
+                            >
+                              Requires Barcode
+                            </Label>
+                          </div>
+                          <div className="flex items-center space-x-2">
+                            <Checkbox
+                              id="requires_dimensions"
+                              checked={formState.requires_dimensions ?? true}
+                              onCheckedChange={(checked) =>
+                                handleFormChange("requires_dimensions", !!checked)
+                              }
+                            />
+                            <Label
+                              htmlFor="requires_dimensions"
+                              className="cursor-pointer"
+                            >
+                              Requires Dimensions
+                            </Label>
+                          </div>
+                        </>
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label>Size</Label>
@@ -845,51 +885,73 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                             }
                           />
                         </div>
+                        <div className="space-y-2">
+                          <Label>Competitor Price</Label>
+                          <Input
+                            type="number"
+                            value={formState.competitor_price ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("competitor_price", e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Min Launch Qty</Label>
+                          <Input
+                            type="number"
+                            value={formState.min_launch_qty ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("min_launch_qty", e.target.value)
+                            }
+                          />
+                        </div>
                       </div>
                     </div>
 
-                    <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4 mt-2">
-                      <div className="space-y-2">
-                        <Label>Weight</Label>
-                        <Input
-                          type="number"
-                          value={formState.weight ?? ""}
-                          onChange={(e) =>
-                            handleFormChange("weight", e.target.value)
-                          }
-                        />
+                    {formState.requires_dimensions !== false && (
+                      <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4 mt-2">
+                        <div className="space-y-2">
+                          <Label>Weight (Grms)</Label>
+                          <Input
+                            type="number"
+                            value={formState.weight ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("weight", e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Height (cm)</Label>
+                          <Input
+                            type="number"
+                            value={formState.height_dimension ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("height_dimension", e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Width (cm)</Label>
+                          <Input
+                            type="number"
+                            value={formState.width_dimension ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("width_dimension", e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Length (cm)</Label>
+                          <Input
+                            type="number"
+                            value={formState.length_dimension ?? ""}
+                            onChange={(e) =>
+                              handleFormChange("length_dimension", e.target.value)
+                            }
+                          />
+                        </div>
                       </div>
-                      <div className="space-y-2">
-                        <Label>Height</Label>
-                        <Input
-                          type="number"
-                          value={formState.height_dimension ?? ""}
-                          onChange={(e) =>
-                            handleFormChange("height_dimension", e.target.value)
-                          }
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label>Width</Label>
-                        <Input
-                          type="number"
-                          value={formState.width_dimension ?? ""}
-                          onChange={(e) =>
-                            handleFormChange("width_dimension", e.target.value)
-                          }
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label>Length</Label>
-                        <Input
-                          type="number"
-                          value={formState.length_dimension ?? ""}
-                          onChange={(e) =>
-                            handleFormChange("length_dimension", e.target.value)
-                          }
-                        />
-                      </div>
-                    </div>
+                    )}
                   </>
                 ) : (
                   /* ── GENERIC DYNAMIC LAYOUT (Other Types) ── */
@@ -956,52 +1018,60 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                           />
                         </div>
                       )}
-                    {fields.map((fieldConfig) => (
-                      <div className="space-y-2" key={fieldConfig.name}>
-                        <Label
-                          htmlFor={fieldConfig.name}
-                          className={
-                            REQUIRED_FIELDS_NAMES.includes(fieldConfig.name)
-                              ? "required"
-                              : ""
-                          }
-                        >
-                          {fieldConfig.label}
-                        </Label>
-                        {fieldConfig.type === "select" ? (
-                          <Combobox
-                            options={(fieldConfig as any).options.map(
-                              (opt: string) => ({ value: opt, label: opt }),
-                            )}
-                            value={formState[fieldConfig.name] ?? ""}
-                            onChange={(value) =>
-                              handleFormChange(fieldConfig.name, value)
-                            }
-                            placeholder={`Select ${fieldConfig.label}`}
-                            widthClass="w-full"
-                          />
-                        ) : (
-                          <Input
-                            id={fieldConfig.name}
-                            type={fieldConfig.type === "number" ? "number" : "text"}
-                            value={formState[fieldConfig.name] ?? ""}
-                            readOnly={fieldConfig.readOnly}
+                    {fields
+                      .filter(
+                        (f) =>
+                          f.name !== "barcode" ||
+                          formState.requires_barcode_sku !== false,
+                      )
+                      .map((fieldConfig) => (
+                        <div className="space-y-2" key={fieldConfig.name}>
+                          <Label
+                            htmlFor={fieldConfig.name}
                             className={
-                              fieldConfig.readOnly
-                                ? "bg-muted font-mono"
-                                : fieldConfig.name === "sku"
-                                  ? "font-mono"
-                                  : ""
+                              REQUIRED_FIELDS_NAMES.includes(fieldConfig.name)
+                                ? "required"
+                                : ""
                             }
-                            onChange={(e) => {
-                              let v = e.target.value;
-                              if (fieldConfig.name === "sku") v = v.toUpperCase();
-                              handleFormChange(fieldConfig.name, v);
-                            }}
-                          />
-                        )}
-                      </div>
-                    ))}
+                          >
+                            {fieldConfig.label}
+                          </Label>
+                          {fieldConfig.type === "select" ? (
+                            <Combobox
+                              options={(fieldConfig as any).options.map(
+                                (opt: string) => ({ value: opt, label: opt }),
+                              )}
+                              value={formState[fieldConfig.name] ?? ""}
+                              onChange={(value) =>
+                                handleFormChange(fieldConfig.name, value)
+                              }
+                              placeholder={`Select ${fieldConfig.label}`}
+                              widthClass="w-full"
+                            />
+                          ) : (
+                            <Input
+                              id={fieldConfig.name}
+                              type={
+                                fieldConfig.type === "number" ? "number" : "text"
+                              }
+                              value={formState[fieldConfig.name] ?? ""}
+                              readOnly={fieldConfig.readOnly}
+                              className={
+                                fieldConfig.readOnly
+                                  ? "bg-muted font-mono"
+                                  : fieldConfig.name === "sku"
+                                    ? "font-mono"
+                                    : ""
+                              }
+                              onChange={(e) => {
+                                let v = e.target.value;
+                                if (fieldConfig.name === "sku") v = v.toUpperCase();
+                                handleFormChange(fieldConfig.name, v);
+                              }}
+                            />
+                          )}
+                        </div>
+                      ))}
                     <div className="space-y-2 sm:col-span-2">
                       <Label>Remark</Label>
                       <Textarea

@@ -192,6 +192,13 @@ class Product(db.Model):
     remark = db.Column(db.String(2000), nullable=True)
 
     is_bundle = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    requires_barcode_sku = db.Column(
+        db.Boolean, default=True, server_default=text("true")
+    )
+    requires_dimensions = db.Column(
+        db.Boolean, default=True, server_default=text("true")
+    )
+
     is_kid = db.Column(db.Boolean, nullable=False, default=False, index=True)
     classification = db.Column(
         db.Integer, db.ForeignKey(Classification.id), nullable=True
@@ -296,6 +303,9 @@ class Product(db.Model):
     moq = db.Column(db.Integer, nullable=True)
     min_batch_qty = db.Column(db.Integer, nullable=True, server_default=text("1"))
 
+    competitor_price = db.Column(db.Float, nullable=True)
+    min_launch_qty = db.Column(db.Integer, nullable=True)
+
     # Optional: If production must always be in multiples of the batch (e.g., 7, 14, 21)
     is_batch_multiple_only = db.Column(
         db.Boolean, default=False, server_default=text("false")
@@ -372,6 +382,10 @@ class Product(db.Model):
 
     approved_by_user = db.relationship("User", foreign_keys=[bom_approved_by])
     tally_author = db.relationship("User", foreign_keys=[bom_updated_tally_by])
+
+    is_barcode_downloaded = db.Column(
+        db.Boolean, default=False, server_default=text("false"), index=True
+    )
 
     @classmethod
     def get_by_id(cls, _id):

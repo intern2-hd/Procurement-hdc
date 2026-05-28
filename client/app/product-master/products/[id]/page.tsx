@@ -102,6 +102,8 @@ const productSchema = z.object({
   mrp: z.number().nullable().optional(),
   cop: z.number().min(0, "COP is required"),
   asp: z.number().nullable().optional(),
+  competitor_price: z.number().nullable().optional(),
+  min_launch_qty: z.number().nullable().optional(),
 
   // Nullable optional fields based on selectedX logic
   category: z.number().nullable().optional(),
@@ -138,6 +140,8 @@ const productSchema = z.object({
   cogs: z.number().nullable().optional(),
   description: z.string().nullable().optional(),
   remark: z.string().nullable().optional(),
+  requires_barcode_sku: z.boolean().nullable().optional(),
+  requires_dimensions: z.boolean().nullable().optional(),
   vendor_lead_time: z.number().nullable().optional(),
   moq: z.number().nullable().optional(),
   status: z.string().nullable().optional(),
@@ -447,6 +451,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     { name: "calculated_mrp", label: "Calcauated Mrp", type: "number" },
     { name: "mrp", label: "Mrp", type: "number" },
     { name: "cop", label: "COP", type: "number" },
+    { name: "competitor_price", label: "Competitor Price", type: "number" },
+    { name: "min_launch_qty", label: "Min Launch Qty", type: "number" },
     { name: "landing_price", label: "Langing Price", type: "number" },
     { name: "cogs", label: "Cogs", type: "number" },
     { name: "asp", label: "ASP", type: "number" },
@@ -460,10 +466,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     { name: "rm_type", label: "RM Type", type: "text" },
     { name: "rm_shape", label: "RM Shape", type: "text" },
     { name: "rm_bin", label: "RM Bin", type: "text" },
-    { name: "weight", label: "Weight", type: "number" },
-    { name: "height_dimension", label: "Height", type: "number" },
-    { name: "width_dimension", label: "Width", type: "number" },
-    { name: "length_dimension", label: "Length", type: "number" },
+    { name: "weight", label: "Weight (Grms)", type: "number" },
+    { name: "height_dimension", label: "Height (cm)", type: "number" },
+    { name: "width_dimension", label: "Width (cm)", type: "number" },
+    { name: "length_dimension", label: "Length (cm)", type: "number" },
     { name: "remark", label: "Remark", type: "text" },
     { name: "vendor_lead_time", label: "Vendor lead time", type: "number" },
     { name: "moq", label: "MOQ", type: "number" },
@@ -702,37 +708,25 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       setIsLoadingImages(false);
     }
   };
-const handleApproveBom = async () => {
+  const handleApproveBom = async () => {
+    try {
+      await ProductBomingService.approveBom(Number(product.id));
 
-  try {
+      toast.success("BOM approved successfully");
 
-    await ProductBomingService.approveBom(
-      Number(product.id)
-    );
+      setFormState((prev) => ({
+        ...prev,
+        is_bom_approved: true,
+      }));
 
-    toast.success(
-      "BOM approved successfully"
-    );
+      // optional reload
+      await loadProductBombingData(Number(product.id));
+    } catch (error) {
+      console.error(error);
 
-    setFormState((prev) => ({
-      ...prev,
-      is_bom_approved: true,
-    }));
-
-    // optional reload
-    await loadProductBombingData(
-      Number(product.id)
-    );
-
-  } catch (error) {
-
-    console.error(error);
-
-    toast.error(
-      "Failed to approve BOM"
-    );
-  }
-};
+      toast.error("Failed to approve BOM");
+    }
+  };
 
   const processImage = async (file: File): Promise<File> => {
     const options = {
@@ -1010,52 +1004,35 @@ const handleApproveBom = async () => {
     );
   }
 
-  const [expandedRows, setExpandedRows] = useState<
-  Record<number, boolean>
->({});
+  const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
 
-const [childBomMap, setChildBomMap] = useState<
-  Record<number, any[]>
->({});
+  const [childBomMap, setChildBomMap] = useState<Record<number, any[]>>({});
 
-
- const toggleExpandBom = async (componentId: number) => {
-
-  // toggle UI
-  setExpandedRows((prev) => ({
-    ...prev,
-    [componentId]: !prev[componentId],
-  }));
-
-  // already loaded
-  if (childBomMap[componentId]) {
-    return;
-  }
-
-  try {
-
-    const data =
-      await ProductBomingService.getNewBomingByProductId(
-        componentId
-      );
-
-    setChildBomMap((prev) => ({
+  const toggleExpandBom = async (componentId: number) => {
+    // toggle UI
+    setExpandedRows((prev) => ({
       ...prev,
-      [componentId]: data,
+      [componentId]: !prev[componentId],
     }));
 
-  } catch (error) {
+    // already loaded
+    if (childBomMap[componentId]) {
+      return;
+    }
 
-    console.error(
-      "Failed to load child BOM",
-      error
-    );
+    try {
+      const data = await ProductBomingService.getNewBomingByProductId(componentId);
 
-    toast.error(
-      "Failed to load child BOM"
-    );
-  }
-};
+      setChildBomMap((prev) => ({
+        ...prev,
+        [componentId]: data,
+      }));
+    } catch (error) {
+      console.error("Failed to load child BOM", error);
+
+      toast.error("Failed to load child BOM");
+    }
+  };
 
   // Listen for paste events to upload images
   // This useEffect binds the paste listener to your specific image div
@@ -1220,13 +1197,15 @@ const [childBomMap, setChildBomMap] = useState<
     const stage2Missing: string[] = [];
     if (!formState.name || !formState.description) stage2Missing.push("Name/Desc");
     if (!formState.mrp || !formState.asp) stage2Missing.push("Pricing");
-    if (
-      !formState.weight ||
-      !formState.height_dimension ||
-      !formState.length_dimension ||
-      !formState.width_dimension
-    )
-      stage2Missing.push("Dimensions");
+    if (formState.requires_dimensions !== false) {
+      if (
+        !formState.weight ||
+        !formState.height_dimension ||
+        !formState.length_dimension ||
+        !formState.width_dimension
+      )
+        stage2Missing.push("Dimensions");
+    }
 
     if (
       isProcured &&
@@ -1256,7 +1235,7 @@ const [childBomMap, setChildBomMap] = useState<
       : 0;
     if (finalImagesCount < 2) stage2Missing.push("Final Images");
 
-    const requiresBarcode = formState.requires_barcode !== false;
+    const requiresBarcode = formState.requires_barcode_sku !== false;
     const isBarcodeMissing = requiresBarcode && !formState.barcode;
 
     const isReadyForSync = stage2Missing.length === 0 && !isBarcodeMissing;
@@ -1505,8 +1484,12 @@ const [childBomMap, setChildBomMap] = useState<
         size: parsedForm.size ? String(parsedForm.size) : null,
         status: parsedForm.status ? String(parsedForm.status) : null,
         type: parsedForm.type ? String(parsedForm.type) : null,
+        competitor_price: formState.competitor_price,
+        min_launch_qty: formState.min_launch_qty,
         imageUrls: productImages,
         is_bundle: formState.is_bundle,
+        requires_barcode_sku: formState.requires_barcode_sku,
+        requires_dimensions: formState.requires_dimensions,
 
         // ✅ THIS is the entire new contract
         // backend handles - create / update / delete using ID differential internally
@@ -1852,17 +1835,56 @@ const [childBomMap, setChildBomMap] = useState<
                     formState.created_in_tally &&
                     canEditOrDelete && (
                       <div className="pt-2 border-t flex justify-end">
-                        <Button
-                          onClick={() => handleSave(true)}
-                          disabled={editSaving || approvalSaving}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2 rounded-lg flex items-center gap-2 transition-all duration-200 transform hover:scale-[1.02]"
-                        >
-                          {approvalSaving ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            "✓ Approve Product to Live"
-                          )}
-                        </Button>
+                        {(() => {
+                          const asp = Number(formState.asp) || 0;
+                          const cop = Number(formState.cop) || 0;
+                          const comp_price =
+                            Number(formState.competitor_price) || 0;
+
+                          const meetsPricingCondition =
+                            asp > cop * 4 && asp < comp_price;
+
+                          const disableApproval =
+                            !meetsPricingCondition && role !== 7;
+
+                          return (
+                            <TooltipProvider>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span>
+                                    <Button
+                                      onClick={() => handleSave(true)}
+                                      disabled={
+                                        editSaving ||
+                                        approvalSaving ||
+                                        disableApproval
+                                      }
+                                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2 rounded-lg flex items-center gap-2 transition-all duration-200 transform hover:scale-[1.02]"
+                                    >
+                                      {approvalSaving ? (
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                      ) : (
+                                        "✓ Approve Product to Live"
+                                      )}
+                                    </Button>
+                                  </span>
+                                </TooltipTrigger>
+                                {disableApproval && (
+                                  <TooltipContent className="bg-rose-100 text-rose-800 border-rose-200">
+                                    <p className="font-semibold">
+                                      Pricing Conditions Not Met
+                                    </p>
+                                    <p>
+                                      ASP must be &gt; COP*4 and &lt; Competitor
+                                      Price.
+                                    </p>
+                                    <p>Get management approval.</p>
+                                  </TooltipContent>
+                                )}
+                              </Tooltip>
+                            </TooltipProvider>
+                          );
+                        })()}
                       </div>
                     )}
                 </div>
@@ -1885,6 +1907,23 @@ const [childBomMap, setChildBomMap] = useState<
                 if (
                   ["rm_type", "rm_shape", "rm_bin"].includes(field.name) &&
                   formState.type !== "raw_material"
+                ) {
+                  return false;
+                }
+                if (
+                  field.name === "barcode" &&
+                  formState.requires_barcode_sku === false
+                ) {
+                  return false;
+                }
+                if (
+                  [
+                    "weight",
+                    "height_dimension",
+                    "width_dimension",
+                    "length_dimension",
+                  ].includes(field.name) &&
+                  formState.requires_dimensions === false
                 ) {
                   return false;
                 }
@@ -2373,14 +2412,12 @@ const [childBomMap, setChildBomMap] = useState<
                   </p>
                 )}
               </div>
-              <div className="space-y-2 flex items-center pt-2">
+              <div className="space-y-2 flex flex-col pt-2 gap-2">
                 <div className="flex items-center space-x-2 p-2 border rounded-md w-full">
                   <input
                     type="checkbox"
                     id="is_bundle"
-                    // Bind to formState.is_bundle
                     checked={formState.is_bundle ?? false}
-                    // Use the existing handleChange method
                     onChange={(e) => handleChange("is_bundle", e.target.checked)}
                     className="h-4 w-4 text-primary rounded border-gray-300 focus:ring-primary cursor-pointer"
                     disabled={!isEditing}
@@ -2391,7 +2428,6 @@ const [childBomMap, setChildBomMap] = useState<
                   >
                     Is Product Bundle?
                   </Label>
-                  {/* Show current status outside of editing mode */}
                   {!isEditing && (
                     <Badge
                       variant={product?.is_bundle ? "default" : "secondary"}
@@ -2401,6 +2437,71 @@ const [childBomMap, setChildBomMap] = useState<
                     </Badge>
                   )}
                 </div>
+
+                {product?.type === "finished_goods" && (
+                  <>
+                    <div className="flex items-center space-x-2 p-2 border rounded-md w-full">
+                      <input
+                        type="checkbox"
+                        id="requires_barcode_sku"
+                        checked={formState.requires_barcode_sku ?? true}
+                        onChange={(e) =>
+                          handleChange("requires_barcode_sku", e.target.checked)
+                        }
+                        className="h-4 w-4 text-primary rounded border-gray-300 focus:ring-primary cursor-pointer"
+                        disabled={!isEditing}
+                      />
+                      <Label
+                        htmlFor="requires_barcode_sku"
+                        className="font-medium text-sm cursor-pointer"
+                      >
+                        Requires Barcode
+                      </Label>
+                      {!isEditing && (
+                        <Badge
+                          variant={
+                            product?.requires_barcode_sku !== false
+                              ? "default"
+                              : "secondary"
+                          }
+                          className="ml-auto"
+                        >
+                          {product?.requires_barcode_sku !== false ? "YES" : "NO"}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center space-x-2 p-2 border rounded-md w-full">
+                      <input
+                        type="checkbox"
+                        id="requires_dimensions"
+                        checked={formState.requires_dimensions ?? true}
+                        onChange={(e) =>
+                          handleChange("requires_dimensions", e.target.checked)
+                        }
+                        className="h-4 w-4 text-primary rounded border-gray-300 focus:ring-primary cursor-pointer"
+                        disabled={!isEditing}
+                      />
+                      <Label
+                        htmlFor="requires_dimensions"
+                        className="font-medium text-sm cursor-pointer"
+                      >
+                        Requires Dimensions
+                      </Label>
+                      {!isEditing && (
+                        <Badge
+                          variant={
+                            product?.requires_dimensions !== false
+                              ? "default"
+                              : "secondary"
+                          }
+                          className="ml-auto"
+                        >
+                          {product?.requires_dimensions !== false ? "YES" : "NO"}
+                        </Badge>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             </CardContent>
           </div>
@@ -2824,265 +2925,197 @@ const [childBomMap, setChildBomMap] = useState<
 
       {/* New BOM Data Table Section */}
       <Card className="mt-6 relative">
-  <CardHeader className="flex flex-row items-center justify-between">
-    <div>
-      <CardTitle>Bill of Materials</CardTitle>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle>Bill of Materials</CardTitle>
 
-      <p className="text-sm text-muted-foreground mt-1">
-        {formState.is_bom_approved
-          ? "Approved BOM"
-          : "Draft BOM (Not Approved)"}
-      </p>
-    </div>
+            <p className="text-sm text-muted-foreground mt-1">
+              {formState.is_bom_approved
+                ? "Approved BOM"
+                : "Draft BOM (Not Approved)"}
+            </p>
+          </div>
 
-    {/* APPROVE BUTTON */}
-    <div className="flex items-center gap-2">
-      <Badge
-        variant={
-          formState.is_bom_approved
-            ? "default"
-            : "secondary"
-        }
-      >
-        {formState.is_bom_approved
-          ? "Approved"
-          : "Draft"}
-      </Badge>
+          {/* APPROVE BUTTON */}
+          <div className="flex items-center gap-2">
+            <Badge variant={formState.is_bom_approved ? "default" : "secondary"}>
+              {formState.is_bom_approved ? "Approved" : "Draft"}
+            </Badge>
 
-      {!isEditing &&
-        !formState.is_bom_approved && (
-          <Button
-            onClick={handleApproveBom}
-            size="sm"
-          >
-            Approve BOM
-          </Button>
-        )}
-    </div>
-  </CardHeader>
+            {!isEditing && !formState.is_bom_approved && (
+              <Button onClick={handleApproveBom} size="sm">
+                Approve BOM
+              </Button>
+            )}
+          </div>
+        </CardHeader>
 
-  <CardContent className="relative min-h-[120px]">
+        <CardContent className="relative min-h-[120px]">
+          {/* LOADER */}
+          {bomLoading ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-white/50 dark:bg-black/40 backdrop-blur-sm z-50 rounded-xl">
+              <Loader2 className="w-8 h-8 animate-spin text-primary" />
+            </div>
+          ) : isEditing ? (
+            /* EDIT MODE */
+            <BOMForm
+              bomingSkus={bomingSkus}
+              bombingFormState={bombingFormState}
+              handleBombingFormChange={handleBombingFormChange}
+              isLoadingSkus={isLoadingSkus}
+              bombingMessage={bombingMessage}
+              handleSave={handleSave}
+              isBundle={formState.is_bundle ?? false}
+              parentProductType={formState.type}
+            />
+          ) : productBombingData.length > 0 ? (
+            /* VIEW MODE */
+            <div className="rounded-md border overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>SKU</TableHead>
+                    <TableHead>Level</TableHead>
+                    <TableHead>Unit</TableHead>
+                    <TableHead>Quantity</TableHead>
+                    <TableHead>Images</TableHead>
+                  </TableRow>
+                </TableHeader>
 
-    {/* LOADER */}
-    {bomLoading ? (
-      <div className="absolute inset-0 flex items-center justify-center bg-white/50 dark:bg-black/40 backdrop-blur-sm z-50 rounded-xl">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    ) : isEditing ? (
-
-      /* EDIT MODE */
-      <BOMForm
-        bomingSkus={bomingSkus}
-        bombingFormState={bombingFormState}
-        handleBombingFormChange={handleBombingFormChange}
-        isLoadingSkus={isLoadingSkus}
-        bombingMessage={bombingMessage}
-        handleSave={handleSave}
-        isBundle={formState.is_bundle ?? false}
-        parentProductType={formState.type}
-      />
-
-    ) : productBombingData.length > 0 ? (
-
-      /* VIEW MODE */
-      <div className="rounded-md border overflow-hidden">
-
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>SKU</TableHead>
-              <TableHead>Level</TableHead>
-              <TableHead>Unit</TableHead>
-              <TableHead>Quantity</TableHead>
-              <TableHead>Images</TableHead>
-            </TableRow>
-          </TableHeader>
-
-          <TableBody>
-
-            {productBombingData?.map((item) => (
-              <React.Fragment key={`${item.sku}-${item.id}`}>
-
-                {/* MAIN ROW */}
-                <TableRow>
-
-                  {/* SKU COLUMN */}
-                  <TableCell>
-
-                    <div
-                      className="flex items-center gap-2"
-                      style={{
-                        paddingLeft: `${(item.level - 1) * 24}px`,
-                      }}
-                    >
-
-                      {/* EXPAND BUTTON */}
-                      {item.has_child_bom ? (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          onClick={() =>
-                            toggleExpandBom(
-                              item.component_id
-                            )
-                          }
-                        >
-                          {expandedRows[item.component_id]
-                            ? "−"
-                            : "+"}
-                        </Button>
-                      ) : (
-                        <div className="w-7" />
-                      )}
-
-                      {/* SKU */}
-                      <span className="font-medium">
-                        {item.sku}
-                      </span>
-
-                    </div>
-
-                  </TableCell>
-
-                  {/* LEVEL */}
-                  <TableCell>
-                    <Badge variant="outline">
-                      L{item.level}
-                    </Badge>
-                  </TableCell>
-
-                  {/* UOM */}
-                  <TableCell>
-                    {item.unit_of_measure || "N/A"}
-                  </TableCell>
-
-                  {/* QTY */}
-                  <TableCell>
-                    {item.quantity}
-                  </TableCell>
-
-                  {/* IMAGE */}
-                  <TableCell>
-                    {item.image_url ? (
-                      <img
-                        src={item.image_url}
-                        alt={item.sku}
-                        className="w-12 h-12 object-cover cursor-pointer rounded-md border"
-                        onClick={() =>
-                          handleOpenCarousel(
-                            item.image_url
-                          )
-                        }
-                        onError={(e) => {
-                          e.currentTarget.src =
-                            "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
-                        }}
-                      />
-                    ) : (
-                      <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
-                        N/A
-                      </div>
-                    )}
-                  </TableCell>
-
-                </TableRow>
-
-                {/* CHILD BOM */}
-                {expandedRows[item.component_id] &&
-                  childBomMap[item.component_id] &&
-                  childBomMap[item.component_id].map(
-                    (child: any) => (
-                      <TableRow
-                        key={`child-${child.id}`}
-                        className="bg-muted/30"
-                      >
-
-                        {/* CHILD SKU */}
+                <TableBody>
+                  {productBombingData?.map((item) => (
+                    <React.Fragment key={`${item.sku}-${item.id}`}>
+                      {/* MAIN ROW */}
+                      <TableRow>
+                        {/* SKU COLUMN */}
                         <TableCell>
-
                           <div
                             className="flex items-center gap-2"
                             style={{
-                              paddingLeft: `${child.level * 28}px`,
+                              paddingLeft: `${(item.level - 1) * 24}px`,
                             }}
                           >
-                            <span className="text-muted-foreground">
-                              ↳
-                            </span>
+                            {/* EXPAND BUTTON */}
+                            {item.has_child_bom ? (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7"
+                                onClick={() => toggleExpandBom(item.component_id)}
+                              >
+                                {expandedRows[item.component_id] ? "−" : "+"}
+                              </Button>
+                            ) : (
+                              <div className="w-7" />
+                            )}
 
-                            <span>
-                              {child.sku}
-                            </span>
+                            {/* SKU */}
+                            <span className="font-medium">{item.sku}</span>
                           </div>
-
                         </TableCell>
 
-                        {/* CHILD LEVEL */}
+                        {/* LEVEL */}
                         <TableCell>
-                          <Badge variant="secondary">
-                            L{child.level}
-                          </Badge>
+                          <Badge variant="outline">L{item.level}</Badge>
                         </TableCell>
 
-                        {/* CHILD UOM */}
-                        <TableCell>
-                          {child.unit_of_measure}
-                        </TableCell>
+                        {/* UOM */}
+                        <TableCell>{item.unit_of_measure || "N/A"}</TableCell>
 
-                        {/* CHILD QTY */}
-                        <TableCell>
-                          {child.quantity}
-                        </TableCell>
+                        {/* QTY */}
+                        <TableCell>{item.quantity}</TableCell>
 
-                        {/* CHILD IMAGE */}
+                        {/* IMAGE */}
                         <TableCell>
-
-                          {child.image_url ? (
+                          {item.image_url ? (
                             <img
-                              src={child.image_url}
-                              alt={child.sku}
-                              className="w-10 h-10 rounded-md object-cover border cursor-pointer"
-                              onClick={() =>
-                                handleOpenCarousel(
-                                  child.image_url
-                                )
-                              }
+                              src={item.image_url}
+                              alt={item.sku}
+                              className="w-12 h-12 object-cover cursor-pointer rounded-md border"
+                              onClick={() => handleOpenCarousel(item.image_url)}
+                              onError={(e) => {
+                                e.currentTarget.src =
+                                  "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+                              }}
                             />
                           ) : (
-                            <div className="w-10 h-10 bg-gray-200 rounded-md flex items-center justify-center text-xs">
+                            <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
                               N/A
                             </div>
                           )}
-
                         </TableCell>
-
                       </TableRow>
-                    ),
-                  )}
 
-              </React.Fragment>
-            ))}
+                      {/* CHILD BOM */}
+                      {expandedRows[item.component_id] &&
+                        childBomMap[item.component_id] &&
+                        childBomMap[item.component_id].map((child: any) => (
+                          <TableRow
+                            key={`child-${child.id}`}
+                            className="bg-muted/30"
+                          >
+                            {/* CHILD SKU */}
+                            <TableCell>
+                              <div
+                                className="flex items-center gap-2"
+                                style={{
+                                  paddingLeft: `${child.level * 28}px`,
+                                }}
+                              >
+                                <span className="text-muted-foreground">↳</span>
 
-          </TableBody>
-        </Table>
+                                <span>{child.sku}</span>
+                              </div>
+                            </TableCell>
 
-      </div>
-    ) : (
-      <div className="flex flex-col items-center justify-center py-10">
-        <p className="text-muted-foreground">
-          No BOM found.
-        </p>
+                            {/* CHILD LEVEL */}
+                            <TableCell>
+                              <Badge variant="secondary">L{child.level}</Badge>
+                            </TableCell>
 
-        {!formState.is_bom_approved && (
-          <p className="text-xs text-muted-foreground mt-1">
-            Create BOM and approve it.
-          </p>
-        )}
-      </div>
-    )}
-  </CardContent>
-</Card>
+                            {/* CHILD UOM */}
+                            <TableCell>{child.unit_of_measure}</TableCell>
+
+                            {/* CHILD QTY */}
+                            <TableCell>{child.quantity}</TableCell>
+
+                            {/* CHILD IMAGE */}
+                            <TableCell>
+                              {child.image_url ? (
+                                <img
+                                  src={child.image_url}
+                                  alt={child.sku}
+                                  className="w-10 h-10 rounded-md object-cover border cursor-pointer"
+                                  onClick={() =>
+                                    handleOpenCarousel(child.image_url)
+                                  }
+                                />
+                              ) : (
+                                <div className="w-10 h-10 bg-gray-200 rounded-md flex items-center justify-center text-xs">
+                                  N/A
+                                </div>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                    </React.Fragment>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-10">
+              <p className="text-muted-foreground">No BOM found.</p>
+
+              {!formState.is_bom_approved && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  Create BOM and approve it.
+                </p>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <ImageBombingCarouselDialog
         open={isCarouselOpen}
