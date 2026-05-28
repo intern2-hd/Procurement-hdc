@@ -171,6 +171,20 @@ export const ProductTable = ({
     { key: "created_by", label: "Created By" },
     { key: "updated_by", label: "Updated By" },
     {
+      key: "competitor_price",
+      label: "Competitor Price",
+      alignRight: true,
+      render: (product) =>
+        product.competitor_price ? `₹${product.competitor_price}` : "N/A",
+    },
+    {
+      key: "min_launch_qty",
+      label: "Min Launch Qty",
+      alignRight: true,
+      render: (product) =>
+        product.min_launch_qty != null ? product.min_launch_qty : "N/A",
+    },
+    {
       key: "pending_actions",
       label: "Pending Actions",
       render: (product) => {
@@ -189,15 +203,20 @@ export const ProductTable = ({
         );
 
         const stage2Missing: string[] = [];
+        if (!product.procurement_types || product.procurement_types.length === 0) {
+          stage2Missing.push("Procurement Type");
+        }
         if (!product.name || !product.description) stage2Missing.push("Name/Desc");
         if (!product.mrp || !product.asp) stage2Missing.push("Pricing");
-        if (
-          !product.weight ||
-          !product.height_dimension ||
-          !product.length_dimension ||
-          !product.width_dimension
-        )
-          stage2Missing.push("Dimensions");
+        if (product.requires_dimensions !== false) {
+          if (
+            !product.weight ||
+            !product.height_dimension ||
+            !product.length_dimension ||
+            !product.width_dimension
+          )
+            stage2Missing.push("Dimensions");
+        }
         if (
           isProcured &&
           (!product.vendor_lead_time ||
@@ -215,6 +234,22 @@ export const ProductTable = ({
         )
           stage2Missing.push("Final Images");
 
+        const parallelMissing: string[] = [];
+        if (product.competitor_price == null)
+          parallelMissing.push("Competitor Price");
+        if (product.min_launch_qty == null) parallelMissing.push("Min Launch Qty");
+
+        const renderParallelTags = () => {
+          return parallelMissing.map((m) => (
+            <span
+              key={m}
+              className="px-2 py-0.5 bg-orange-100 text-orange-700 dark:bg-orange-950/30 dark:text-orange-400 border border-transparent dark:border-orange-900/50 rounded text-xs leading-tight whitespace-nowrap"
+            >
+              {m}
+            </span>
+          ));
+        };
+
         if (stage2Missing.length > 0) {
           return (
             <div className="flex flex-wrap gap-1 max-w-[200px]">
@@ -226,15 +261,19 @@ export const ProductTable = ({
                   {m}
                 </span>
               ))}
+              {renderParallelTags()}
             </div>
           );
         }
 
-        if (product.requires_barcode !== false && !product.barcode) {
+        if (product.requires_barcode_sku !== false && !product.barcode) {
           return (
-            <span className="px-2 py-0.5 bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400 border border-transparent dark:border-amber-900/50 rounded text-xs whitespace-nowrap">
-              Barcode
-            </span>
+            <div className="flex flex-wrap gap-1 max-w-[200px]">
+              <span className="px-2 py-0.5 bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400 border border-transparent dark:border-amber-900/50 rounded text-xs whitespace-nowrap">
+                Barcode
+              </span>
+              {renderParallelTags()}
+            </div>
           );
         }
 
@@ -252,6 +291,15 @@ export const ProductTable = ({
                   {m}
                 </span>
               ))}
+              {renderParallelTags()}
+            </div>
+          );
+        }
+
+        if (parallelMissing.length > 0) {
+          return (
+            <div className="flex flex-wrap gap-1 max-w-[200px]">
+              {renderParallelTags()}
             </div>
           );
         }

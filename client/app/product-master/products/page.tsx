@@ -46,6 +46,7 @@ import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProductCardGrid } from "@/components/product-card-grid";
 import { ProductTable } from "@/components/product-table";
+import { VinculumHierarchyDialog } from "@/components/vinculum-hierarchy-dialog";
 import InfiniteScroll from "react-infinite-scroll-component";
 
 import { useProductDropdownStore } from "@/stores/dropdownStore";
@@ -78,6 +79,8 @@ const ProductSchema = z.object({
   fnsku: z.string().optional().nullable(),
   fnsku: z.string().optional().nullable(),
   is_bundle: z.boolean().optional(),
+  requires_barcode_sku: z.boolean().optional(),
+  requires_dimensions: z.boolean().optional(),
   category: z.number().nullable().optional(),
   sub_category: z.number().nullable().optional(),
   rm_category_id: z.number().nullable().optional(),
@@ -144,6 +147,7 @@ type ProductForm = z.infer<typeof ProductSchema>; // Define ProductForm type
 function ProductsPage() {
   const router = useRouter();
   const role = useStore((state) => state.user?.role);
+  const userId = useStore((state) => state.user?.id);
   const validationToken = useStore((state) => state.validationToken);
   const searchTerm = useSearchStore((state) => state.searchTerm);
   const [UploadDialogOpen, setUploadDialogOpen] = useState(false);
@@ -155,7 +159,8 @@ function ProductsPage() {
   const setDropdowns = useProductDropdownStore((state) => state.setDropdowns);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Pagination state
+  // Pagination and caching state
+  const queryCache = useRef<Record<string, any>>({});
   const [page, setPage] = useState<number>(1);
   const [hasMore, setHasMore] = useState<boolean>(true);
   const [hasPrev, setHasPrev] = useState<boolean>(false);
@@ -166,6 +171,10 @@ function ProductsPage() {
   >("pending_data");
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [readyCount, setReadyCount] = useState<number>(0);
+  const [barcodePendingCount, setBarcodePendingCount] = useState<number>(0);
+  const [vinculumPendingCount, setVinculumPendingCount] = useState<number>(0);
+  const [isDownloadingBarcode, setIsDownloadingBarcode] = useState(false);
+  const [showVinculumDialog, setShowVinculumDialog] = useState(false);
   const PER_PAGE = 12; // Number of items per page
   const [rawMaterialCategories, setRawMaterialCategories] = useState<
     ProductCategory[]
@@ -472,6 +481,20 @@ function ProductsPage() {
         "ready",
       );
       setReadyCount(readyRes?.pagination?.total_items ?? 0);
+
+      try {
+        const barcodeCountRes = await ProductsService.getBarcodePendingCount();
+        setBarcodePendingCount(barcodeCountRes?.count ?? 0);
+      } catch (err) {
+        console.error("Failed to load barcode pending count", err);
+      }
+
+      try {
+        const vinculumCountRes = await ProductsService.getVinculumPendingCount();
+        setVinculumPendingCount(vinculumCountRes?.count ?? 0);
+      } catch (err) {
+        console.error("Failed to load vinculum pending count", err);
+      }
     } catch (e) {
       console.error("Failed to load counts", e);
     }
@@ -493,6 +516,23 @@ function ProductsPage() {
             : tab === "ready_to_approve"
               ? "ready"
               : null;
+        const cacheKey = `${pageNum}-${term.trim()}-${isApprovedVal}-${approvalStageVal}`;
+        if (queryCache.current[cacheKey]) {
+          const res = queryCache.current[cacheKey];
+          console.log("Loaded products from cache:", res.products);
+          setProducts(res.products);
+          setNoProducts(res.products.length === 0);
+          if (res.pagination) {
+            setTotalItems(res.pagination.total_items);
+            setTotalPages(res.pagination.total_pages);
+            setHasMore(res.pagination.has_next);
+            setHasPrev(res.pagination.has_prev);
+          }
+          setPage(pageNum);
+          setIsLoading(false);
+          return;
+        }
+
         const res = await ProductsService.getProducts(
           pageNum,
           PER_PAGE,
@@ -506,6 +546,7 @@ function ProductsPage() {
         );
 
         if (res && res.products) {
+          queryCache.current[cacheKey] = res;
 
           console.log("Fetched products:", res.products);
           setProducts(res.products);
@@ -583,6 +624,8 @@ function ProductsPage() {
         const res = await ProductsService.postProductBulkImport(file);
         toast.success(res.message || "Products were imported successfully.");
       }
+      // Clear cache on update
+      queryCache.current = {};
       // Reload the product list to show changes
       loadProducts(1, searchTerm, activeTab);
       loadNotApprovedCount();
@@ -696,6 +739,9 @@ function ProductsPage() {
       setFormState(initialFormState);
       selectedImages.current = [];
       setImagePreviews([]);
+
+      // Clear cache on create
+      queryCache.current = {};
       loadProducts(1, searchTerm, activeTab);
       loadNotApprovedCount();
     } catch (error: any) {
@@ -723,8 +769,11 @@ function ProductsPage() {
   // Initial data loading for products and all dropdowns
   useEffect(() => {
     loadProducts(1, searchTerm.trim(), activeTab);
+  }, [searchTerm, activeTab, loadProducts]);
+
+  useEffect(() => {
     loadNotApprovedCount();
-  }, [searchTerm, activeTab, loadProducts, loadNotApprovedCount]);
+  }, [loadNotApprovedCount]);
 
   useEffect(() => {
     loadAllDropdownData();
@@ -760,7 +809,11 @@ function ProductsPage() {
   };
 
   const handleFormChange = (field: keyof ProductForm, value: any) => {
-    if (field === "is_bundle") {
+    if (
+      ["is_bundle", "requires_barcode_sku", "requires_dimensions"].includes(
+        field as string,
+      )
+    ) {
       setFormState((prev: any) => ({
         ...prev,
         [field]: Boolean(value),
@@ -853,6 +906,39 @@ function ProductsPage() {
     setImagePreviews(previews);
   };
 
+  const handleDownloadBarcode = async () => {
+    setIsDownloadingBarcode(true);
+    try {
+      const blob = await ProductsService.downloadBarcodeExport();
+
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `barcode_pending_${new Date()
+        .toISOString()
+        .slice(0, 10)}.xlsx`;
+
+      document.body.appendChild(link);
+      link.click();
+
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+
+      toast.success("Barcode export downloaded successfully!");
+
+      // Clear cache just in case
+      queryCache.current = {};
+      // Reload products to reflect changes (as is_barcode_downloaded will be true)
+      loadProducts(1, searchTerm, activeTab);
+      loadNotApprovedCount();
+    } catch (err: any) {
+      console.error("Failed to download barcode export", err);
+      toast.error(err.message || "Failed to download barcode export");
+    } finally {
+      setIsDownloadingBarcode(false);
+    }
+  };
+
   // Loading indicator component
   const LoadingIndicator = () => (
     <div className="flex justify-center p-4">
@@ -911,6 +997,36 @@ function ProductsPage() {
                 Bulk Export
               </Button>
             )}
+            {activeTab === "pending_data" &&
+              barcodePendingCount > 0 &&
+              (role === 7 || userId === 6 || userId === 23) && (
+                <Button
+                  onClick={handleDownloadBarcode}
+                  disabled={isDownloadingBarcode}
+                  variant="outline"
+                  className="border-amber-500 text-amber-600 hover:bg-amber-50 hover:text-amber-700 dark:border-amber-700 dark:text-amber-500"
+                >
+                  {isDownloadingBarcode ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />{" "}
+                      Downloading...
+                    </>
+                  ) : (
+                    "Download for Barcode Generation"
+                  )}
+                </Button>
+              )}
+            {activeTab === "pending_data" &&
+              vinculumPendingCount > 0 &&
+              (role === 7 || userId === 23 || userId === 225) && (
+                <Button
+                  onClick={() => setShowVinculumDialog(true)}
+                  variant="outline"
+                  className="border-indigo-500 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700 dark:border-indigo-700 dark:text-indigo-500"
+                >
+                  Download for Vinculum Generation
+                </Button>
+              )}
             {role !== undefined && (role === 1 || role === 7) && (
               <Button onClick={() => setUploadDialogOpen(true)}>Bulk Upload</Button>
             )}
@@ -919,6 +1035,14 @@ function ProductsPage() {
               open={UploadDialogOpen}
               setOpen={setUploadDialogOpen}
               showUploadOptions={true}
+            />
+            <VinculumHierarchyDialog
+              open={showVinculumDialog}
+              setOpen={setShowVinculumDialog}
+              onDownloadSuccess={() => {
+                loadProducts(1, searchTerm, activeTab);
+                loadNotApprovedCount();
+              }}
             />
             {role !== undefined && (role === 1 || role === 7 || role === 4) && (
               <Button onClick={() => setShowBulkPrintLabelDialog(true)}>

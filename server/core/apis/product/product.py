@@ -332,6 +332,25 @@ def edit(user_id, user_role):
             column_data["min_batch_qty"] = 1
 
     try:
+        # --- Check Pricing Condition for Approval ---
+        is_approval_request = (
+            column_data.get("is_product_approved", False) and not was_approved
+        )
+        if is_approval_request and int(user_role) != 7:
+            asp_val = float(column_data.get("asp") or product.asp or 0)
+            cop_val = float(column_data.get("cop") or product.cop or 0)
+            comp_price = float(
+                column_data.get("competitor_price") or product.competitor_price or 0
+            )
+
+            if not (asp_val > cop_val * 4 and asp_val < comp_price):
+                return APIResponse.respond(
+                    {
+                        "message": "Pricing Conditions Not Met. ASP must be > COP*4 and < Competitor Price. Please get management approval."
+                    },
+                    400,
+                )
+
         # --- Step 2: Update basic fields using ORM ---
         for key, value in column_data.items():
             setattr(product, key, value)
@@ -646,8 +665,11 @@ def list_products(user_id, user_role):
                 Product.created_in_tally == True,
                 Product.final_image_url != None,
                 Product.final_image_url.like("%,%"),
+                Product.procurement_type_links.any(),
                 procured_cond,
                 inhouse_cond,
+                Product.competitor_price != None,
+                Product.min_launch_qty != None,
             )
 
             if approval_stage == "ready":
@@ -777,6 +799,298 @@ def list_products(user_id, user_role):
 
         # Log specific error
         HDCoError.server_error(rollback_db=False, error=e)
+        return APIResponse.respond({"message": "Internal Server Error"}, 500)
+
+
+def get_stage2_conds():
+    procured_cond = db.or_(
+        db.not_(
+            Product.procurement_type_links.any(
+                ProductProcurementType.procurement_type_id == 2
+            )
+        ),
+        db.and_(
+            Product.vendor_lead_time != None,
+            Product.vendor_lead_time > 0,
+            Product.moq != None,
+            Product.moq > 0,
+            Product.preferred_vendor_links.any(),
+        ),
+    )
+
+    inhouse_cond = db.or_(
+        db.not_(
+            Product.procurement_type_links.any(
+                ProductProcurementType.procurement_type_id.in_([1, 3])
+            )
+        ),
+        db.and_(
+            Product.min_batch_qty != None,
+            Product.min_batch_qty > 0,
+            db.session.query(BOMMaterial.id)
+            .filter(BOMMaterial.parent_id == Product.id)
+            .exists(),
+        ),
+    )
+
+    return db.and_(
+        Product.name != None,
+        Product.name != "",
+        Product.description != None,
+        Product.description != "",
+        Product.mrp != None,
+        Product.mrp > 0,
+        Product.asp != None,
+        Product.asp > 0,
+        db.or_(
+            Product.requires_dimensions == False,
+            db.and_(
+                Product.weight != None,
+                Product.weight > 0,
+                Product.height_dimension != None,
+                Product.height_dimension > 0,
+                Product.width_dimension != None,
+                Product.width_dimension > 0,
+                Product.length_dimension != None,
+                Product.length_dimension > 0,
+            ),
+        ),
+        Product.hsn != None,
+        Product.final_image_url != None,
+        Product.final_image_url.like("%,%"),
+        procured_cond,
+        inhouse_cond,
+    )
+
+
+@product_resources.route(
+    "/pending/barcode-count", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_barcode_pending_count(user_id, user_role):
+    try:
+        if int(user_role) != 7 and int(user_id) not in [6, 23]:
+            return APIResponse.respond({"count": 0}, 200)
+
+        stage2_conds = get_stage2_conds()
+        count = Product.query.filter(
+            Product.is_product_approved == False,
+            Product.requires_barcode_sku.isnot(False),
+            db.or_(Product.barcode == None, Product.barcode == ""),
+            Product.is_barcode_downloaded.isnot(True),
+            stage2_conds,
+        ).count()
+        return APIResponse.respond({"count": count}, 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+        return APIResponse.respond({"message": "Internal Server Error"}, 500)
+
+
+@product_resources.route(
+    "/pending/barcode-export", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def export_barcode_pending(user_id, user_role):
+    try:
+        if int(user_role) != 7 and int(user_id) not in [6, 23]:
+            return APIResponse.respond(
+                {"message": "Unauthorized to download barcode export"}, 403
+            )
+
+        from core.models.product.hsn import hsnCode
+
+        stage2_conds = get_stage2_conds()
+        products = Product.query.filter(
+            Product.is_product_approved == False,
+            Product.requires_barcode_sku.isnot(False),
+            db.or_(Product.barcode == None, Product.barcode == ""),
+            Product.is_barcode_downloaded.isnot(True),
+            stage2_conds,
+        ).all()
+
+        if not products:
+            return APIResponse.respond(
+                {"message": "No products pending barcode generation"}, 404
+            )
+
+        data = []
+        download_date = datetime.datetime.now().strftime("%m/%d/%Y")
+
+        for p in products:
+            hsn = hsnCode.query.get(p.hsn) if p.hsn else None
+            hsn_code = hsn.code if hsn else ""
+            hsn_tax = hsn.tax if hsn else ""
+
+            desc = p.name or ""
+            if len(desc) > 40:
+                desc = desc[:40]
+
+            row = {
+                "Brand Name": "HAIR DRAMA COMPANY",
+                "Product Name": p.sku,
+                "Product Description (Should be less than 40 characters.)": desc,
+                "GTIN": "",
+                "Product Packaging Level": "Primary",
+                "Product Channel": "Ecommerce",
+                "Primary GTIN": "",
+                "SKU Number": "",
+                "Category": "Personal Accessories",
+                "Sub Category": "Watches & Accessories",
+                "Product Webpage URL": "",
+                "Video URL": "",
+                "Measurement Unit": "Each",
+                "Net Content/Count": "01",
+                "Mass Measurement Unit": "Grams",
+                "Gross Weight": 200,
+                "Net Weight": 200,
+                "Target Market": "",
+                "MRP Location": "Gujarat",
+                "MRP (InRupees)": p.mrp,
+                "MRP Activation Date (YYYY-MM-DD)": download_date,
+                "HS Code": hsn_code,
+                "IGST (Without %)": hsn_tax,
+                "Date of Activation (YYYY-MM-DD)": download_date,
+                "Date of De-activation (YYYY-MM-DD)": download_date[:5] + "2099",
+                "Country of Origin": "India",
+            }
+            # Fill empty columns up to 86
+            all_cols = [
+                "Brand Name",
+                "Product Name",
+                "Product Description (Should be less than 40 characters.)",
+                "GTIN",
+                "Product Packaging Level",
+                "Product Channel",
+                "Primary GTIN",
+                "SKU Number",
+                "Category",
+                "Sub Category",
+                "Product Webpage URL",
+                "Video URL",
+                "Measurement Unit",
+                "Net Content/Count",
+                "Mass Measurement Unit",
+                "Gross Weight",
+                "Net Weight",
+                "Target Market",
+                "MRP Location",
+                "MRP (InRupees)",
+                "MRP Activation Date (YYYY-MM-DD)",
+                "HS Code",
+                "IGST (Without %)",
+                "Date of Activation (YYYY-MM-DD)",
+                "Date of De-activation (YYYY-MM-DD)",
+                "Country of Origin",
+                "Additional Features:Product Listing Page URL (Marketplace/E-commerce Sites)",
+                "Allergen Information",
+                "Anti Bacterial",
+                "Anti Oxidants",
+                "Ayurvedic",
+                "Batch Number",
+                "BIS Information:ISI No.",
+                "BPA Free",
+                "Care Instructions",
+                "Caution/Warning",
+                "Color",
+                "Direction/How to use",
+                "Disclaimer",
+                "Firm Status",
+                "Flammability",
+                "Form",
+                "Freezer Safe",
+                "Freshener Type",
+                "Health Benefit",
+                "Imported Product",
+                "Importer/Packer Name & Address",
+                "Leak resistant",
+                "Maximum Order Quantity",
+                "Organic Certificate Information:Organic",
+                "Pack Of",
+                "Pattern (Only GM)",
+                "Pieces Per Pack",
+                "Pre Shaving",
+                "Product Available in E-Commerce",
+                "Product Packaging (Apparel):UOM pack size unit",
+                "Product Packaging (Apparel):UOM pack size value",
+                "Product Packaging:Bio-Degradable Packaging",
+                "Product Packaging:Conveyable",
+                "Product Packaging:Crush Factor for Carton",
+                "Product Packaging:Inner Fabric Material",
+                "Product Packaging:Outer Fabric Material",
+                "Product Packaging:Packing Material External",
+                "Product Packaging:Packing Material Internal",
+                "Product Packaging:Recyclable Packaging",
+                "Product Packaging:Rigidity of Packing",
+                "Product Type (Generic Name)",
+                "Product Variant",
+                "Recall:Batches To Recall",
+                "Recall:Instructions To Return the Product",
+                "Recall:Product On Recall",
+                "Regulatory Data:EPR Registration Number",
+                "Regulatory Data:Licence Number (Only Home & Personal Care)",
+                "Regulatory Data:PWM Number",
+                "Sachet Article",
+                "Safety Ratings",
+                "Safety warning",
+                "SEO Keywords",
+                "shelf_life:Based On",
+                "Skin Type",
+                "SPF Rating",
+                "Storage Instruction",
+                "Storage Temperature",
+                "Value",
+                "Variant SKU",
+                "Variety",
+                "Weighted Item",
+            ]
+
+            row_complete = {}
+            for col in all_cols:
+                row_complete[col] = row.get(col, "")
+            data.append(row_complete)
+
+        # Update db state
+        for p in products:
+            p.is_barcode_downloaded = True
+        db.session.commit()
+        cache.clear()
+
+        # Generate excel with pandas
+        # Create multi-level headers to match template exactly
+        header1 = ["" for _ in all_cols]
+        header1[12] = "Weights & Measures"
+        header1[17] = (
+            "MRP : Target Market India case MRP,MRP Location,MRP Activation Date mandatory"
+        )
+        header1[21] = "GST"
+        header1[23] = "Product Status"
+        header1[26] = "Attributes"
+
+        final_data = []
+        final_data.append(header1)
+        final_data.append(all_cols)
+
+        for row_dict in data:
+            final_data.append([row_dict[col] for col in all_cols])
+
+        df = pd.DataFrame(final_data)
+
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, header=False)
+
+        output.seek(0)
+
+        from flask import send_file
+
+        return send_file(
+            output,
+            as_attachment=True,
+            download_name=f"barcode_pending_{datetime.datetime.now().strftime('%Y%m%d%H%M')}.xlsx",
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=True, error=e)
         return APIResponse.respond({"message": "Internal Server Error"}, 500)
 
 
@@ -1085,3 +1399,409 @@ def approval_reminder():
 
     res, status_code = send_daily_approval_reminder()
     return APIResponse.respond(res, status_code)
+
+
+def get_vinculum_cond():
+    stage2_conds = get_stage2_conds()
+    barcode_cond = db.or_(
+        Product.requires_barcode_sku == False,
+        db.and_(Product.barcode != None, Product.barcode != ""),
+    )
+    return db.and_(
+        Product.is_product_approved == False,
+        Product.is_bundle == False,
+        stage2_conds,
+        barcode_cond,
+        db.or_(
+            Product.created_in_vinculum == False, Product.created_in_vinculum == None
+        ),
+    )
+
+
+@product_resources.route(
+    "/pending/vinculum-count", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_vinculum_pending_count(user_id, user_role):
+    try:
+        if int(user_role) != 7 and int(user_id) not in [23, 225]:
+            return APIResponse.respond({"count": 0}, 200)
+
+        vinculum_cond = get_vinculum_cond()
+        count = Product.query.filter(vinculum_cond).count()
+        return APIResponse.respond({"count": count}, 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+        return APIResponse.respond({"message": "Internal Server Error"}, 500)
+
+
+@product_resources.route(
+    "/pending/vinculum-list", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_vinculum_pending_list(user_id, user_role):
+    try:
+        if int(user_role) != 7 and int(user_id) not in [23, 225]:
+            return APIResponse.respond({"message": "Unauthorized"}, 403)
+
+        vinculum_cond = get_vinculum_cond()
+        products = Product.query.filter(vinculum_cond).all()
+
+        product_list = [{"sku": p.sku, "name": p.name} for p in products]
+        return APIResponse.respond({"products": product_list}, 200)
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+        return APIResponse.respond({"message": "Internal Server Error"}, 500)
+
+
+@product_resources.route(
+    "/pending/vinculum-export", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+def export_vinculum_pending(user_id, user_role):
+    try:
+        if int(user_role) != 7 and int(user_id) not in [23, 225]:
+            return APIResponse.respond(
+                {"message": "Unauthorized to download vinculum export"}, 403
+            )
+
+        payload = request.get_json()
+        hierarchy_mapping = payload.get("hierarchy_mapping", {})
+
+        from core.models.product.hsn import hsnCode
+        from core.libs.product_email import (
+            get_pending_stage_info,
+            send_stage_transition_notification,
+        )
+
+        vinculum_cond = get_vinculum_cond()
+        products = Product.query.filter(vinculum_cond).all()
+
+        if not products:
+            return APIResponse.respond(
+                {"message": "No products pending vinculum generation"}, 404
+            )
+
+        products_with_stage = []
+        for p in products:
+            stage_before, _ = get_pending_stage_info(p)
+            products_with_stage.append((p.id, stage_before))
+            p.created_in_vinculum = True
+
+        db.session.commit()
+        cache.clear()
+
+        # Trigger notifications for stage transition
+        try:
+            for p_id, s_before in products_with_stage:
+                send_stage_transition_notification(p_id, s_before)
+        except Exception as mail_err:
+            import logging
+
+            logging.error(
+                f"Non-blocking vinculum export mail trigger error: {str(mail_err)}"
+            )
+
+        columns = [
+            "Field Name",
+            "Save Type",
+            "SKU Classification",
+            "Sku Code",
+            "SKU Name",
+            "Hierarchy Code",
+            "MSRP/MRP",
+            "Sale Price",
+            "Base Cost",
+            "HSN",
+            "Primary Vendor",
+            "SKU UOM",
+            "Link To Store",
+            "Tax Group Code",
+            "SKU Source",
+            "Bom Type",
+            "Size",
+            "Colour",
+            "Style ",
+            "Fnv Type",
+            "Attribute Set",
+            "Style Attribute",
+            "Material",
+            "Primary UPC/EAN",
+            "Country Of Origin",
+            "Part Model No",
+            "Season",
+            "SKU Grade",
+            "Gradeable SKU",
+            "Vendor SKU Code",
+            "Is Active",
+            "Brand Code",
+            "Back Order Qty",
+            "Std Mrgin %",
+            "Height(cm)",
+            "Length(cm)",
+            "Width(cm)",
+            "Cube",
+            "Weight(kg)",
+            "Gross Weight(kg)",
+            "UDF1",
+            "UDF2",
+            "UDF3",
+            "UDF4",
+            "UDF5",
+            "UDF6",
+            "UDF7",
+            "UDF8",
+            "UDF9",
+            "UDF 10",
+            "UDF11",
+            "UDF12",
+            "UDF13",
+            "UDF14",
+            "UDF15",
+            "Description",
+            "Product Details",
+            "Wash & Care",
+            "Shipping & Returns",
+            "Meta Title",
+            "Meta Keywords",
+            "Meta Description",
+            "Self Life Type",
+            "Total Shelf Life",
+            "Shelf Life On Receiving",
+            "Shelf Life On picking",
+            "Back Order",
+            "Is Approved",
+            "Shelf Life",
+            "Serial Tracking",
+            "Is Ars Applicable",
+            "Stackable",
+            "Hazardous",
+            "Poisonous",
+            "Is Purchasable",
+            "Is Saleable",
+            "Is Stocked",
+            "Is Uniquebarcode",
+            "Is IpcAllowed",
+            "Is Repack Allowed",
+            "IsCostbasedon Margin ",
+            "Threshold Alert Required",
+            "Threshold Qty",
+            "Lottable Validation",
+            "SKU Rotation",
+            "Rotate By",
+            "Recv. Validation Code",
+            "Picking Instructions",
+            "Shipping Instructions",
+            "Shipping Charges",
+            "Handling Charges",
+            "Def Source WH",
+            "Min. Transfer Qty",
+            "Transfer Unit Factor",
+            "Stock Cover Days",
+            "ARS Calculation Method",
+            "Fixed Stock",
+            "Model Stock",
+            "SKU Img URL",
+            "SKUPDPimgURL",
+            "SKU Image 1",
+            "SKU Image 2",
+            "SKU Image 3",
+            "SKU Image 4",
+            "SKU Image 5",
+            "SKU Image 6",
+            "Manufacturer",
+            "SKU Short Name",
+            "SKU Nature",
+            "IsFragile",
+            "Serial Count",
+            "IMEI Regex",
+            "Packaging Type",
+            "ASRS Warehouse",
+            "ASRS Warehouse.1",
+        ]
+
+        data = []
+        for p in products:
+            hsn_code_val = ""
+            tax_group_code = ""
+            if p.hsn:
+                hsn = hsnCode.query.get(p.hsn)
+                if hsn:
+                    hsn_code_val = hsn.code
+                    tax_val = float(hsn.tax) if hsn.tax else 0.0
+                    tax_group_code = f"G{tax_val}S|G{tax_val}S"
+
+            h_code = hierarchy_mapping.get(p.sku, "").upper()
+
+            row_dict = {
+                "Save Type": "SAVE",
+                "SKU Classification": "Normal",
+                "Sku Code": p.sku,
+                "SKU Name": p.name,
+                "Hierarchy Code": h_code,
+                "MSRP/MRP": p.mrp,
+                "Sale Price": p.asp,
+                "Base Cost": p.cogs,
+                "HSN": hsn_code_val,
+                "Primary Vendor": "V00|kamini",
+                "SKU UOM": "Each",
+                "Tax Group Code": tax_group_code,
+                "SKU Source": "Outright",
+                "Attribute Set": "Default",
+                "Country Of Origin": "India",
+                "Is Active": "Active",
+                "Is Approved": "Y",
+            }
+
+            row = [row_dict.get(c, "") for c in columns]
+            data.append(row)
+
+        import pandas as pd
+        import io
+
+        # Create headers directly to avoid depending on the template file existing
+        row2 = [
+            "FieldDescription",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "Vendor Name",
+            "",
+            "Pipe(|) seperated location code",
+            "",
+            "",
+            "In case of BOM SKU (Cond)",
+            "",
+            "",
+            "If Classification is Free, Variant(Cond)",
+            "If SKU type is FnV (Cond)",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "No.of days",
+            "No.of days",
+            "No.of days",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "Y / N",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "No.of days",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "SKUimg1",
+            "SKUimg2",
+            "SKUimg3",
+            "SKUimg4",
+            "SKUimg5",
+            "SKUimg6",
+            "",
+            "",
+            "",
+            "Y / N",
+            "",
+            "",
+            "",
+            "Pipe(|) seperated location code",
+            "Pipe(|) seperated location code",
+        ]
+        header_df = pd.DataFrame([columns, row2])
+
+        # Create DataFrame from data
+        data_df = pd.DataFrame(data)
+
+        # Combine headers and data
+        final_df = pd.concat([header_df, data_df], ignore_index=True)
+
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            final_df.to_excel(
+                writer, index=False, header=False, sheet_name="Vinculum Create"
+            )
+
+        output.seek(0)
+
+        import datetime
+        from flask import send_file
+
+        return send_file(
+            output,
+            as_attachment=True,
+            download_name=f"vinculum_pending_export_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+        return APIResponse.respond({"message": "Internal Server Error"}, 500)
