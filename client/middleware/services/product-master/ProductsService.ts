@@ -179,6 +179,8 @@ export class ProductsService {
     remark?: string;
     asp?: number;
     fabricIds?: Array<number>;
+    competitor_price?: number;
+    min_launch_qty?: number;
     tagIds?: Array<number>;
     preferred_vendor_ids?: Array<number>;
     procurement_type_ids?: Array<number>;
@@ -311,6 +313,8 @@ export class ProductsService {
     remark?: string;
     asp?: number;
     fabricIds?: Array<number>;
+    competitor_price?: number;
+    min_launch_qty?: number;
     tagIds?: Array<number>;
     preferred_vendor_ids?: Array<number>;
     procurement_type_ids?: Array<number>;
@@ -477,6 +481,60 @@ export class ProductsService {
       mediaType: "multipart/form-data",
       errors: {
         400: "Bad Request - Check file columns",
+        500: "Internal Server Error",
+      },
+    });
+  }
+  public static getBarcodePendingCount(): CancelablePromise<{ count: number }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/pending/barcode-count",
+    });
+  }
+
+  public static downloadBarcodeExport(): CancelablePromise<Blob> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/pending/barcode-export",
+      responseType: "blob",
+      errors: {
+        404: "No products pending barcode generation",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getVinculumPendingCount(): CancelablePromise<{ count: number }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/pending/vinculum-count",
+    });
+  }
+
+  public static getVinculumPendingList(): CancelablePromise<{
+    products: { sku: string; name: string }[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/pending/vinculum-list",
+      errors: {
+        403: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static downloadVinculumExport(
+    hierarchyMapping: Record<string, string>,
+  ): CancelablePromise<Blob> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/pending/vinculum-export",
+      body: { hierarchy_mapping: hierarchyMapping },
+      responseType: "blob",
+      errors: {
+        403: "Unauthorized",
+        404: "No products pending vinculum generation",
         500: "Internal Server Error",
       },
     });

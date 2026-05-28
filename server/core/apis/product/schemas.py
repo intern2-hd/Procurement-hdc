@@ -83,6 +83,8 @@ class ProductSchema(ma.SQLAlchemySchema):
     vendor_lead_time = ma.auto_field()
     moq = ma.auto_field()
     min_batch_qty = ma.auto_field()
+    competitor_price = ma.auto_field()
+    min_launch_qty = ma.auto_field()
     status = ma.auto_field()
     type = ma.auto_field()
 
@@ -112,14 +114,10 @@ class ProductSchema(ma.SQLAlchemySchema):
     final_image_url = ma.auto_field()
     created_in_vinculum = ma.auto_field()
     created_in_tally = ma.auto_field()
-    requires_barcode = ma.Method("get_requires_barcode")
+    requires_barcode_sku = ma.auto_field()
+    requires_dimensions = ma.auto_field()
     has_bom = ma.Method("get_has_bom")
     is_bom_approved = ma.auto_field()
-
-    def get_requires_barcode(self, obj):
-        if obj.main_product_type:
-            return obj.main_product_type.requires_barcode
-        return True
 
     def get_has_bom(self, obj):
         from core.models.product.BOMMaterial import BOMMaterial
