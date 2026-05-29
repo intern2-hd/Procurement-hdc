@@ -480,7 +480,7 @@ export default function SKUCompletionQtyEditor({
         }),
 
         barcodetype: itemsToPrint.map(() => "general"),
-        quantity: itemsToPrint.map((item) => item.qty),
+        quantity: itemsToPrint.map((item) => reprintQtys[item.sku_id] || 0),
       };
 
       const response = await PrintLabelService.generateLabel(payload);
@@ -760,7 +760,7 @@ export default function SKUCompletionQtyEditor({
                     {isSavingSent ? "Saving..." : "Save Sent"}
                   </Button>
                 )}
-                {isLocked && canPrint && (
+                {canPrint && (
                   <Button
                     variant="outline"
                     onClick={() => setReprintDialogOpen(true)}
