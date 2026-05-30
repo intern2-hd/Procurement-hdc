@@ -125,6 +125,7 @@ export default function TicketPreview({
   const [skuViewDialogOpen, setSkuViewDialogOpen] = useState(false);
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
+  const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([]);
 
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
@@ -137,6 +138,12 @@ export default function TicketPreview({
 
   const [newPlanName, setNewPlanName] = useState("");
 
+
+  useEffect(() => {
+    if (skuViewDialogOpen) {
+      setSelectedSkuIds(viewSkus.map((s) => s.sku_id));
+    }
+  }, [skuViewDialogOpen, viewSkus]);
 
   useEffect(() => {
   if (skuViewDialogOpen) {
@@ -157,18 +164,26 @@ const buildItemsPayload = () => {
 
 
 const handleSkuSync = async () => {
-  if (!selectedPlanId && !newPlanName) {
-    return toast.error("Please select a plan or enter a name");
+  if (mode === "existing" && !selectedPlanId) {
+    return toast.error("Please select an existing plan");
+  }
+  if (mode === "new" && !newPlanName.trim()) {
+    return toast.error("Please enter a new plan name");
+  }
+
+  const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
+  if (selectedSkusToSync.length === 0) {
+    return toast.error("Please select at least one SKU to sync");
   }
 
   setIsSubmitting(true);
 
   try {
     const payload = {
-      plan_name: newPlanName,
+      plan_name: mode === "new" ? newPlanName : "",
       plan_month: new Date().getMonth() + 1,
       plan_year: new Date().getFullYear(),
-      items: viewSkus.map((s) => ({
+      items: selectedSkusToSync.map((s) => ({
         sku_id: s.sku_id,
         qty: s.qty,
         ticket_id: viewTicketId, // ✅ IMPORTANT
@@ -176,7 +191,7 @@ const handleSkuSync = async () => {
       })),
     };
 
-    if (!selectedPlanId) {
+    if (mode === "new") {
       // ✅ Create new plan
       await ManufacturingPlanService.createPlan(payload);
     } else {
@@ -190,6 +205,9 @@ const handleSkuSync = async () => {
     toast.success("SKUs successfully synced to plan");
     setSkuViewDialogOpen(false);
 
+    // Reset inputs on success
+    setNewPlanName("");
+    setSelectedPlanId(null);
   } catch (e) {
     console.error("Sync Error:", e);
     toast.error("Sync failed");
@@ -1722,11 +1740,24 @@ const handleSkuSync = async () => {
   <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
 
     {/* 🧾 Header */}
-    <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-      Ticket #{viewTicketId} SKUs
-      <span className="ml-2 text-sm text-gray-500">
-        ({viewSkus.length})
+    <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center justify-between">
+      <span>
+        Ticket #{viewTicketId} SKUs
+        <span className="ml-2 text-sm text-gray-500 font-normal">
+          ({viewSkus.length})
+        </span>
       </span>
+      {viewSkus.length > 0 && (
+        <button
+          onClick={() => {
+            const allSelected = selectedSkuIds.length === viewSkus.length;
+            setSelectedSkuIds(allSelected ? [] : viewSkus.map((s) => s.sku_id));
+          }}
+          className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 font-semibold"
+        >
+          {selectedSkuIds.length === viewSkus.length ? "Deselect All" : "Select All"}
+        </button>
+      )}
     </DialogTitle>
 
     {/* 📦 SKU LIST */}
@@ -1738,9 +1769,26 @@ const handleSkuSync = async () => {
         return (
           <div
             key={i}
-            className="flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-md text-xs border border-gray-200 dark:border-gray-700"
+            className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-md text-xs border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
+              selectedSkuIds.includes(s.sku_id)
+                ? "ring-1 ring-blue-500/50 bg-blue-50/10 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800"
+                : "opacity-60"
+            }`}
           >
             <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                checked={selectedSkuIds.includes(s.sku_id)}
+                onChange={(e) => {
+                  const isChecked = e.target.checked;
+                  setSelectedSkuIds((prev) =>
+                    isChecked
+                      ? [...prev, s.sku_id]
+                      : prev.filter((id) => id !== s.sku_id)
+                  );
+                }}
+                className="h-4 w-4 rounded border-gray-300 dark:border-gray-700 text-blue-600 focus:ring-blue-500 cursor-pointer"
+              />
 
               {imageUrl ? (
                 <TooltipProvider>
@@ -1865,6 +1913,7 @@ const handleSkuSync = async () => {
         onClick={handleSkuSync}
         disabled={
           isSubmitting ||
+          selectedSkuIds.length === 0 ||
           (mode === "existing" && !selectedPlanId) ||
           (mode === "new" && !newPlanName)
         }
