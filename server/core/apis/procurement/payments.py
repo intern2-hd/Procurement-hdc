@@ -453,7 +453,7 @@ def bulk_set_payment_done_date(user_id, user_role):
                     candidates = [
                         {
                             "id": v.id,
-                            "name": v.name,
+                            "name": v.bene_account_name,
                             "account": v.bene_account_no,
                             "ifsc": v.bene_ifsc,
                         }
@@ -656,7 +656,7 @@ def download_approved_payments(user_id, user_role):
                     candidates = [
                         {
                             "id": v.id,
-                            "name": v.name,
+                            "name": v.bene_account_name,
                             "account": v.bene_account_no,
                             "ifsc": v.bene_ifsc,
                         }
@@ -732,7 +732,7 @@ def download_approved_payments(user_id, user_role):
                     "PYMT_PROD_TYPE_CODE": "PAB_VENDOR",
                     "PYMT_MODE": v.payment_mode or "NEFT",
                     "DEBIT_ACC_NO": "002405031661",
-                    "BNF_NAME": v.name,
+                    "BNF_NAME": v.bene_account_name,
                     "BENE_ACC_NO": acc_no,
                     "BENE_IFSC": v.bene_ifsc,
                     "AMOUNT": round(total_amt, 2),
