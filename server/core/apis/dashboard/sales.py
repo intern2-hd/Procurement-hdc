@@ -749,15 +749,43 @@ def get_risk_dashboard(user_id, user_role):
     )
 
 
+@sales_resources.route("/dashboard/mtd-months", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 7])
+@cache.cached(timeout=3600, key_prefix="mtd-months")
+def get_mtd_available_months(user_id, user_role):
+    """Returns distinct months available in the MTD table, sorted descending."""
+    rows = (
+        db.session.query(func.distinct(ProductMTDSales.month))
+        .order_by(ProductMTDSales.month.desc())
+        .all()
+    )
+    months = [r[0] for r in rows]
+    return APIResponse.respond({"months": months}, 200)
+
+
 @sales_resources.route("/dashboard/mtd-matrix", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-@cache.cached(timeout=3600, key_prefix="mtd-matrix")
+@cache.cached(timeout=3600, query_string=True)
 def get_mtd_matrix(user_id, user_role):
     """
     Fetches MTD sales data joined with product info and owners,
-    pivoted for a grid view.
+    pivoted for a grid view. Filtered by month (defaults to current month).
     """
+    # 0. Month filter — default to current month
+    selected_month = request.args.get(
+        "month", datetime.datetime.now().strftime("%Y-%m")
+    )
+
+    # Get all available months for the dropdown
+    available_months_rows = (
+        db.session.query(func.distinct(ProductMTDSales.month))
+        .order_by(ProductMTDSales.month.desc())
+        .all()
+    )
+    available_months = [r[0] for r in available_months_rows]
+
     # 1. Fetch all MTD records with Product and Owner info
     # We use an outer join on Product to ensure we see the owner and category
     unique_tags = [
@@ -774,7 +802,9 @@ def get_mtd_matrix(user_id, user_role):
         .order_by(TopSalesData.metric_date.desc())
         .first()
     )
-    progress_date = latest_date_row[0] if latest_date_row else datetime.now().date()
+    progress_date = (
+        latest_date_row[0] if latest_date_row else datetime.datetime.now().date()
+    )
 
     results = (
         db.session.query(
@@ -793,6 +823,7 @@ def get_mtd_matrix(user_id, user_role):
             Product.daily_run_rate,
             func.string_agg(Tag.name, ", ").label("tags"),
         )
+        .filter(ProductMTDSales.month == selected_month)
         .outerjoin(Product, Product.sku == ProductMTDSales.sku)
         .outerjoin(User, Product.sales_owner_id == User.id)
         .outerjoin(ProductTag, Product.id == ProductTag.product_id)
@@ -866,6 +897,8 @@ def get_mtd_matrix(user_id, user_role):
         "last_updated": last_updated,
         "progress_date": progress_date.isoformat(),
         "unique_tags": unique_tags,
+        "selected_month": selected_month,
+        "available_months": available_months,
     }
 
     return APIResponse.respond(response_data, 200)
@@ -1007,12 +1040,15 @@ def export_risk_dashboard_csv(user_id, user_role):
 @sales_resources.route("/dashboard/mtd-matrix/export", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-@cache.cached(timeout=7200, key_prefix="export-mtd")
+@cache.cached(timeout=7200, query_string=True)
 def export_mtd_matrix_csv(user_id, user_role):
     import io, csv
     from flask import Response
     from datetime import datetime
     from calendar import monthrange
+
+    # ------------------ MONTH FILTER ------------------
+    selected_month = request.args.get("month", datetime.now().strftime("%Y-%m"))
 
     # ------------------ PROGRESS DATE ------------------
     latest_date_row = (
@@ -1057,6 +1093,7 @@ def export_mtd_matrix_csv(user_id, user_role):
             Product.daily_run_rate,
             func.string_agg(Tag.name, ", ").label("tags"),
         )
+        .filter(ProductMTDSales.month == selected_month)
         .outerjoin(Product, Product.sku == ProductMTDSales.sku)
         .outerjoin(User, Product.sales_owner_id == User.id)
         .outerjoin(ProductTag, Product.id == ProductTag.product_id)

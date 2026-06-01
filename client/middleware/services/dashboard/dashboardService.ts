@@ -448,13 +448,16 @@ export class DashboardService {
       body: formData,
     });
   }
-  public static getProductionRequirements(): CancelablePromise<{
+  public static getProductionRequirements(month?: string): CancelablePromise<{
     data: ProductionRequirement[];
     warnings: { sku: string; reason: string }[];
   }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/api/dashboard/production/sku-planning",
+      query: {
+        month: month || undefined,
+      },
     });
   }
 
@@ -471,10 +474,15 @@ export class DashboardService {
     });
   }
 
-  public static getAggregateMaterials(): CancelablePromise<MaterialRequirement[]> {
+  public static getAggregateMaterials(
+    month?: string,
+  ): CancelablePromise<MaterialRequirement[]> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/api/dashboard/production/raw-materials",
+      query: {
+        month: month || undefined,
+      },
     });
   }
   public static getProcurementOverview(
