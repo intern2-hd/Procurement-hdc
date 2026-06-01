@@ -91,6 +91,9 @@ class ProductMTDSales(db.Model):
         db.String(50), db.ForeignKey("products.sku"), nullable=False, index=True
     )
     channel_name = db.Column(db.String(100), nullable=False, index=True)
+    month = db.Column(
+        db.String(7), nullable=False, index=True
+    )  # "YYYY-MM" format, e.g. "2026-06"
 
     qty_mtd = db.Column(db.Float, default=0.0)
     sale_amount_mtd = db.Column(db.Float, default=0.0)
@@ -104,17 +107,21 @@ class ProductMTDSales(db.Model):
     )
 
     __table_args__ = (
-        db.UniqueConstraint("sku", "channel_name", name="unique_sku_channel_mtd"),
+        db.UniqueConstraint(
+            "sku", "channel_name", "month", name="unique_sku_channel_month_mtd"
+        ),
     )
 
     @classmethod
-    def upsert_mtd(cls, sku, channel, qty, amount):
+    def upsert_mtd(cls, sku, channel, month, qty, amount):
         """
         Logic for Upsert:
-        If SKU+Channel exists, update QTY and Amount.
+        If SKU+Channel+Month exists, update QTY and Amount.
         If not, insert new with Target = 0.
         """
-        existing = cls.query.filter_by(sku=sku, channel_name=channel).first()
+        existing = cls.query.filter_by(
+            sku=sku, channel_name=channel, month=month
+        ).first()
         if existing:
             existing.qty_mtd = qty
             existing.sale_amount_mtd = amount
@@ -122,6 +129,7 @@ class ProductMTDSales(db.Model):
             new_entry = cls(
                 sku=sku,
                 channel_name=channel,
+                month=month,
                 qty_mtd=qty,
                 sale_amount_mtd=amount,
                 target_amount=0.0,

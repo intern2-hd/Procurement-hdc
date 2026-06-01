@@ -636,7 +636,7 @@ export default function UsersPage() {
                       <SelectTrigger className="col-span-3">
                         <SelectValue placeholder="Select a role" />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="max-h-[300px] overflow-y-auto shadow-xl">
                         {roles.map((r) => (
                           <SelectItem key={r.id} value={String(r.id)}>
                             {r.role}

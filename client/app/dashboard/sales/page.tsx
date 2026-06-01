@@ -979,6 +979,13 @@ const SalesDashboardPage = () => {
   const [uploadMTDDialogOpen, setUploadMTDDialogOpen] = useState(false);
   const [mtdRawData, setMtdRawData] = useState<MTDResponse | null>(null);
   const [isMTDLoading, setIsMTDLoading] = useState(false);
+  const [selectedMtdMonth, setSelectedMtdMonth] = useState<string>(
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(
+      2,
+      "0",
+    )}`,
+  );
+  const [availableMtdMonths, setAvailableMtdMonths] = useState<string[]>([]);
   const [mtdSortConfig, setMtdSortConfig] = useState<{
     key: string;
     direction: "asc" | "desc";
@@ -1129,12 +1136,17 @@ const SalesDashboardPage = () => {
     setRiskPage(1);
   }, [riskView, searchTerm]);
 
-  const fetchMTDData = async () => {
+  const fetchMTDData = async (month?: string) => {
     setIsMTDLoading(true);
     try {
-      const response = await SalesService.getMTDDashboardData();
+      const response = await SalesService.getMTDDashboardData(
+        month || selectedMtdMonth,
+      );
       setMtdRawData(response);
       if (response.unique_tags) setUniqueTags(response.unique_tags);
+      if (response.available_months)
+        setAvailableMtdMonths(response.available_months);
+      if (response.selected_month) setSelectedMtdMonth(response.selected_month);
     } catch (error) {
       toast.error("Failed to load MTD data");
     } finally {
@@ -1144,10 +1156,10 @@ const SalesDashboardPage = () => {
 
   // --- Add to your Tab Effect ---
   useEffect(() => {
-    if (activeTab === "mtd_view" && !mtdRawData) {
-      fetchMTDData();
+    if (activeTab === "mtd_view") {
+      fetchMTDData(selectedMtdMonth);
     }
-  }, [activeTab]);
+  }, [activeTab, selectedMtdMonth]);
 
   const processedMTDData = useMemo(() => {
     if (!mtdRawData) return [];
@@ -1508,7 +1520,7 @@ const SalesDashboardPage = () => {
       let fileName = "";
 
       if (type === "mtd") {
-        responseData = await SalesService.exportMTDPerformance();
+        responseData = await SalesService.exportMTDPerformance(selectedMtdMonth);
         fileName = `mtd-performance-${format(new Date(), "yyyy-MM-dd")}.csv`;
       } else if (type === "risk") {
         responseData = await SalesService.exportRiskSkus();
@@ -2325,7 +2337,7 @@ const SalesDashboardPage = () => {
                     <SelectTrigger className="w-[160px] h-8 text-xs font-bold">
                       <SelectValue placeholder="Select Date" />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="max-h-[300px] overflow-y-auto shadow-xl">
                       {top80Dates.map((d) => (
                         <SelectItem key={d} value={d}>
                           {format(new Date(d), "dd MMM yyyy")}
@@ -2397,6 +2409,34 @@ const SalesDashboardPage = () => {
                   </span>
                 </p>
                 <div className="flex items-center gap-4">
+                  <Select
+                    value={selectedMtdMonth}
+                    onValueChange={(val) => {
+                      setSelectedMtdMonth(val);
+                      setMtdPage(1);
+                    }}
+                  >
+                    <SelectTrigger className="w-[150px] h-7 text-[11px] font-bold border-primary/20">
+                      <SelectValue placeholder="Select Month" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-[300px] overflow-y-auto shadow-xl">
+                      {availableMtdMonths.map((m) => {
+                        const [y, mo] = m.split("-");
+                        const label = new Date(
+                          Number(y),
+                          Number(mo) - 1,
+                        ).toLocaleString("en-US", {
+                          month: "long",
+                          year: "numeric",
+                        });
+                        return (
+                          <SelectItem key={m} value={m}>
+                            {label}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
                   <Select value={selectedTag} onValueChange={setSelectedTag}>
                     <SelectTrigger className="w-[160px] h-7 text-[11px] font-bold border-primary/20">
                       <SelectValue placeholder="Filter Tag" />

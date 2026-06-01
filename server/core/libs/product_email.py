@@ -8,7 +8,7 @@ import pytz
 import math
 from core import app, db
 from core.models.product.product import Product, TypeEnum
-from core.models.product.bombing import ProductBombing
+from core.models.product.bombing import ProductBombing, ProductBOM
 from core.models.product.BOMMaterial import BOMMaterial
 from core.models.user.user import User
 from core.models.product.category.category import productCategory
@@ -222,7 +222,11 @@ def get_pending_stage_info(product):
         pt.id in (1, 3) or (pt.name and pt.name.lower() in ("in-house", "job-work"))
         for pt in product.procurement_types
     )
-    has_bom = BOMMaterial.query.filter_by(parent_id=product.id).first() is not None
+    has_bom = (
+        BOMMaterial.query.filter_by(parent_id=product.id).first() is not None
+        or ProductBOM.query.filter_by(parent_id=product.id).first() is not None
+        or ProductBombing.query.filter_by(product_id=product.id).first() is not None
+    )
 
     if is_inhouse_or_jobwork and not has_bom:
         stage2_pending[creator_email] = stage2_pending.get(creator_email, []) + [
