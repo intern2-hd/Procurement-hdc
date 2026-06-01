@@ -1465,7 +1465,7 @@ def upload_tally_bom_master(user_id, user_role):
         return APIResponse.respond({"message": str(e)}, 500)
 
 
-def get_normalized_mtd_demand():
+def get_normalized_mtd_demand(month=None):
     """
     Returns:
     {
@@ -1475,12 +1475,16 @@ def get_normalized_mtd_demand():
       }
     }
     """
+    if not month:
+        month = datetime.datetime.now().strftime("%Y-%m")
+
     rows = (
         db.session.query(
             ProductMTDSales.sku,
             func.sum(ProductMTDSales.target_qty).label("target"),
             func.sum(ProductMTDSales.qty_mtd).label("sales"),
         )
+        .filter(ProductMTDSales.month == month)
         .group_by(ProductMTDSales.sku)
         .all()
     )
@@ -1570,16 +1574,10 @@ def get_sku_master(sku_demand_map):
         .correlate(Product)
     )
 
-    has_bom_sq = (
-        exists()
-        .where(
-            or_(
-                ProductBOM.parent_id == Product.id,
-                BOMMaterial.parent_id == Product.id,
-                ProductBombing.product_id == Product.id,
-            )
-        )
-        .correlate(Product)
+    has_bom_sq = or_(
+        exists().where(ProductBOM.parent_id == Product.id).correlate(Product),
+        exists().where(BOMMaterial.parent_id == Product.id).correlate(Product),
+        exists().where(ProductBombing.product_id == Product.id).correlate(Product),
     )
 
     rows = (
@@ -1603,9 +1601,12 @@ def get_sku_master(sku_demand_map):
 @inventory_dashboard_bp.route("/production/sku-planning", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-@cache.cached(timeout=3600, key_prefix="sku-planning")
+@cache.cached(timeout=3600, query_string=True)
 def sku_planning_view(user_id, user_role):
-    mtd = get_normalized_mtd_demand()
+    selected_month = request.args.get(
+        "month", datetime.datetime.now().strftime("%Y-%m")
+    )
+    mtd = get_normalized_mtd_demand(selected_month)
     resolved = resolve_bundle_demand(mtd)
     rows = get_sku_master(resolved)
 
@@ -1741,7 +1742,7 @@ def build_bom_tree_list(
         )
 
         wip_needed = max(0.0, comp_qty - stock)
-        if comp_prod.type and comp_prod.type.value != "Raw Material" and wip_needed > 0:
+        if comp_prod.type and comp_prod.type.value != "Raw Material":
             build_bom_tree_list(
                 comp_id,
                 wip_needed,
@@ -1760,9 +1761,12 @@ def build_bom_tree_list(
 @inventory_dashboard_bp.route("/production/raw-materials", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 7])
-@cache.cached(timeout=3600, key_prefix="raw-materials")
+@cache.cached(timeout=3600, query_string=True)
 def raw_material_view(user_id, user_role):
-    mtd = get_normalized_mtd_demand()
+    selected_month = request.args.get(
+        "month", datetime.datetime.now().strftime("%Y-%m")
+    )
+    mtd = get_normalized_mtd_demand(selected_month)
     resolved = resolve_bundle_demand(mtd)
     if not resolved:
         return APIResponse.respond([], 200)

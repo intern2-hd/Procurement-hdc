@@ -111,6 +111,8 @@ export interface MTDResponse {
   data: MTDDashboardItem[];
   last_updated: string; // From AppSettings
   available_channels: string[]; // To help build the table header
+  selected_month: string; // "YYYY-MM" format
+  available_months: string[]; // All months with data
 }
 
 export interface OverstockItem {
@@ -285,13 +287,19 @@ export class SalesService {
 
   /**
    * Fetch the MTD data for the grid view.
+   * @param month Optional month filter in "YYYY-MM" format. Defaults to current month on backend.
    * @returns MTDResponse The pivoted MTD data including channels and targets.
    * @throws ApiError
    */
-  public static getMTDDashboardData(): CancelablePromise<MTDResponse> {
+  public static getMTDDashboardData(
+    month?: string,
+  ): CancelablePromise<MTDResponse> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/sales/dashboard/mtd-matrix",
+      query: {
+        month: month || undefined,
+      },
     });
   }
   public static getRiskSkus(): CancelablePromise<RiskSkusResponse> {
@@ -301,10 +309,13 @@ export class SalesService {
     });
   }
 
-  public static exportMTDPerformance(): CancelablePromise<any> {
+  public static exportMTDPerformance(month?: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/sales/dashboard/mtd-matrix/export",
+      query: {
+        month: month || undefined,
+      },
       mediaType: "blob",
     });
   }
@@ -314,6 +325,13 @@ export class SalesService {
       method: "GET",
       url: "/sales/dashboard/risk-skus/export",
       mediaType: "blob",
+    });
+  }
+
+  public static getMTDAvailableMonths(): CancelablePromise<{ months: string[] }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/sales/dashboard/mtd-months",
     });
   }
 }
