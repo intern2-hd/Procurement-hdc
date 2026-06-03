@@ -249,14 +249,7 @@ def get_pending_stage_info(product):
             "tulsiram.prajapat@hairdramacompany.com", []
         ) + ["HSN Code"]
 
-    # H. Final Images (Sanket) - At least 2 images (comma separated)
-    final_images_count = len(
-        [url for url in (product.final_image_url or "").split(",") if url.strip()]
-    )
-    if final_images_count < 2:
-        stage2_pending["sanket@hairdramacompany.com"] = stage2_pending.get(
-            "sanket@hairdramacompany.com", []
-        ) + ["Final Images (Minimum 2 required)"]
+    # H. Final Images (Sanket) - No longer mandatory, removed from stage 2 requirements
 
     # --- PARALLEL DATA (Required for final approval, sent at every stage) ---
     parallel_pending = {}
