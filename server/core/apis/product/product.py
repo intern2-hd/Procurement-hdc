@@ -663,8 +663,6 @@ def list_products(user_id, user_role):
                 barcode_cond,
                 Product.created_in_vinculum == True,
                 Product.created_in_tally == True,
-                Product.final_image_url != None,
-                Product.final_image_url.like("%,%"),
                 Product.procurement_type_links.any(),
                 procured_cond,
                 inhouse_cond,
@@ -856,8 +854,6 @@ def get_stage2_conds():
             ),
         ),
         Product.hsn != None,
-        Product.final_image_url != None,
-        Product.final_image_url.like("%,%"),
         procured_cond,
         inhouse_cond,
     )
