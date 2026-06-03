@@ -1227,14 +1227,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       stage2Missing.push("BOM");
     }
 
-    // Check final images count
-    const finalImagesCount = formState.final_image_url
-      ? formState.final_image_url
-          .split(",")
-          .filter((url: string) => url.trim() !== "").length
-      : 0;
-    if (finalImagesCount < 2) stage2Missing.push("Final Images");
-
     const requiresBarcode = formState.requires_barcode_sku !== false;
     const isBarcodeMissing = requiresBarcode && !formState.barcode;
 
