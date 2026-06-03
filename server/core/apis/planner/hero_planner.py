@@ -345,12 +345,24 @@ def bulk_upload_hero_targets(user_id, user_role):
             for col in file_channel_cols:
                 channel = channel_cols_map[col]  # canonical channel name
                 raw_val = str(row.get(col) or "").strip()
-                try:
-                    qty = float(raw_val) if raw_val else 0.0
-                except ValueError:
-                    qty = 0.0
 
-                # Upsert hero_sku_targets (always, so the plan is stored)
+                # ── KEY RULE: skip blank/empty cells entirely ──────────────
+                # If the person left this cell blank it means they didn't
+                # intend to set a target for that channel. We never overwrite
+                # an existing value with 0 just because the column was absent
+                # or empty in their sheet. Only a real number triggers an update.
+                if not raw_val:
+                    continue
+
+                try:
+                    qty = float(raw_val)
+                except ValueError:
+                    errors.append(
+                        f"Row {idx + 2}, channel '{channel}': '{raw_val}' is not a number — skipped"
+                    )
+                    continue
+
+                # Upsert hero_sku_targets (only when a value was provided)
                 existing = HeroSKUTarget.query.filter_by(
                     sku=sku, channel_name=channel, month=month
                 ).first()
@@ -366,7 +378,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                         )
                     )
 
-                # Sync to MTD only when there is a real target
+                # Sync to MTD only when there is a real (> 0) target
                 if qty > 0:
                     _upsert_mtd(sku, channel, month, qty, asp)
 
