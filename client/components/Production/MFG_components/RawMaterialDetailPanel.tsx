@@ -11,7 +11,8 @@ import { Badge } from "@/components/ui/badge";
 import { 
   Save, Info, Package2, Loader2, CheckCircle2, 
   AlertTriangle, TrendingDown, ScanBarcode, Zap,
-  Maximize2, Lock, ShieldCheck, History, ArrowRight
+  Maximize2, Lock, ShieldCheck, History, ArrowRight,
+  Trash2
 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -86,8 +87,32 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
     saveMutation.mutate({ manifest_id: manifestId, allocations: allocationsArray });
   };
 
-  const getStatusInfo = (required: number, actual: number) => {
-    if (actual === 0) return { label: "Pending", color: "bg-slate-100 text-slate-400", icon: <Package2 size={10} /> };
+  const handleDeleteLine = async (lineId: number) => {
+    if (!confirm("Are you sure you want to remove this raw material?")) return;
+    try {
+      await ManufacturingPlanService.deleteMaterialIssueLine(lineId);
+      toast.success("Raw material removed successfully");
+      setLocalChanges((prev) => {
+        const copy = { ...prev };
+        delete copy[lineId];
+        return copy;
+      });
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to remove raw material");
+    }
+  };
+
+  const getStatusInfo = (statusStr: string, required: number, actual: number, issued: number, returned: number) => {
+    if (skuData?.status === 'issued_completed') {
+      return { label: "Confirmed", color: "bg-emerald-100 text-emerald-600 border-emerald-200", icon: <CheckCircle2 size={10} /> };
+    }
+    if (statusStr === 'allocated' && issued === 0 && returned === 0) {
+      return { label: "Locked", color: "bg-slate-100 text-slate-400 border-slate-200", icon: <Lock size={10} /> };
+    }
+    if (actual === 0) {
+      return { label: "Scanned", color: "bg-indigo-50 text-indigo-600 border-indigo-100", icon: <ScanBarcode size={10} /> };
+    }
     const variance = actual - required;
     if (variance > 0) return { label: "Excess", color: "bg-amber-100 text-amber-600 border-amber-200", icon: <AlertTriangle size={10} /> };
     if (variance < 0) return { label: "Shortage", color: "bg-blue-100 text-blue-600 border-blue-200", icon: <TrendingDown size={10} /> };
@@ -157,15 +182,17 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
               <TableHead className="text-[10px] font-black uppercase text-slate-400 pl-4 tracking-widest">Component Material</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-slate-400 tracking-widest">BOM Target</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-indigo-600 tracking-widest">Issued</TableHead>
+              <TableHead className="text-center text-[10px] font-black uppercase text-amber-600 tracking-widest">Extra Issued</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-rose-600 tracking-widest">Returned</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-slate-900 tracking-widest">Consumption</TableHead>
               <TableHead className="text-right pr-8 text-[10px] font-black uppercase text-slate-400 tracking-widest">Status</TableHead>
+              <TableHead className="w-[80px] text-center text-[10px] font-black uppercase text-slate-400 tracking-widest">Action</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {materials.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="h-80 text-center">
+                <TableCell colSpan={8} className="h-80 text-center">
                   <div className="flex flex-col items-center gap-4 opacity-10 py-20">
                     <Package2 size={120} strokeWidth={1} />
                     <p className="text-xs font-black uppercase tracking-[0.8em]">Workspace Empty</p>
@@ -175,9 +202,12 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
             ) : (
               materials.map((mat: any) => {
                 const liveIssued = localChanges[mat.line_id]?.issued_qty ?? mat.issued;
+                const liveExtraIssued = localChanges[mat.line_id]?.extra_issued_qty ?? (mat.extra_issued ?? 0);
                 const liveReturned = localChanges[mat.line_id]?.returned_qty ?? mat.returned;
                 const actual = liveIssued - liveReturned;
-                const status = getStatusInfo(mat.required, actual);
+                const status = getStatusInfo(mat.status, mat.required, actual, liveIssued, liveReturned);
+                const isDisabled = skuData?.status === 'issued_completed' || (mat.status === 'allocated' && liveIssued === 0 && liveReturned === 0);
+                const isDeleteDisabled = skuData?.status === 'issued_completed';
 
                 return (
                   <TableRow key={mat.line_id} className="bg-white border-2 border-slate-50 hover:border-indigo-100 hover:shadow-xl transition-all rounded-[1.8rem] group">
@@ -197,24 +227,31 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
                       </div>
                     </TableCell>
 
-                    <TableCell className="text-center font-black text-slate-500 text-xs">
-                       <div className="flex flex-col items-center">
-                          <span>{mat.required}</span>
-                          <span className="text-[8px] uppercase opacity-40">{mat.uom}</span>
-                       </div>
+                    <TableCell className="text-center font-bold text-slate-600">
+                      {mat.required !== undefined ? mat.required.toFixed(2) : "0.00"} {mat.uom}
                     </TableCell>
 
                     <TableCell>
                        <Input type="number" placeholder={mat.issued?.toString()} 
-                         className="h-12 w-28 mx-auto text-center font-black bg-indigo-50/40 border-2 border-indigo-100 focus:border-indigo-500 rounded-2xl text-base shadow-inner" 
-                         onChange={(e) => handleInputChange(mat.line_id, 'issued_qty', e.target.value)} 
+                          disabled={isDisabled}
+                          className={`h-12 w-28 mx-auto text-center font-black rounded-2xl text-base shadow-inner border-2 transition-all ${isDisabled ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-indigo-50/40 border-indigo-100 focus:border-indigo-500'}`} 
+                          onChange={(e) => handleInputChange(mat.line_id, 'issued_qty', e.target.value)} 
+                       />
+                    </TableCell>
+
+                    <TableCell>
+                       <Input type="number" placeholder={(mat.extra_issued ?? 0).toString()} 
+                          disabled={isDisabled}
+                          className={`h-12 w-28 mx-auto text-center font-black rounded-2xl text-base shadow-inner border-2 transition-all ${isDisabled ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-amber-50/40 border-amber-100 focus:border-amber-500'}`} 
+                          onChange={(e) => handleInputChange(mat.line_id, 'extra_issued_qty', e.target.value)} 
                        />
                     </TableCell>
 
                     <TableCell>
                        <Input type="number" placeholder={mat.returned?.toString()} 
-                         className="h-12 w-28 mx-auto text-center font-black bg-rose-50/40 border-2 border-rose-100 focus:border-rose-500 rounded-2xl text-base shadow-inner" 
-                         onChange={(e) => handleInputChange(mat.line_id, 'returned_qty', e.target.value)} 
+                          disabled={isDisabled}
+                          className={`h-12 w-28 mx-auto text-center font-black rounded-2xl text-base shadow-inner border-2 transition-all ${isDisabled ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-rose-50/40 border-rose-100 focus:border-rose-500'}`} 
+                          onChange={(e) => handleInputChange(mat.line_id, 'returned_qty', e.target.value)} 
                        />
                     </TableCell>
 
@@ -222,10 +259,22 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
                       {actual.toFixed(2)}
                     </TableCell>
 
-                    <TableCell className="text-right pr-8 rounded-r-[1.8rem]">
+                    <TableCell className="text-right pr-8">
                       <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-2xl border-2 font-black uppercase text-[9px] tracking-widest shadow-sm ${status.color}`}>
                         {status.icon} {status.label}
                       </div>
+                    </TableCell>
+
+                    <TableCell className="rounded-r-[1.8rem] text-center pr-4">
+                      <Button 
+                        variant="ghost" 
+                        size="icon" 
+                        disabled={isDeleteDisabled}
+                        onClick={() => handleDeleteLine(mat.line_id)}
+                        className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl h-9 w-9 transition-all disabled:opacity-30 cursor-pointer"
+                      >
+                        <Trash2 size={16} />
+                      </Button>
                     </TableCell>
                   </TableRow>
                 );

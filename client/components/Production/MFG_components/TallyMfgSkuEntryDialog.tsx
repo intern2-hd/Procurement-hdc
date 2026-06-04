@@ -97,13 +97,18 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
               </DialogTitle>
             </div>
             
-            <div className="flex flex-col items-end gap-2">
-              <Badge className="bg-indigo-600 dark:bg-indigo-500 text-white h-7 px-4 rounded-full font-mono text-[11px] border-none shadow-lg">
-                SKU: {data?.parent_sku || "LOADING..."}
-              </Badge>
-              <div className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-lg border border-white/10">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Planned Qty</span>
-                <span className="text-sm font-black text-white">{data?.planned_batch_qty || 0}</span>
+            <div className="flex items-center gap-4">
+              <div className="flex flex-col items-end">
+                <span className="text-[9px] font-black text-indigo-400 uppercase tracking-[0.2em] leading-none mb-1">SKU Code</span>
+                <span className="text-3xl font-black text-white tracking-wider font-mono bg-indigo-600/20 border border-indigo-500/30 px-5 py-2 rounded-2xl shadow-inner">
+                  {data?.parent_sku || "LOADING..."}
+                </span>
+              </div>
+              <div className="flex flex-col items-end">
+                <span className="text-[9px] font-black text-emerald-400 uppercase tracking-[0.2em] leading-none mb-1">Planned Qty</span>
+                <span className="text-3xl font-black text-emerald-400 tracking-wider font-mono bg-emerald-500/10 border border-emerald-500/20 px-5 py-2 rounded-2xl shadow-inner">
+                  {data?.planned_batch_qty || 0}
+                </span>
               </div>
             </div>
           </div>
@@ -137,6 +142,7 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
                     <TableHead className="font-black uppercase text-[10px] tracking-widest py-5 dark:text-slate-400">Component Details</TableHead>
                     <TableHead className="text-center font-black uppercase text-[10px] tracking-widest dark:text-slate-400">Standard(Bom)</TableHead>
                     <TableHead className="text-center font-black uppercase text-[10px] tracking-widest dark:text-slate-400">Actual Consumption</TableHead>
+                    <TableHead className="text-center font-black uppercase text-[10px] tracking-widest text-amber-600 dark:text-amber-500">Extra Issued</TableHead>
                     <TableHead className="text-right font-black uppercase text-[10px] tracking-widest pr-8 dark:text-slate-400">Variance</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -180,6 +186,12 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
                       <TableCell className="text-center">
                         <span className="font-black text-slate-900 dark:text-slate-100 text-md">
                           {item.actual_consumption.toFixed(2)}
+                        </span>
+                      </TableCell>
+
+                      <TableCell className="text-center">
+                        <span className="font-black text-amber-600 dark:text-amber-500 text-md">
+                          {(item.extra_issued_qty ?? 0).toFixed(2)}
                         </span>
                       </TableCell>
 

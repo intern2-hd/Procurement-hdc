@@ -21,6 +21,7 @@ import {
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import { ProductionTaskServices } from "@/middleware/services/worker-tasks/productionTaskServices";
 import { toast } from "sonner";
+import WorkerSlaBoard from "./WorkerSlaBoard";
 
 interface AdminMonitoringProps {
   tasks: any[];
@@ -30,7 +31,7 @@ interface AdminMonitoringProps {
 export default function AdminMonitoring({ tasks, onRefresh }: AdminMonitoringProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
-  const [activeView, setActiveView] = useState<"live" | "insights">("live");
+  const [activeView, setActiveView] = useState<"live" | "insights" | "worker_sla">("live") ;
   const [summaryData, setSummaryData] = useState<any>(null);
   const [isSummaryLoading, setIsSummaryLoading] = useState(false);
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
@@ -146,6 +147,17 @@ const chartData = useMemo(() => {
         >
           Production Insights
         </button>
+
+        <button
+  onClick={() => setActiveView("worker_sla")}
+  className={`px-8 py-3 rounded-[1.5rem] font-black text-xs uppercase tracking-widest transition-all ${
+    activeView === "worker_sla"
+      ? "bg-white text-blue-600 shadow-md"
+      : "text-slate-500 hover:text-slate-700"
+  }`}
+>
+  Worker SLA
+</button>
       </div>
 
       {/* 🚀 3. CONDITIONAL VIEWS */}
@@ -249,6 +261,8 @@ const chartData = useMemo(() => {
             </TableBody>
           </Table>
         </div>
+      ) : activeView === "worker_sla" ? (
+        <WorkerSlaBoard tasks={tasks} />
       ) : (
   /* --- PRODUCTION INSIGHTS VIEW --- */
   <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">

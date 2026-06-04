@@ -14,6 +14,31 @@ class ProductionDispatch(db.Model):
     # Status: draft -> ready_for_issue -> out_for_production -> partially_returned -> closed
     status = db.Column(db.String(30), default='Open') 
 
+
+    batch_type = db.Column(
+       db.String(50),
+       default="normal",
+       nullable=True
+    )
+
+    # Original batch from which this rework batch originated
+    parent_dispatch_id = db.Column(
+        db.Integer,
+        db.ForeignKey("production_dispatch.id"),
+        nullable=True
+    )
+
+    # Which QC generated this batch
+    source_qc_id = db.Column(
+        db.Integer,
+        db.ForeignKey("production_qc.id"),
+        nullable=True
+    )
+
+
+
+
+
     # --- Timing & SLA ---
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
     issued_at = db.Column(db.DateTime, nullable=True)     # When materials left RM room
@@ -63,6 +88,10 @@ class MaterialIssueLine(db.Model):
     returned_qty = db.Column(db.Float, default=0.0)
     actual_consumption = db.Column(db.Float, default=0.0) # (Issued - Returned)
     wastage_variance = db.Column(db.Float, default=0.0)   # (Actual - Theoretical)
+
+    extra_issued_qty = db.Column(db.Float, default=0.0)
+    extra_returned_qty = db.Column(db.Float,default=0.0)
+    
     
     # status: allocated -> issued -> returned
     line_status = db.Column(db.String(20), default='allocated')
