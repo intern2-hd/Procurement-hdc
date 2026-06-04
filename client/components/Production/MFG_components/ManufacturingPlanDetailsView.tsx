@@ -20,6 +20,7 @@ import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_pla
 import MraPlanDetails from "../MFG_components/Mra_Plan_Details";
 import DailyProductionBatchList from "../MFG_components/Mfg_daily_batch_list";
 import PlanTaskAllocation from "./PlanTaskAllocation";
+import ProductionQcTab from "./ProductionQcTab";
 
 export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers }) {
   // --- UI States ---
@@ -207,6 +208,14 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
           <TabsTrigger value="allocation" className="flex gap-2 rounded-lg font-bold">
     <UserCheck className="h-4 w-4" /> Task Allocation
   </TabsTrigger>
+
+  <TabsTrigger
+  value="qc"
+  className="flex gap-2 rounded-lg font-bold"
+>
+  <CheckCircle2 className="h-4 w-4" />
+  Production QC
+</TabsTrigger>
         </TabsList>
 
         <TabsContent value="production" className="mt-6 space-y-6">
@@ -413,7 +422,16 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
     allUsers={allUsers} 
     onRefresh={onRefresh} 
   />
+
+  
         </TabsContent>
+
+        <TabsContent value="qc" className="mt-6">
+  <ProductionQcTab
+    planId={plan.id}
+    onRefresh={onRefresh}
+  />
+</TabsContent>
       </Tabs>
     </div>
   );

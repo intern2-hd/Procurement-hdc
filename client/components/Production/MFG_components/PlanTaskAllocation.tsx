@@ -68,14 +68,38 @@ export default function PlanTaskAllocation({ plan, allUsers, onRefresh }) {
 
   // 1. Filtering Logic
   const filteredItems = useMemo(() => {
-    return (plan?.items || []).filter(item => {
-      const isBatched = (item.already_batched || 0) > 0;
+    const items = [...(plan?.items || [])];
+
+    if (plan?.qc_rework_items) {
+      plan.qc_rework_items.forEach((rework: any) => {
+        if (rework.status === "open" || rework.status === "rework_created" || rework.status === "rework") {
+          items.push({
+            id: `qc_rework_${rework.qc_line_id}`,
+            mfg_link_id: null,
+            sku_id: rework.sku_id,
+            sku_code: rework.sku_code,
+            product_name: rework.product_name,
+            image_url: rework.image_url,
+            already_batched: rework.qty,
+            already_worker_assigned: rework.already_worker_assigned || 0,
+            is_qc_rework: true,
+            qc_line_id: rework.qc_line_id,
+            rework_dispatch_id: rework.dispatch_id,
+            completed_qty: rework.completed_qty || 0,
+            is_production_complete: rework.status === "completed"
+          });
+        }
+      });
+    }
+
+    return items.filter(item => {
+      const isBatched =(item.already_batched || 0) > 0 ||item.is_qc_rework;
       const q = searchQuery.toLowerCase();
       const skuCode = (item.sku_code || "").toLowerCase();
       const productName = (item.product_name || "").toLowerCase();
       return isBatched && (skuCode.includes(q) || productName.includes(q));
     });
-  }, [plan?.items, searchQuery]);
+  }, [plan?.items, plan?.qc_rework_items, searchQuery]);
 
   // 2. Selection Logic
   const toggleSelect = (item) => {
@@ -92,7 +116,15 @@ export default function PlanTaskAllocation({ plan, allUsers, onRefresh }) {
         image_url: item.image_url,
         max_qty: item.already_batched, 
         available_qty: Math.max(0, item.already_batched - (item.already_worker_assigned || 0)),
-        work_type: 'production' 
+        work_type: item.is_qc_rework
+        ? "qc_rework"
+        : "production",
+
+      qc_line_id: item.qc_line_id,
+
+      rework_dispatch_id:
+        item.rework_dispatch_id
+        
       }]);
     }
   };
@@ -199,6 +231,19 @@ const isProductionCompleted =
                       <div className="flex flex-col">
                         <span className="text-[11px] font-black text-indigo-600 uppercase tracking-tighter">{item.sku_code}</span>
                         <span className="text-sm font-black text-slate-700 uppercase line-clamp-1">{item.product_name}</span>
+                        {item.is_qc_rework && (
+  <Badge
+    className="
+      bg-red-100
+      text-red-700
+      border-red-200
+      mb-1
+      w-fit
+    "
+  >
+    QC REWORK
+  </Badge>
+)}
                       </div>
                     </div>
                   </TableCell>
