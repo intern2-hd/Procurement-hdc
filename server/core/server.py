@@ -71,6 +71,10 @@ from core.models.planner.beauty_planner import (
 from core.models.product.BOMMaterial import BOMMaterial
 
 
+# new production Qc part added/
+from core.models.Worker.ProductionQc import ProductionQc, ProductionQcLine
+
+
 # ==============================================================================
 # 2. API ROUTES & BLUEPRINTS (Imported SECOND so they find registered models)
 # ==============================================================================

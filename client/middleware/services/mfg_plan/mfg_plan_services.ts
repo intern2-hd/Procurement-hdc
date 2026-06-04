@@ -425,5 +425,40 @@ public static getPreviouslyAddedBom(
 }
 
 
+public static getProductionQcDetails(planId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/production-qc-data/${planId}`,
+        errors: {
+            404: "Manufacturing Plan not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static CreateProductionQc(payload: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: "/worker/manufacturing-plan/create-dispatch-with-qc",
+        body: payload,
+        errors: {
+            400: "Invalid input",
+            404: "Record not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static deleteMaterialIssueLine(lineId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "DELETE",
+        url: `/worker/manufacturing-plan/delete-material-issue-line/${lineId}`,
+        errors: {
+            400: "Invalid request",
+            404: "Record not found",
+            500: "Internal Server Error",
+        },
+    });
+}
 
 }

@@ -31,7 +31,10 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
     if (isOpen && selectedSkus.length > 0) {
       setDraftSkus([...selectedSkus]);
       setPriority("medium");
-      setWorkType("production");
+      
+      const hasQcRework = selectedSkus.some((s: any) => s.work_type === "qc_rework");
+      setWorkType(hasQcRework ? "qc_rework" : "production");
+      
       setFlowType("parallel");
       
       const initial: Record<number, string> = {};
@@ -70,6 +73,7 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
         sku_id: sku.sku_id,
         mfg_link_id: sku.mfg_link_id || null,
         qty: parseInt(quantities[sku.sku_id] || "0"),
+        qc_line_id: sku.qc_line_id || null,
       }))
       .filter((item: any) => item.qty > 0);
 
@@ -267,6 +271,7 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
                     </SelectTrigger>
                     <SelectContent className="rounded-2xl border-slate-100">
                       <SelectItem value="production" className="py-3 rounded-xl">Production</SelectItem>
+                      <SelectItem value="qc_rework" className="py-3 rounded-xl">QC Rework</SelectItem>
                       <SelectItem value="customization" className="py-3 rounded-xl">Customization</SelectItem>
                       <SelectItem value="maintenance" className="py-3 rounded-xl">Maintenance</SelectItem>
                       <SelectItem value="sampling" className="py-3 rounded-xl">Sampling</SelectItem>
