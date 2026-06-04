@@ -269,10 +269,9 @@ export default function HeroSKUsPage() {
   const handleBulkUpload = async (file: File) => {
     try {
       const res = await HeroPlannerService.bulkUploadTargets(file);
-      toast.success(res.message);
-      if (res.errors && res.errors.length > 0) {
-        res.errors.forEach((e) => toast.warning(e, { duration: 6000 }));
-      }
+      // The backend already sends a comprehensive summary message:
+      // "Bulk upload complete: X saved, Y skipped, Z past-month rows ignored."
+      toast.success(res.message, { duration: 5000 });
       await loadTargets(selectedMonth);
     } catch (err: any) {
       toast.error(err?.body?.error || "Bulk upload failed");
