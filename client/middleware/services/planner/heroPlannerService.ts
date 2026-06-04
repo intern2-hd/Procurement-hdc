@@ -40,7 +40,9 @@ export interface HeroTargetPayloadItem {
 
 export class HeroPlannerService {
   /** Combined Finished Goods + Bundles for the SKU picker */
-  public static getCandidates(): CancelablePromise<HeroSKUCandidate[]> {
+  public static getCandidates(): CancelablePromise<{
+    candidates: HeroSKUCandidate[];
+  }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/hero/sku-candidates",

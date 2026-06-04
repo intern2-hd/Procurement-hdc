@@ -141,10 +141,9 @@ export default function HeroSKUsPage() {
     });
   }, []);
 
-  // ── Load candidates once ──
   useEffect(() => {
     HeroPlannerService.getCandidates()
-      .then(setCandidates)
+      .then((res) => setCandidates(res.candidates || []))
       .catch(() => toast.error("Failed to load SKU candidates"));
   }, []);
 
