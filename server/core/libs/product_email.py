@@ -538,6 +538,11 @@ def send_smart_product_notification(product_id, is_creation=False):
     """
 
     def thread_task():
+        import time
+
+        # Delay for 60 seconds to allow the frontend to submit BOM and image API requests
+        time.sleep(60)
+
         # Open Application Context for SQLAlchemy database access in the thread
         with app.app_context():
             try:
