@@ -651,6 +651,8 @@ def list_products(user_id, user_role):
                 Product.mrp > 0,
                 Product.asp != None,
                 Product.asp > 0,
+                Product.cogs != None,
+                Product.cogs > 0,
                 Product.weight != None,
                 Product.weight > 0,
                 Product.height_dimension != None,
@@ -840,6 +842,8 @@ def get_stage2_conds():
         Product.mrp > 0,
         Product.asp != None,
         Product.asp > 0,
+        Product.cogs != None,
+        Product.cogs > 0,
         db.or_(
             Product.requires_dimensions == False,
             db.and_(
