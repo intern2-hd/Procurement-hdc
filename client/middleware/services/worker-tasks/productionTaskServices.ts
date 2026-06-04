@@ -316,6 +316,7 @@ public static updateTaskProgressQty(
     });
   }
 
+
   public static getWorkerPerformanceSummary(
     fromDate: string,
     toDate: string
@@ -333,5 +334,6 @@ public static updateTaskProgressQty(
       },
     });
   }
+
 }
 
