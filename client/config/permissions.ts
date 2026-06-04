@@ -284,6 +284,11 @@ export const plannersNavLinks: NavLink[] = [
     url: "/planners/beauty-skus",
     roles: [1, 2, 3, 5, 7, 10],
   },
+  {
+    name: "Hero SKUs",
+    url: "/planners/hero-skus",
+    roles: [1, 2, 3, 5, 7, 10],
+  },
 ];
 
 // ===================================

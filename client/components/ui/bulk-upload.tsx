@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -73,6 +74,9 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground">
+            Upload a CSV or Excel file (.csv, .xls, .xlsx)
+          </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-6 py-4">
           {showUploadOptions && (
