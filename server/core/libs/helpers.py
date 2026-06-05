@@ -1788,6 +1788,12 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     val_m = re.search(r"Value\s*of\s*Goods\s*([\d,.]+)", joined_text, re.I)
     extracted["net_amount"] = float(val_m.group(1).replace(",", "")) if val_m else None
 
+    # --------------------------------------------------
+    # 5. DOCUMENT DATE
+    # --------------------------------------------------
+    date_m = re.search(r"Doc(?:ument)?\.?\s*Date\s*[:\-]?\s*([\d/\-]{8,10})", joined_text, re.I)
+    extracted["doc_date"] = date_m.group(1).strip() if date_m else None
+
     extracted["raw_extracted"] = {"text_sample": text[:1000]}
 
     # Memory cleanup for low RAM instances
