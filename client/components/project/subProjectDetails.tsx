@@ -211,6 +211,16 @@ const toISODate = (dateString: string | null | undefined): string => {
   return d.toISOString().split("T")[0];
 };
 
+const getCurrencySymbol = (currency?: string) => {
+  if (!currency) return "$";
+  const c = currency.toUpperCase().trim();
+  if (c === "USD") return "$";
+  if (c === "EUR") return "€";
+  if (c === "GBP") return "£";
+  if (c === "INR") return "₹";
+  return currency;
+};
+
 const formatDate = (dateString: string) => {
   if (!dateString) return "—";
   try {
@@ -494,8 +504,8 @@ export default function SubProjectDetails({
     mainTicket.ticket_type?.toLowerCase() === "customization-customer-query";
 
   const hasExportsOrder =
-    mainTicket.channel?.toLowerCase() === "export-orders" || // Changed to lowercase 'e'
-    children.some((t) => t.channel?.toLowerCase() === "export-orders");
+    ["export-orders", "exports-exclusive"].includes(mainTicket.channel?.toLowerCase() || "") ||
+    children.some((t) => ["export-orders", "exports-exclusive"].includes(t.channel?.toLowerCase() || ""));
 
 
     //Swiggy 
@@ -1075,8 +1085,32 @@ export default function SubProjectDetails({
                         </div>
                       </TableCell>
 
-                      <TableCell className="text-gray-500 dark:text-gray-300 italic">
-                        {ticket.remarks || "—"}
+                      <TableCell className="text-gray-800 dark:text-gray-400 max-w-[220px] align-top">
+                        <div className="flex flex-col gap-1">
+                          <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">
+                            Remarks:
+                          </p>
+                          {ticket.remarks ? (
+                            <p className="text-sm italic leading-snug text-gray-700 dark:text-gray-300">
+                              {ticket.remarks}
+                            </p>
+                          ) : (
+                            <span className="text-sm text-gray-400 italic">
+                              No remarks provided
+                            </span>
+                          )}
+
+                          {ticket.follow_on_remarks && (
+                            <div className="mt-2 bg-blue-50/50 dark:bg-blue-900/10 p-2 rounded border border-blue-100 dark:border-blue-900">
+                              <p className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase">
+                                Latest Update:
+                              </p>
+                              <p className="text-xs text-gray-600 dark:text-gray-400">
+                                {ticket.follow_on_remarks}
+                              </p>
+                            </div>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>{formatDate(ticket.start_date)}</TableCell>
                       <TableCell>{formatDate(ticket.completion_date)}</TableCell>
@@ -1336,7 +1370,7 @@ export default function SubProjectDetails({
                             <TableHead className="text-orange-700 dark:text-orange-300">SKU</TableHead>
                             <TableHead className="text-orange-700 dark:text-orange-300">Product</TableHead>
                             <TableHead className="text-center text-orange-700 dark:text-orange-300">Qty</TableHead>
-                            <TableHead className="text-right text-orange-700 dark:text-orange-300">Price ({exportOrderData.currency || "$"})</TableHead>
+                            <TableHead className="text-right text-orange-700 dark:text-orange-300">Price ({getCurrencySymbol(exportOrderData.currency)})</TableHead>
                             <TableHead className="text-right text-orange-700 dark:text-orange-300">Amount</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -1348,8 +1382,8 @@ export default function SubProjectDetails({
                               </TableCell>
                               <TableCell className="text-sm text-gray-500">{item.product_name || "—"}</TableCell>
                               <TableCell className="text-center font-semibold">{item.qty}</TableCell>
-                              <TableCell className="text-right">{exportOrderData.currency || "$"}{(item.price || 0).toFixed(2)}</TableCell>
-                              <TableCell className="text-right font-bold">{exportOrderData.currency || "$"}{(item.amount || 0).toFixed(2)}</TableCell>
+                              <TableCell className="text-right">{getCurrencySymbol(exportOrderData.currency)}{(item.price || 0).toFixed(2)}</TableCell>
+                              <TableCell className="text-right font-bold">{getCurrencySymbol(exportOrderData.currency)}{(item.amount || 0).toFixed(2)}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -1362,20 +1396,20 @@ export default function SubProjectDetails({
                         <div className="flex justify-between text-xs text-gray-500 mb-1">
                           <span>Items Subtotal:</span>
                           <span className="font-semibold">
-                            {exportOrderData.currency || "$"}
+                            {getCurrencySymbol(exportOrderData.currency)}
                             {exportOrderData.items.reduce((s: number, it: any) => s + (it.amount || 0), 0).toFixed(2)}
                           </span>
                         </div>
                         <div className="flex justify-between text-xs text-gray-500 mb-2">
                           <span>Courier Charges:</span>
                           <span className="font-semibold">
-                            {exportOrderData.currency || "$"}{(exportOrderData.courier_charges || 0).toFixed(2)}
+                            {getCurrencySymbol(exportOrderData.currency)}{(exportOrderData.courier_charges || 0).toFixed(2)}
                           </span>
                         </div>
                         <div className="flex justify-between text-sm font-black text-orange-700 dark:text-orange-400 border-t border-orange-100 dark:border-orange-800 pt-2">
                           <span>GRAND TOTAL:</span>
                           <span>
-                            {exportOrderData.currency || "$"}
+                            {getCurrencySymbol(exportOrderData.currency)}
                             {(
                               exportOrderData.items.reduce((s: number, it: any) => s + (it.amount || 0), 0) +
                               (exportOrderData.courier_charges || 0)
@@ -1394,6 +1428,7 @@ export default function SubProjectDetails({
             ticketId={mainTicket.project_id}
             allSkus={allSkus}
             ticketDeadline={mainTicket.deadline_date}
+            channel={mainTicket.channel}
           />
         </div>
       )}

@@ -40,6 +40,15 @@ class ExportOrderFile(db.Model):
     file_path_url = db.Column(db.String(500), nullable=True)
     file_name = db.Column(db.String(300), nullable=True)
 
+    # New Commercial/Audit Fields
+    commercial_invoice_number = db.Column(db.String(100), nullable=True)
+    total_packages = db.Column(db.Integer, nullable=True)
+    total_weight = db.Column(db.Float, nullable=True)
+    csb_type = db.Column(db.String(50), nullable=True)
+    fedex_ewaybill_no = db.Column(db.String(100), nullable=True)
+    commercial_invoice_pdf_url = db.Column(db.String(500), nullable=True)
+    exchange_rate = db.Column(db.Float, nullable=True)
+
     uploaded_at = db.Column(db.DateTime(), default=helpers.get_ist_now)
     uploaded_by = db.Column(db.Integer, db.ForeignKey(User.id))
 

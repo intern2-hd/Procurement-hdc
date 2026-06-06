@@ -40,6 +40,7 @@ const TICKET_TYPES = [
   { label: "Gate-Pass-Customer-Query", value: "Gate-Pass-Customer-Query" },
   { label: "Order-Customer-Query", value: "Order-Customer-Query" },
   { label: "NPD-Customer-Query", value: "NPD-Customer-Query" },
+  { label: "Repair-Maintenance", value: "Repair-Maintenance" },
 ];
 
 const DEPARTMENTS_TYPES = [
