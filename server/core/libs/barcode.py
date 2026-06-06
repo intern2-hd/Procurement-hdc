@@ -533,6 +533,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 
 
 # Only Barcode Label - Myntra
+
 # def draw_general_label(
 #     c,
 #     width,
@@ -1318,3 +1319,65 @@ def draw_blinkit_final_label(
         )
 
         c.showPage()
+
+
+
+
+# Tulsi Bhai Nordstrom labels ...///
+
+# def draw_general_label(
+#     c,
+#     width,
+#     height,
+#     mrp,
+#     sku,
+#     barcode_data,
+#     category,
+#     copies=1,
+#     x_offset=4,
+#     y_offset=4
+# ):
+#     """
+#     Barcode Label Layout
+
+#     [BARCODE]
+
+#     8904409520225
+
+#     BNS-0596
+#     """
+
+#     for _ in range(int(copies)):
+
+#         # Create barcode
+#         barcode = code128.Code128(
+#             str(barcode_data),
+#             barHeight=35,      # Barcode height
+#             barWidth=1.2       # Barcode width
+#         )
+
+#         # Center barcode horizontally
+#         bc_x = (width - barcode.width) / 2
+
+#         # Position barcode near top
+#         bc_y = height - barcode.height - 15
+
+#         barcode.drawOn(c, bc_x, bc_y)
+
+#         # Barcode Number
+#         c.setFont("Helvetica-Bold", 11)
+#         c.drawCentredString(
+#             width / 2,
+#             bc_y - 14,
+#             str(barcode_data)
+#         )
+
+#         # SKU
+#         c.setFont("Helvetica-Bold", 10)
+#         c.drawCentredString(
+#             width / 2,
+#             bc_y - 28,
+#             str(sku)
+#         )
+
+#         c.showPage()

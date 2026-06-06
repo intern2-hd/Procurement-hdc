@@ -6,6 +6,7 @@ import {
   ProductionRequirement,
   MaterialRequirement,
   BomTreeNode,
+  SalesService,
 } from "@/middleware";
 import {
   Table,
@@ -29,6 +30,13 @@ import {
 import { cn } from "@/lib/utils";
 import useSearchStore from "@/stores/searchStore";
 import { toast } from "sonner";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   HoverCard,
   HoverCardContent,
@@ -96,19 +104,38 @@ const TargetInventoryTable: React.FC<Props> = ({ onWarningsFound }) => {
   const [loadingSku, setLoadingSku] = useState<string | null>(null);
   const [view, setView] = useState<"sku" | "rm">("sku");
   const [loading, setLoading] = useState(true);
+  const [selectedMonth, setSelectedMonth] = useState<string>(
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(
+      2,
+      "0",
+    )}`,
+  );
+  const [availableMonths, setAvailableMonths] = useState<string[]>([]);
 
   const rawSearchTerm = useSearchStore((s) => s.searchTerm);
   const searchTerm = useMemo(() => rawSearchTerm.toLowerCase(), [rawSearchTerm]);
 
-  /* ---------------- FETCH DATA (CACHED PER VIEW) ---------------- */
+  /* ---------------- FETCH AVAILABLE MONTHS ---------------- */
+  useEffect(() => {
+    const fetchMonths = async () => {
+      try {
+        const res = await SalesService.getMTDAvailableMonths();
+        if (res?.months) setAvailableMonths(res.months);
+      } catch {}
+    };
+    fetchMonths();
+  }, []);
+
+  /* ---------------- FETCH DATA (CACHED PER VIEW + MONTH) ---------------- */
   useEffect(() => {
     let ignore = false;
 
     const fetchData = async () => {
       setLoading(true);
       try {
-        if (view === "sku" && skuData.length === 0) {
-          const res = await DashboardService.getProductionRequirements();
+        if (view === "sku") {
+          const res =
+            await DashboardService.getProductionRequirements(selectedMonth);
 
           if (ignore) return;
 
@@ -123,8 +150,8 @@ const TargetInventoryTable: React.FC<Props> = ({ onWarningsFound }) => {
           }
         }
 
-        if (view === "rm" && rmData.length === 0) {
-          const res = await DashboardService.getAggregateMaterials();
+        if (view === "rm") {
+          const res = await DashboardService.getAggregateMaterials(selectedMonth);
           if (ignore) return;
           setRmData(res);
         }
@@ -139,7 +166,7 @@ const TargetInventoryTable: React.FC<Props> = ({ onWarningsFound }) => {
     return () => {
       ignore = true;
     };
-  }, [view]);
+  }, [view, selectedMonth]);
 
   /* ---------------- BOM TOGGLE ---------------- */
   const toggleBom = async (item: ProductionRequirement) => {
@@ -205,22 +232,43 @@ const TargetInventoryTable: React.FC<Props> = ({ onWarningsFound }) => {
   /* ============================ UI ============================ */
   return (
     <div className="space-y-4">
-      {/* VIEW SWITCH */}
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant={view === "sku" ? "secondary" : "ghost"}
-          onClick={() => setView("sku")}
-        >
-          SKU Wise (Build Plan)
-        </Button>
-        <Button
-          size="sm"
-          variant={view === "rm" ? "secondary" : "ghost"}
-          onClick={() => setView("rm")}
-        >
-          Material Aggregate (Buy Plan)
-        </Button>
+      {/* VIEW SWITCH + MONTH SELECTOR */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant={view === "sku" ? "secondary" : "ghost"}
+            onClick={() => setView("sku")}
+          >
+            SKU Wise (Build Plan)
+          </Button>
+          <Button
+            size="sm"
+            variant={view === "rm" ? "secondary" : "ghost"}
+            onClick={() => setView("rm")}
+          >
+            Material Aggregate (Buy Plan)
+          </Button>
+        </div>
+        <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+          <SelectTrigger className="w-[150px] h-7 text-[11px] font-bold border-primary/20">
+            <SelectValue placeholder="Select Month" />
+          </SelectTrigger>
+          <SelectContent className="max-h-[300px] overflow-y-auto shadow-xl">
+            {availableMonths.map((m) => {
+              const [y, mo] = m.split("-");
+              const label = new Date(Number(y), Number(mo) - 1).toLocaleString(
+                "en-US",
+                { month: "long", year: "numeric" },
+              );
+              return (
+                <SelectItem key={m} value={m}>
+                  {label}
+                </SelectItem>
+              );
+            })}
+          </SelectContent>
+        </Select>
       </div>
 
       <div className="border rounded-lg overflow-hidden bg-card">

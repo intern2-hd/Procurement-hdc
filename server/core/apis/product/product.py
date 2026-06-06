@@ -651,6 +651,8 @@ def list_products(user_id, user_role):
                 Product.mrp > 0,
                 Product.asp != None,
                 Product.asp > 0,
+                Product.cogs != None,
+                Product.cogs > 0,
                 Product.weight != None,
                 Product.weight > 0,
                 Product.height_dimension != None,
@@ -663,8 +665,6 @@ def list_products(user_id, user_role):
                 barcode_cond,
                 Product.created_in_vinculum == True,
                 Product.created_in_tally == True,
-                Product.final_image_url != None,
-                Product.final_image_url.like("%,%"),
                 Product.procurement_type_links.any(),
                 procured_cond,
                 inhouse_cond,
@@ -842,6 +842,8 @@ def get_stage2_conds():
         Product.mrp > 0,
         Product.asp != None,
         Product.asp > 0,
+        Product.cogs != None,
+        Product.cogs > 0,
         db.or_(
             Product.requires_dimensions == False,
             db.and_(
@@ -856,8 +858,6 @@ def get_stage2_conds():
             ),
         ),
         Product.hsn != None,
-        Product.final_image_url != None,
-        Product.final_image_url.like("%,%"),
         procured_cond,
         inhouse_cond,
     )

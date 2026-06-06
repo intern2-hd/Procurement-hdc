@@ -1309,10 +1309,13 @@ def update_ticket_status(user_id, user_role, ticket_id):
 
 import os
 import re
+# pyrefly: ignore [missing-import]
 import pytesseract
 from PIL import Image
 from uuid import uuid4
+# pyrefly: ignore [missing-import]
 from flask import request, render_template_string, current_app
+# pyrefly: ignore [missing-import]
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 CONFIRMATION_PAGE_TEMPLATE = """

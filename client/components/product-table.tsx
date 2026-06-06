@@ -208,6 +208,7 @@ export const ProductTable = ({
         }
         if (!product.name || !product.description) stage2Missing.push("Name/Desc");
         if (!product.mrp || !product.asp) stage2Missing.push("Pricing");
+        if (product.cogs == null || product.cogs <= 0) stage2Missing.push("COGS");
         if (product.requires_dimensions !== false) {
           if (
             !product.weight ||
@@ -228,11 +229,6 @@ export const ProductTable = ({
         if (isInHouse && !product.min_batch_qty) stage2Missing.push("Min Batch");
         if (isInHouse && !product.has_bom) stage2Missing.push("BOM");
         if (!product.hsn) stage2Missing.push("HSN");
-        if (
-          !product.final_image_url ||
-          product.final_image_url.split(",").length < 2
-        )
-          stage2Missing.push("Final Images");
 
         const parallelMissing: string[] = [];
         if (product.competitor_price == null)

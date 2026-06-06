@@ -8,7 +8,7 @@ import pytz
 import math
 from core import app, db
 from core.models.product.product import Product, TypeEnum
-from core.models.product.bombing import ProductBombing
+from core.models.product.bombing import ProductBombing, ProductBOM
 from core.models.product.BOMMaterial import BOMMaterial
 from core.models.user.user import User
 from core.models.product.category.category import productCategory
@@ -222,7 +222,11 @@ def get_pending_stage_info(product):
         pt.id in (1, 3) or (pt.name and pt.name.lower() in ("in-house", "job-work"))
         for pt in product.procurement_types
     )
-    has_bom = BOMMaterial.query.filter_by(parent_id=product.id).first() is not None
+    has_bom = (
+        BOMMaterial.query.filter_by(parent_id=product.id).first() is not None
+        or ProductBOM.query.filter_by(parent_id=product.id).first() is not None
+        or ProductBombing.query.filter_by(product_id=product.id).first() is not None
+    )
 
     if is_inhouse_or_jobwork and not has_bom:
         stage2_pending[creator_email] = stage2_pending.get(creator_email, []) + [
@@ -245,14 +249,7 @@ def get_pending_stage_info(product):
             "tulsiram.prajapat@hairdramacompany.com", []
         ) + ["HSN Code"]
 
-    # H. Final Images (Sanket) - At least 2 images (comma separated)
-    final_images_count = len(
-        [url for url in (product.final_image_url or "").split(",") if url.strip()]
-    )
-    if final_images_count < 2:
-        stage2_pending["sanket@hairdramacompany.com"] = stage2_pending.get(
-            "sanket@hairdramacompany.com", []
-        ) + ["Final Images (Minimum 2 required)"]
+    # H. Final Images (Sanket) - No longer mandatory, removed from stage 2 requirements
 
     # --- PARALLEL DATA (Required for final approval, sent at every stage) ---
     parallel_pending = {}
@@ -541,6 +538,11 @@ def send_smart_product_notification(product_id, is_creation=False):
     """
 
     def thread_task():
+        import time
+
+        # Delay for 60 seconds to allow the frontend to submit BOM and image API requests
+        time.sleep(60)
+
         # Open Application Context for SQLAlchemy database access in the thread
         with app.app_context():
             try:

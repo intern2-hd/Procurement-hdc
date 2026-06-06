@@ -294,6 +294,46 @@ public static updateTaskProgressQty(
         },
     });
 }
-  
+
+  public static getWorkerDashboard(
+    workerId: number,
+    fromDate: string,
+    toDate: string
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/productionTask/worker-dashboard`,
+      query: {
+        worker_id: workerId,
+        from_date: fromDate,
+        to_date: toDate,
+      },
+      errors: {
+        400: `Bad Request`,
+        404: `Worker not found`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
+
+  public static getWorkerPerformanceSummary(
+    fromDate: string,
+    toDate: string
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/productionTask/worker-performance-summary`,
+      query: {
+        from_date: fromDate,
+        to_date: toDate,
+      },
+      errors: {
+        400: `Bad Request`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
 }
 

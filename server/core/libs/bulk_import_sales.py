@@ -301,6 +301,16 @@ def bulk_import_mtd_sales_data():
 
     file = request.files["file"]
     filename = file.filename.lower()
+
+    # Extract month from filename (e.g. "report-2026-06-01.xlsx" → "2026-06")
+    date_match = re.search(r"\d{4}-\d{2}-\d{2}", filename)
+    if date_match:
+        file_date = datetime.strptime(date_match.group(), "%Y-%m-%d").date()
+        month = file_date.strftime("%Y-%m")
+    else:
+        # Fallback to current month if no date in filename
+        month = datetime.now().strftime("%Y-%m")
+
     try:
         target_sheet = "Top n Products by MTD"
         if filename.endswith(".xlsx"):
@@ -395,6 +405,7 @@ def bulk_import_mtd_sales_data():
                 {
                     "sku": str(row["PRODUCT_ID"]),
                     "channel_name": str(row["CHANNEL_NAME"]),
+                    "month": month,
                     "qty_mtd": float(row["QTY_MTD"]),
                     "sale_amount_mtd": float(row[amt_col]),
                     "target_amount": 0.0,
@@ -407,7 +418,7 @@ def bulk_import_mtd_sales_data():
                 batch = payload[i : i + 200]
                 stmt = insert(ProductMTDSales).values(batch)
                 update_stmt = stmt.on_conflict_do_update(
-                    constraint="unique_sku_channel_mtd",
+                    constraint="unique_sku_channel_month_mtd",
                     set_={
                         "qty_mtd": stmt.excluded.qty_mtd,
                         "sale_amount_mtd": stmt.excluded.sale_amount_mtd,
@@ -529,7 +540,7 @@ def _internal_process_top_80(df, file_date):
             db.session.execute(upsert_stmt)
 
 
-def _internal_process_mtd(df, import_id):
+def _internal_process_mtd(df, import_id, month):
     # Standardize columns
     df.columns = (
         df.columns.str.strip()
@@ -592,6 +603,7 @@ def _internal_process_mtd(df, import_id):
             {
                 "sku": str(row["PRODUCT_ID"]),
                 "channel_name": str(row["CHANNEL_NAME"]),
+                "month": month,
                 "qty_mtd": float(row["QTY_MTD"]),
                 "sale_amount_mtd": float(row[amt_col]),
                 "target_amount": 0.0,
@@ -603,7 +615,7 @@ def _internal_process_mtd(df, import_id):
             batch = payload[i : i + 200]
             stmt = insert(ProductMTDSales).values(batch)
             update_stmt = stmt.on_conflict_do_update(
-                constraint="unique_sku_channel_mtd",
+                constraint="unique_sku_channel_month_mtd",
                 set_={
                     "qty_mtd": stmt.excluded.qty_mtd,
                     "sale_amount_mtd": stmt.excluded.sale_amount_mtd,
@@ -750,8 +762,9 @@ def bulk_import_combined_sales_data():
             _internal_process_top_80(xl.parse(req_top_80), file_date)
 
         # 2. Execute MTD Logic
+        mtd_month = file_date.strftime("%Y-%m")
         if req_mtd in xl.sheet_names:
-            _internal_process_mtd(xl.parse(req_mtd), import_id)
+            _internal_process_mtd(xl.parse(req_mtd), import_id, mtd_month)
 
         # 3. Execute KPI Logic (The new part)
         if req_kpi in xl.sheet_names:

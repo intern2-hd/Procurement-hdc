@@ -1,3 +1,4 @@
+import traceback
 from datetime import datetime
 from sqlalchemy.orm import joinedload
 
@@ -35,6 +36,7 @@ from core.models.Worker.ProductionTask import ProductionTask
 from core.models.product.BOMMaterial import BOMMaterial
 import math # Make sure this is at the top of your file
 from core.models.product.bombing import ProductBombing
+from core.models.Worker.ProductionQc import ProductionQc, ProductionQcLine
 
 Manufacturing_Plan_Routes = Blueprint("ManufacturingPlanRoutes", __name__)
 
@@ -195,7 +197,6 @@ def get_plan_details(user_id, user_role):
 
     try:
 
-        # ✅ FETCH PLAN
         plan = db.session.get(
             ManufacturingPlan,
             plan_id
@@ -208,7 +209,7 @@ def get_plan_details(user_id, user_role):
             )
 
         # =====================================================
-        # ✅ GET ALL SKU IDS
+        # SKU IDS
         # =====================================================
 
         sku_ids = [
@@ -217,24 +218,27 @@ def get_plan_details(user_id, user_role):
         ]
 
         # =====================================================
-        # ✅ PREFETCH MFG LINKS
+        # MFG LINKS
         # =====================================================
 
-        mfg_links = db.session.query(
-            ManufacturingTicketLink
-        ).filter(
-            ManufacturingTicketLink.plan_id == plan.id,
-            ManufacturingTicketLink.sku_id.in_(sku_ids)
-        ).all()
+        mfg_links = (
+            db.session.query(
+                ManufacturingTicketLink
+            )
+            .filter(
+                ManufacturingTicketLink.plan_id == plan.id,
+                ManufacturingTicketLink.sku_id.in_(sku_ids)
+            )
+            .all()
+        )
 
-        # MAP BY SKU ID
         mfg_link_map = {
             link.sku_id: link
             for link in mfg_links
         }
 
         # =====================================================
-        # ✅ PREFETCH BATCHED QTY
+        # BATCHED QTY
         # =====================================================
 
         batched_rows = (
@@ -259,14 +263,15 @@ def get_plan_details(user_id, user_role):
             .all()
         )
 
-        # MAP BY SKU ID
         batched_map = {
-            row.product_id: float(row.already_batched)
+            row.product_id: float(
+                row.already_batched
+            )
             for row in batched_rows
         }
 
         # =====================================================
-        # ✅ BUILD RESPONSE
+        # PLAN ITEMS
         # =====================================================
 
         items_data = []
@@ -284,7 +289,8 @@ def get_plan_details(user_id, user_role):
 
             remaining_to_batch = max(
                 0,
-                item.batch_adjusted_qty - already_batched
+                item.batch_adjusted_qty -
+                already_batched
             )
 
             items_data.append({
@@ -295,7 +301,8 @@ def get_plan_details(user_id, user_role):
                     mfg_link.id
                     if mfg_link else None,
 
-                "sku_id": item.sku_id,
+                "sku_id":
+                    item.sku_id,
 
                 "sku_code":
                     item.product.sku,
@@ -330,7 +337,6 @@ def get_plan_details(user_id, user_role):
                 "remark":
                     item.remark,
 
-                # ✅ PRODUCTION STATUS
                 "completed_qty":
                     mfg_link.completed_qty
                     if mfg_link else 0,
@@ -340,22 +346,186 @@ def get_plan_details(user_id, user_role):
                     if mfg_link else False,
             })
 
+        # =====================================================
+        # QC REWORK ITEMS
+        # =====================================================
+
+        qc_rework_items = []
+
+        qc_lines = (
+            ProductionQcLine.query
+            .join(
+                ProductionQc,
+                ProductionQc.id ==
+                ProductionQcLine.qc_id
+            )
+            .filter(
+                ProductionQc.plan_id == plan.id,
+                ProductionQcLine.action_required == "rework"
+            )
+            .order_by(
+                ProductionQcLine.created_at.desc()
+            )
+            .all()
+        )
+
+        for line in qc_lines:
+
+            # COMPONENT FAILURE
+            if (
+                line.failure_type == "component"
+                and line.component
+            ):
+
+                already_assigned = db.session.query(
+                    db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
+                ).filter(
+                    ProductionTask.sku_id == line.component.id,
+                    ProductionTask.work_type == 'qc_rework'
+                ).scalar() or 0
+
+                completed_qty = db.session.query(
+                    db.func.coalesce(db.func.sum(ProductionTask.completed_qty), 0)
+                ).filter(
+                    ProductionTask.sku_id == line.component.id,
+                    ProductionTask.work_type == 'qc_rework'
+                ).scalar() or 0
+
+                qc_rework_items.append({
+
+                    "qc_line_id":
+                        line.id,
+
+                    "failure_type":
+                        "component",
+
+                    "dispatch_id":
+                        line.rework_dispatch_id,
+
+                    "sku_id":
+                        line.component.id,
+
+                    "sku_code":
+                        line.component.sku,
+
+                    "product_name":
+                        line.component.name,
+
+                    "image_url":
+                        line.component.image_url,
+
+                    "qty":
+                        line.failed_qty,
+
+                    "reason":
+                        line.reason,
+
+                    "status":
+                        line.status,
+
+                    "action_required":
+                        line.action_required,
+
+                    "already_worker_assigned":
+                        already_assigned,
+
+                    "completed_qty":
+                        completed_qty
+                })
+
+            # FINISHED GOOD FAILURE
+            elif (
+                line.failure_type == "finished_good"
+                and line.product
+            ):
+
+                already_assigned = db.session.query(
+                    db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
+                ).filter(
+                    ProductionTask.sku_id == line.product.id,
+                    ProductionTask.work_type == 'qc_rework'
+                ).scalar() or 0
+
+                completed_qty = db.session.query(
+                    db.func.coalesce(db.func.sum(ProductionTask.completed_qty), 0)
+                ).filter(
+                    ProductionTask.sku_id == line.product.id,
+                    ProductionTask.work_type == 'qc_rework'
+                ).scalar() or 0
+
+                qc_rework_items.append({
+
+                    "qc_line_id":
+                        line.id,
+
+                    "failure_type":
+                        "finished_good",
+
+                    "dispatch_id":
+                        line.rework_dispatch_id,
+
+                    "sku_id":
+                        line.product.id,
+
+                    "sku_code":
+                        line.product.sku,
+
+                    "product_name":
+                        line.product.name,
+
+                    "image_url":
+                        line.product.image_url,
+
+                    "qty":
+                        line.failed_qty,
+
+                    "reason":
+                        line.reason,
+
+                    "status":
+                        line.status,
+
+                    "action_required":
+                        line.action_required,
+
+                    "already_worker_assigned":
+                        already_assigned,
+
+                    "completed_qty":
+                        completed_qty
+                })
+
+        # =====================================================
+        # RESPONSE
+        # =====================================================
+
         return APIResponse.respond({
 
-            "id": plan.id,
+            "id":
+                plan.id,
 
-            "plan_name": plan.plan_name,
+            "plan_name":
+                plan.plan_name,
 
             "created_at":
-                plan.created_at.strftime("%d-%m-%Y"),
+                plan.created_at.strftime(
+                    "%d-%m-%Y"
+                ),
 
-            "month": plan.plan_month,
+            "month":
+                plan.plan_month,
 
-            "year": plan.plan_year,
+            "year":
+                plan.plan_year,
 
-            "status": plan.status,
+            "status":
+                plan.status,
 
-            "items": items_data
+            "items":
+                items_data,
+
+            "qc_rework_items":
+                qc_rework_items
 
         }, 200)
 
@@ -474,8 +644,8 @@ def update_plan_items(user_id, user_role, plan_id):
             # Safety check for product relationship
             target_sku = sku_id or item.sku_id
             product = db.session.get(Product, target_sku)
+            batch_size = (product.min_batch_qty or 1) if product else 1
             if product:
-                batch_size = product.min_batch_qty or 1
                 item.batch_adjusted_qty = math.ceil(item.raw_qty_requested / batch_size) * batch_size
 
             # 5. DASHBOARD LINK (Traceability)
@@ -492,6 +662,45 @@ def update_plan_items(user_id, user_role, plan_id):
                         qty=raw_qty, Adjusted_batch_qty=item.batch_adjusted_qty
                     )
                     db.session.add(new_link)
+            else:
+                # Update all existing ticket links proportionally
+                links = ManufacturingTicketLink.query.filter_by(
+                    plan_id=plan_id, sku_id=target_sku
+                ).all()
+                if links:
+                    total_old_link_qty = sum(l.qty for l in links if l.qty)
+                    if total_old_link_qty > 0:
+                        for l in links:
+                            proportion = (l.qty or 0) / total_old_link_qty
+                            l.qty = proportion * item.raw_qty_requested
+                            l.Adjusted_batch_qty = math.ceil(l.qty / batch_size) * batch_size
+                    else:
+                        for l in links:
+                            l.qty = item.raw_qty_requested / len(links)
+                            l.Adjusted_batch_qty = math.ceil(l.qty / batch_size) * batch_size
+
+            # 6. UPDATE DAILY BATCH MANIFESTS AND MATERIAL ISSUE LINES
+            # Find only normal, open/active manifests for this product in dispatches belonging to this plan
+            manifests = DispatchManifest.query.join(ProductionDispatch).filter(
+                ProductionDispatch.plan_id == plan_id,
+                DispatchManifest.product_id == target_sku,
+                ProductionDispatch.batch_type != 'rework',
+                db.func.lower(ProductionDispatch.status).notin_(['completed', 'closed'])
+            ).all()
+
+            if manifests:
+                total_old_planned_qty = sum(m.planned_qty for m in manifests)
+                if total_old_planned_qty > 0:
+                    for m in manifests:
+                        old_planned_qty = m.planned_qty
+                        new_planned_qty = (old_planned_qty / total_old_planned_qty) * item.batch_adjusted_qty
+                        
+                        # Scale material issue lines in proportion to the change in manifest qty
+                        if old_planned_qty > 0:
+                            for line in m.material_lines:
+                                line.theoretical_req_qty = (line.theoretical_req_qty / old_planned_qty) * new_planned_qty
+                        
+                        m.planned_qty = new_planned_qty
 
         db.session.commit()
         return APIResponse.respond({"message": "Sync successful"}, 200)
@@ -766,25 +975,44 @@ def create_production_dispatch(user_id, user_role):
                 # this ticket's quantity is currently part of.
                 link.daily_plan_id = new_dispatch.id
 
-            # 4. Create Material Issue Lines from MRA (Level 3)
-            mra_requirements = ManufacturingPlanMRA.query.filter_by(
-                plan_id=plan_id, parent_product_id=sku_id
-            ).all()
+            # 4. Create Material Issue Lines (Level 3)
+            product = db.session.get(Product, sku_id)
+            if product and product.is_bom_approved:
+                # Load components from the approved master BOM
+                bom_materials = BOMMaterial.query.filter_by(parent_id=sku_id).all()
+                for bom in bom_materials:
+                    theoretical_qty = bom.qty_per_unit * batch_qty
 
-            for mra in mra_requirements:
-                divisor = monthly_item.batch_adjusted_qty if monthly_item.batch_adjusted_qty > 0 else 1
-                theoretical_qty = (mra.required_qty / divisor) * batch_qty
+                    issue_line = MaterialIssueLine(
+                        manifest_id=manifest_item.id,
+                        parent_id=sku_id,
+                        component_id=bom.component_id,
+                        theoretical_req_qty=theoretical_qty,
+                        issued_qty=0.0,
+                        returned_qty=0.0,
+                        line_status='allocated'
+                    )
+                    db.session.add(issue_line)
+            else:
+                # Fallback to MRA if BOM is not approved
+                mra_requirements = ManufacturingPlanMRA.query.filter_by(
+                    plan_id=plan_id, parent_product_id=sku_id
+                ).all()
 
-                issue_line = MaterialIssueLine(
-                    manifest_id=manifest_item.id,
-                    parent_id=sku_id,
-                    component_id=mra.component_id,
-                    theoretical_req_qty=theoretical_qty,
-                    issued_qty=0.0,
-                    returned_qty=0.0,
-                    line_status='allocated'
-                )
-                db.session.add(issue_line)
+                for mra in mra_requirements:
+                    divisor = monthly_item.batch_adjusted_qty if monthly_item.batch_adjusted_qty > 0 else 1
+                    theoretical_qty = (mra.required_qty / divisor) * batch_qty
+
+                    issue_line = MaterialIssueLine(
+                        manifest_id=manifest_item.id,
+                        parent_id=sku_id,
+                        component_id=mra.component_id,
+                        theoretical_req_qty=theoretical_qty,
+                        issued_qty=0.0,
+                        returned_qty=0.0,
+                        line_status='allocated'
+                    )
+                    db.session.add(issue_line)
             
             processed_count += 1
 
@@ -879,6 +1107,8 @@ def get_dispatch_details(user_id, user_role, dispatch_id):
                 required = line.theoretical_req_qty or 0
                 issued = line.issued_qty or 0
                 returned = line.returned_qty or 0
+                extra_issued = getattr(line, 'extra_issued_qty', 0.0) or 0.0
+                extra_returned = getattr(line, 'extra_returned_qty', 0.0) or 0.0
                 
                 # 🧮 Calculations
                 actual_consumption = issued - returned
@@ -892,6 +1122,8 @@ def get_dispatch_details(user_id, user_role, dispatch_id):
                     "required": required,
                     "issued": issued,
                     "returned": returned,
+                    "extra_issued": extra_issued,
+                    "extra_returned": extra_returned,
                     "actual_consumption": actual_consumption,
                     "variance": variance,
                     "uom": c_uom,
@@ -946,6 +1178,8 @@ def update_material_allocation(user_id, user_role):
             line_id = entry.get("line_id")
             issued_val = entry.get("issued_qty")
             returned_val = entry.get("returned_qty")
+            extra_issued_val = entry.get("extra_issued_qty")
+            extra_returned_val = entry.get("extra_returned_qty")
 
             line = db.session.get(MaterialIssueLine, line_id)
             if line:
@@ -957,14 +1191,22 @@ def update_material_allocation(user_id, user_role):
                     line.returned_qty = float(returned_val)
                     line.returned_at = helpers.get_ist_now()
 
+                if extra_issued_val is not None:
+                    line.extra_issued_qty = float(extra_issued_val)
+
+                if extra_returned_val is not None:
+                    line.extra_returned_qty = float(extra_returned_val)
+
                 # Calculate derived values
-                line.actual_consumption = line.issued_qty - line.returned_qty
+                issued = line.issued_qty or 0.0
+                returned = line.returned_qty or 0.0
+                line.actual_consumption = issued - returned
                 line.wastage_variance = line.actual_consumption - line.theoretical_req_qty
                 
                 # Update line status
-                if line.returned_qty > 0:
+                if line.returned_qty is not None and line.returned_qty >= 0:
                     line.line_status = 'returned'
-                elif line.issued_qty > 0:
+                elif (line.issued_qty or 0.0) > 0 or (line.extra_issued_qty or 0.0) > 0:
                     line.line_status = 'issued'
 
         # 2. Update Manifest Status logic
@@ -996,8 +1238,6 @@ def update_material_allocation(user_id, user_role):
             for link in links:
                 # Checkbox: Material Issued
                 link.is_material_issued = is_fully_issued
-                # Checkbox: Extra Material Submitted (If returns were recorded)
-                link.is_extra_material_submitted = is_any_returned
                 
                 # Logic for Issued Qty
                 if is_fully_issued:
@@ -1148,10 +1388,12 @@ def scan_and_issue_material(user_id, user_role):
                 parent_id=manifest.product_id,
                 component_id=material.id,
                 theoretical_req_qty=0.0,  # Placeholder for BOM calculation
-                line_status='allocated',
+                line_status='scanned',
                 added_by=user_id
             )
             db.session.add(line)
+        else:
+            line.line_status = 'scanned'
         
         db.session.commit()
 
@@ -1172,6 +1414,32 @@ def scan_and_issue_material(user_id, user_role):
         traceback.print_exc() # Helps see the exact line of failure in logs
         return HDCoError.server_error(error=str(e))
     
+
+
+@Manufacturing_Plan_Routes.route(
+    "/delete-material-issue-line/<int:line_id>",
+    methods=["DELETE"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def delete_material_issue_line(user_id, user_role, line_id):
+    try:
+        line = db.session.get(MaterialIssueLine, line_id)
+        if not line:
+            return APIResponse.respond({"error": "Line not found"}, 404)
+
+        if line.manifest_item and line.manifest_item.status == "issued_completed":
+            return APIResponse.respond({"error": "Cannot delete line from a locked manifest"}, 400)
+
+        db.session.delete(line)
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Material issue line deleted successfully"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
 
 @Manufacturing_Plan_Routes.route("/ledgers", methods=["GET"],strict_slashes=False)
 @check_jwt
@@ -1267,8 +1535,20 @@ def update_manifest_status(user_id, user_role):
         
         # If moving to issued_completed, we can also update the parent dispatch status
         if new_status == 'issued_completed':
+            manifest.dispatch_header.status = 'Completed'
             manifest.dispatch_header.issued_at = helpers.get_ist_now()
             manifest.dispatch_header.issued_by = user_id
+
+            # Sync to ManufacturingTicketLink (Dashboard Checklist)
+            links = ManufacturingTicketLink.query.filter_by(
+                daily_plan_id=manifest.dispatch_id,
+                sku_id=manifest.product_id
+            ).all()
+
+            for link in links:
+                link.is_material_issued = True
+                link.is_extra_material_submitted = True
+                link.issued_qty = link.qty or 0.0
 
         db.session.commit()
         return APIResponse.respond({"message": f"Status updated to {new_status}"}, 200)
@@ -1521,27 +1801,73 @@ class BOMApprovalService:
                     wip_product.has_bom = True
 
             # --- PART B: UPDATE BATCH BIFURCATION (Physical Reality) ---
+            # Find the main manifest to link any manually added material lines
+            manifest = None
+            if link.daily_plan_id:
+                manifest = DispatchManifest.query.filter_by(
+                    dispatch_id=link.daily_plan_id,
+                    product_id=link.sku_id
+                ).first()
+
             # Here we link the specific scanned lines to their parents
             for item in direct_materials:
                 line_id = item.get('line_id')
+                if not line_id:
+                    continue
 
-                if not line_id or isinstance(line_id, str):
-                   continue
+                is_manual = isinstance(line_id, str) and not line_id.isdigit()
 
-                line = db.session.get(MaterialIssueLine, line_id)
-                
-                if line:
-                    line.parent_id = link.sku_id
-                    # At this stage, Actual Consumption = Issued Qty 
-                    # because Returned Qty is still 0
-                    line.line_status = 'classified' 
+                if is_manual:
+                    if manifest:
+                        # Create a new MaterialIssueLine in DB for the manually added item
+                        new_line = MaterialIssueLine(
+                            manifest_id=manifest.id,
+                            parent_id=link.sku_id,
+                            component_id=item['component_id'],
+                            theoretical_req_qty=0.0,
+                            issued_qty=float(item.get('qty_per_piece', 0)),
+                            actual_consumption=float(item.get('qty_per_piece', 0)),
+                            line_status='classified',
+                            added_by=user_id
+                        )
+                        db.session.add(new_line)
+                else:
+                    if isinstance(line_id, str):
+                        line_id = int(line_id)
+                    line = db.session.get(MaterialIssueLine, line_id)
+                    if line:
+                        line.parent_id = link.sku_id
+                        line.line_status = 'classified'
 
             for wip in hierarchy:
                 for child in wip.get('children', []):
-                    line = db.session.get(MaterialIssueLine, child['line_id'])
-                    if line:
-                        line.parent_id = wip['component_id']
-                        line.line_status = 'classified'
+                    line_id = child.get('line_id')
+                    if not line_id:
+                        continue
+
+                    is_manual = isinstance(line_id, str) and not line_id.isdigit()
+
+                    if is_manual:
+                        if manifest:
+                            # Create a new MaterialIssueLine in DB for the manually added WIP child
+                            new_line = MaterialIssueLine(
+                                manifest_id=manifest.id,
+                                parent_id=wip['component_id'],
+                                component_id=child['component_id'],
+                                theoretical_req_qty=0.0,
+                                issued_qty=float(child.get('qty_per_piece', 0)),
+                                actual_consumption=float(child.get('qty_per_piece', 0)),
+                                line_status='classified',
+                                added_by=user_id
+                            )
+                            db.session.add(new_line)
+                    else:
+                        if isinstance(line_id, str):
+                            line_id = int(line_id)
+                        line = db.session.get(MaterialIssueLine, line_id)
+                        if line:
+                            line.parent_id = wip['component_id']
+                            line.line_status = 'classified'
 
             # --- PART C: FINAL STATUS UPDATES ---
             # 1. Update the Dashboard Link Status
@@ -1569,6 +1895,7 @@ class BOMApprovalService:
 def approve_bom_bifurcation(user_id, user_role, link_id):
     try:
         data = request.get_json()
+        print("Bom data ", data)
         if not data:
             return APIResponse.respond({"error": "Payload is required"}, 400)
 
@@ -1581,8 +1908,12 @@ def approve_bom_bifurcation(user_id, user_role, link_id):
         }, 200)
 
     except ValueError as ve:
+        import traceback
+        traceback.print_exc()
         return APIResponse.respond({"error": str(ve)}, 404)
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         return APIResponse.respond({"error": str(e)}, 500)
 
 
@@ -1658,7 +1989,9 @@ def get_tally_analysis(user_id, user_role, manifest_id):
 
         # Fetch actual consumption logs
         issue_lines = MaterialIssueLine.query.filter_by(manifest_id=manifest_id).all()
-        actual_map = {line.component_id: line.actual_consumption for line in issue_lines}
+        actual_map = {line.component_id: (line.actual_consumption or 0.0) for line in issue_lines}
+        extra_issued_map = {line.component_id: (line.extra_issued_qty or 0.0) for line in issue_lines}
+        extra_returned_map = {line.component_id: (line.extra_returned_qty or 0.0) for line in issue_lines}
 
         # 2. Recursive Function to explode BOM levels
         def explode_bom(p_id, multiplier=1.0, level=1, context_name=None):
@@ -1670,6 +2003,8 @@ def get_tally_analysis(user_id, user_role, manifest_id):
             for bom in bom_entries:
                 theoretical = bom.qty_per_unit * multiplier * planned_qty
                 actual_used = actual_map.get(bom.component_id, 0.0)
+                extra_issued = extra_issued_map.get(bom.component_id, 0.0)
+                extra_returned = extra_returned_map.get(bom.component_id, 0.0)
 
                 item = {
                     "component_id": bom.component_id,
@@ -1678,6 +2013,8 @@ def get_tally_analysis(user_id, user_role, manifest_id):
                     "uom": bom.uom,
                     "theoretical_qty": theoretical,
                     "actual_consumption": actual_used,
+                    "extra_issued_qty": extra_issued,
+                    "extra_returned_qty": extra_returned,
                     "variance": actual_used - theoretical,
                     "level": level,
                     "parent_context": context_name
@@ -1794,3 +2131,568 @@ def get_previous_approved_bom(user_id, user_role, product_id):
         return APIResponse.respond({
             "error": str(e)
         }, 500)
+
+
+        # qc production plan .. 
+
+@Manufacturing_Plan_Routes.route(
+    "/production-qc-data/<int:plan_id>",
+    methods=["GET"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_production_qc_data(user_id, user_role, plan_id):
+
+    try:
+
+        plan = db.session.get(ManufacturingPlan, plan_id)
+
+        if not plan:
+            return APIResponse.respond(
+                {"error": "Manufacturing Plan not found"},
+                404
+            )
+
+        dispatches = (
+            ProductionDispatch.query
+            .filter_by(plan_id=plan_id)
+            .order_by(ProductionDispatch.created_at.desc())
+            .all()
+        )
+
+        dispatch_data = []
+
+        for dispatch in dispatches:
+
+            manifests = (
+                DispatchManifest.query
+                .filter_by(dispatch_id=dispatch.id)
+                .all()
+            )
+
+            sku_rows = []
+
+            for manifest in manifests:
+
+                product = manifest.product
+
+                if not product:
+                    continue
+
+                # ==================================================
+                # BOM MATERIALS
+                # ==================================================
+                bom_materials = []
+
+                bom_rows = BOMMaterial.query.filter_by(
+                    parent_id=manifest.product_id
+                ).all()
+
+                for bom in bom_rows:
+
+                    if not bom.component:
+                        continue
+
+                    bom_materials.append({
+                        "component_id": bom.component_id,
+                        "sku": bom.component.sku,
+                        "name": bom.component.name,
+                        "image_url": bom.component.image_url,
+                        "qty_per_piece": bom.qty_per_unit,
+                        "uom": bom.uom or bom.component.unit_of_measure,
+                        "level": bom.level
+                    })
+
+                # ==================================================
+                # CONSUMED MATERIALS
+                # ==================================================
+                consumed_materials = []
+
+                issue_lines = MaterialIssueLine.query.filter_by(
+                    manifest_id=manifest.id
+                ).all()
+
+                for line in issue_lines:
+
+                    if not line.component:
+                        continue
+
+                    consumed_materials.append({
+                        "line_id": line.id,
+                        "component_id": line.component_id,
+                        "sku": line.component.sku,
+                        "name": line.component.name,
+                        "image_url": line.component.image_url,
+
+                        "issued_qty": line.issued_qty,
+                        "returned_qty": line.returned_qty,
+                        "actual_consumption": line.actual_consumption,
+
+                        "uom": line.component.unit_of_measure
+                    })
+
+                # ==================================================
+                # QC RECORDS
+                # ==================================================
+                qc_records = []
+
+                qc_lines = (
+                    ProductionQcLine.query
+                    .filter_by(
+                        dispatch_id=dispatch.id,
+                        manifest_id=manifest.id
+                    )
+                    .all()
+                )
+
+                for qc_line in qc_lines:
+
+                    qc_header = qc_line.qc
+
+                    failed_sku_code = "N/A"
+                    failed_sku_name = "N/A"
+                    if qc_line.failure_type == "component" and qc_line.component:
+                        failed_sku_code = qc_line.component.sku
+                        failed_sku_name = qc_line.component.name
+                    elif qc_line.failure_type == "finished_good" and qc_line.product:
+                        failed_sku_code = qc_line.product.sku
+                        failed_sku_name = qc_line.product.name
+
+                    qc_records.append({
+
+                        "qc_id": qc_header.id if qc_header else None,
+                        "qc_no": qc_header.qc_no if qc_header else None,
+
+                        "qc_line_id": qc_line.id,
+
+                        "sku_code": failed_sku_code,
+                        "product_name": failed_sku_name,
+
+                        "failed_qty": qc_line.failed_qty,
+                        "failure_type": qc_line.failure_type,
+                        "reason": qc_line.reason,
+
+                        "action_required": qc_line.action_required,
+                        "status": qc_line.status,
+
+                        "rework_dispatch_id": qc_line.rework_dispatch_id,
+
+                        "qc_type": (
+                            qc_header.qc_type
+                            if qc_header else None
+                        ),
+
+                        "qc_status": (
+                            qc_header.status
+                            if qc_header else None
+                        ),
+
+                        "remarks": (
+                            qc_header.remarks
+                            if qc_header else None
+                        ),
+
+                        "checked_at": (
+                            qc_header.checked_at.isoformat()
+                            if qc_header and qc_header.checked_at
+                            else None
+                        ),
+
+                        "created_at": (
+                            qc_line.created_at.isoformat()
+                            if qc_line.created_at
+                            else None
+                        )
+                    })
+
+                # ==================================================
+                # SKU DATA
+                # ==================================================
+                sku_rows.append({
+
+                    "manifest_id": manifest.id,
+
+                    "sku_id": product.id,
+                    "sku_code": product.sku,
+                    "product_name": product.name,
+                    "image_url": product.image_url,
+
+                    "planned_qty": manifest.planned_qty,
+                    "produced_qty": manifest.produced_qty,
+                    "status": manifest.status,
+
+                    "bom_materials": bom_materials,
+                    "consumed_materials": consumed_materials,
+
+                    "qc_records": qc_records
+                })
+
+            dispatch_data.append({
+
+                "dispatch_id": dispatch.id,
+                "dispatch_no": dispatch.dispatch_no,
+
+                "daily_plan_name": dispatch.daily_plan_name,
+
+                "status": dispatch.status,
+                "batch_type": dispatch.batch_type,
+
+                "parent_dispatch_id": dispatch.parent_dispatch_id,
+                "source_qc_id": dispatch.source_qc_id,
+
+                "created_at": (
+                    dispatch.created_at.isoformat()
+                    if dispatch.created_at
+                    else None
+                ),
+
+                "skus": sku_rows
+            })
+
+        return APIResponse.respond({
+
+            "plan_id": plan.id,
+            "plan_name": plan.plan_name,
+
+            "dispatches": dispatch_data
+
+        }, 200)
+
+    except Exception as e:
+
+        db.session.rollback()
+
+        import traceback
+        traceback.print_exc()
+
+        return APIResponse.respond(
+            {"error": str(e)},
+            500
+        )       
+
+
+
+@Manufacturing_Plan_Routes.route(
+    "/create-dispatch-with-qc",
+    methods=["POST"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def create_dispatch_with_qc(user_id, user_role):
+    try:
+
+        data = request.get_json()
+
+        plan_id = data.get("plan_id")
+        daily_plan_name = data.get(
+            "daily_plan_name",
+            "QC Rework Batch"
+        )
+
+        dispatch_items = data.get(
+            "dispatch_items",
+            []
+        )
+
+        qc_items = data.get(
+            "qc_items",
+            []
+        )
+
+        if not plan_id:
+            return APIResponse.respond(
+                {"error": "plan_id is required"},
+                400
+            )
+
+        if not qc_items:
+            return APIResponse.respond(
+                {"error": "qc_items required"},
+                400
+            )
+
+        # =====================================================
+        # UPDATE PLAN STATUS
+        # =====================================================
+
+        main_plan = db.session.get(
+            ManufacturingPlan,
+            plan_id
+        )
+
+        if main_plan:
+            main_plan.status = "Processing"
+
+        # =====================================================
+        # CREATE QC HEADER
+        # =====================================================
+
+        current_time = helpers.get_ist_now()
+        
+
+        qc_no = (
+            f"QC-{current_time}-"
+            f"{str(uuid.uuid4())[:4].upper()}"
+        )
+
+        qc = ProductionQc(
+            qc_no=qc_no,
+            plan_id=plan_id,
+            qc_type="inline",
+            status="open",
+            remarks=data.get("remarks"),
+            checked_by=user_id,
+            checked_at=current_time,
+            created_at=current_time
+        )
+
+        db.session.add(qc)
+        db.session.flush()
+
+        # =====================================================
+        # CREATE REWORK DISPATCH
+        # ONLY IF REWORK ITEMS EXIST
+        # =====================================================
+
+        new_dispatch = None
+        dispatch_id = None
+
+        rework_items = [
+            item
+            for item in qc_items
+            if item.get("action_required") == "rework"
+        ]
+
+        if rework_items:
+
+            dispatch_no = (
+                f"DISP-{current_time}-"
+                f"{str(uuid.uuid4())[:4].upper()}"
+            )
+
+            new_dispatch = ProductionDispatch(
+                plan_id=plan_id,
+                dispatch_no=dispatch_no,
+                daily_plan_name=daily_plan_name,
+                status="Open",
+                batch_type="rework",
+                source_qc_id=qc.id,
+                created_by=user_id
+            )
+
+            db.session.add(new_dispatch)
+            db.session.flush()
+
+            dispatch_id = new_dispatch.id
+
+        # =====================================================
+        # CREATE REWORK MANIFESTS
+        # =====================================================
+
+        manifest_map = {}
+
+        if new_dispatch:
+
+            grouped_skus = {}
+
+            for item in rework_items:
+
+                if item.get("failure_type") == "component":
+                    sku_id = item.get("component_id")
+                else:
+                    sku_id = item.get("product_id")
+                
+                failed_qty = float(
+                    item.get("failed_qty", 0)
+                )
+
+                if sku_id not in grouped_skus:
+                    grouped_skus[sku_id] = 0
+
+                grouped_skus[sku_id] += failed_qty
+
+            for sku_id, qty in grouped_skus.items():
+
+                manifest = DispatchManifest(
+                    dispatch_id=new_dispatch.id,
+                    product_id=sku_id,
+                    planned_qty=qty,
+                    status="Pending"
+                )
+
+                db.session.add(manifest)
+                db.session.flush()
+
+                manifest_map[sku_id] = manifest.id
+
+        # =====================================================
+        # CREATE QC LINES
+        # =====================================================
+
+        qc_lines = []
+
+        for item in qc_items:
+
+            product_id = item.get("product_id")
+
+            qc_line = ProductionQcLine(
+
+                qc_id=qc.id,
+
+                dispatch_id=item.get(
+                    "dispatch_id"
+                ),
+
+                manifest_id=item.get(
+                    "manifest_id"
+                ),
+
+                product_id=product_id,
+
+                component_id=item.get(
+                    "component_id"
+                ),
+
+                failed_qty=float(
+                    item.get(
+                        "failed_qty",
+                        0
+                    )
+                ),
+
+                failure_type=item.get(
+                    "failure_type",
+                    "component"
+                ),
+
+                reason=item.get(
+                    "reason"
+                ),
+
+                action_required=item.get(
+                    "action_required",
+                    "rework"
+                ),
+
+                status="open",
+
+                created_at=current_time
+            )
+
+            # ----------------------------------
+            # REWORK BATCH LINK
+            # ----------------------------------
+
+            if (
+                item.get("action_required")
+                == "rework"
+                and new_dispatch
+            ):
+                qc_line.rework_dispatch_id = (
+                    new_dispatch.id
+                )
+
+            qc_lines.append(qc_line)
+
+        db.session.add_all(qc_lines)
+
+        # =====================================================
+        # CREATE REWORK MATERIAL LINES
+        # =====================================================
+
+        # if new_dispatch:
+
+        #     for item in rework_items:
+
+        #         if (
+        #             item.get("failure_type")
+        #             != "component"
+        #         ):
+        #             continue
+
+        #         sku_id = item.get("product_id")
+
+        #         manifest_id = manifest_map.get(
+        #             sku_id
+        #         )
+
+        #         component_id = item.get(
+        #             "component_id"
+        #         )
+
+        #         failed_qty = float(
+        #             item.get(
+        #                 "failed_qty",
+        #                 0
+        #             )
+        #         )
+
+        #         if (
+        #             not manifest_id
+        #             or not component_id
+        #         ):
+        #             continue
+
+        #         material_line = MaterialIssueLine(
+        #             manifest_id=manifest_id,
+        #             parent_id=sku_id,
+        #             component_id=component_id,
+
+        #             theoretical_req_qty=failed_qty,
+
+        #             issued_qty=0,
+        #             returned_qty=0,
+
+        #             line_status="allocated"
+        #         )
+
+        #         db.session.add(material_line)
+
+        # =====================================================
+        # COMMIT
+        # =====================================================
+
+        db.session.commit()
+
+        return APIResponse.respond({
+
+            "message":
+                "QC Batch Created Successfully",
+
+            "qc_id":
+                qc.id,
+
+            "qc_no":
+                qc.qc_no,
+
+            "dispatch_id":
+                new_dispatch.id
+                if new_dispatch
+                else None,
+
+            "dispatch_no":
+                new_dispatch.dispatch_no
+                if new_dispatch
+                else None,
+
+            "qc_lines":
+                len(qc_lines),
+
+            "rework_items":
+                len(rework_items)
+
+        }, 201)
+
+    except Exception as e:
+
+        db.session.rollback()
+
+        import traceback
+        traceback.print_exc()
+
+        return APIResponse.respond(
+            {
+                "error": str(e)
+            },
+            500
+        )

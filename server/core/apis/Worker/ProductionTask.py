@@ -1,6 +1,7 @@
 from operator import and_
 
 from core.models.Worker.ProductionTask import ProductionTask
+from core.models.Worker.ProductionQc import ProductionQcLine
 from core.models.Project.Ticket import Ticket
 from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
@@ -64,6 +65,7 @@ def task_creation(user_id, user_role):
             qty = item.get("qty")
             ticket_id = item.get("ticket_id")
             mfg_link_id = item.get("mfg_link_id")
+            qc_line_id = item.get("qc_line_id")
 
             if not sku_id or not qty:
                 continue
@@ -71,6 +73,11 @@ def task_creation(user_id, user_role):
             product = db.session.get(Product, sku_id)
             if not product:
                 continue
+
+            if qc_line_id:
+                qc_line = db.session.get(ProductionQcLine, qc_line_id)
+                if qc_line:
+                    qc_line.status = "rework_created"
 
             # Check allocation if ticket exists
             if ticket_id:
@@ -173,7 +180,7 @@ def task_creation(user_id, user_role):
 def get_my_tasks(user_id, user_role):
     try:
 
-        now = datetime.now()
+        now = datetime.utcnow()
 
         tasks = (
             db.session.query(ProductionTask)
@@ -434,7 +441,7 @@ def update_task_status(user_id, user_role, task_id):
         
         # 🛠️ FIX: Ensure 'now' is a datetime object, not a string
         # If your helper returns a string, parse it or use datetime.now()
-        now = datetime.now()
+        now = datetime.utcnow()
 
         task = db.session.get(ProductionTask, task_id)
         if not task or task.worker_id != user_id:
@@ -480,7 +487,6 @@ def update_task_status(user_id, user_role, task_id):
                 # Ensure the quantity is transferred
                 task.completed_qty = task.assigned_qty 
 
-
                 if task.mfg_link_id:
                     link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
 
@@ -495,7 +501,22 @@ def update_task_status(user_id, user_role, task_id):
                         if link.completed_qty >= (link.Adjusted_batch_qty or 0):
                            link.is_production_complete = True  
                 
-           
+                if task.work_type == "qc_rework":
+                    qc_line = (
+                        ProductionQcLine.query
+                        .filter(
+                            db.or_(
+                                ProductionQcLine.component_id == task.sku_id,
+                                ProductionQcLine.product_id == task.sku_id
+                            ),
+                            ProductionQcLine.status.in_(["open", "rework_created"]),
+                            ProductionQcLine.action_required == "rework"
+                        )
+                        .order_by(ProductionQcLine.created_at.asc())
+                        .first()
+                    )
+                    if qc_line:
+                        qc_line.status = "completed"
             
             task.status = new_status
 
@@ -513,7 +534,7 @@ def update_task_status(user_id, user_role, task_id):
 def get_admin_tasks(user_id, user_role):
     try:
         worker_filter = request.args.get("worker_id")
-        now = datetime.now()
+        now = datetime.utcnow()
 
         # 1. Subquery for Time Stats & Active Session
         stats_query = db.session.query(
@@ -565,6 +586,7 @@ def get_admin_tasks(user_id, user_role):
 
             result.append({
                 "id": task.id,
+                "worker_id": task.worker_id,
                 "worker_name": task.worker.name if task.worker else "Unknown",
                 "sku_code": task.sku.sku if task.sku else "N/A",
                 "product_name": task.sku.name if task.sku else "N/A",
@@ -592,7 +614,7 @@ def get_admin_tasks(user_id, user_role):
 @role_required([1, 2, 7, 10, 4]) 
 def get_production_summary(user_id, user_role):
     try:
-        now = datetime.now()
+        now = helpers.get_ist_now_datetime()
         time_range = request.args.get('range', 'week')
         today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
         
@@ -922,7 +944,7 @@ def get_karigar_productivity_report(user_id, user_role):
 def get_tv_dashboard_data():
     try:
         # 1. Get Today's Boundary in IST
-        now = datetime.now()  # Assuming server is in IST or you can convert to IST if needed
+        now = datetime.utcnow()
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
         # ---------------------------------------------------------
@@ -1220,7 +1242,7 @@ def admin_manage_task(user_id, user_role, task_id):
 
             # Handle Status Change & Session Management
             if new_status and new_status != task.status:
-                now = datetime.now()
+                now = datetime.utcnow()
                 
                 # If an Admin forces a status change, we must close any "active" sessions
                 if new_status in ["completed", "paused", "raised"]:
@@ -1335,6 +1357,561 @@ def update_progress_qty(user_id, user_role, task_id):
             {
                 "message": "Progress updated",
                 "completed_qty": task.completed_qty
+            },
+            200
+        )
+
+    except Exception as e:
+
+        db.session.rollback()
+
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
+
+
+@Production_Task_Routes.route(
+    "/worker-dashboard",
+    methods=["GET"],
+    strict_slashes=False
+)
+@check_jwt
+@role_required([1,2,3,4,5,7,9,10,13])
+def worker_dashboard(user_id, user_role):
+
+    try:
+
+        worker_id = request.args.get("worker_id", type=int)
+
+        from_date = request.args.get("from_date")
+        to_date = request.args.get("to_date")
+
+        if not worker_id:
+            return APIResponse.respond(
+                {"error": "worker_id required"},
+                400
+            )
+
+        if not from_date or not to_date:
+            return APIResponse.respond(
+                {"error": "from_date and to_date required"},
+                400
+            )
+
+        from_date = datetime.strptime(
+            from_date,
+            "%Y-%m-%d"
+        )
+
+        to_date = datetime.strptime(
+            to_date,
+            "%Y-%m-%d"
+        ) + timedelta(days=1)
+
+        from_date_utc = from_date - timedelta(hours=5, minutes=30)
+        to_date_utc = to_date - timedelta(hours=5, minutes=30)
+
+        worker = db.session.get(User, worker_id)
+
+        if not worker:
+            return APIResponse.respond(
+                {"error": "Worker not found"},
+                404
+            )
+
+        # --------------------------------------------------
+        # FETCH SESSIONS
+        # --------------------------------------------------
+        sessions = (
+            TaskSession.query
+            .filter(
+                TaskSession.worker_id == worker_id,
+                TaskSession.start_time >= from_date_utc,
+                TaskSession.start_time < to_date_utc
+            )
+            .all()
+        )
+
+        # Group by IST date
+        daily_groups = {} # maps d_str -> {"first_start": datetime, "last_end": datetime, "worked_seconds": float, "has_active": bool}
+        now_utc = datetime.utcnow()
+
+        for s in sessions:
+            # Shift to IST day
+            ist_start = s.start_time + timedelta(hours=5, minutes=30)
+            d_str = ist_start.strftime("%Y-%m-%d")
+            
+            # Calculate duration
+            if s.status == 'active' or s.end_time is None:
+                duration = (now_utc - s.start_time).total_seconds()
+                if duration < 0:
+                    duration = 0
+                is_active = True
+            else:
+                duration = s.total_seconds or 0
+                is_active = False
+            
+            if d_str not in daily_groups:
+                daily_groups[d_str] = {
+                    "first_start": s.start_time,
+                    "last_end": s.end_time if not is_active else None,
+                    "worked_seconds": duration,
+                    "has_active": is_active
+                }
+            else:
+                group = daily_groups[d_str]
+                if s.start_time < group["first_start"]:
+                    group["first_start"] = s.start_time
+                
+                if is_active:
+                    group["has_active"] = True
+                    group["last_end"] = None
+                elif not group["has_active"]:
+                    if s.end_time and (group["last_end"] is None or s.end_time > group["last_end"]):
+                        group["last_end"] = s.end_time
+                
+                group["worked_seconds"] += duration
+
+        # --------------------------------------------------
+        # GENERATE ALL DATES SEQUENTIALLY
+        # --------------------------------------------------
+        actual_end_date = to_date - timedelta(days=1)
+        delta_days = (actual_end_date - from_date).days + 1
+        
+        daily_timesheet = []
+        daily_hours_chart = []
+        
+        sla_met_days = 0
+        sla_missed_days = 0
+
+        for i in range(delta_days):
+            d = from_date + timedelta(days=i)
+            d_str = d.strftime("%Y-%m-%d")
+            group = daily_groups.get(d_str)
+
+            if group:
+                worked_seconds = int(group["worked_seconds"])
+                worked_hours = round(worked_seconds / 3600, 2)
+                first_start = group["first_start"].strftime("%Y-%m-%dT%H:%M:%SZ") if group["first_start"] else None
+                
+                if group["has_active"]:
+                    last_end = None
+                else:
+                    last_end = group["last_end"].strftime("%Y-%m-%dT%H:%M:%SZ") if group["last_end"] else None
+                
+                sla_status = "met" if worked_seconds >= 28800 else "missed"
+
+                if sla_status == "met":
+                    sla_met_days += 1
+                else:
+                    sla_missed_days += 1
+            else:
+                worked_seconds = 0
+                worked_hours = 0.0
+                first_start = None
+                last_end = None
+                sla_status = "absent"
+
+            daily_timesheet.append({
+                "date": d_str,
+                "first_start": first_start,
+                "last_end": last_end,
+                "worked_seconds": worked_seconds,
+                "worked_hours": worked_hours,
+                "sla_status": sla_status
+            })
+
+            daily_hours_chart.append({
+                "date": d_str,
+                "hours": worked_hours
+            })
+
+        total_seconds = int(sum(day["worked_seconds"] for day in daily_timesheet))
+
+        # --------------------------------------------------
+        # TASK STATS
+        # --------------------------------------------------
+
+        tasks = (
+            ProductionTask.query
+            .filter(
+                ProductionTask.worker_id == worker_id,
+                ProductionTask.created_at >= from_date_utc,
+                ProductionTask.created_at < to_date_utc
+            )
+            .all()
+        )
+
+        tasks_completed = len(
+            [x for x in tasks if x.status == "completed"]
+        )
+
+        assigned_qty = sum(
+            x.assigned_qty or 0
+            for x in tasks
+        )
+
+        completed_qty = sum(
+            x.completed_qty or 0
+            for x in tasks
+        )
+
+        # --------------------------------------------------
+        # PRODUCTIVITY
+        # --------------------------------------------------
+
+        units_per_hour = 0
+
+        if total_seconds > 0:
+            units_per_hour = round(
+                completed_qty /
+                (total_seconds / 3600),
+                2
+            )
+
+        # --------------------------------------------------
+        # TASK HISTORY
+        # --------------------------------------------------
+
+        task_history = []
+
+        for task in tasks:
+
+            task_seconds = (
+                db.session.query(
+                    func.sum(TaskSession.total_seconds)
+                )
+                .filter(
+                    TaskSession.task_id == task.id
+                )
+                .scalar()
+            ) or 0
+
+            task_history.append({
+
+                "task_id": task.id,
+
+                "ticket_id": task.ticket_id,
+
+                "sku_id": task.sku_id,
+
+                "sku_code":
+                    task.sku.sku
+                    if task.sku else None,
+
+                "product_name":
+                    task.sku.name
+                    if task.sku else None,
+
+                "assigned_qty":
+                    task.assigned_qty,
+
+                "completed_qty":
+                    task.completed_qty,
+
+                "status":
+                    task.status,
+
+                "time_spent_seconds":
+                    task_seconds,
+
+                "created_at":
+                    task.created_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                    if task.created_at else None
+            })
+
+        # --------------------------------------------------
+        # RESPONSE
+        # --------------------------------------------------
+
+        return APIResponse.respond({
+
+            "summary": {
+
+                "worker_id":
+                    worker.id,
+
+                "worker_name":
+                    worker.name,
+
+                "total_seconds":
+                    total_seconds,
+
+                "total_hours":
+                    round(
+                        total_seconds / 3600,
+                        2
+                    ),
+
+                "tasks_completed":
+                    tasks_completed,
+
+                "assigned_qty":
+                    assigned_qty,
+
+                "completed_qty":
+                    completed_qty,
+
+                "units_per_hour":
+                    units_per_hour,
+
+                "sla_hours":
+                    8,
+
+                "sla_met_days":
+                    sla_met_days,
+
+                "sla_missed_days":
+                    sla_missed_days
+            },
+
+            # Timesheet shows newest first (descending)
+            "daily_timesheet":
+                list(reversed(daily_timesheet)),
+
+            "task_history":
+                task_history,
+
+            "charts": {
+                # Chart shows oldest first (ascending chronological)
+                "daily_hours":
+                    daily_hours_chart
+            }
+
+        }, 200)
+
+    except Exception as e:
+
+        db.session.rollback()
+
+        return HDCoError.server_error(
+            rollback_db=True,
+            error=e
+        )
+
+
+
+@Production_Task_Routes.route(
+    "/worker-performance-summary",
+    methods=["GET"],
+    strict_slashes=False
+)
+@check_jwt
+@role_required([1,2,3,4,5,7,9,10,13])
+def worker_performance_summary(user_id, user_role):
+
+    try:
+
+        from_date = request.args.get("from_date")
+        to_date = request.args.get("to_date")
+
+        if not from_date or not to_date:
+
+            return APIResponse.respond(
+                {
+                    "error":
+                    "from_date and to_date required"
+                },
+                400
+            )
+
+        from_date = datetime.strptime(
+            from_date,
+            "%Y-%m-%d"
+        )
+
+        to_date = (
+            datetime.strptime(
+                to_date,
+                "%Y-%m-%d"
+            )
+            + timedelta(days=1)
+        )
+
+        from_date_utc = from_date - timedelta(hours=5, minutes=30)
+        to_date_utc = to_date - timedelta(hours=5, minutes=30)
+
+        # ==========================================
+        # GET ALL WORKERS WHO HAVE SESSIONS
+        # ==========================================
+
+        workers = (
+            db.session.query(
+                User.id,
+                User.name
+            )
+            .join(
+                TaskSession,
+                TaskSession.worker_id == User.id
+            )
+            .filter(
+                TaskSession.start_time >= from_date_utc,
+                TaskSession.start_time < to_date_utc
+            )
+            .distinct()
+            .all()
+        )
+
+        # ==========================================
+        # FETCH ALL SESSIONS IN RANGE TO PROCESS
+        # ==========================================
+        sessions = (
+            TaskSession.query
+            .filter(
+                TaskSession.start_time >= from_date_utc,
+                TaskSession.start_time < to_date_utc
+            )
+            .all()
+        )
+
+        from collections import defaultdict
+        worker_sessions = defaultdict(list)
+        for s in sessions:
+            worker_sessions[s.worker_id].append(s)
+
+        results = []
+        now_utc = datetime.utcnow()
+
+        for worker in workers:
+
+            # Shift each session start time to IST, compute duration, group by IST date
+            daily_seconds = defaultdict(float)
+            for s in worker_sessions[worker.id]:
+                ist_start = s.start_time + timedelta(hours=5, minutes=30)
+                d_str = ist_start.strftime("%Y-%m-%d")
+                
+                if s.status == 'active' or s.end_time is None:
+                    duration = (now_utc - s.start_time).total_seconds()
+                    if duration < 0:
+                        duration = 0
+                else:
+                    duration = s.total_seconds or 0
+                
+                daily_seconds[d_str] += duration
+
+            total_seconds = int(sum(daily_seconds.values()))
+            total_hours = round(total_seconds / 3600, 2)
+            working_days = len(daily_seconds)
+            avg_hours_per_day = round(total_hours / working_days, 2) if working_days else 0
+
+            sla_met_days = sum(1 for seconds in daily_seconds.values() if seconds >= 28800)
+            sla_missed_days = working_days - sla_met_days
+
+            # ======================================
+            # COMPLETED TASKS
+            # ======================================
+
+            tasks_completed = (
+                ProductionTask.query
+                .filter(
+                    ProductionTask.worker_id == worker.id,
+                    ProductionTask.status == "completed",
+                    ProductionTask.created_at >= from_date_utc,
+                    ProductionTask.created_at < to_date_utc
+                )
+                .count()
+            )
+
+            # ======================================
+            # UNITS PRODUCED
+            # ======================================
+
+            units_produced = (
+                db.session.query(
+                    func.sum(
+                        ProductionTask.completed_qty
+                    )
+                )
+                .filter(
+                    ProductionTask.worker_id == worker.id,
+                    ProductionTask.created_at >= from_date_utc,
+                    ProductionTask.created_at < to_date_utc
+                )
+                .scalar()
+            ) or 0
+
+            # ======================================
+            # PRODUCTIVITY
+            # ======================================
+
+            units_per_hour = 0
+
+            if total_seconds > 0:
+
+                units_per_hour = round(
+                    units_produced /
+                    (total_seconds / 3600),
+                    2
+                )
+
+            results.append({
+
+                "worker_id":
+                    worker.id,
+
+                "worker_name":
+                    worker.name,
+
+                "total_hours":
+                    total_hours,
+
+                "total_seconds":
+                    total_seconds,
+
+                "working_days":
+                    working_days,
+
+                "avg_hours_per_day":
+                    avg_hours_per_day,
+
+                "tasks_completed":
+                    tasks_completed,
+
+                "units_produced":
+                    units_produced,
+
+                "units_per_hour":
+                    units_per_hour,
+
+                "sla_met_days":
+                    sla_met_days,
+
+                "sla_missed_days":
+                    sla_missed_days,
+
+                "sla_percentage":
+                    round(
+                        (
+                            sla_met_days /
+                            working_days
+                        ) * 100,
+                        2
+                    )
+                    if working_days
+                    else 0
+            })
+
+        # ==========================================
+        # SORT BEST TO WORST
+        # Compound key sorting:
+        # 1. sla_percentage (descending)
+        # 2. working_days (descending)
+        # 3. total_hours (descending)
+        # ==========================================
+
+        results.sort(
+            key=lambda x: (
+                x["sla_percentage"],
+                x["working_days"],
+                x["total_hours"]
+            ),
+            reverse=True
+        )
+
+        return APIResponse.respond(
+            {
+                "workers": results
             },
             200
         )
