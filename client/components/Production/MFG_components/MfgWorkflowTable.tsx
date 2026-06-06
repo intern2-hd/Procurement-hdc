@@ -29,10 +29,14 @@ import TallyEntryDialog from "./TallyMfgSkuEntryDialog";
 
 interface MfgWorkflowTableProps {
   data: any[];
+  activeTab: "pending" | "completed";
+  setActiveTab: (tab: "pending" | "completed") => void;
 }
 
 export default function MfgWorkflowTable({
   data,
+  activeTab,
+  setActiveTab,
 }: MfgWorkflowTableProps) {
 
   const [selectedTallyManifest, setSelectedTallyManifest] =
@@ -48,19 +52,36 @@ export default function MfgWorkflowTable({
   // FILTER STATE
   // =========================================================
 
-  const [stageFilter, setStageFilter] =
-    React.useState("all");
+  const [stageFilter, setStageFilter] = React.useState("all");
+  const [selectedSkuFilter, setSelectedSkuFilter] = React.useState("all");
+
+  // Extract unique SKUs for the Goods filter dropdown
+  const uniqueSkus = React.useMemo(() => {
+    const skusMap = new Map<string, string>(); // sku_code -> sku_name
+    data.forEach((row) => {
+      if (row.sku_code) {
+        skusMap.set(row.sku_code, row.sku_name || row.sku_code);
+      }
+    });
+    return Array.from(skusMap.entries()).map(([code, name]) => ({ code, name }));
+  }, [data]);
 
   // =========================================================
   // STAGE FILTER LOGIC
   // =========================================================
 
   const filteredData = React.useMemo(() => {
+    let result = data;
 
-    if (stageFilter === "all") return data;
+    // Filter by Goods (SKU) first
+    if (selectedSkuFilter !== "all") {
+      result = result.filter((row) => row.sku_code === selectedSkuFilter);
+    }
+
+    if (stageFilter === "all") return result;
 
     if (stageFilter === "closed") {
-      return data.filter(
+      return result.filter(
         (row) =>
           row.is_material_issued &&
           row.is_production_complete &&
@@ -69,10 +90,8 @@ export default function MfgWorkflowTable({
       );
     }
 
-    return data.filter((row) => {
-
+    return result.filter((row) => {
       switch (stageFilter) {
-
         case "material_issued":
           return row.is_material_issued;
 
@@ -107,8 +126,7 @@ export default function MfgWorkflowTable({
           return true;
       }
     });
-
-  }, [data, stageFilter]);
+  }, [data, stageFilter, selectedSkuFilter]);
 
   // =========================================================
   // STATUS CELL
@@ -159,83 +177,162 @@ export default function MfgWorkflowTable({
     <div className="space-y-5">
 
       {/* ================================================= */}
+      {/* TABS FOR PENDING / COMPLETED FLOW */}
+      {/* ================================================= */}
+      <div className="flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+        <button
+          onClick={() => {
+            setActiveTab("pending");
+            setSelectedSkuFilter("all");
+            setStageFilter("all");
+          }}
+          className={cn(
+            "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
+            activeTab === "pending"
+              ? "bg-slate-900 text-white shadow-md"
+              : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
+          )}
+        >
+          Pending Works
+        </button>
+        <button
+          onClick={() => {
+            setActiveTab("completed");
+            setSelectedSkuFilter("all");
+            setStageFilter("all");
+          }}
+          className={cn(
+            "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
+            activeTab === "completed"
+              ? "bg-slate-900 text-white shadow-md"
+              : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
+          )}
+        >
+          Completed Tasks
+        </button>
+      </div>
+
+      {/* ================================================= */}
       {/* TOP FILTER BAR */}
       {/* ================================================= */}
 
       <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-[1.6rem] p-5 shadow-xl">
 
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-6">
 
-          <div className="flex items-center gap-2">
-            <Filter size={18} className="text-indigo-500" />
+          {/* STAGE FILTER */}
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <Filter size={18} className="text-indigo-500" />
 
-            <span className="text-[12px] font-black uppercase tracking-widest text-slate-500">
-              Stage Filter
-            </span>
+              <span className="text-[12px] font-black uppercase tracking-widest text-slate-500">
+                Stage Filter
+              </span>
+            </div>
+
+            <select
+              value={stageFilter}
+              onChange={(e) => setStageFilter(e.target.value)}
+              className="
+                h-12
+                min-w-[200px]
+                rounded-2xl
+                border
+                border-slate-200
+                dark:border-slate-800
+                bg-white
+                dark:bg-slate-900
+                px-5
+                text-sm
+                font-black
+                uppercase
+                tracking-wide
+                outline-none
+              "
+            >
+              <option value="all">All Records</option>
+
+              <option value="pending">
+                Pending Stage
+              </option>
+
+              <option value="material_issued">
+                Material Issued
+              </option>
+
+              <option value="production_complete">
+                Production Complete
+              </option>
+
+              <option value="extra_material">
+                Extra Material Submitted
+              </option>
+
+              <option value="bom_procure">
+                BOM Procure Approved
+              </option>
+
+              <option value="bom_tally">
+                BOM Tally Approved
+              </option>
+
+              <option value="tally_entry">
+                Tally Entry Completed
+              </option>
+
+              <option value="qc_complete">
+                QC Completed
+              </option>
+
+              <option value="vinculum">
+                Vinculum Updated
+              </option>
+
+              <option value="closed">
+                Closed Production
+              </option>
+            </select>
           </div>
 
-          <select
-            value={stageFilter}
-            onChange={(e) => setStageFilter(e.target.value)}
-            className="
-              h-12
-              min-w-[240px]
-              rounded-2xl
-              border
-              border-slate-200
-              dark:border-slate-800
-              bg-white
-              dark:bg-slate-900
-              px-5
-              text-sm
-              font-black
-              uppercase
-              tracking-wide
-              outline-none
-            "
-          >
-            <option value="all">All Records</option>
+          {/* GOODS FILTER */}
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <Package size={18} className="text-indigo-500" />
 
-            <option value="pending">
-              Pending Stage
-            </option>
+              <span className="text-[12px] font-black uppercase tracking-widest text-slate-500">
+                Filter Goods
+              </span>
+            </div>
 
-            <option value="material_issued">
-              Material Issued
-            </option>
-
-            <option value="production_complete">
-              Production Complete
-            </option>
-
-            <option value="extra_material">
-              Extra Material Submitted
-            </option>
-
-            <option value="bom_procure">
-              BOM Procure Approved
-            </option>
-
-            <option value="bom_tally">
-              BOM Tally Approved
-            </option>
-
-            <option value="tally_entry">
-              Tally Entry Completed
-            </option>
-
-            <option value="qc_complete">
-              QC Completed
-            </option>
-
-            <option value="vinculum">
-              Vinculum Updated
-            </option>
-
-            <option value="closed">
-              Closed Production
-            </option>
-          </select>
+            <select
+              value={selectedSkuFilter}
+              onChange={(e) => setSelectedSkuFilter(e.target.value)}
+              className="
+                h-12
+                min-w-[240px]
+                max-w-[400px]
+                rounded-2xl
+                border
+                border-slate-200
+                dark:border-slate-800
+                bg-white
+                dark:bg-slate-900
+                px-5
+                text-sm
+                font-black
+                uppercase
+                tracking-wide
+                outline-none
+              "
+            >
+              <option value="all">All Goods</option>
+              {uniqueSkus.map((sku) => (
+                <option key={sku.code} value={sku.code}>
+                  {sku.code} - {sku.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <Badge className="h-10 px-4 rounded-xl bg-indigo-600 text-white font-black tracking-wide uppercase">
             {filteredData.length} SKUs

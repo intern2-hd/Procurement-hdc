@@ -12,6 +12,7 @@ import {
   History,
   Clock,
   Calendar,
+  MessageSquare,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -33,6 +34,7 @@ import { Product, ProductsService, ProductCategoriesService } from "@/middleware
 import { ProductCategory } from "@/middleware/models/product-master/ProductCategory";
 import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { toast } from "sonner";
 import useSearchStore from "@/stores/searchStore";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
@@ -133,6 +135,20 @@ export default function PreviewSubTicket({
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
   const [initialIsFinal, setInitialIsFinal] = useState<boolean | null>(null);
 
+  // States for SKU view and sync
+  const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([]);
+  const [mode, setMode] = useState("existing"); // "existing" | "new"
+  const [plans, setPlans] = useState<any[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [newPlanName, setNewPlanName] = useState("");
+  const [isSubmittingSkuSync, setIsSubmittingSkuSync] = useState(false);
+
+  // States for follow-on remarks
+  const [followOnOpen, setFollowOnOpen] = useState(false);
+  const [newRemark, setNewRemark] = useState("");
+  const [selectedTicket, setSelectedTicket] = useState<any>(null);
+  const [isSubmittingRemark, setIsSubmittingRemark] = useState(false);
+
   const [openStatusDialog, setOpenStatusDialog] = useState(false);
   const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
   const [activeTicket, setActiveTicket] = useState<TicketBifurcation | null>(null);
@@ -178,6 +194,7 @@ export default function PreviewSubTicket({
     | "marketing"
     | "customer-query"
     | "packaging"
+    | "repair-maintenance"
   >("bulk");
 
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
@@ -194,6 +211,113 @@ export default function PreviewSubTicket({
 
   const openStatuses = ["Accepted", "Raised"];
   const closedStatuses = ["Completed", "Cancelled"];
+
+  useEffect(() => {
+    if (skuViewDialogOpen) {
+      setSelectedSkuIds(viewSkus.map((s) => s.sku_id));
+    }
+  }, [skuViewDialogOpen, viewSkus]);
+
+  useEffect(() => {
+    if (skuViewDialogOpen) {
+      ManufacturingPlanService.listOpenPlans().then((res: any) => setPlans(res?.data || res));
+    }
+  }, [skuViewDialogOpen]);
+
+  useEffect(() => {
+    setStatusTickets(subTickets);
+  }, [subTickets]);
+
+  const openFollowOnDialog = (ticket: any) => {
+    setSelectedTicket(ticket);
+    setNewRemark("");
+    setFollowOnOpen(true);
+  };
+
+  const submitFollowOn = async () => {
+    const ticketId = selectedTicket?.project_id || selectedTicket;
+
+    if (!newRemark.trim() || !ticketId) {
+      toast.error("Invalid Ticket ID");
+      return;
+    }
+
+    setIsSubmittingRemark(true);
+    try {
+      const res = await TicketServices.addFollowOn(
+        ticketId,
+        { follow_on_remarks: newRemark },
+      );
+
+      if (res) {
+        toast.success("Remark added successfully!");
+
+        // Update local state
+        setStatusTickets((prevTickets) =>
+          prevTickets.map((t) =>
+            t.project_id === ticketId ? { ...t, follow_on_remarks: newRemark } : t,
+          ),
+        );
+
+        setNewRemark("");
+        setFollowOnOpen(false);
+      }
+    } catch (error: any) {
+      toast.error("Failed to add remark.");
+    } finally {
+      setIsSubmittingRemark(false);
+    }
+  };
+
+  const handleSkuSync = async () => {
+    if (mode === "existing" && !selectedPlanId) {
+      return toast.error("Please select an existing plan");
+    }
+    if (mode === "new" && !newPlanName.trim()) {
+      return toast.error("Please enter a new plan name");
+    }
+
+    const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
+    if (selectedSkusToSync.length === 0) {
+      return toast.error("Please select at least one SKU to sync");
+    }
+
+    setIsSubmittingSkuSync(true);
+
+    try {
+      const payload = {
+        plan_name: mode === "new" ? newPlanName : "",
+        plan_month: new Date().getMonth() + 1,
+        plan_year: new Date().getFullYear(),
+        items: selectedSkusToSync.map((s) => ({
+          sku_id: s.sku_id,
+          qty: s.qty,
+          ticket_id: viewTicketId,
+          remark: `Synced from Ticket #${viewTicketId}`,
+        })),
+      };
+
+      if (mode === "new") {
+        await ManufacturingPlanService.createPlan(payload);
+      } else {
+        await ManufacturingPlanService.updatePlanItems(
+          Number(selectedPlanId),
+          payload
+        );
+      }
+
+      toast.success("SKUs successfully synced to plan");
+      setSkuViewDialogOpen(false);
+
+      setNewPlanName("");
+      setSelectedPlanId(null);
+    } catch (e) {
+      console.error("Sync Error:", e);
+      toast.error("Sync failed");
+    } finally {
+      setIsSubmittingSkuSync(false);
+    }
+  };
 
   // const isSaving = statusUpdating === parentTicket.project_id;
   const printableTypes = [
@@ -379,6 +503,15 @@ export default function PreviewSubTicket({
         (ticket) =>
           openStatuses.includes(getStatus(ticket)) &&
           marketingTypes.includes(ticket.ticket_type),
+      );
+    }
+
+    // ✅ REPAIR & MAINTENANCE TAB
+    else if (activeFilter === "repair-maintenance") {
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) &&
+          ticket.ticket_type === "Repair-Maintenance",
       );
     }
 
@@ -807,6 +940,7 @@ export default function PreviewSubTicket({
             "Packaging",
             "Marketing",
             "Customer-Query",
+            "Repair-Maintenance",
             "Closed",
           ] as const
         ).map((filter) => (
@@ -821,7 +955,8 @@ export default function PreviewSubTicket({
                   | "packaging"
                   | "closed"
                   | "customer-query"
-                  | "marketing",
+                  | "marketing"
+                  | "repair-maintenance",
               )
             }
             className={`
@@ -919,7 +1054,7 @@ export default function PreviewSubTicket({
                     className="hover:bg-gray-800/60 transition-all duration-150"
                   >
                     <td className="sticky left-0 z-10 bg-gray-900 px-4 py-4 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.3)]">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-3">
                         <Link
                           href={`/project-house/sub_project/${ticket.project_id}`}
                           className="text-blue-400 hover:text-blue-300"
@@ -927,6 +1062,15 @@ export default function PreviewSubTicket({
                         >
                           <Eye size={18} />
                         </Link>
+                        <button
+                          onClick={() => openFollowOnDialog(ticket)}
+                          title="Add Follow-up Remark"
+                        >
+                          <MessageSquare
+                            size={18}
+                            className="text-gray-400 hover:text-green-500 transition-colors"
+                          />
+                        </button>
                         <button
                           onClick={() => {
                             setSelectedLogs(ticket.activity_log || "");
@@ -1299,24 +1443,52 @@ export default function PreviewSubTicket({
                     )}
 
                     <td className="px-4 py-4 text-gray-400 dark:text-gray-400 text-sm max-w-[220px] align-top">
-                      {ticket.remarks ? (
-                        <div className="group relative">
-                          <p
-                            className="text-sm text-gray-400 dark:text-gray-300 line-clamp-2 leading-snug cursor-pointer hover:text-blue-400 transition-colors"
+                      <div className="flex flex-col gap-1">
+                        {/* Initial Remark Label */}
+                        <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">
+                          Remarks:
+                        </p>
+
+                        {ticket.remarks ? (
+                          <div
+                            className="group cursor-pointer hover:bg-gray-800/40 p-1 rounded transition-colors"
                             onClick={() => {
                               setViewRemarks(ticket.remarks);
                               setRemarksDialogOpen(true);
                             }}
-                            title="Click to expand"
+                            title="Click to view full remarks"
                           >
-                            {ticket.remarks}
-                          </p>
-                        </div>
-                      ) : (
-                        <span className="text-gray-500 text-sm italic">
-                          No remarks
-                        </span>
-                      )}
+                            <p className="line-clamp-2 text-sm italic leading-snug text-gray-400 dark:text-gray-300">
+                              {ticket.remarks}
+                            </p>
+                            <span className="text-[10px] text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity">
+                              Click to expand
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-sm text-gray-500 italic">
+                            No remarks provided
+                          </span>
+                        )}
+
+                        {/* Follow-on Remarks Preview */}
+                        {ticket.follow_on_remarks && (
+                          <div
+                            className="mt-2 bg-blue-950/20 p-2 rounded border border-blue-900/40 cursor-pointer hover:bg-blue-900/30"
+                            onClick={() => {
+                              setViewRemarks(ticket.follow_on_remarks);
+                              setRemarksDialogOpen(true);
+                            }}
+                          >
+                            <p className="text-[10px] font-bold text-blue-400 uppercase">
+                              Latest Update:
+                            </p>
+                            <p className="line-clamp-1 text-xs text-gray-400">
+                              {ticket.follow_on_remarks}
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-4 py-4">{formatDate(ticket.start_date)}</td>
@@ -1724,6 +1896,247 @@ export default function PreviewSubTicket({
               Close History
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ✳️ View All SKUs Modal (Sync to MFG plan) */}
+      <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
+        <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
+          {/* Header */}
+          <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center justify-between">
+            <span>
+              Ticket #{viewTicketId} SKUs
+              <span className="ml-2 text-sm text-gray-500 font-normal">
+                ({viewSkus.length})
+              </span>
+            </span>
+            {viewSkus.length > 0 && (
+              <button
+                onClick={() => {
+                  const allSelected = selectedSkuIds.length === viewSkus.length;
+                  setSelectedSkuIds(allSelected ? [] : viewSkus.map((s) => s.sku_id));
+                }}
+                className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 font-semibold"
+              >
+                {selectedSkuIds.length === viewSkus.length ? "Deselect All" : "Select All"}
+              </button>
+            )}
+          </DialogTitle>
+
+          {/* SKU LIST */}
+          <div className="max-h-72 overflow-y-auto mt-3 space-y-2 pr-1">
+            {viewSkus.map((s, i) => {
+              const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+              const imageUrl = productDetails?.image_url;
+
+              return (
+                <div
+                  key={i}
+                  className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-md text-xs border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
+                    selectedSkuIds.includes(s.sku_id)
+                      ? "ring-1 ring-blue-500/50 bg-blue-50/10 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800"
+                      : "opacity-60"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedSkuIds.includes(s.sku_id)}
+                      onChange={(e) => {
+                        const isChecked = e.target.checked;
+                        setSelectedSkuIds((prev) =>
+                          isChecked
+                            ? [...prev, s.sku_id]
+                            : prev.filter((id) => id !== s.sku_id)
+                        );
+                      }}
+                      className="h-4 w-4 rounded border-gray-300 dark:border-gray-700 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+
+                    {imageUrl ? (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <img
+                              src={imageUrl}
+                              alt={skuLookup(s.sku_id)}
+                              className="w-8 h-8 rounded object-cover border cursor-zoom-in"
+                            />
+                          </TooltipTrigger>
+                          <TooltipContent className="p-2 rounded-lg shadow-lg">
+                            <img src={imageUrl} className="w-60 rounded" />
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    ) : (
+                      <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">
+                        📦
+                      </div>
+                    )}
+
+                    <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                      {skuLookup(s.sku_id)}
+                    </span>
+                  </div>
+
+                  <span className="text-gray-900 dark:text-white font-semibold">
+                    Qty: {s.qty}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* PLAN ACTION SECTION */}
+          <div className="mt-4 border-t pt-4 space-y-4">
+            {/* Toggle */}
+            <div className="flex gap-2">
+              <button
+                onClick={() => setMode("existing")}
+                className={`flex-1 py-1.5 text-sm rounded-md ${
+                  mode === "existing"
+                    ? "bg-blue-600 text-white"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+                }`}
+              >
+                Existing Plan
+              </button>
+
+              <button
+                onClick={() => setMode("new")}
+                className={`flex-1 py-1.5 text-sm rounded-md ${
+                  mode === "new"
+                    ? "bg-blue-600 text-white"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+                }`}
+              >
+                New Plan
+              </button>
+            </div>
+
+            {/* Existing Plan */}
+            {mode === "existing" && (
+              <div className="space-y-2">
+                <label className="text-xs text-gray-500">Select Plan</label>
+                <select
+                  value={selectedPlanId || ""}
+                  onChange={(e) => setSelectedPlanId(e.target.value)}
+                  className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                >
+                  <option value="">-- Select Plan --</option>
+                  {plans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>
+                      {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
+                    </option>
+                  ))}
+                </select>
+
+                {selectedPlanId && (
+                  <p className="text-xs text-green-500">
+                    Will be added to selected plan
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* New Plan */}
+            {mode === "new" && (
+              <div className="space-y-2">
+                <label className="text-xs text-gray-500">Plan Name</label>
+                <input
+                  type="text"
+                  value={newPlanName}
+                  onChange={(e) => setNewPlanName(e.target.value)}
+                  placeholder="Enter plan name"
+                  className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* FOOTER */}
+          <DialogFooter className="pt-3 flex flex-col sm:flex-row gap-2">
+            {canPrintSkus && (
+              <Button
+                onClick={handlePrintSkus}
+                disabled={!canPrint}
+                className={`flex-1 ${
+                  canPrint
+                    ? "bg-blue-600 hover:bg-blue-700 text-white"
+                    : "bg-gray-300 text-gray-600 cursor-not-allowed"
+                }`}
+              >
+                Print
+              </Button>
+            )}
+
+            <Button
+              onClick={handleSkuSync}
+              disabled={
+                isSubmittingSkuSync ||
+                selectedSkuIds.length === 0 ||
+                (mode === "existing" && !selectedPlanId) ||
+                (mode === "new" && !newPlanName)
+              }
+              className={`flex-1 ${
+                isSubmittingSkuSync
+                  ? "bg-gray-400"
+                  : "bg-green-600 hover:bg-green-700 text-white"
+              }`}
+            >
+              {isSubmittingSkuSync
+                ? "Syncing..."
+                : mode === "new"
+                ? "Create & Sync"
+                : "Sync"}
+            </Button>
+
+            <Button
+              variant="secondary"
+              onClick={() => setSkuViewDialogOpen(false)}
+              className="flex-1 bg-gray-100 dark:bg-gray-800"
+            >
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ✳️ Follow-on Remark Modal */}
+      <Dialog open={followOnOpen} onOpenChange={setFollowOnOpen}>
+        <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+          <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            Add Follow-on Remark
+            <p className="text-xs text-blue-500 mt-1">
+              Ticket #{selectedTicket?.project_id || selectedTicket}
+            </p>
+          </DialogTitle>
+
+          <div className="mt-4">
+            <textarea
+              className="w-full p-3 text-sm border rounded-lg bg-gray-50 dark:bg-gray-800 dark:border-gray-700 focus:ring-2 focus:ring-blue-500 outline-none min-h-[120px] text-gray-900 dark:text-white"
+              placeholder="Enter your review or follow-up notes here..."
+              value={newRemark}
+              onChange={(e) => setNewRemark(e.target.value)}
+            />
+          </div>
+
+          <DialogFooter className="mt-6 flex gap-3">
+            <Button
+              variant="secondary"
+              onClick={() => setFollowOnOpen(false)}
+              className="flex-1 bg-gray-100 dark:bg-gray-800"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={submitFollowOn}
+              disabled={isSubmittingRemark || !newRemark.trim()}
+              className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
+            >
+              {isSubmittingRemark ? "Saving..." : "Save Remark"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
