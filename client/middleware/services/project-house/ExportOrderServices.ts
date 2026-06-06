@@ -72,6 +72,23 @@ export class ExportOrderServices {
         });
     }
 
+    public static generateExclusiveExcel(
+        file_id: string
+    ): CancelablePromise<{
+        message: string;
+        excel_url: string;
+    }> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/exportOrder/generate-exclusive-excel/${file_id}`,
+            errors: {
+                500: "Internal Server Error",
+                404: "File ID not found",
+                400: "No items found to generate Excel",
+            },
+        });
+    }
+
     public static updateExportOrderItems(
         ticketId: number,
         items: { sku_id: number; qty: number; price: number }[],
@@ -114,6 +131,71 @@ export class ExportOrderServices {
             errors: {
                 400: "No items found to generate PDF",
                 404: "File ID not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static saveCommercialInvoiceDetails(
+        file_id: string,
+        data: {
+            commercial_invoice_number?: string;
+            total_packages?: number;
+            total_weight?: number;
+            csb_type?: string;
+            fedex_ewaybill_no?: string;
+            exchange_rate?: number;
+        }
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/exportOrder/save-commercial-invoice-details/${file_id}`,
+            body: data,
+            errors: {
+                404: "File ID not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static generateCommercialInvoicePdf(
+        file_id: string,
+        data?: {
+            commercial_invoice_number?: string;
+            total_packages?: number;
+            total_weight?: number;
+            csb_type?: string;
+            fedex_ewaybill_no?: string;
+            exchange_rate?: number;
+        }
+    ): CancelablePromise<{
+        message: string;
+        pdf_url: string;
+    }> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/exportOrder/generate-commercial-invoice-pdf/${file_id}`,
+            body: data,
+            errors: {
+                400: "No items found to generate PDF",
+                404: "File ID not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static getLiveExchangeRate(
+        base_currency: string
+    ): CancelablePromise<{
+        base: string;
+        target: string;
+        rate: number;
+        is_fallback?: boolean;
+    }> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/exportOrder/get-live-exchange-rate/${base_currency}`,
+            errors: {
                 500: "Internal Server Error",
             },
         });

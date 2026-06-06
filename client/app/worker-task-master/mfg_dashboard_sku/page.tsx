@@ -19,6 +19,7 @@ import MfgWorkflowTable from "@/components/Production/MFG_components/MfgWorkflow
 
 export default function MfgPlanLedgerPage() {
   const [searchTerm, setSearchTerm] = useState("");
+  const [activeTab, setActiveTab] = useState<"pending" | "completed">("pending");
 
   const { 
     data: ledgerRes, 
@@ -26,8 +27,10 @@ export default function MfgPlanLedgerPage() {
     isRefetching, 
     refetch 
   } = useQuery({
-    queryKey: ["mfg-plan-ledger"],
-    queryFn: () => ManufacturingPlanService.getMfgPlanLedger(),
+    queryKey: ["mfg-plan-ledger", activeTab],
+    queryFn: () => activeTab === "completed" 
+      ? ManufacturingPlanService.getMfgPlanCompletedLedger() 
+      : ManufacturingPlanService.getMfgPlanLedger(),
     staleTime: 1000 * 60,
   });
 
@@ -73,10 +76,10 @@ export default function MfgPlanLedgerPage() {
              <div className="relative w-80">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
                 <Input 
-                  placeholder="Search SKU, Name, Ticket or Plan..." 
-                  className="bg-white/10 border-white/10 text-white placeholder:text-slate-500 rounded-xl pl-10 h-12 focus:bg-white focus:text-slate-900 transition-all font-bold"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
+                   placeholder="Search SKU, Name, Ticket or Plan..." 
+                   className="bg-white/10 border-white/10 text-white placeholder:text-slate-500 rounded-xl pl-10 h-12 focus:bg-white focus:text-slate-900 transition-all font-bold"
+                   value={searchTerm}
+                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
              </div>
             <Button 
@@ -94,14 +97,18 @@ export default function MfgPlanLedgerPage() {
       <div className="max-w-[1700px] mx-auto px-2 -mt-8">
         <div className="bg-white rounded-[2rem] shadow-xl border border-slate-200 overflow-hidden">
             <div className="grid grid-cols-2 md:grid-cols-4 border-b">
-                <StatCard label="Active Items" value={filteredData.length} subLabel="Total SKU Links" icon={<FileText size={18}/>} />
+                <StatCard label={activeTab === "completed" ? "Completed Items" : "Active Items"} value={filteredData.length} subLabel="Total SKU Links" icon={<FileText size={18}/>} />
                 <StatCard label="Total Production" value={stats.totalQty} subLabel="Units Required" icon={<PackageCheck size={18} className="text-indigo-500"/>} />
                 <StatCard label="Material Ready" value={stats.issued} subLabel="Issuance Complete" icon={<CheckCircle2 size={18} className="text-emerald-500"/>} />
                 <StatCard label="Closed Loops" value={stats.completed} subLabel="Production Done" icon={<CheckCircle2 size={18} className="text-blue-500"/>} />
             </div>
 
             <div className="p-2">
-                <MfgWorkflowTable data={filteredData} />
+                <MfgWorkflowTable 
+                  data={filteredData} 
+                  activeTab={activeTab}
+                  setActiveTab={setActiveTab}
+                />
             </div>
         </div>
       </div>

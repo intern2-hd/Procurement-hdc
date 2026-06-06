@@ -245,7 +245,7 @@ def ticket_creation(user_id, user_role):
                 else None
             )
 
-            currency = data.get("currency") if channel == "Export-orders" else None
+            currency = data.get("currency") if channel in ["Export-orders", "Amazon-exports", "Amazon-Exports", "Export-Exclusive", "Exports-Exclusive"] else None
 
             # Shared logic for Bulk/PMN/Customization
             is_state_required = ticket_type in [
@@ -315,7 +315,7 @@ def ticket_creation(user_id, user_role):
             db.session.flush()  # 🔥 Flush here to get ticket.project_id
 
             # --- AUTO-CREATE EXPORT ORDER FILE IF EXPORT CHANNEL ---
-            if channel in ["Export-orders", "Amazon-exports"]:
+            if channel in ["Export-orders", "Amazon-exports", "Amazon-Exports", "Export-Exclusive", "Exports-Exclusive"]:
                 from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileItem
                 ext_order_num = ExportOrderFile.generate_Export_ext_no()
                 
@@ -328,21 +328,21 @@ def ticket_creation(user_id, user_role):
                     external_order_number=ext_order_num,
                     currency=currency or "USD",
                     courier_charges=courier_charges,
-                    buyer_name=customer_name,
-                    bill_email=data.get("customer_email"),
-                    bill_phone=customer_phone,
-                    bill_address=customer_address,
-                    bill_city=shipped_to_city,
-                    bill_state=shipped_to_state_name or shipped_to_state_id,
-                    bill_pincode=customer_pincode,
-                    bill_country=shipped_to_country,
-                    ship_name=company_name or customer_name, # Mapped ship_name to company_name
-                    ship_address=customer_address,
-                    ship_city=shipped_to_city,
-                    ship_state=shipped_to_state_name or shipped_to_state_id,
-                    ship_pincode=customer_pincode,
-                    ship_country=shipped_to_country,
-                    ship_phone=customer_phone,
+                    buyer_name=data.get("bill_name") or customer_name,
+                    bill_email=data.get("bill_email") or data.get("customer_email"),
+                    bill_phone=data.get("bill_phone") or customer_phone,
+                    bill_address=data.get("bill_address") or customer_address,
+                    bill_city=data.get("bill_city") or shipped_to_city,
+                    bill_state=data.get("bill_state_name") or data.get("bill_state_id") or shipped_to_state_name or shipped_to_state_id,
+                    bill_pincode=data.get("bill_pincode") or customer_pincode,
+                    bill_country=data.get("bill_country") or shipped_to_country,
+                    ship_name=data.get("recipient_company") or data.get("recipient_name") or company_name or customer_name,
+                    ship_address=data.get("recipient_address") or customer_address,
+                    ship_city=data.get("recipient_city") or shipped_to_city,
+                    ship_state=data.get("recipient_state_name") or data.get("recipient_state_id") or shipped_to_state_name or shipped_to_state_id,
+                    ship_pincode=data.get("recipient_pincode") or customer_pincode,
+                    ship_country=data.get("recipient_country") or shipped_to_country,
+                    ship_phone=data.get("recipient_phone") or customer_phone,
                     uploaded_by=user_id,
                 )
                 db.session.add(export_file)
@@ -1019,6 +1019,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "deadline_date": ticket.deadline_date,
             "revised_deadline": ticket.revised_deadline,
             "remarks": ticket.remarks,
+            "follow_on_remarks": ticket.follow_on_remarks,
             "ticket_type": ticket.ticket_type,
             "state": ticket.state,
             "status": ticket.status,
@@ -1075,6 +1076,7 @@ def get_all_sub_tickets(user_id, user_role):
                 "deadline_date": t.deadline_date,
                 "revised_deadline": t.revised_deadline,
                 "remarks": t.remarks,
+                "follow_on_remarks": t.follow_on_remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
                 "shipped_to_state_id": t.shipped_to_state_id,
@@ -2325,6 +2327,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                     str(t.revised_deadline) if t.revised_deadline else None
                 ),
                 "remarks": t.remarks,
+                "follow_on_remarks": t.follow_on_remarks,
                 "ticket_type": t.ticket_type,
                 "channel": t.channel,
                 "activity_log": t.activity_log,
@@ -2440,6 +2443,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "deadline_date": root.deadline_date,
                 "revised_deadline": root.revised_deadline,
                 "remarks": root.remarks,
+                "follow_on_remarks": root.follow_on_remarks,
                 "ticket_type": root.ticket_type,
                 "channel": root.channel,
                 "activity_log": root.activity_log,
@@ -2473,6 +2477,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "deadline_date": sub.deadline_date,
                     "revised_deadline": sub.revised_deadline,
                     "remarks": sub.remarks,
+                    "follow_on_remarks": sub.follow_on_remarks,
                     "ticket_type": sub.ticket_type,
                     "activity_log": sub.activity_log,
                     "state": sub.state,

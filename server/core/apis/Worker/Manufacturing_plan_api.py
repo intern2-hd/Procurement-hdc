@@ -1463,6 +1463,94 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 DispatchManifest.dispatch_id == ProductionDispatch.id,
                 DispatchManifest.product_id == Product.id
             ))
+            .filter(db.or_(
+                ManufacturingTicketLink.is_material_issued == False,
+                ManufacturingTicketLink.is_production_complete == False,
+                ManufacturingTicketLink.is_qc_complete == False,
+                ManufacturingTicketLink.is_vinculum_updated == False
+            ))
+            .order_by(ManufacturingTicketLink.created_at.desc())
+            .all()
+        )
+
+        result = []
+        for link, plan, product, dispatch, manifest in ledgers:
+            img = getattr(product, 'image_url', None) or getattr(product, 'main_image', None)
+            
+            # Determine overall SKU Status for the Ledger
+            overall_status = "Pending"
+            if manifest:
+                if manifest.status == 'completed':
+                    overall_status = "Return Completed"
+                elif manifest.status == 'issued_completed':
+                    overall_status = "Material Issued"
+                elif manifest.status == 'Issued_Started':
+                    overall_status = "Issue in Progress"
+
+            result.append({
+                "id": link.id,
+                "ticket_id": link.ticket_id,
+                "plan_id": link.plan_id,
+                "manifest_id": manifest.id if manifest else None,
+                "plan_name": plan.plan_name,
+                "daily_plan_id": link.daily_plan_id,
+                "daily_plan_name": dispatch.daily_plan_name if dispatch else "Not Assigned", 
+                "sku_code": product.sku,
+                "sku_name": product.name,
+                "product_image": img,
+                "qty": link.qty,
+                "adjusted_batch_qty": link.Adjusted_batch_qty,
+                "overall_status": overall_status, # Use this for a badge in UI
+                "is_material_issued": link.is_material_issued,
+                "is_production_complete": link.is_production_complete,
+                "is_extra_material_submitted": link.is_extra_material_submitted,
+                "bom_updated_procure": link.bom_updated_procure,
+                "bom_updated_tally": link.bom_updated_tally,
+                "tally_production_entry": link.tally_entry_complete,
+                "is_qc_complete": link.is_qc_complete,
+                "is_vinculum_updated": link.is_vinculum_updated,
+                "issued_qty": link.issued_qty,
+                "completed_qty": link.completed_qty,
+
+                # main Product part
+                "is_Bom_Apporved_Procure": product.is_bom_approved,
+                "is_Bom_Apporved_tally": product.is_bom_updated_tally,
+
+            })
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": "Internal Server Error", "details": str(e)}, 500)   
+
+
+@Manufacturing_Plan_Routes.route("/ledgers/completed", methods=["GET"],strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_mfg_plan_completed_ledgers(user_id, user_role):
+    try:
+        # Join logic to include DispatchManifest to check the current production status
+        ledgers = (
+            db.session.query(
+                ManufacturingTicketLink, 
+                ManufacturingPlan, 
+                Product, 
+                ProductionDispatch,
+                DispatchManifest
+            )
+            .join(ManufacturingPlan, ManufacturingTicketLink.plan_id == ManufacturingPlan.id)
+            .join(Product, ManufacturingTicketLink.sku_id == Product.id)
+            .outerjoin(ProductionDispatch, ManufacturingTicketLink.daily_plan_id == ProductionDispatch.id)
+            # Match the manifest using the daily plan (dispatch) and the SKU
+            .outerjoin(DispatchManifest, db.and_(
+                DispatchManifest.dispatch_id == ProductionDispatch.id,
+                DispatchManifest.product_id == Product.id
+            ))
+            .filter(
+                ManufacturingTicketLink.is_material_issued == True,
+                ManufacturingTicketLink.is_production_complete == True,
+                ManufacturingTicketLink.is_qc_complete == True,
+                ManufacturingTicketLink.is_vinculum_updated == True
+            )
             .order_by(ManufacturingTicketLink.created_at.desc())
             .all()
         )
