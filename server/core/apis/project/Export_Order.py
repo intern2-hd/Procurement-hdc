@@ -18,6 +18,7 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
+from core.models.product.hsn import hsnCode
 from flask import Blueprint, current_app, request,jsonify
 from werkzeug.utils import secure_filename
 
@@ -262,7 +263,15 @@ def get_export_file_info(user_id, user_role, ticket_id):
                 "pdf_generated_by": record.pdf_generated_by,
                 "pdf_generated_at": record.pdf_generated_at.strftime('%Y-%m-%d %H:%M:%S') if record.pdf_generated_at else None,
                 "uploaded_at": record.uploaded_at.strftime('%Y-%m-%d %H:%M:%S') if record.uploaded_at else None,
-                "uploaded_by": record.uploaded_by
+                "uploaded_by": record.uploaded_by,
+                # Commercial Invoice fields
+                "commercial_invoice_number": record.commercial_invoice_number,
+                "total_packages": record.total_packages,
+                "total_weight": record.total_weight,
+                "csb_type": record.csb_type,
+                "fedex_ewaybill_no": record.fedex_ewaybill_no,
+                "commercial_invoice_pdf_url": record.commercial_invoice_pdf_url,
+                "exchange_rate": record.exchange_rate
             } for record in file_records
         ]
 
@@ -290,9 +299,7 @@ def generate_export_excel(user_id, user_role, file_id):
         items = ExportOrderFileItem.query.filter_by(export_file_id=file_id).all()
         
 
-        # Currency normalization: frontend stores "Eur" but Vinculum expects "EUR"
-        currency_map = {"Eur": "EUR", "USD": "USD", "INR": "INR", "GBP": "GBP"}
-        normalized_currency = currency_map.get(file_record.currency, file_record.currency or "EUR")
+        normalized_currency = (file_record.currency or "USD").upper()
 
         # 3. Excel Setup
         wb = Workbook()
@@ -432,6 +439,243 @@ def generate_export_excel(user_id, user_role, file_id):
                 file_record.ship_name or "",  # Bill To Name
                 file_record.ship_address[:45] if file_record.bill_address else "",  # Bill To Address 1
                 file_record.ship_address[45:90] if file_record.bill_address and len(file_record.bill_address) > 45 else "",  # Bill To Address 2
+                "",  # Bill Address 3
+                "",  # Bill Address 4
+                file_record.bill_phone if file_record.bill_phone else "7299032443",  # Bill To Phone1
+                file_record.bill_phone if file_record.bill_phone else "",  # Bill To Phone2
+                file_record.bill_email if file_record.bill_email else "mitva.shah@hairdramacompany.com",  # Bill To Email1
+                "",  # Bill To Email2
+                file_record.bill_country if file_record.bill_country else "India",  # Bill To Country
+                file_record.bill_state if file_record.bill_state else "",  # Bill To State
+                file_record.bill_city if file_record.bill_city else "",  # Bill To City
+                file_record.bill_pincode if file_record.bill_pincode else "",  # Bill To Pincode
+                "",  # Customer_TinNo
+                "",  # Identification ID
+                "",  # Identification Code
+                sku_identifier,  # SKU
+                "",  # channelSkuCode
+                "",  # ChannelProductId
+                "",  # Alternate SKU Code
+                item.qty or 0,  # Order Qty is mandatory
+                "Each",  # UOM
+                formatted_rate,  # Unit Cost
+                "",  # Tax Percentage
+                "",  # Discount Amount
+                "",  # Discount Percent
+                "",  # LotNo
+                "",  # UDF1
+                "",  # UDF2
+                "",  # UDF3
+                "",  # UDF4
+                "",  # UDF5
+                "",  # UDF6
+                "",  # UDF7
+                "",  # UDF8
+                "",  # UDF9
+                "",  # UDF10
+                "",  # IsPhysicalGiftcard
+                "",  # isGiftcard
+                "",  # Gift Card No
+                "",  # Gift Wrap Type
+                "",  # Gift Message
+                "",  # Bag Id
+                "",  # Distribution Type
+                "",  # SKU MRP
+                "",  # Order Line Tags
+                "",  # Order Tags
+            ])
+
+        # 5. Save and Upload
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        excel_name = f"EXPORT_{file_record.external_order_number.replace('/', '_')}.xlsx"
+        excel_path = os.path.join(temp_dir, excel_name)
+        wb.save(excel_path)
+
+        token = get_token()
+        folder_id = ensure_nested_folder(token, "generated_export_excel", f"ticket_{ticket_id}")
+        item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
+        excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        
+        os.remove(excel_path)
+        
+        # Update the record instead of creating a new one
+        file_record.generated_excel_url = excel_url
+        file_record.generated_excel_filename = excel_name
+        
+        # Directly update all child tickets linked to this project
+        db.session.query(Ticket).filter(Ticket.parent_id == ticket.project_id).update(
+            {"status": "Completed", "state": "completed"}, 
+            synchronize_session=False
+        )
+            
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Export Excel generated successfully",
+            "excel_url": excel_url
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)   
+
+
+@Export_Order_File_Processing.route("/generate-exclusive-excel/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def generate_exclusive_excel(user_id, user_role, file_id):
+    try:
+        # 1. Fetch Ticket and associated SKUs
+        file_record = ExportOrderFile.query.get(file_id)
+        if not file_record:
+            return APIResponse.respond({"message": "File record not found"}, 404)
+
+        ticket_id = file_record.ticket_id
+        ticket = Ticket.query.get(ticket_id)
+
+        # 2. Get SKUs and Rates
+        items = ExportOrderFileItem.query.filter_by(export_file_id=file_id).all()
+
+        # Currency normalization: frontend stores "Eur" but Vinculum expects "EUR"
+        currency_map = {"Eur": "EUR", "USD": "USD", "INR": "INR", "GBP": "GBP"}
+        normalized_currency = currency_map.get(file_record.currency, file_record.currency or "EUR")
+
+        # 3. Excel Setup
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Export Order Data"
+
+        columns = [
+            "Field Name", "Master Order Number", "External Order No", "Order Date",
+            "Status", "Order Type", "Order Owner", "Order Currency",
+            "Customer Code", "Site Location", "Excpected Ship Date", "Expected Delivery Date",
+            "Priority", "Delivery Slot", "Ship Together", "Source Wh Location",
+            "Process After Date", "Is Replacement", "Order Processing", "Original Order No",
+            "Ext Original Order No", "Shipping Charges", "Other Charge1", "Other Charge",
+            "Store Credit", "Gift Voucher", "Discount Code", "Discount Amt",
+            "Is Hold", "Pickup Location", "Remarks", "Email Notification Flag",
+            "Transporter", "AWB No.", "UDF 1", "UDF 2",
+            "UDF 3", "UDF 4", "UDF 5", "UDF 6",
+            "UDF 7", "UDF 8", "UDF 9", "UDF 10",
+            "UDF11", "UDF12", "UDF13", "UDF14",
+            "UDF15", "Is Gift Wrap", "Gift Wrap Message", "Address Type",
+            "Ship To Name", "Ship Address 1", "Ship Address 2", "Ship Address 3",
+            "Ship Address 4", "Ship Phone1", "Ship Phone2", "Ship Email1",
+            "Ship Email2", "Ship Country", "Ship State", "Ship City",
+            "Ship Pincode", "Landmark", "Latitude", "Longitude",
+            "Geo Type", "Geo Address", "Geo Latitude", "Geo Longitude",
+            "Bill Address Same as Ship Address Flag", "Bill To Name", "Bill To Address 1", "Bill To Address 2",
+            "Bill Address 3", "Bill Address 4", "Bill To Phone1", "Bill To Phone2",
+            "Bill To Email1", "Bill To Email2", "Bill To Country", "Bill To State",
+            "Bill To City", "Bill To Pincode", "Customer_TinNo", "Identification ID",
+            "Identification Code", "SKU", "channelSkuCode", "ChannelProductId",
+            "Alternate SKU Code", "Order Qty is mandatory", "UOM", "Unit Cost",
+            "Tax Percentage", "Discount Amount", "Discount Percent", "LotNo",
+            "UDF1", "UDF2", "UDF3", "UDF4",
+            "UDF5", "UDF6", "UDF7", "UDF8",
+            "UDF9", "UDF10", "IsPhysicalGiftcard", "isGiftcard",
+            "Gift Card No", "Gift Wrap Type", "Gift Message", "Bag Id",
+            "Distribution Type", "SKU MRP", "Order Line Tags", "Order Tags",
+        ]
+        ws.append(columns)
+        ws.append(["Datatype & Length"])
+
+        order_date = datetime.now().strftime("%d-%m-%Y")
+
+        # 4. Process Rows using extracted data where available
+        for index, item in enumerate(items):
+            product = Product.query.get(item.sku_id) if item.sku_id else None
+            numeric_rate = item.rate or 0
+            formatted_rate = f"{numeric_rate}"
+
+            sku_identifier = ""
+            if item.item_code:
+                sku_identifier = item.item_code
+            elif product:
+                sku_identifier = getattr(product, 'sku', getattr(product, 'sku_name', ''))
+
+            # Logic to set courier charges only on the first row
+            if index == 0:
+                shipping_charge_to_display = file_record.courier_charges if file_record.courier_charges is not None else 0
+            else:
+                shipping_charge_to_display = 0    
+
+            ws.append([
+                "",  # Field Name
+                "",  # Master Order Number
+                file_record.external_order_number,  # External Order No
+                order_date,  # Order Date
+                "Confirmed",  # Status
+                "Prepaid",  # Order Type
+                "HAIR",  # Order Owner
+                normalized_currency,  # Order Currency
+                "999999",  # Customer Code
+                "Export-GJ",  # Site Location
+                "",  # Excpected Ship Date
+                "",  # Expected Delivery Date
+                "Normal",  # Priority
+                "",  # Delivery Slot
+                "",  # Ship Together
+                "Gujarat-Bulk",  # Source Wh Location
+                "",  # Process After Date
+                "",  # Is Replacement
+                "",  # Order Processing
+                "",  # Original Order No
+                "",  # Ext Original Order No
+                shipping_charge_to_display,  # Shipping Charges
+                "",  # Other Charge1
+                "",  # Other Charge
+                "",  # Store Credit
+                "",  # Gift Voucher
+                "",  # Discount Code
+                "",  # Discount Amt
+                "",  # Is Hold
+                "",  # Pickup Location
+                "",  # Remarks
+                "",  # Email Notification Flag
+                "",  # Transporter
+                "",  # AWB No.
+                "",  # UDF 1
+                "",  # UDF 2
+                "",  # UDF 3
+                "",  # UDF 4
+                "",  # UDF 5
+                "",  # UDF 6
+                "",  # UDF 7
+                "",  # UDF 8
+                "",  # UDF 9
+                "",  # UDF 10
+                "",  # UDF11
+                "",  # UDF12
+                "",  # UDF13
+                "",  # UDF14
+                "",  # UDF15
+                "",  # Is Gift Wrap
+                "",  # Gift Wrap Message
+                "",  # Address Type
+                file_record.ship_name or "",  # Ship To Name
+                file_record.ship_address[:45] if file_record.ship_address else "",  # Ship Address 1
+                file_record.ship_address[45:90] if file_record.ship_address and len(file_record.ship_address) > 45 else "",  # Ship Address 2
+                "",  # Ship Address 3
+                "",  # Ship Address 4
+                file_record.ship_phone if file_record.ship_phone else "9873776819",  # Ship Phone1
+                "",  # Ship Phone2
+                "divya.wattal@hairdramacompany.com",  # Ship Email1
+                "",  # Ship Email2
+                file_record.ship_country if file_record.ship_country else "",  # Ship Country
+                file_record.ship_state if file_record.ship_state else "",  # Ship State
+                file_record.ship_city if file_record.ship_city else "",  # Ship City
+                file_record.ship_pincode if file_record.ship_pincode else "",  # Ship Pincode
+                "",  # Landmark
+                "",  # Latitude
+                "",  # Longitude
+                "",  # Geo Type
+                "",  # Geo Address
+                "",  # Geo Latitude
+                "",  # Geo Longitude
+                "",  # Bill Address Same as Ship Address Flag
+                file_record.buyer_name or "",  # Bill To Name
+                file_record.bill_address[:45] if file_record.bill_address else "",  # Bill To Address 1
+                file_record.bill_address[45:90] if file_record.bill_address and len(file_record.bill_address) > 45 else "",  # Bill To Address 2
                 "",  # Bill Address 3
                 "",  # Bill Address 4
                 file_record.bill_phone if file_record.bill_phone else "7299032443",  # Bill To Phone1
@@ -654,7 +898,7 @@ def get_export_order_items(user_id, user_role, ticket_id):
         return APIResponse.respond({
             "items": items_data,
             "courier_charges": file_record.courier_charges or 0,
-            "currency": file_record.currency or "USD",
+            "currency": (file_record.currency or "USD").upper(),
             "external_order_number": file_record.external_order_number,
             "buyer_name": file_record.buyer_name,
             "bill_address": file_record.bill_address,
@@ -669,6 +913,13 @@ def get_export_order_items(user_id, user_role, ticket_id):
             "ship_state": file_record.ship_state,
             "ship_country": file_record.ship_country,
             "ship_phone": file_record.ship_phone,
+            "commercial_invoice_number": file_record.commercial_invoice_number,
+            "total_packages": file_record.total_packages,
+            "total_weight": file_record.total_weight,
+            "csb_type": file_record.csb_type,
+            "fedex_ewaybill_no": file_record.fedex_ewaybill_no,
+            "commercial_invoice_pdf_url": file_record.commercial_invoice_pdf_url,
+            "exchange_rate": file_record.exchange_rate,
         }, 200)
 
     except Exception as e:
@@ -693,6 +944,9 @@ def generate_pi_pdf(user_id, user_role, file_id):
             return APIResponse.respond({"message": "File record not found"}, 404)
 
         ticket_id = file_record.ticket_id
+        ticket = Ticket.query.get(ticket_id)
+        is_exports_exclusive = ticket.channel.lower() == "exports-exclusive" if (ticket and ticket.channel) else False
+
         items = ExportOrderFileItem.query.filter_by(export_file_id=file_id).all()
         if not items:
             return APIResponse.respond({"message": "No items found to generate PDF"}, 400)
@@ -806,7 +1060,7 @@ def generate_pi_pdf(user_id, user_role, file_id):
         # =========================================================
         # SECTION 1: Consigner (Left) | Consignee (Right)
         # =========================================================
-        buyer_name = file_record.buyer_name or ""
+        buyer_name = (file_record.ship_name or file_record.buyer_name or "") if is_exports_exclusive else (file_record.buyer_name or "")
         buyer_lines = buyer_name.split("\n") if "\n" in buyer_name else [buyer_name]
 
         consignee_rows = [
@@ -1026,3 +1280,552 @@ def generate_pi_pdf(user_id, user_role, file_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+def format_hs_usa_code(hsn):
+    if not hsn:
+        return ""
+    clean = "".join(filter(str.isdigit, str(hsn)))
+    if len(clean) >= 8:
+        return f"{clean[:4]}.{clean[4:6]}.{clean[6:8]}.00"
+    return hsn
+
+def get_exchange_rate(file_record_or_currency):
+    if isinstance(file_record_or_currency, str):
+        c = file_record_or_currency.upper().strip()
+        if c == "USD":
+            return 94.90
+        elif c == "EUR":
+            return 102.5
+        elif c == "GBP":
+            return 120.0
+        elif c == "INR":
+            return 1.0
+        return 94.90
+    else:
+        file_record = file_record_or_currency
+        if file_record and file_record.exchange_rate is not None:
+            return file_record.exchange_rate
+        currency_code = file_record.currency if file_record else "USD"
+        c = (currency_code or "USD").upper().strip()
+        if c == "USD":
+            return 94.90
+        elif c == "EUR":
+            return 102.5
+        elif c == "GBP":
+            return 120.0
+        elif c == "INR":
+            return 1.0
+        return 94.90
+
+def currency_in_words(amount, currency_code="USD"):
+    currency_code = (currency_code or "USD").upper().strip()
+    to19 = 'Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen Fifteen Sixteen Seventeen Eighteen Nineteen'.split()
+    tens = 'Twenty Thirty Forty Fifty Sixty Seventy Eighty Ninety'.split()
+    def words(n):
+        if n < 20: return to19[n]
+        if n < 100: return tens[n//10-2] + ('' if n%10==0 else ' ' + to19[n%10])
+        if n < 1000: return to19[n//100] + ' Hundred' + ('' if n%100==0 else ' and ' + words(n%100))
+        if n < 1000000: return words(n//1000) + ' Thousand' + ('' if n%1000==0 else ' ' + words(n%1000))
+        return str(n)
+    try:
+        parts = f"{amount:.2f}".split('.')
+        integer_part = int(parts[0])
+        decimal_part = int(parts[1]) if len(parts) > 1 else 0
+        int_words = words(integer_part)
+        dec_words = words(decimal_part) if decimal_part > 0 else ""
+        
+        if currency_code == "USD":
+            res = f"{int_words} U.S. Dollars"
+            if dec_words:
+                res += f" and {dec_words} Cents"
+        elif currency_code == "EUR":
+            res = f"{int_words} Euros"
+            if dec_words:
+                res += f" and {dec_words} Cents"
+        elif currency_code == "INR":
+            res = f"{int_words} Rupees"
+            if dec_words:
+                res += f" and {dec_words} Paise"
+        else:
+            res = f"{int_words} {currency_code}"
+            if dec_words:
+                res += f" and {dec_words} Cents"
+        return res + " Only"
+    except Exception:
+        return f"{amount:.2f} {currency_code} Only"
+
+
+@Export_Order_File_Processing.route("/save-commercial-invoice-details/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def save_commercial_invoice_details(user_id, user_role, file_id):
+    try:
+        file_record = ExportOrderFile.query.get(file_id)
+        if not file_record:
+            return APIResponse.respond({"message": "File record not found"}, 404)
+
+        data = request.get_json() or {}
+        if "commercial_invoice_number" in data:
+            file_record.commercial_invoice_number = data.get("commercial_invoice_number")
+        if "total_packages" in data:
+            val = data.get("total_packages")
+            file_record.total_packages = int(val) if (val is not None and str(val).strip() != "") else None
+        if "total_weight" in data:
+            val = data.get("total_weight")
+            file_record.total_weight = float(val) if (val is not None and str(val).strip() != "") else None
+        if "csb_type" in data:
+            file_record.csb_type = data.get("csb_type")
+        if "fedex_ewaybill_no" in data:
+            file_record.fedex_ewaybill_no = data.get("fedex_ewaybill_no")
+        if "exchange_rate" in data:
+            val = data.get("exchange_rate")
+            file_record.exchange_rate = float(val) if (val is not None and str(val).strip() != "") else None
+
+        # Invalidate the previously generated PDF url so we regenerate on next click
+        file_record.commercial_invoice_pdf_url = None
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Commercial Invoice details saved successfully",
+            "commercial_invoice_number": file_record.commercial_invoice_number,
+            "total_packages": file_record.total_packages,
+            "total_weight": file_record.total_weight,
+            "csb_type": file_record.csb_type,
+            "fedex_ewaybill_no": file_record.fedex_ewaybill_no,
+            "exchange_rate": file_record.exchange_rate
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Export_Order_File_Processing.route("/generate-commercial-invoice-pdf/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def generate_commercial_invoice_pdf(user_id, user_role, file_id):
+    try:
+        file_record = ExportOrderFile.query.get(file_id)
+        if not file_record:
+            return APIResponse.respond({"message": "File record not found"}, 404)
+
+        data = request.get_json() or {}
+        if data:
+            if "commercial_invoice_number" in data:
+                file_record.commercial_invoice_number = data.get("commercial_invoice_number")
+            if "total_packages" in data:
+                val = data.get("total_packages")
+                file_record.total_packages = int(val) if (val is not None and str(val).strip() != "") else None
+            if "total_weight" in data:
+                val = data.get("total_weight")
+                file_record.total_weight = float(val) if (val is not None and str(val).strip() != "") else None
+            if "csb_type" in data:
+                file_record.csb_type = data.get("csb_type")
+            if "fedex_ewaybill_no" in data:
+                file_record.fedex_ewaybill_no = data.get("fedex_ewaybill_no")
+            db.session.flush()
+
+        ticket_id = file_record.ticket_id
+        ticket = Ticket.query.get(ticket_id)
+        is_exports_exclusive = ticket.channel.lower() == "exports-exclusive" if (ticket and ticket.channel) else False
+
+        items = ExportOrderFileItem.query.filter_by(export_file_id=file_id).all()
+        if not items:
+            return APIResponse.respond({"message": "No items found to generate PDF"}, 400)
+
+        # --- Currency symbol map ---
+        currency_symbol_map = {
+            "EUR": "\u20ac",  # €
+            "USD": "$",
+            "GBP": "\u00a3",
+            "INR": "\u20b9",
+        }
+        currency = (file_record.currency or "USD").upper().strip()
+        currency_sym = currency_symbol_map.get(currency, currency)
+
+        # Calculate values first to use in exporter mandatory details
+        exchange_rate = get_exchange_rate(file_record)
+        grand_total_usd = 0.0
+        grand_total_inr = 0.0
+        total_qty = 0
+        total_igst_amount = 0.0
+
+        for item in items:
+            rate = item.rate or 0.0
+            qty = item.qty or 0
+            total_val = rate * qty
+            total_val_inr = total_val * exchange_rate
+            igst_rate = 5.0
+            igst_amount = round(total_val_inr * (igst_rate / 100.0))
+            
+            grand_total_usd += total_val
+            grand_total_inr += total_val_inr
+            total_qty += qty
+            total_igst_amount += igst_amount
+
+        # --- Setup PDF ---
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        ext_no_safe = (file_record.commercial_invoice_number or file_record.external_order_number or f"EXP_{file_id}").replace("/", "_")
+        pdf_name = f"CI_{ext_no_safe}.pdf"
+        pdf_path = os.path.join(temp_dir, pdf_name)
+
+        doc = SimpleDocTemplate(
+            pdf_path,
+            pagesize=landscape(A4),
+            rightMargin=7.5 * mm,
+            leftMargin=7.5 * mm,
+            topMargin=8 * mm,
+            bottomMargin=8 * mm,
+        )
+
+        styles = getSampleStyleSheet()
+        normal = ParagraphStyle("normal", fontSize=6, leading=8, fontName="Helvetica")
+        bold = ParagraphStyle("bold", fontSize=6, leading=8, fontName="Helvetica-Bold")
+        small = ParagraphStyle("small", fontSize=5.5, leading=7, fontName="Helvetica")
+        header_label = ParagraphStyle("header_label", fontSize=5.5, leading=7, fontName="Helvetica-Bold")
+        centered = ParagraphStyle("centered", fontSize=6, leading=8, fontName="Helvetica", alignment=TA_CENTER)
+        centered_bold = ParagraphStyle("centered_bold", fontSize=6, leading=8, fontName="Helvetica-Bold", alignment=TA_CENTER)
+        right_bold = ParagraphStyle("right_bold", fontSize=6, leading=8, fontName="Helvetica-Bold", alignment=TA_RIGHT)
+        pi_label_style = ParagraphStyle("pi_label", fontSize=9, leading=11, fontName="Helvetica-Bold", alignment=TA_LEFT)
+
+        story = []
+
+        # SECTION 0: Meta details table grid
+        invoice_date_str = datetime.now().strftime("%d/%m/%Y")
+        ci_no = file_record.commercial_invoice_number or file_record.external_order_number or f"CI-{file_id}"
+
+        meta_data = [
+            [
+                Paragraph("<b>COMMERCIAL INVOICE</b>", pi_label_style), "", "", 
+                Paragraph("<b>FedEx INTERNATIONAL AIRWAYBILL</b>", bold), 
+                Paragraph(f"<b>{file_record.fedex_ewaybill_no or ''}</b>", bold)
+            ],
+            [
+                Paragraph("DATE OF EXPORT", header_label), Paragraph(invoice_date_str, normal),
+                Paragraph("EXPORT REFERENCE", header_label), Paragraph("", normal),
+                Paragraph("INVOICE DATE", header_label), Paragraph(invoice_date_str, normal)
+            ],
+            [
+                Paragraph("INVOICE NUMBER", header_label), Paragraph(f"<b>{ci_no}</b>", bold),
+                "", "", "", ""
+            ]
+        ]
+        meta_table = Table(meta_data, colWidths=[45 * mm, 50 * mm, 45 * mm, 50 * mm, 45 * mm, 47 * mm])
+        meta_table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 1, colors.black),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.black),
+            ("SPAN", (0, 0), (2, 0)),
+            ("SPAN", (4, 0), (5, 0)),
+            ("SPAN", (1, 2), (5, 2)),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(meta_table)
+
+        # SECTION 1: Shipper / Exporter vs Recipient / Consignee
+        shipper_content = [
+            Paragraph("<b>SHIPPER / EXPORTER</b>", header_label),
+            Paragraph("<b>HAIRDRAMACO INDIA PVT LTD</b>", bold),
+            Paragraph("RABARI NAGJI<br/>10TH FLOOR, 1001-1002<br/>KATARIA ARCADE, MAKARBA<br/>AHMEDABAD<br/>GJ 380051 IN", normal),
+            Paragraph("EMAIL: nagji@hairdramacompany.com", normal),
+            Paragraph("TEL: 9157092062", normal),
+            Paragraph("SHIPPER'S TAX NUMBER: GST24AAGCH4798B1ZK", normal),
+        ]
+
+        recipient_name = (file_record.ship_name or file_record.buyer_name or "")
+        recipient_content = [
+            Paragraph("<b>RECIPIENT / CONSIGNEE</b>", header_label),
+            Paragraph(f"<b>{recipient_name}</b>", bold),
+            Paragraph(file_record.ship_address or file_record.bill_address or "", normal),
+            Paragraph(f"{file_record.ship_city or ''} {file_record.ship_state or ''} {file_record.ship_pincode or ''} {file_record.ship_country or ''}", normal),
+            Paragraph(f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}", normal),
+        ]
+
+        shipper_recipient_data = [
+            [shipper_content, recipient_content]
+        ]
+        shipper_recipient_table = Table(shipper_recipient_data, colWidths=[141 * mm, 141 * mm])
+        shipper_recipient_table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 1, colors.black),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(shipper_recipient_table)
+
+        # SECTION 2: Importer vs Exporter Mandatory Details
+        importer_content = [
+            Paragraph("<b>IMPORTER OTHER THAN C/NEE OR BILL TO PARTY</b>", header_label),
+            Paragraph(f"<b>{file_record.buyer_name or ''}</b>", bold),
+            Paragraph(file_record.bill_address or "", normal),
+            Paragraph(f"{file_record.bill_city or ''} {file_record.bill_state or ''} {file_record.bill_pincode or ''} {file_record.bill_country or ''}", normal),
+            Paragraph(f"Email: {file_record.bill_email or ''}", normal),
+            Paragraph(f"Tel: {file_record.bill_phone or ''}", normal),
+        ]
+
+        exporter_mandatory_data = [
+            [Paragraph("<b>EXPORTER MANDATORY DETAILS</b>", header_label), ""],
+            [Paragraph(f"CSB TYPE: {file_record.csb_type or 'CSB V'}", small), Paragraph("ECOM TYPE: N", small)],
+            [Paragraph("INVOICE TYPE: GST", small), Paragraph("TERMS OF SALE: DDP", small)],
+            [Paragraph("AD CODE: 6390030", small), Paragraph("IEC NUMBER: AAGCH4798B", small)],
+            [Paragraph("PURPOSE OF SHIPMENT: Sold (default)", small), Paragraph("IGST PAID", small)],
+            [Paragraph(f"GST PAID if any (INR): {total_igst_amount:.2f}", small), Paragraph("SHIPMENT FOB VALUE (USD): Y", small)]
+        ]
+        exporter_mandatory_table = Table(exporter_mandatory_data, colWidths=[68 * mm, 68 * mm])
+        exporter_mandatory_table.setStyle(TableStyle([
+            ("SPAN", (0, 0), (1, 0)),
+            ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 1.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ]))
+
+        importer_exporter_data = [
+            [importer_content, exporter_mandatory_table]
+        ]
+        importer_exporter_table = Table(importer_exporter_data, colWidths=[141 * mm, 141 * mm])
+        importer_exporter_table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 1, colors.black),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(importer_exporter_table)
+
+        # SECTION 3: Items Table
+        col_headers = [
+            Paragraph("<b>S.NO</b>", centered_bold),
+            Paragraph("<b>FULL DESCRIPTION OF GOODS</b>", centered_bold),
+            Paragraph("<b>STATE OF ORIGINS GOODS</b>", centered_bold),
+            Paragraph("<b>DISTRICT OF ORIGINS GOODS</b>", centered_bold),
+            Paragraph("<b>HSN CODE</b>", centered_bold),
+            Paragraph("<b>HSN USA CODE</b>", centered_bold),
+            Paragraph("<b>COUNTRY OF MGF</b>", centered_bold),
+            Paragraph("<b>QTY</b>", centered_bold),
+            Paragraph("<b>UOM</b>", centered_bold),
+            Paragraph(f"<b>UNIT VALUE ({currency_sym})</b>", centered_bold),
+            Paragraph(f"<b>TOTAL VALUE ({currency_sym})</b>", centered_bold),
+            Paragraph("<b>TOTAL VALUE (INR)</b>", centered_bold),
+            Paragraph("<b>IGST%</b>", centered_bold),
+            Paragraph("<b>IGST AMOUNT (INR)</b>", centered_bold),
+        ]
+        item_rows = [col_headers]
+
+        for idx, item in enumerate(items, start=1):
+            product = Product.query.get(item.sku_id) if item.sku_id else None
+            sku_code = item.item_code or (product.sku if product else f"SKU-{item.sku_id}")
+            description = item.product_description or (product.name if product else "Hair Accessory")
+            full_description = f"SKU: {sku_code} / {description}"
+            
+            rate = item.rate or 0.0
+            qty = item.qty or 0
+            total_val = rate * qty
+            total_val_inr = total_val * exchange_rate
+            igst_rate = 5.0
+            igst_amount = round(total_val_inr * (igst_rate / 100.0))
+            
+            hsn_obj = None
+            if item.hsn_code:
+                hsn_obj = hsnCode.query.filter_by(code=item.hsn_code.strip()).first()
+            if (not hsn_obj or not hsn_obj.us_code) and product and product.hsn:
+                prod_hsn = hsnCode.get_by_id(product.hsn)
+                if prod_hsn:
+                    hsn_obj = prod_hsn
+
+            hsn_display_code = item.hsn_code or (hsn_obj.code if hsn_obj else "96159000")
+            hsn_usa_code = hsn_obj.us_code if (hsn_obj and hsn_obj.us_code) else format_hs_usa_code(hsn_display_code)
+
+            item_rows.append([
+                Paragraph(str(idx), centered),
+                Paragraph(full_description, small),
+                Paragraph("GUJARAT", centered),
+                Paragraph("AHMEDABAD", centered),
+                Paragraph(hsn_display_code, centered),
+                Paragraph(hsn_usa_code, centered),
+                Paragraph("IN", centered),
+                Paragraph(str(qty), centered),
+                Paragraph("PCS", centered),
+                Paragraph(f"{rate:.2f}", centered),
+                Paragraph(f"{total_val:.2f}", centered),
+                Paragraph(f"{total_val_inr:.0f}", centered),
+                Paragraph(f"{igst_rate:.0f}", centered),
+                Paragraph(f"{igst_amount:.0f}", centered),
+            ])
+
+        item_table = Table(
+            item_rows,
+            colWidths=[8 * mm, 75 * mm, 18 * mm, 20 * mm, 18 * mm, 22 * mm, 12 * mm, 8 * mm, 10 * mm, 18 * mm, 20 * mm, 22 * mm, 11 * mm, 20 * mm],
+            repeatRows=1,
+        )
+        item_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F9FAFB")),
+            ("BOX", (0, 0), (-1, -1), 1, colors.black),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        story.append(item_table)
+
+        # SECTION 4: Bottom Layout & Calculations
+        courier_charges_usd = file_record.courier_charges or 0.0
+        courier_charges_inr = courier_charges_usd * exchange_rate
+
+        invoice_grand_total_usd = grand_total_usd + courier_charges_usd
+        invoice_grand_total_inr = grand_total_inr + courier_charges_inr
+
+        right_summary_data = [
+            [Paragraph("<b>TOTAL:</b>", small), Paragraph(f"<b>{grand_total_usd:.2f}</b>", right_bold), Paragraph(f"<b>{grand_total_inr:.0f}</b>", right_bold)],
+            [Paragraph("TOTAL FREIGHT CHARGES:", small), Paragraph(f"{courier_charges_usd:.2f}", centered), Paragraph(f"{courier_charges_inr:.0f}", centered)],
+            [Paragraph("TOTAL INSURANCE CHARGES:", small), Paragraph("0.0", centered), Paragraph("0.0", centered)],
+            [Paragraph("TAXES:", small), Paragraph("0.0", centered), Paragraph("0.0", centered)],
+            [Paragraph("<b>TOTAL INVOICE AMOUNT</b>", small), Paragraph(f"<b>{invoice_grand_total_usd:.2f}</b>", right_bold), Paragraph(f"<b>{invoice_grand_total_inr:.0f}</b>", right_bold)]
+        ]
+        right_summary_table = Table(right_summary_data, colWidths=[42 * mm, 20 * mm, 20 * mm])
+        right_summary_table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.5, colors.black),
+            ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]))
+
+        right_package_weight_data = [
+            [Paragraph(f"<b>TOTAL PACKAGE: {file_record.total_packages or 1}</b>", small)],
+            [Paragraph(f"<b>TOTAL WEIGHT: {file_record.total_weight or 0.0} KGS</b>", small)]
+        ]
+        right_package_weight_table = Table(right_package_weight_data, colWidths=[82 * mm])
+        right_package_weight_table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.5, colors.black),
+            ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.grey),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]))
+
+        right_flowables = [
+            right_summary_table,
+            Spacer(1, 1 * mm),
+            right_package_weight_table
+        ]
+
+        left_declarations = [
+            Paragraph("ADDITIONAL SHIPMENT/INVOICE INFO, ANY IF ANY: 1. Supply meant for export on payment of IGST<br/>2. We hereby declare that we intend to claim benefits under the RoDTEP scheme for the goods covered under this invoice and undertake to comply with all applicable provisions, conditions, restrictions, and timelines of the scheme.", small),
+            Spacer(1, 1 * mm),
+            Paragraph(f"CURRENCY IN WORDS: {currency_in_words(invoice_grand_total_usd, currency)}", small),
+            Spacer(1, 1 * mm),
+            Paragraph("I DECLARE ALL THE INFORMATION CONTAINED IN THIS INVOICE IS TRUE AND CORRECT TO THE BEST OF MY KNOWLEDGE.", small),
+            Spacer(1, 2 * mm),
+        ]
+
+        seal_data = [
+            [Paragraph("<font color='#1D4ED8'><b>HAIRDRAMACO INDIA</b></font>", centered_bold)],
+            [Paragraph("<font color='#1D4ED8'>PRIVATE LIMITED</font>", centered)],
+            [Paragraph("<font color='#1D4ED8'>* SIGNED *</font>", centered)]
+        ]
+        seal_table = Table(seal_data, colWidths=[50 * mm])
+        seal_table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 1.5, colors.HexColor("#1D4ED8")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+
+        left_sig_data = [
+            [Paragraph(f"DATE: {invoice_date_str}", small), Paragraph("(SIGNATURE REQUIREMENTS<br/>MAY VARY PER COUNTRY)", centered), seal_table],
+            [Paragraph("NAME - HAIRDRAMACO INDIA PVT LTD", small), Paragraph("NAME - RABARI NAGJI", small), ""]
+        ]
+        left_sig_table = Table(left_sig_data, colWidths=[65 * mm, 70 * mm, 55 * mm])
+        left_sig_table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]))
+
+        left_flowables = [
+            left_declarations,
+            left_sig_table
+        ]
+
+        bottom_table_data = [
+            [left_flowables, right_flowables]
+        ]
+        bottom_layout_table = Table(bottom_table_data, colWidths=[200 * mm, 82 * mm])
+        bottom_layout_table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 1, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(bottom_layout_table)
+
+        # --- Build PDF ---
+        doc.build(story)
+
+        # --- Upload to OneDrive ---
+        token = get_token()
+        folder_id = ensure_nested_folder(token, "generated_commercial_invoice_pdfs", f"ticket_{ticket_id}")
+        item_id = upload_file_by_id(token, folder_id, pdf_path, pdf_name)
+        pdf_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+
+        if os.path.exists(pdf_path):
+            os.remove(pdf_path)
+
+        # --- Persist to DB ---
+        file_record.commercial_invoice_pdf_url = pdf_url
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Commercial Invoice PDF generated successfully",
+            "pdf_url": pdf_url,
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Export_Order_File_Processing.route("/get-live-exchange-rate/<string:base_currency>", methods=["GET"])
+@check_jwt
+@role_required([1,2,3,4,5,6,7,8,9,10,11])
+def get_live_exchange_rate(user_id, user_role, base_currency):
+    try:
+        base = (base_currency or "USD").upper().strip()
+        url = f"https://open.er-api.com/v6/latest/{base}"
+        response = requests.get(url, timeout=5)
+        if response.status_code == 200:
+            data = response.json()
+            if data.get("result") == "success":
+                rates = data.get("rates", {})
+                inr_rate = rates.get("INR")
+                if inr_rate:
+                    return APIResponse.respond({
+                        "base": base,
+                        "target": "INR",
+                        "rate": inr_rate
+                    }, 200)
+
+        # Fallback to local default rates
+        fallback_rates = {
+            "USD": 94.90,
+            "EUR": 102.5,
+            "GBP": 120.0,
+            "INR": 1.0
+        }
+        return APIResponse.respond({
+            "base": base,
+            "target": "INR",
+            "rate": fallback_rates.get(base, 94.90),
+            "is_fallback": True
+        }, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)

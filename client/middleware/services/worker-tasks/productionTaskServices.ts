@@ -315,5 +315,25 @@ public static updateTaskProgressQty(
       },
     });
   }
+
+
+  public static getWorkerPerformanceSummary(
+    fromDate: string,
+    toDate: string
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/productionTask/worker-performance-summary`,
+      query: {
+        from_date: fromDate,
+        to_date: toDate,
+      },
+      errors: {
+        400: `Bad Request`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
 }
 

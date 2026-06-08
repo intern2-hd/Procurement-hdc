@@ -7,6 +7,7 @@ class hsnCode(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     code = db.Column(db.String(255), nullable=False, unique=True)
     tax = db.Column(db.Float, nullable=False)
+    us_code = db.Column(db.String(255), nullable=True)
 
     @classmethod
     def filter(cls, *criterion):
