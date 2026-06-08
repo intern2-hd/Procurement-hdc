@@ -471,4 +471,25 @@ public static deleteMaterialIssueLine(lineId: number): CancelablePromise<any> {
     });
 }
 
+public static listRepairTickets(): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/manufacturing-plan/list-repair-tickets",
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static getRepairTicketSkus(ticketId: number): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/get-repair-ticket-skus/${ticketId}`,
+        errors: {
+            404: "Ticket not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }

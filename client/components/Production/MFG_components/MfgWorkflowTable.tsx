@@ -23,6 +23,7 @@ import {
   ExternalLink,
   Filter,
   XCircle,
+  Search,
 } from "lucide-react";
 
 import TallyEntryDialog from "./TallyMfgSkuEntryDialog";
@@ -52,8 +53,57 @@ export default function MfgWorkflowTable({
   // FILTER STATE
   // =========================================================
 
-  const [stageFilter, setStageFilter] = React.useState("all");
-  const [selectedSkuFilter, setSelectedSkuFilter] = React.useState("all");
+  const [selectedStages, setSelectedStages] = React.useState<string[]>([]);
+  const [selectedSkus, setSelectedSkus] = React.useState<string[]>([]);
+  const [skuSearchQuery, setSkuSearchQuery] = React.useState("");
+  const [isLoaded, setIsLoaded] = React.useState(false);
+
+  // Load state from sessionStorage on mount
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      const storedStages = sessionStorage.getItem("mfg_selectedStages");
+      const storedSkus = sessionStorage.getItem("mfg_selectedSkus");
+      const storedQuery = sessionStorage.getItem("mfg_skuSearchQuery");
+
+      if (storedStages) {
+        try {
+          setSelectedStages(JSON.parse(storedStages));
+        } catch (e) {
+          console.error("Failed to parse stored stages:", e);
+        }
+      }
+      if (storedSkus) {
+        try {
+          setSelectedSkus(JSON.parse(storedSkus));
+        } catch (e) {
+          console.error("Failed to parse stored SKUs:", e);
+        }
+      }
+      if (storedQuery !== null) {
+        setSkuSearchQuery(storedQuery);
+      }
+    }
+    setIsLoaded(true);
+  }, []);
+
+  // Save state to sessionStorage on change
+  React.useEffect(() => {
+    if (isLoaded && typeof window !== "undefined") {
+      sessionStorage.setItem("mfg_selectedStages", JSON.stringify(selectedStages));
+    }
+  }, [selectedStages, isLoaded]);
+
+  React.useEffect(() => {
+    if (isLoaded && typeof window !== "undefined") {
+      sessionStorage.setItem("mfg_selectedSkus", JSON.stringify(selectedSkus));
+    }
+  }, [selectedSkus, isLoaded]);
+
+  React.useEffect(() => {
+    if (isLoaded && typeof window !== "undefined") {
+      sessionStorage.setItem("mfg_skuSearchQuery", skuSearchQuery);
+    }
+  }, [skuSearchQuery, isLoaded]);
 
   // Extract unique SKUs for the Goods filter dropdown
   const uniqueSkus = React.useMemo(() => {
@@ -73,60 +123,73 @@ export default function MfgWorkflowTable({
   const filteredData = React.useMemo(() => {
     let result = data;
 
-    // Filter by Goods (SKU) first
-    if (selectedSkuFilter !== "all") {
-      result = result.filter((row) => row.sku_code === selectedSkuFilter);
-    }
-
-    if (stageFilter === "all") return result;
-
-    if (stageFilter === "closed") {
-      return result.filter(
+    // 1. Search Query Filter
+    if (skuSearchQuery.trim().length > 0) {
+      const q = skuSearchQuery.toLowerCase();
+      result = result.filter(
         (row) =>
-          row.is_material_issued &&
-          row.is_production_complete &&
-          row.is_qc_complete &&
-          row.is_vinculum_updated
+          row.sku_code?.toLowerCase().includes(q) ||
+          row.sku_name?.toLowerCase().includes(q) ||
+          row.plan_name?.toLowerCase().includes(q)
       );
     }
 
-    return result.filter((row) => {
-      switch (stageFilter) {
-        case "material_issued":
-          return row.is_material_issued;
+    // 2. SKUs Multi-select Filter
+    if (selectedSkus.length > 0) {
+      result = result.filter((row) => selectedSkus.includes(row.sku_code));
+    }
 
-        case "production_complete":
-          return row.is_production_complete;
+    // 3. Stages Multi-select Filter (AND logic for query building)
+    if (selectedStages.length > 0) {
+      result = result.filter((row) => {
+        return selectedStages.every((stage) => {
+          if (stage === "closed") {
+            return (
+              row.is_material_issued &&
+              row.is_production_complete &&
+              row.is_qc_complete &&
+              row.is_vinculum_updated
+            );
+          }
+          if (stage === "pending") {
+            return !row.is_material_issued && !row.is_production_complete;
+          }
+          switch (stage) {
+            case "material_issued":
+              return row.is_material_issued;
+            case "production_complete":
+              return row.is_production_complete;
+            case "extra_material":
+              return row.is_extra_material_submitted;
+            case "bom_procure":
+              return row.is_Bom_Apporved_Procure;
+            case "bom_procure_not":
+              return !row.is_Bom_Apporved_Procure;
+            case "bom_tally":
+              return row.is_Bom_Apporved_tally;
+            case "bom_tally_not":
+              return !row.is_Bom_Apporved_tally;
+            case "tally_entry":
+              return row.tally_production_entry;
+            case "tally_entry_not":
+              return !row.tally_production_entry;
+            case "qc_complete":
+              return row.is_qc_complete;
+            case "qc_complete_not":
+              return !row.is_qc_complete;
+            case "vinculum":
+              return row.is_vinculum_updated;
+            case "vinculum_not":
+              return !row.is_vinculum_updated;
+            default:
+              return true;
+          }
+        });
+      });
+    }
 
-        case "extra_material":
-          return row.is_extra_material_submitted;
-
-        case "bom_procure":
-          return row.is_Bom_Apporved_Procure;
-
-        case "bom_tally":
-          return row.is_Bom_Apporved_tally;
-
-        case "tally_entry":
-          return row.tally_production_entry;
-
-        case "qc_complete":
-          return row.is_qc_complete;
-
-        case "vinculum":
-          return row.is_vinculum_updated;
-
-        case "pending":
-          return (
-            !row.is_material_issued &&
-            !row.is_production_complete
-          );
-
-        default:
-          return true;
-      }
-    });
-  }, [data, stageFilter, selectedSkuFilter]);
+    return result;
+  }, [data, skuSearchQuery, selectedStages, selectedSkus]);
 
   // =========================================================
   // STATUS CELL
@@ -183,8 +246,9 @@ export default function MfgWorkflowTable({
         <button
           onClick={() => {
             setActiveTab("pending");
-            setSelectedSkuFilter("all");
-            setStageFilter("all");
+            setSelectedSkus([]);
+            setSelectedStages([]);
+            setSkuSearchQuery("");
           }}
           className={cn(
             "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
@@ -198,8 +262,9 @@ export default function MfgWorkflowTable({
         <button
           onClick={() => {
             setActiveTab("completed");
-            setSelectedSkuFilter("all");
-            setStageFilter("all");
+            setSelectedSkus([]);
+            setSelectedStages([]);
+            setSkuSearchQuery("");
           }}
           className={cn(
             "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
@@ -215,130 +280,139 @@ export default function MfgWorkflowTable({
       {/* ================================================= */}
       {/* TOP FILTER BAR */}
       {/* ================================================= */}
-
-      <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-[1.6rem] p-5 shadow-xl">
-
-        <div className="flex flex-wrap items-center gap-6">
-
-          {/* STAGE FILTER */}
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
-              <Filter size={18} className="text-indigo-500" />
-
-              <span className="text-[12px] font-black uppercase tracking-widest text-slate-500">
-                Stage Filter
-              </span>
-            </div>
-
-            <select
-              value={stageFilter}
-              onChange={(e) => setStageFilter(e.target.value)}
-              className="
-                h-12
-                min-w-[200px]
-                rounded-2xl
-                border
-                border-slate-200
-                dark:border-slate-800
-                bg-white
-                dark:bg-slate-900
-                px-5
-                text-sm
-                font-black
-                uppercase
-                tracking-wide
-                outline-none
-              "
-            >
-              <option value="all">All Records</option>
-
-              <option value="pending">
-                Pending Stage
-              </option>
-
-              <option value="material_issued">
-                Material Issued
-              </option>
-
-              <option value="production_complete">
-                Production Complete
-              </option>
-
-              <option value="extra_material">
-                Extra Material Submitted
-              </option>
-
-              <option value="bom_procure">
-                BOM Procure Approved
-              </option>
-
-              <option value="bom_tally">
-                BOM Tally Approved
-              </option>
-
-              <option value="tally_entry">
-                Tally Entry Completed
-              </option>
-
-              <option value="qc_complete">
-                QC Completed
-              </option>
-
-              <option value="vinculum">
-                Vinculum Updated
-              </option>
-
-              <option value="closed">
-                Closed Production
-              </option>
-            </select>
+      <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-[1.6rem] p-6 shadow-xl space-y-6">
+        
+        {/* Search & Clear Filters */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="relative flex-1">
+            <Search className="absolute left-4 top-3.5 w-4 h-4 text-slate-400" />
+            <input 
+              type="text"
+              placeholder="Search SKU Code, Name, or Plan Name..."
+              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-850 rounded-xl pl-11 pr-4 py-3 text-sm text-slate-900 dark:text-white focus:border-indigo-500 outline-none transition-all"
+              value={skuSearchQuery}
+              onChange={(e) => setSkuSearchQuery(e.target.value)}
+            />
           </div>
 
-          {/* GOODS FILTER */}
           <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
-              <Package size={18} className="text-indigo-500" />
+            <Badge className="h-10 px-4 rounded-xl bg-indigo-600 text-white font-black tracking-wide uppercase">
+              {filteredData.length} SKUs
+            </Badge>
 
-              <span className="text-[12px] font-black uppercase tracking-widest text-slate-500">
-                Filter Goods
-              </span>
-            </div>
-
-            <select
-              value={selectedSkuFilter}
-              onChange={(e) => setSelectedSkuFilter(e.target.value)}
-              className="
-                h-12
-                min-w-[240px]
-                max-w-[400px]
-                rounded-2xl
-                border
-                border-slate-200
-                dark:border-slate-800
-                bg-white
-                dark:bg-slate-900
-                px-5
-                text-sm
-                font-black
-                uppercase
-                tracking-wide
-                outline-none
-              "
-            >
-              <option value="all">All Goods</option>
-              {uniqueSkus.map((sku) => (
-                <option key={sku.code} value={sku.code}>
-                  {sku.code} - {sku.name}
-                </option>
-              ))}
-            </select>
+            {(skuSearchQuery || selectedStages.length > 0 || selectedSkus.length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSkuSearchQuery("");
+                  setSelectedStages([]);
+                  setSelectedSkus([]);
+                }}
+                className="text-xs font-black text-red-500 hover:text-red-400 transition-colors uppercase tracking-widest flex items-center gap-1.5"
+              >
+                <XCircle size={14} /> Clear Filters
+              </button>
+            )}
           </div>
-
-          <Badge className="h-10 px-4 rounded-xl bg-indigo-600 text-white font-black tracking-wide uppercase">
-            {filteredData.length} SKUs
-          </Badge>
-
         </div>
+
+        {/* Stage Filters (Static Badges) */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Filter size={14} className="text-indigo-500" />
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+              Stages (Multi-select)
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: "pending", label: "Pending" },
+              { id: "material_issued", label: "Material Issued" },
+              { id: "production_complete", label: "Production Complete" },
+              { id: "extra_material", label: "Extra Material" },
+              { id: "bom_procure", label: "BOM Procure Approved", type: "success" },
+              { id: "bom_procure_not", label: "BOM Procure Pending", type: "warning" },
+              { id: "bom_tally", label: "BOM Tally Approved", type: "success" },
+              { id: "bom_tally_not", label: "BOM Tally Pending", type: "warning" },
+              { id: "tally_entry", label: "Tally Entry Completed", type: "success" },
+              { id: "tally_entry_not", label: "Tally Entry Pending", type: "warning" },
+              { id: "qc_complete", label: "QC Completed", type: "success" },
+              { id: "qc_complete_not", label: "QC Pending", type: "warning" },
+              { id: "vinculum", label: "Vinculum Updated", type: "success" },
+              { id: "vinculum_not", label: "Vinculum Pending", type: "warning" },
+              { id: "closed", label: "Closed" },
+            ].map((stage) => {
+              const isSelected = selectedStages.includes(stage.id);
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedStages(prev =>
+                      prev.includes(stage.id)
+                        ? prev.filter(s => s !== stage.id)
+                        : [...prev, stage.id]
+                    );
+                  }}
+                  className={cn(
+                    "text-[10px] font-black uppercase tracking-wider px-3.5 py-1.5 rounded-xl border transition-all active:scale-95",
+                    isSelected
+                      ? stage.type === "success"
+                        ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                        : stage.type === "warning"
+                        ? "bg-rose-500 text-white border-rose-500 shadow-sm"
+                        : "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                      : stage.type === "success"
+                      ? "bg-emerald-50/50 dark:bg-emerald-950/10 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-900/30 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
+                      : stage.type === "warning"
+                      ? "bg-rose-50/50 dark:bg-rose-950/10 text-rose-500 dark:text-rose-400 border-rose-100 dark:border-rose-900/30 hover:bg-rose-50 dark:hover:bg-rose-950/20"
+                      : "bg-slate-50 dark:bg-slate-900 text-slate-500 border-slate-200 dark:border-slate-800 hover:border-slate-300 hover:text-slate-700 dark:hover:text-slate-300"
+                  )}
+                >
+                  {stage.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Goods / SKU Filters (Scrollable Badges) */}
+        {uniqueSkus.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Package size={14} className="text-indigo-500" />
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                Goods / SKUs (Multi-select)
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-3 bg-slate-50 dark:bg-slate-900/40 rounded-xl border border-slate-200/50 dark:border-slate-800 custom-scrollbar">
+              {uniqueSkus.map((sku) => {
+                const isSelected = selectedSkus.includes(sku.code);
+                return (
+                  <button
+                    key={sku.code}
+                    type="button"
+                    onClick={() => {
+                      setSelectedSkus(prev =>
+                        prev.includes(sku.code)
+                          ? prev.filter(c => c !== sku.code)
+                          : [...prev, sku.code]
+                      );
+                    }}
+                    className={cn(
+                      "text-[9px] font-bold uppercase tracking-wider px-3 py-1 rounded-lg border transition-all active:scale-95",
+                      isSelected
+                        ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white shadow-sm"
+                        : "bg-white dark:bg-slate-950 text-slate-500 border-slate-200 dark:border-slate-850 hover:border-slate-300 hover:text-slate-700 dark:hover:text-slate-300"
+                    )}
+                  >
+                    {sku.code} - {sku.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ================================================= */}

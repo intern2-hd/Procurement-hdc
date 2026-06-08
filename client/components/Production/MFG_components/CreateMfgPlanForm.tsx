@@ -25,11 +25,39 @@ export default function CreateMfgPlanForm({
   onLoading 
 }: CreateMfgPlanFormProps) {
   const [planName, setPlanName] = useState("");
+  const [planMode, setPlanMode] = useState<"regular" | "repair">("regular");
+  const [repairTickets, setRepairTickets] = useState<any[]>([]);
+  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
+  const [isLoadingTickets, setIsLoadingTickets] = useState(false);
   const [items, setItems] = useState<any[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // --- Core Logic: Add SKU ---
+  // --- Fetch Repair Tickets ---
+  const fetchRepairTickets = async () => {
+    setIsLoadingTickets(true);
+    try {
+      const tickets = await ManufacturingPlanService.listRepairTickets();
+      setRepairTickets(tickets);
+    } catch (e) {
+      toast.error("Failed to fetch repair & maintenance tickets");
+    } finally {
+      setIsLoadingTickets(false);
+    }
+  };
+
+  // --- Mode Change Handler ---
+  const handleModeChange = (mode: "regular" | "repair") => {
+    setPlanMode(mode);
+    setItems([]);
+    setPlanName("");
+    setSelectedTicketId(null);
+    if (mode === "repair") {
+      fetchRepairTickets();
+    }
+  };
+
+  // --- Core Logic: Add SKU (Regular Mode) ---
   const handleAddSku = (skuId: string) => {
     const product = products.find(p => String(p.id) === skuId);
     if (!product) return;
@@ -42,6 +70,35 @@ export default function CreateMfgPlanForm({
       batch_adjusted: 0,
       min_batch: product.min_batch_qty || 1
     }]);
+  };
+
+  // --- Core Logic: Select Repair Ticket ---
+  const handleSelectTicket = async (ticketIdStr: string) => {
+    const ticketId = Number(ticketIdStr);
+    setSelectedTicketId(ticketId);
+    
+    const ticket = repairTickets.find(t => t.ticket_id === ticketId);
+    if (ticket) {
+      setPlanName(`Repair Plan - Ticket #${ticket.ticket_id} - ${ticket.ticket_name || ""}`);
+    }
+
+    try {
+      onLoading(true);
+      const skus = await ManufacturingPlanService.getRepairTicketSkus(ticketId);
+      setItems(skus.map(s => ({
+        sku_id: s.sku_id,
+        sku_code: s.sku_code,
+        qty: s.qty,
+        batch_adjusted: Math.ceil(s.qty / s.min_batch) * s.min_batch,
+        min_batch: s.min_batch,
+        ticket_id: ticketId
+      })));
+      toast.success(`Loaded ${skus.length} SKUs from Ticket #${ticketId}`);
+    } catch (e) {
+      toast.error("Failed to load SKUs for selected ticket");
+    } finally {
+      onLoading(false);
+    }
   };
 
   // --- Logic: Calculation ---
@@ -111,12 +168,17 @@ export default function CreateMfgPlanForm({
         plan_name: planName,
         plan_month: new Date().getMonth() + 1,
         plan_year: new Date().getFullYear(),
-        items: items.map(i => ({ sku_id: i.sku_id, qty: i.qty }))
+        items: items.map(i => ({ 
+          sku_id: i.sku_id, 
+          qty: i.qty,
+          ticket_id: i.ticket_id
+        }))
       });
       
       toast.success("Manufacturing plan created successfully");
       setItems([]);
       setPlanName("");
+      setSelectedTicketId(null);
       onSuccess();
     } catch (e) { 
       toast.error("Failed to save plan. Please try again."); 
@@ -131,40 +193,87 @@ export default function CreateMfgPlanForm({
     products.map(p => ({ label: p.sku, value: String(p.id) })), 
   [products]);
 
+  const repairTicketOptions = useMemo(() => 
+    repairTickets.map(t => ({ 
+      label: `Ticket #${t.ticket_id} - ${t.ticket_name || "Untitled"}`, 
+      value: String(t.ticket_id) 
+    })), 
+  [repairTickets]);
+
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
+      {/* Plan Mode Selector */}
+      <div className="flex justify-start p-1 bg-slate-100 rounded-xl max-w-md">
+        <button
+          type="button"
+          onClick={() => handleModeChange("regular")}
+          className={`flex-1 py-2 text-center text-[10px] font-black uppercase tracking-widest rounded-lg transition-all ${
+            planMode === "regular"
+              ? "bg-white text-slate-900 shadow-sm border border-slate-200/50"
+              : "text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          Regular Plan
+        </button>
+        <button
+          type="button"
+          onClick={() => handleModeChange("repair")}
+          className={`flex-1 py-2 text-center text-[10px] font-black uppercase tracking-widest rounded-lg transition-all ${
+            planMode === "repair"
+              ? "bg-white text-slate-900 shadow-sm border border-slate-200/50"
+              : "text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          Repair & Maintenance
+        </button>
+      </div>
+
       {/* Configuration Header */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end bg-slate-50/50 p-6 rounded-2xl border border-slate-100">
-        <div className="md:col-span-5 space-y-1.5">
+        <div className={planMode === "regular" ? "md:col-span-5 space-y-1.5" : "md:col-span-6 space-y-1.5"}>
           <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Plan Name</Label>
           <Input 
             value={planName} 
             onChange={e => setPlanName(e.target.value)} 
-            placeholder="e.g. June Production Run" 
+            placeholder={planMode === "regular" ? "e.g. June Production Run" : "Select a ticket to auto-generate plan name..."} 
+            disabled={planMode === "repair"}
             className="bg-white rounded-xl border-slate-200 focus:ring-indigo-500 h-11"
           />
         </div>
         
-        <div className="md:col-span-4 space-y-1.5">
-          <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Select Product</Label>
-          <Combobox 
-            options={productOptions} 
-            onChange={handleAddSku} 
-            placeholder={isLoadingProducts ? "Loading..." : "Search SKU..."} 
-          />
-        </div>
+        {planMode === "regular" ? (
+          <>
+            <div className="md:col-span-4 space-y-1.5">
+              <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Select Product</Label>
+              <Combobox 
+                options={productOptions} 
+                onChange={handleAddSku} 
+                placeholder={isLoadingProducts ? "Loading..." : "Search SKU..."} 
+              />
+            </div>
 
-        <div className="md:col-span-3 flex gap-2">
-          <input type="file" ref={fileInputRef} hidden accept=".csv" onChange={handleFileUpload} />
-          <Button 
-            variant="outline" 
-            disabled={isSaving}
-            onClick={() => fileInputRef.current?.click()} 
-            className="w-full h-11 rounded-xl border-dashed border-2 hover:bg-white hover:border-indigo-400 transition-all text-[10px] font-black uppercase tracking-widest"
-          >
-            <Upload className="mr-2 h-4 w-4" /> Bulk CSV
-          </Button>
-        </div>
+            <div className="md:col-span-3 flex gap-2">
+              <input type="file" ref={fileInputRef} hidden accept=".csv" onChange={handleFileUpload} />
+              <Button 
+                variant="outline" 
+                disabled={isSaving}
+                onClick={() => fileInputRef.current?.click()} 
+                className="w-full h-11 rounded-xl border-dashed border-2 hover:bg-white hover:border-indigo-400 transition-all text-[10px] font-black uppercase tracking-widest"
+              >
+                <Upload className="mr-2 h-4 w-4" /> Bulk CSV
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="md:col-span-6 space-y-1.5">
+            <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Select Repair Ticket</Label>
+            <Combobox 
+              options={repairTicketOptions} 
+              onChange={handleSelectTicket} 
+              placeholder={isLoadingTickets ? "Loading Tickets..." : "Search Ticket ID..."} 
+            />
+          </div>
+        )}
       </div>
 
       {/* Table Section */}

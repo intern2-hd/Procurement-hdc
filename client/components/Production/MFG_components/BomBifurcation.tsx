@@ -4,7 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { 
   Plus, Layers, Box, Edit3, X, 
   PackagePlus, Loader2, ImageIcon, 
-  CheckCircle2, Save, Lock, AlertCircle
+  CheckCircle2, Save, Lock, AlertCircle,
+  ArrowLeft
 } from 'lucide-react';
 import { ProductsService } from '@/middleware/services/product-master/ProductsService';
 import { Button } from "@/components/ui/button";
@@ -375,6 +376,14 @@ child.per_piece_consumption ??
       {/* HEADER */}
       <header className="flex justify-between items-center bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-200">
         <div className="flex items-center gap-6">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => router.push('/worker-task-master/mfg_dashboard_sku')}
+            className="hover:bg-slate-100 rounded-full h-12 w-12 flex items-center justify-center border border-slate-200 transition-all active:scale-95 flex-shrink-0"
+          >
+            <ArrowLeft size={20} className="text-slate-600" />
+          </Button>
           <div className="h-16 w-16 rounded-2xl overflow-hidden border bg-slate-50 flex-shrink-0 relative">
             <img src={mainSku.image_url || undefined} alt="" className="h-full w-full object-cover" />
             {mainSku.is_approved && (
