@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import useStore from "@/stores/authStore";
+import useSearchStore from "@/stores/searchStore";
 import {
   PlannerService,
   PlannerDrop,
@@ -94,6 +95,7 @@ const BeautySkuPlanner = () => {
   const user = useStore((s) => s.user);
   // Editors: role 7, or specific user IDs 270 or 268
   const canEdit = user?.role === 7 || user?.id === 270 || user?.id === 268;
+  const searchTerm = useSearchStore((state) => state.searchTerm);
 
   const [drops, setDrops] = useState<PlannerDrop[]>([]);
   const [savedSkus, setSavedSkus] = useState<PlannerSavedSku[]>([]);
@@ -135,6 +137,9 @@ const BeautySkuPlanner = () => {
   } | null>(null);
   const originalQtyRef = React.useRef<number>(0);
   const isAcceptedRef = React.useRef<boolean>(false);
+  // Sorting state for the component receiving table
+  const [compSortKey, setCompSortKey] = useState<"sku" | "live_stock">("sku");
+  const [compSortDir, setCompSortDir] = useState<"asc" | "desc">("asc");
 
   // --- Data Loading ---
   const loadData = useCallback(async () => {
@@ -224,6 +229,29 @@ const BeautySkuPlanner = () => {
     return Object.values(compMap);
   }, [savedSkus, bundleDetails]);
 
+  // --- Sorted view of unique components for Section 1 display only ---
+  // The calculation engine still consumes unsorted uniqueComponents — only the row order changes.
+  const sortedUniqueComponents = useMemo(() => {
+    return [...uniqueComponents].sort((a, b) => {
+      let cmp = 0;
+      if (compSortKey === "sku") {
+        cmp = a.component_sku.localeCompare(b.component_sku);
+      } else {
+        cmp = a.available_qty - b.available_qty;
+      }
+      return compSortDir === "asc" ? cmp : -cmp;
+    });
+  }, [uniqueComponents, compSortKey, compSortDir]);
+
+  const handleCompSort = (key: "sku" | "live_stock") => {
+    if (compSortKey === key) {
+      setCompSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setCompSortKey(key);
+      setCompSortDir("asc");
+    }
+  };
+
   // --- Calculation Engine (SOH, ETA, Max Produceable per drop) ---
   const calculatedData = useMemo(() => {
     const pool: Record<string, number> = {};
@@ -299,14 +327,18 @@ const BeautySkuPlanner = () => {
         if (maxProd === Infinity) maxProd = 0;
 
         // Pass 2: Calculate SOH (before receipts) vs ETA (after receipts) and identify limiting factor
+        // SOH = raw carryover from previous drop (pool before this drop's receipt).
+        // It must NOT be reduced by the current drop's dispatches — those only affect
+        // the QTY (etaAvail) column and carry over to the NEXT drop's SOH via step 4.
         const limitingComponents: string[] = [];
         bundle.bom_components.forEach((comp) => {
-          const incoming = receipts[comp.component_sku]?.[drop.id] || 0;
           const otherDispatched =
             (totalDispatchedInDrop[comp.component_sku] || 0) -
             dispQty * comp.required_qty;
           const etaAvail = (pool[comp.component_sku] ?? 0) - otherDispatched;
-          const sohAvail = etaAvail - incoming;
+          // SOH = pool BEFORE this drop's receipt was added (captured in step 1).
+          // This is the true "live stock at that point in time" for display purposes.
+          const sohAvail = result[drop.id].dropStartSOH[comp.component_sku] ?? 0;
 
           currentCompSOH[comp.component_sku] = sohAvail;
           currentCompETA[comp.component_sku] = etaAvail;
@@ -509,6 +541,27 @@ const BeautySkuPlanner = () => {
       (d) => d.expected_date && isPast(parseISO(d.expected_date)),
     );
   }, [sortedDrops]);
+
+  // --- Smart search filter: match by bundle SKU/name OR any component SKU/name ---
+  // Calculations (calculatedData, pool) always run on the full savedSkus list.
+  // Only the rendered card list is filtered so maxProd / SOH / QTY are never affected.
+  const filteredSavedSkus = useMemo(() => {
+    const q = (searchTerm ?? "").toLowerCase().trim();
+    if (!q) return savedSkus;
+    return savedSkus.filter((s) => {
+      // Match on bundle SKU or name
+      const matchesBundle =
+        s.sku.toLowerCase().includes(q) || (s.name ?? "").toLowerCase().includes(q);
+      if (matchesBundle) return true;
+      // Match if any BOM component SKU or name contains the search
+      const bundle = bundleDetails[s.sku];
+      return bundle?.bom_components?.some(
+        (c) =>
+          c.component_sku.toLowerCase().includes(q) ||
+          (c.component_name ?? "").toLowerCase().includes(q),
+      );
+    });
+  }, [savedSkus, bundleDetails, searchTerm]);
 
   if (isLoading) {
     return (
@@ -840,12 +893,44 @@ const BeautySkuPlanner = () => {
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/20">
-                <TableHead className="min-w-[140px] sticky left-0 bg-muted/20 z-10">
-                  SKU
+                <TableHead className="min-w-[140px] sticky left-0 bg-muted/20 z-10 p-0">
+                  <button
+                    onClick={() => handleCompSort("sku")}
+                    className="w-full h-full px-4 py-3 flex items-center gap-1.5 hover:bg-muted/40 transition-colors font-semibold text-left"
+                  >
+                    SKU
+                    <span className="text-[10px] text-muted-foreground ml-auto">
+                      {compSortKey === "sku" ? (
+                        compSortDir === "asc" ? (
+                          "↑"
+                        ) : (
+                          "↓"
+                        )
+                      ) : (
+                        <span className="opacity-30">↕</span>
+                      )}
+                    </span>
+                  </button>
                 </TableHead>
                 <TableHead className="min-w-[200px]">Name</TableHead>
-                <TableHead className="text-center min-w-[90px] font-bold">
-                  Live Stock
+                <TableHead className="text-center min-w-[90px] p-0">
+                  <button
+                    onClick={() => handleCompSort("live_stock")}
+                    className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
+                  >
+                    Live Stock
+                    <span className="text-[10px] text-muted-foreground">
+                      {compSortKey === "live_stock" ? (
+                        compSortDir === "asc" ? (
+                          "↑"
+                        ) : (
+                          "↓"
+                        )
+                      ) : (
+                        <span className="opacity-30">↕</span>
+                      )}
+                    </span>
+                  </button>
                 </TableHead>
                 {sortedDrops.map((drop) => (
                   <TableHead key={drop.id} className="text-center min-w-[120px]">
@@ -860,7 +945,7 @@ const BeautySkuPlanner = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {uniqueComponents.map((comp) => (
+              {sortedUniqueComponents.map((comp) => (
                 <TableRow key={comp.component_sku} className="hover:bg-muted/20">
                   <TableCell className="sticky left-0 bg-card z-10">
                     <SkuHoverImage
@@ -908,7 +993,18 @@ const BeautySkuPlanner = () => {
       )}
 
       {/* ====== SECTION 2: Per-Bundle SKU Planning Tables ====== */}
-      {savedSkus.map((s) => {
+      {searchTerm && filteredSavedSkus.length === 0 && (
+        <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
+          <p className="text-muted-foreground text-lg mb-1">
+            No results for &ldquo;{searchTerm}&rdquo;
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Try searching by bundle SKU, bundle name, component SKU, or component
+            name.
+          </p>
+        </div>
+      )}
+      {filteredSavedSkus.map((s) => {
         const bundle = bundleDetails[s.sku];
         if (!bundle?.bom_components) return null;
 
