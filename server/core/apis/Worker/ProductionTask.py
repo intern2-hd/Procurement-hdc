@@ -79,6 +79,7 @@ def task_creation(user_id, user_role):
                 if qc_line:
                     qc_line.status = "rework_created"
 
+            task_work_type = work_type
             # Check allocation if ticket exists
             if ticket_id:
                 ticket_sku = db.session.query(TicketSku).filter_by(
@@ -93,6 +94,10 @@ def task_creation(user_id, user_role):
 
                 if qty > (ticket_sku.qty - total_assigned):
                     return APIResponse.respond({"error": f"Over allocation for {product.sku}"}, 400)
+
+                ticket_obj = db.session.get(Ticket, ticket_id)
+                if ticket_obj and ticket_obj.ticket_type == "Repair-Maintenance":
+                    task_work_type = "maintenance"
 
             # Get BOM Recipe
             bombing_records = ProductBombing.get_by_product(sku_id)
@@ -123,7 +128,7 @@ def task_creation(user_id, user_role):
                     assigned_qty=qty,
                     status="assigned",
                     priority=priority,
-                    work_type=work_type,
+                    work_type=task_work_type,
                     flow_type=flow_type,
                     step_number=index + 1 if flow_type == "sequential" else 0,
                     is_last_stage=is_last

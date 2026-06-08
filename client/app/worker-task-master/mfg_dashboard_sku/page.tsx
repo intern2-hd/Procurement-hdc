@@ -14,12 +14,40 @@ import {
   PackageCheck
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import MfgWorkflowTable from "@/components/Production/MFG_components/MfgWorkflowTable";
 
 export default function MfgPlanLedgerPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState<"pending" | "completed">("pending");
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const storedTab = sessionStorage.getItem("mfg_activeTab");
+      const storedSearchTerm = sessionStorage.getItem("mfg_searchTerm");
+
+      if (storedTab === "pending" || storedTab === "completed") {
+        setActiveTab(storedTab);
+      }
+      if (storedSearchTerm) {
+        setSearchTerm(storedSearchTerm);
+      }
+    }
+    setIsLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (isLoaded && typeof window !== "undefined") {
+      sessionStorage.setItem("mfg_activeTab", activeTab);
+    }
+  }, [activeTab, isLoaded]);
+
+  useEffect(() => {
+    if (isLoaded && typeof window !== "undefined") {
+      sessionStorage.setItem("mfg_searchTerm", searchTerm);
+    }
+  }, [searchTerm, isLoaded]);
 
   const { 
     data: ledgerRes, 
