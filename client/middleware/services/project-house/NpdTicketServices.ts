@@ -1,0 +1,118 @@
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+export type CreateNpdTicketPayload = {
+  project_name: string;
+  deadline: string;
+  remarks?: string;
+};
+
+export type UpdateNpdTicketPayload = {
+  status?: string;
+  revised_deadline?: string;
+  remarks?: string;
+};
+
+export class NpdTicketServices {
+  public static createNpdTicket(body: CreateNpdTicketPayload): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/project/npd-ticket/create",
+      body: body,
+      errors: {
+        400: "Invalid input or missing fields",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static getAllNpdTickets(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/project/npd-ticket/all",
+      errors: {
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static getNpdTicketDetails(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/details/${ticketId}`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static approveNpdTicket(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/approve/${ticketId}`,
+      errors: {
+        403: "Unauthorized to approve",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static rejectNpdTicket(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/reject/${ticketId}`,
+      errors: {
+        403: "Unauthorized to reject",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static updateNpdTicket(
+    ticketId: number,
+    body: UpdateNpdTicketPayload
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/npd-ticket/update/${ticketId}`,
+      body: body,
+      errors: {
+        403: "Unauthorized to update",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static uploadAttachment(ticketId: number, file: File): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/upload-attachment/${ticketId}`,
+      formData: {
+        file: file
+      },
+      errors: {
+        400: "Invalid file or error uploading",
+        403: "Only ticket owner can upload",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static deleteAttachment(attachmentId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/project/npd-ticket/delete-attachment/${attachmentId}`,
+      errors: {
+        403: "Unauthorized to delete",
+        404: "Attachment not found",
+        500: "Internal server error",
+      },
+    });
+  }
+}

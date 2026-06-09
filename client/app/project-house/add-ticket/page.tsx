@@ -18,10 +18,10 @@ const TicketFormSkeleton = () => {
   return (
     <div className="p-4">
       <div className="border border-gray-700 dark:border-gray-800 p-6 rounded-lg bg-gray-900 dark:bg-gray-900 shadow-xl animate-pulse dark:text-white">
-        
+
         {/* Title Skeleton */}
         <div className="h-7 w-2/3 bg-gray-700 dark:bg-gray-800 rounded mb-8"></div>
-        
+
         {/* Mock Two Ticket Rows */}
         {[1, 2].map(index => (
           <div
@@ -37,7 +37,7 @@ const TicketFormSkeleton = () => {
 
             {/* Input/Select Placeholders */}
             <div className="grid grid-cols-4 gap-4 items-start">
-              
+
               {/* Owner */}
               <div><PlaceholderInput /></div>
 
@@ -48,7 +48,7 @@ const TicketFormSkeleton = () => {
               <div className="col-span-2">
                 <div className="h-20 bg-gray-700 dark:bg-gray-800 rounded-md w-full"></div>
               </div>
-            </div> 
+            </div>
 
             {/* Action Button Placeholder */}
             <div className="flex justify-end mt-4">
@@ -67,7 +67,7 @@ const TicketFormSkeleton = () => {
 };
 
 export default function AddTicketPage() {
-  
+
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -83,7 +83,7 @@ export default function AddTicketPage() {
 
         setAllUsers(users);
         setAllProducts(products);
-       
+
       } catch (error) {
         console.error("Error loading dropdowns", error);
       } finally {

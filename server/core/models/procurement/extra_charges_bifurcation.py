@@ -2,6 +2,8 @@ from core import db
 from core.models.procurement.mr import MR
 
 
+from core.models.procurement.pr import PR
+
 class ExtraChargesBifurcation(db.Model):
     __tablename__ = "extra_charges_bifurcation"
 
