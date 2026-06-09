@@ -139,6 +139,8 @@ def get_npd_ticket_details(user_id, user_role, ticket_id):
             "approved_by": t.approved_by,
             "approved_by_email": t.approver.email if t.approver else None,
             "approved_at": t.approved_at.isoformat() if t.approved_at else None,
+            "moodboard_approved_by_email": t.moodboard_approver.email if t.moodboard_approver else None,
+            "moodboard_approved_at": t.moodboard_approved_at.isoformat() if t.moodboard_approved_at else None,
             "remarks": t.remarks,
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "attachments": [
@@ -186,6 +188,32 @@ def approve_npd_ticket(user_id, user_role, ticket_id):
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
+@npd_ticket_resources.route("/approve-moodboard/<int:ticket_id>", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def approve_moodboard_npd_ticket(user_id, user_role, ticket_id):
+    try:
+        user = User.query.get(user_id)
+        if not user or user.email not in ALLOWED_APPROVERS:
+            return APIResponse.respond({"message": "You are not authorized to approve this moodboard"}, 403)
+
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        if t.status != "Raised":
+            return APIResponse.respond({"message": f"Cannot approve moodboard in state: {t.status}"}, 400)
+
+        t.status = "In-Progress"
+        t.moodboard_approved_by = user_id
+        t.moodboard_approved_at = helpers.get_ist_now()
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Moodboard approved successfully"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
 
 @npd_ticket_resources.route("/reject/<int:ticket_id>", methods=["POST"], strict_slashes=False)
 @check_jwt
@@ -207,6 +235,35 @@ def reject_npd_ticket(user_id, user_role, ticket_id):
         db.session.commit()
 
         return APIResponse.respond({"message": "NPD Ticket rejected successfully"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+@npd_ticket_resources.route("/reject-moodboard/<int:ticket_id>", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def reject_moodboard_npd_ticket(user_id, user_role, ticket_id):
+    try:
+        user = User.query.get(user_id)
+        if not user or user.email not in ALLOWED_APPROVERS:
+            return APIResponse.respond({"message": "You are not authorized to reject this moodboard"}, 403)
+
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        if t.status != "Raised":
+            return APIResponse.respond({"message": f"Cannot reject moodboard in state: {t.status}"}, 400)
+
+        t.moodboard_approved_by = None
+        t.moodboard_approved_at = None
+        
+        for img in t.images.all():
+            db.session.delete(img)
+
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Moodboard rejected successfully"}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -276,6 +333,9 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
         # Only the ticket owner can upload attachments
         if t.owner_id != user_id:
             return APIResponse.respond({"message": "Only the ticket owner can upload attachments"}, 403)
+
+        if t.status != "Raised":
+            return APIResponse.respond({"message": f"Cannot upload attachment in state: {t.status}"}, 400)
 
         # Upload to OneDrive
         token = get_token()

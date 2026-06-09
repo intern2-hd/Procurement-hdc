@@ -22,6 +22,9 @@ class NPDTicket(db.Model):
     approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     approved_at = db.Column(db.DateTime(), nullable=True)
     
+    moodboard_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    moodboard_approved_at = db.Column(db.DateTime(), nullable=True)
+    
     remarks = db.Column(db.String(1000), nullable=True)
     
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
@@ -37,6 +40,7 @@ class NPDTicket(db.Model):
     owner = db.relationship("User", foreign_keys=[owner_id])
     creator = db.relationship("User", foreign_keys=[created_by])
     approver = db.relationship("User", foreign_keys=[approved_by])
+    moodboard_approver = db.relationship("User", foreign_keys=[moodboard_approved_by])
 
     def __repr__(self):
         return f"<NPDTicket {self.id} | Project: {self.project_name}>"

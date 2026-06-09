@@ -143,6 +143,34 @@ export default function NpdTicketDetailPage() {
     }
   };
 
+  const handleApproveMoodboard = async () => {
+    setIsActionLoading(true);
+    try {
+      await NpdTicketServices.approveMoodboard(ticketId);
+      toast.success("Moodboard Approved!");
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to approve moodboard");
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
+  const handleRejectMoodboard = async () => {
+    setIsActionLoading(true);
+    try {
+      await NpdTicketServices.rejectMoodboard(ticketId);
+      toast.error("Moodboard Rejected");
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to reject moodboard");
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -209,17 +237,16 @@ export default function NpdTicketDetailPage() {
           <div className="flex items-center gap-3">
             <span className="text-xs text-gray-400 font-bold uppercase">Status</span>
             <span
-              className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider border ${
-                ticket.status === "Pending Approval"
-                  ? "bg-amber-50 border-amber-200 text-amber-600 dark:bg-amber-950/20 dark:border-amber-900"
-                  : ticket.status === "Raised"
+              className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider border ${ticket.status === "Pending Approval"
+                ? "bg-amber-50 border-amber-200 text-amber-600 dark:bg-amber-950/20 dark:border-amber-900"
+                : ticket.status === "Raised"
                   ? "bg-blue-50 border-blue-200 text-blue-600 dark:bg-blue-950/20 dark:border-blue-900"
                   : ticket.status === "In-Progress"
-                  ? "bg-purple-50 border-purple-200 text-purple-600 dark:bg-purple-950/20 dark:border-purple-900"
-                  : ticket.status === "Completed"
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-600 dark:bg-emerald-950/20 dark:border-emerald-900"
-                  : "bg-rose-50 border-rose-200 text-rose-600 dark:bg-rose-950/20 dark:border-rose-900"
-              }`}
+                    ? "bg-purple-50 border-purple-200 text-purple-600 dark:bg-purple-950/20 dark:border-purple-900"
+                    : ticket.status === "Completed"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-600 dark:bg-emerald-950/20 dark:border-emerald-900"
+                      : "bg-rose-50 border-rose-200 text-rose-600 dark:bg-rose-950/20 dark:border-rose-900"
+                }`}
             >
               {ticket.status}
             </span>
@@ -234,7 +261,7 @@ export default function NpdTicketDetailPage() {
             {ticket.status === "Pending Approval" && isApprover && (
               <div className="bg-amber-50/50 dark:bg-amber-950/10 border-2 border-dashed border-amber-200 dark:border-amber-900 p-6 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <h3 className="font-extrabold text-amber-800 dark:text-amber-400 text-base">Awaiting Approval</h3>
+                  <h3 className="font-extrabold text-amber-800 dark:text-amber-400 text-base">Awaiting Ticket Approval</h3>
                   <p className="text-xs text-amber-600 dark:text-amber-500 mt-0.5">
                     You are designated as an approver for this NPD ticket.
                   </p>
@@ -245,14 +272,41 @@ export default function NpdTicketDetailPage() {
                     disabled={isActionLoading}
                     className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all active:scale-95 shadow-lg shadow-rose-500/20"
                   >
-                    <XCircle size={16} /> Reject
+                    <XCircle size={16} /> Reject Ticket
                   </button>
                   <button
                     onClick={handleApprove}
                     disabled={isActionLoading}
                     className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all active:scale-95 shadow-lg shadow-emerald-500/20"
                   >
-                    <CheckCircle size={16} /> Approve
+                    <CheckCircle size={16} /> Approve Ticket
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {ticket.status === "Raised" && isApprover && ticket.attachments && ticket.attachments.length > 0 && (
+              <div className="bg-blue-50/50 dark:bg-blue-950/10 border-2 border-dashed border-blue-200 dark:border-blue-900 p-6 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-extrabold text-blue-800 dark:text-blue-400 text-base">Awaiting Moodboard Approval</h3>
+                  <p className="text-xs text-blue-600 dark:text-blue-500 mt-0.5">
+                    Review the uploaded moodboard attachments below.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={handleRejectMoodboard}
+                    disabled={isActionLoading}
+                    className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all active:scale-95 shadow-lg shadow-rose-500/20"
+                  >
+                    <XCircle size={16} /> Reject Moodboard
+                  </button>
+                  <button
+                    onClick={handleApproveMoodboard}
+                    disabled={isActionLoading}
+                    className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all active:scale-95 shadow-lg shadow-emerald-500/20"
+                  >
+                    <CheckCircle size={16} /> Approve Moodboard
                   </button>
                 </div>
               </div>
@@ -374,11 +428,11 @@ export default function NpdTicketDetailPage() {
             <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm transition-colors space-y-6">
               <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-3">
                 <h2 className="text-lg font-black dark:text-white uppercase tracking-wider text-xs text-gray-500">
-                  Attachments
+                  Moodboard
                 </h2>
 
                 {/* Upload Button - Owner Only */}
-                {isOwner && (
+                {isOwner && ticket.status === "Raised" && (
                   <label className="flex items-center gap-2 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800 hover:bg-blue-600 hover:text-white transition-all px-4 py-2 rounded-xl text-xs font-black uppercase cursor-pointer">
                     <Upload size={14} />
                     <span>Upload Image/Video</span>
@@ -399,7 +453,7 @@ export default function NpdTicketDetailPage() {
                   ticket.attachments.map((attachment: any) => {
                     const isVideo = !!attachment.video_url;
                     let fileUrl = attachment.video_url || attachment.image_url;
-                    
+
                     if (fileUrl && fileUrl.includes("sharepoint.com") && !fileUrl.includes("download=1")) {
                       fileUrl = fileUrl.includes("?") ? `${fileUrl}&download=1` : `${fileUrl}?download=1`;
                     }
@@ -496,6 +550,40 @@ export default function NpdTicketDetailPage() {
                       <span>• aarti@hairdramacompany.com</span>
                       <span>• priyanka@hairdramacompany.com</span>
                       <span>• admin@admin.com</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 border-t border-gray-100 dark:border-gray-800 pt-4">
+                  <span className="text-[10px] uppercase font-bold text-gray-400 block mb-2">Approval Stages</span>
+                  <div className="space-y-3">
+                    {/* Stage 1 */}
+                    <div className="flex items-start gap-2">
+                      <div className={`mt-0.5 w-4 h-4 rounded-full flex items-center justify-center border ${ticket.approved_by ? 'bg-emerald-50 border-emerald-200 text-emerald-600' : 'bg-gray-50 border-gray-200 text-gray-400'}`}>
+                        {ticket.approved_by ? <CheckCircle size={10} /> : <Clock size={10} />}
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-gray-800 dark:text-gray-200">1. Ticket Approval</p>
+                        {ticket.approved_by ? (
+                          <p className="text-[10px] text-gray-500">By {ticket.approved_by_email?.split('@')[0]} on {formatDateGlobal(ticket.approved_at)}</p>
+                        ) : (
+                          <p className="text-[10px] text-gray-400 italic">Pending</p>
+                        )}
+                      </div>
+                    </div>
+                    {/* Stage 2 */}
+                    <div className="flex items-start gap-2">
+                      <div className={`mt-0.5 w-4 h-4 rounded-full flex items-center justify-center border ${ticket.moodboard_approved_by_email ? 'bg-emerald-50 border-emerald-200 text-emerald-600' : 'bg-gray-50 border-gray-200 text-gray-400'}`}>
+                        {ticket.moodboard_approved_by_email ? <CheckCircle size={10} /> : <Clock size={10} />}
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-gray-800 dark:text-gray-200">2. Moodboard Approval</p>
+                        {ticket.moodboard_approved_by_email ? (
+                          <p className="text-[10px] text-gray-500">By {ticket.moodboard_approved_by_email?.split('@')[0]} on {formatDateGlobal(ticket.moodboard_approved_at)}</p>
+                        ) : (
+                          <p className="text-[10px] text-gray-400 italic">Pending</p>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
