@@ -106,11 +106,10 @@ export default function NpdTicketsPage() {
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`px-6 py-3 text-sm font-bold transition-all relative whitespace-nowrap ${
-                  activeTab === tab
+                className={`px-6 py-3 text-sm font-bold transition-all relative whitespace-nowrap ${activeTab === tab
                     ? "text-blue-600 dark:text-blue-400 border-b-2 border-blue-600 dark:border-blue-400"
                     : "text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                }`}
+                  }`}
               >
                 {tab}
               </button>
@@ -136,7 +135,7 @@ export default function NpdTicketsPage() {
                 <thead>
                   <tr className="bg-gray-50/80 dark:bg-gray-900/50 text-gray-500 dark:text-gray-400 text-[11px] uppercase font-black tracking-widest border-b border-gray-200 dark:border-gray-800">
                     <th className="px-6 py-4 w-20 text-center font-bold">ID</th>
-                    <th className="px-6 py-4 font-bold">Project Name</th>
+                    <th className="px-6 py-4 font-bold">Product Name</th>
                     <th className="px-6 py-4 font-bold">Owner</th>
                     <th className="px-6 py-4 font-bold">Timeline / Deadline</th>
                     <th className="px-6 py-4 font-bold">Approval Info</th>
