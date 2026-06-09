@@ -80,16 +80,16 @@ export default function AddNpdTicketPage() {
         </div>
 
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-xl shadow-sm transition-colors space-y-6">
-          {/* Project Name */}
+          {/* Product Name */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">
-              Project Name *
+              Product Name *
             </label>
             <input
               type="text"
               {...register("project_name")}
               className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-colors"
-              placeholder="Enter project name..."
+              placeholder="Enter product name..."
             />
             {errors.project_name && (
               <p className="text-red-500 text-xs mt-1">{errors.project_name.message}</p>

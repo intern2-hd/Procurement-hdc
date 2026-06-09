@@ -72,6 +72,30 @@ export class NpdTicketServices {
     });
   }
 
+  public static approveMoodboard(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/approve-moodboard/${ticketId}`,
+      errors: {
+        403: "Unauthorized to approve",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static rejectMoodboard(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/reject-moodboard/${ticketId}`,
+      errors: {
+        403: "Unauthorized to reject",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
   public static updateNpdTicket(
     ticketId: number,
     body: UpdateNpdTicketPayload
