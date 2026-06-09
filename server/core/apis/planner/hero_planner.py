@@ -1,6 +1,11 @@
-from flask import Blueprint, request
+from flask import Blueprint, request, g, has_request_context
 from core import db, cache
-from core.models.planner.hero_sku_targets import HeroSKUTarget, HERO_CHANNELS
+from core.models.planner.hero_sku_targets import (
+    HeroSKUTarget,
+    HeroMonthLock,
+    HeroSKUPlan,
+    HERO_CHANNELS,
+)
 from core.models.product.product import Product, TypeEnum
 from core.models.sales.sales_data import ProductMTDSales
 from core.libs.jwt import check_jwt
@@ -19,6 +24,41 @@ import pytz
 def _current_month():
     """Return the current month as 'YYYY-MM' in IST."""
     return datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m")
+
+
+def _is_month_locked(month: str) -> bool:
+    """Return True if the given month has been manually locked by an admin."""
+    return db.session.get(HeroMonthLock, month) is not None
+
+
+def _get_product_by_id(prod_id: int):
+    if has_request_context():
+        if not hasattr(g, "product_cache_by_id"):
+            g.product_cache_by_id = {}
+        if prod_id in g.product_cache_by_id:
+            return g.product_cache_by_id[prod_id]
+    prod = Product.query.get(prod_id)
+    if has_request_context() and prod:
+        g.product_cache_by_id[prod_id] = prod
+        if not hasattr(g, "product_cache_by_sku"):
+            g.product_cache_by_sku = {}
+        g.product_cache_by_sku[prod.sku] = prod
+    return prod
+
+
+def _get_product_by_sku(sku: str):
+    if has_request_context():
+        if not hasattr(g, "product_cache_by_sku"):
+            g.product_cache_by_sku = {}
+        if sku in g.product_cache_by_sku:
+            return g.product_cache_by_sku[sku]
+    prod = Product.query.filter_by(sku=sku).first()
+    if has_request_context() and prod:
+        g.product_cache_by_sku[sku] = prod
+        if not hasattr(g, "product_cache_by_id"):
+            g.product_cache_by_id = {}
+        g.product_cache_by_id[prod.id] = prod
+    return prod
 
 
 hero_planner_bp = Blueprint("hero_planner", __name__)
@@ -137,8 +177,44 @@ def get_hero_targets(user_id, user_role):
             qty = 0
         sku_map[r.sku][r.channel_name] = float(qty)
 
+    locked = _is_month_locked(month)
+    allocations = {}
+    if locked:
+        from core.models.planner.hero_sku_targets import HeroSKUAllocationLog
+        from core.models.user.user import User
+
+        logs = (
+            db.session.query(HeroSKUAllocationLog, User.name.label("user_name"))
+            .outerjoin(User, HeroSKUAllocationLog.allocated_by == User.id)
+            .filter(HeroSKUAllocationLog.month == month)
+            .order_by(HeroSKUAllocationLog.allocated_at.desc())
+            .all()
+        )
+
+        for log, user_name in logs:
+            sku = log.sku
+            ch = log.channel_name
+
+            if sku not in allocations:
+                allocations[sku] = {}
+            if ch not in allocations[sku]:
+                allocations[sku][ch] = {"total_allocated": 0, "logs": []}
+
+            allocations[sku][ch]["total_allocated"] += log.allocated_qty
+            allocations[sku][ch]["logs"].append(
+                {
+                    "qty": log.allocated_qty,
+                    "timestamp": (
+                        log.allocated_at.isoformat() if log.allocated_at else None
+                    ),
+                    "allocated_by": user_name or "System",
+                }
+            )
+
     if not sku_map:
-        return APIResponse.respond({"skus": []}, 200)
+        return APIResponse.respond(
+            {"skus": [], "locked": locked, "allocations": allocations}, 200
+        )
 
     # Fetch product details for these SKUs
     products = (
@@ -161,7 +237,9 @@ def get_hero_targets(user_id, user_role):
             }
         )
 
-    return APIResponse.respond({"skus": result}, 200)
+    return APIResponse.respond(
+        {"skus": result, "locked": locked, "allocations": allocations}, 200
+    )
 
 
 # ── POST /hero/targets ────────────────────────────────────────────────────────
@@ -196,6 +274,13 @@ def save_hero_targets(user_id, user_role):
                 "error": f"Month {month} is in the past and is read-only. No changes allowed."
             },
             400,
+        )
+
+    # Guard: manually locked months are read-only
+    if _is_month_locked(month):
+        return APIResponse.respond(
+            {"error": f"Month {month} is locked. Unlock it first to make changes."},
+            423,
         )
 
     # Fetch ASP for all SKUs in one query
@@ -266,6 +351,13 @@ def delete_hero_sku_targets(user_id, user_role, sku, month):
             400,
         )
 
+    # Guard: manually locked months are read-only
+    if _is_month_locked(month):
+        return APIResponse.respond(
+            {"error": f"Month {month} is locked. Unlock it first to make changes."},
+            423,
+        )
+
     try:
         # Collect which channels this SKU had targets for (before deleting)
         channels_to_zero = [
@@ -312,6 +404,95 @@ def delete_hero_sku_targets(user_id, user_role, sku, month):
 @role_required(ALLOWED_ROLES)
 def get_hero_channels(user_id, user_role):
     return APIResponse.respond({"channels": HERO_CHANNELS}, 200)
+
+
+# ── GET /hero/lock-status?month=YYYY-MM ───────────────────────────────────────
+
+
+@hero_planner_bp.route("/lock-status", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_hero_lock_status(user_id, user_role):
+    """Return whether a month is manually locked."""
+    month = request.args.get("month")
+    if not month:
+        return APIResponse.respond({"error": "month param required (YYYY-MM)"}, 400)
+    locked = _is_month_locked(month)
+    return APIResponse.respond({"month": month, "locked": locked}, 200)
+
+
+# ── POST /hero/lock-month ─────────────────────────────────────────────────────
+
+
+# Only role 7 or user_id 11 may lock/unlock months
+LOCK_ALLOWED_ROLES = [7]
+LOCK_ALLOWED_USER_IDS = [11]
+
+
+@hero_planner_bp.route("/lock-month", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def toggle_hero_lock_month(user_id, user_role):
+    """
+    Toggle the lock state of a month.
+    Body: { "month": "2026-06" }
+    Response: { "month": "2026-06", "locked": true|false }
+
+    Only accessible to admins (role 7 or user_id 11).
+    Cannot lock past months (they are already permanently read-only).
+    """
+    # Permission check: only role 7 or user_id 11
+    if user_role not in LOCK_ALLOWED_ROLES and user_id not in LOCK_ALLOWED_USER_IDS:
+        return APIResponse.respond(
+            {"error": "You do not have permission to lock/unlock months."},
+            403,
+        )
+
+    data = request.json or {}
+    month = data.get("month")
+    if not month:
+        return APIResponse.respond({"error": "month is required"}, 400)
+
+    # Cannot lock past months — they are already permanently read-only
+    if month < _current_month():
+        return APIResponse.respond(
+            {
+                "error": f"Month {month} is in the past and is already read-only. Locking is not needed."
+            },
+            400,
+        )
+
+    try:
+        existing = db.session.get(HeroMonthLock, month)
+        if existing:
+            # Unlock
+            # Check if planning is already locked for this month
+            from core.models.planner.hero_sku_targets import HeroSKUPlan
+
+            plans = db.session.query(HeroSKUPlan.months).all()
+            plan_exists = any(p.months and month in p.months for p in plans)
+            if plan_exists:
+                return APIResponse.respond(
+                    {
+                        "error": f"Cannot unlock {month} because procurement planning has already been locked for it."
+                    },
+                    400,
+                )
+
+            db.session.delete(existing)
+            db.session.commit()
+            cache.clear()
+            return APIResponse.respond({"month": month, "locked": False}, 200)
+        else:
+            # Lock
+            lock = HeroMonthLock(month=month, locked_by=user_id)
+            db.session.add(lock)
+            db.session.commit()
+            cache.clear()
+            return APIResponse.respond({"month": month, "locked": True}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
 
 
 # ── POST /hero/targets/bulk-upload ───────────────────────────────────────
@@ -500,3 +681,1504 @@ def bulk_upload_hero_targets(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
+
+
+# ── GET /hero/planning ────────────────────────────────────────────────────────
+
+from sqlalchemy import func, String, cast
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+from core.models.procurement.pr import PR
+from core.models.procurement.mr import MR
+from core.models.product.product import ProductProcurementType, ProcurementType
+
+
+@hero_planner_bp.route("/planning", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_hero_planning(user_id, user_role):
+    """
+    Return hero sku planning data for requested months.
+    Query param `months`: comma separated list of YYYY-MM
+    """
+    months_param = request.args.get("months")
+    if not months_param:
+        return APIResponse.respond({"error": "months param required"}, 400)
+
+    selected_months = [m.strip() for m in months_param.split(",") if m.strip()]
+    if not selected_months:
+        return APIResponse.respond({"error": "months param cannot be empty"}, 400)
+
+    # We need to know all past active months to calculate "already planned" quantities.
+    # We define "past active months" as any month in HeroSKUTarget that is strictly LESS than
+    # the earliest selected month.
+    earliest_selected = min(selected_months)
+
+    # 1. Fetch total targets for selected months
+    # sum(target_qty) grouped by sku
+    selected_targets_query = (
+        db.session.query(
+            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("total_target")
+        )
+        .filter(HeroSKUTarget.month.in_(selected_months))
+        .group_by(HeroSKUTarget.sku)
+        .all()
+    )
+
+    if not selected_targets_query:
+        return APIResponse.respond({"procured": [], "inhouse": [], "warnings": []}, 200)
+
+    # Resolve Bundles into their components
+    raw_targets = {r.sku: float(r.total_target or 0) for r in selected_targets_query}
+    resolved_targets = {}
+    # Pre-populate request cache with target products to avoid N+1 queries
+    target_skus = list(raw_targets.keys())
+    if target_skus:
+        prefetched_prods = Product.query.filter(Product.sku.in_(target_skus)).all()
+        if has_request_context():
+            if not hasattr(g, "product_cache_by_sku"):
+                g.product_cache_by_sku = {}
+            if not hasattr(g, "product_cache_by_id"):
+                g.product_cache_by_id = {}
+            for p in prefetched_prods:
+                g.product_cache_by_sku[p.sku] = p
+                g.product_cache_by_id[p.id] = p
+
+    for sku, target_qty in raw_targets.items():
+        if target_qty <= 0:
+            continue
+        prod = _get_product_by_sku(sku)
+        if not prod:
+            continue
+
+        if prod.is_bundle:
+            comps = _get_direct_components_optimized(prod.id, prod.sku)
+            for comp in comps:
+                c_prod = _get_product_by_id(comp["component_id"])
+                if c_prod:
+                    resolved_targets[c_prod.sku] = resolved_targets.get(
+                        c_prod.sku, 0.0
+                    ) + (target_qty * (comp["qty_per_unit"] or 1))
+        else:
+            resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
+
+    skus = list(resolved_targets.keys())
+    if not skus:
+        return APIResponse.respond({"procured": [], "inhouse": [], "warnings": []}, 200)
+
+    # 2. Fetch targets for ALL PRIOR months for these SKUs to deduct from stock/pipeline
+    prior_targets_query = (
+        db.session.query(
+            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("prior_target")
+        )
+        .filter(HeroSKUTarget.month < earliest_selected)
+        .filter(HeroSKUTarget.sku.in_(skus))
+        .group_by(HeroSKUTarget.sku)
+        .all()
+    )
+    prior_target_map = {r.sku: float(r.prior_target or 0) for r in prior_targets_query}
+
+    # 3. Fetch live stock for these SKUs
+    products = db.session.query(Product).filter(Product.sku.in_(skus)).all()
+    product_map = {p.sku: p for p in products}
+    product_id_to_sku = {p.id: p.sku for p in products}
+
+    # 4. Fetch open PO balances for these SKUs, collecting PO numbers
+    open_po_query = (
+        db.session.query(
+            OpenPurchaseOrder.item_name,
+            func.sum(OpenPurchaseOrder.balance_quantity).label("open_po_qty"),
+            func.array_agg(OpenPurchaseOrder.order_number).label("po_numbers"),
+        )
+        .filter(OpenPurchaseOrder.item_name.in_(skus))
+        .filter(OpenPurchaseOrder.is_open == True)
+        .group_by(OpenPurchaseOrder.item_name)
+        .all()
+    )
+    open_po_map = {}
+    for r in open_po_query:
+        open_po_map[r.item_name] = {
+            "qty": float(r.open_po_qty or 0),
+            "numbers": list(set([str(n) for n in (r.po_numbers or []) if n])),
+        }
+
+    # 5. Fetch unreleased PR quantities (mrid IS NULL OR MR.po_drive_id IS NULL) + collecting PR IDs
+    product_ids = list(product_id_to_sku.keys())
+    pr_pending_query = (
+        db.session.query(
+            SkuPRBifurcation.skuid,
+            func.sum(SkuPRBifurcation.qty).label("pr_pending_qty"),
+            func.array_agg(SkuPRBifurcation.prid).label("pr_ids"),
+        )
+        .outerjoin(MR, SkuPRBifurcation.mrid == MR.id)
+        .join(PR, SkuPRBifurcation.prid == PR.id)
+        .filter(SkuPRBifurcation.skuid.in_(product_ids))
+        .filter((SkuPRBifurcation.mrid == None) | (MR.po_drive_id == None))
+        .filter(PR.is_new == True)
+        .group_by(SkuPRBifurcation.skuid)
+        .all()
+    )
+    pr_pending_map = {}
+    for r in pr_pending_query:
+        sku = product_id_to_sku.get(r.skuid)
+        if sku:
+            pr_pending_map[sku] = {
+                "qty": float(r.pr_pending_qty or 0),
+                "ids": list(set([int(pid) for pid in (r.pr_ids or []) if pid])),
+            }
+
+    # 6. Fetch procurement types for these SKUs
+    proc_types = (
+        db.session.query(ProductProcurementType.product_id, ProcurementType.name)
+        .join(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
+        )
+        .filter(ProductProcurementType.product_id.in_(product_ids))
+        .all()
+    )
+    sku_proc_types = {}
+    for pt in proc_types:
+        sku = product_id_to_sku[pt.product_id]
+        if sku not in sku_proc_types:
+            sku_proc_types[sku] = []
+        sku_proc_types[sku].append(pt.name)
+
+    procured_list = []
+    inhouse_list = []
+
+    for sku, total_target in resolved_targets.items():
+        if total_target <= 0:
+            continue
+
+        p = product_map.get(sku)
+        if not p:
+            continue
+
+        live_stock = float(p.available_stock or 0)
+        po_data = open_po_map.get(sku, {"qty": 0.0, "numbers": []})
+        pr_data = pr_pending_map.get(sku, {"qty": 0.0, "ids": []})
+
+        open_po_qty = po_data["qty"]
+        pr_pending_qty = pr_data["qty"]
+
+        # Cumulative Pipeline Deduction
+        prior_target = prior_target_map.get(sku, 0.0)
+
+        # Total pipeline currently available for future use
+        total_pipeline = live_stock + open_po_qty + pr_pending_qty
+
+        # Deduct what was already "planned/targeted" in prior months
+        effective_pipeline = max(0.0, total_pipeline - prior_target)
+
+        # Net required for the selected months
+        net_required = max(0.0, total_target - effective_pipeline)
+
+        p_types = sku_proc_types.get(sku, [])
+        is_inhouse = any(t.lower() == "in-house" for t in p_types)
+
+        item = {
+            "product_id": p.id,
+            "sku": sku,
+            "name": p.name,
+            "image_url": p.image_url,
+            "total_target": total_target,
+            "available_stock": live_stock,
+            "open_po_qty": open_po_qty,
+            "pr_pending_qty": pr_pending_qty,
+            "prior_target_deduction": prior_target,
+            "net_required": net_required,
+            "procurement_types": p_types,
+        }
+
+        if is_inhouse:
+            item["is_inhouse"] = True
+            # To-do: check if has BOM actually
+            item["has_bom"] = (
+                True  # For now assuming true, but will add actual BOM check if needed
+            )
+            inhouse_list.append(item)
+        else:
+            item["is_inhouse"] = False
+            item["pr_ids"] = pr_data["ids"]
+            item["po_numbers"] = po_data["numbers"]
+            procured_list.append(item)
+
+    return APIResponse.respond(
+        {"procured": procured_list, "inhouse": inhouse_list, "warnings": []}, 200
+    )
+
+
+# ── Optimized BOM Tree Helpers ──────────────────────────────────────────────
+
+from core.models.product.BOMMaterial import BOMMaterial
+from core.models.product.bombing import ProductBOM, ProductBombing
+
+
+def _get_direct_components_optimized(parent_id, parent_sku):
+    """Fetch direct components for a single parent ID without loading all products."""
+    if has_request_context():
+        if not hasattr(g, "direct_comps_cache"):
+            g.direct_comps_cache = {}
+        cache_key = (parent_id, parent_sku)
+        if cache_key in g.direct_comps_cache:
+            return g.direct_comps_cache[cache_key]
+
+    components = []
+
+    # 1. BOMMaterial
+    bms = BOMMaterial.query.filter_by(parent_id=parent_id).all()
+    if bms:
+        for bm in bms:
+            components.append(
+                {
+                    "component_id": bm.component_id,
+                    "qty_per_unit": bm.qty_per_unit,
+                    "level": bm.level or 1,
+                }
+            )
+    # 2. ProductBOM
+    elif pboms := ProductBOM.query.filter_by(parent_id=parent_id).all():
+        for pbom in pboms:
+            components.append(
+                {
+                    "component_id": pbom.component_id,
+                    "qty_per_unit": pbom.qty_per_unit,
+                    "level": pbom.level or 1,
+                }
+            )
+    # 3. ProductBombing
+    elif pbs := ProductBombing.query.filter_by(product_id=parent_id).all():
+        for pb in pbs:
+            comp_prod = _get_product_by_sku(pb.sku)
+            if comp_prod:
+                components.append(
+                    {
+                        "component_id": comp_prod.id,
+                        "qty_per_unit": pb.quantity,
+                        "level": 1,
+                    }
+                )
+
+    if has_request_context():
+        g.direct_comps_cache[cache_key] = components
+    return components
+
+
+def _build_bom_tree_optimized(parent_id, net_required, level, path, results_list):
+    parent_prod = _get_product_by_id(parent_id)
+    if not parent_prod:
+        return
+
+    components = _get_direct_components_optimized(parent_id, parent_prod.sku)
+    for idx, comp in enumerate(components):
+        comp_id = comp["component_id"]
+        qty_per_unit = comp["qty_per_unit"] or 0
+        comp_level_str = f"L-{comp['level']}"
+        total_req = net_required * qty_per_unit
+
+        comp_prod = _get_product_by_id(comp_id)
+        if not comp_prod:
+            continue
+
+        current_path = f"{path}{idx:03d}-"
+
+        results_list.append(
+            {
+                "path": current_path,
+                "sku": comp_prod.sku,
+                "name": comp_prod.name,
+                "image_url": comp_prod.image_url,
+                "level": comp_level_str,
+                "uom": comp_prod.unit_of_measure,
+                "qty_per_unit": round(qty_per_unit, 4),
+                "total_required": round(total_req, 2),
+                "available_stock": comp_prod.available_stock or 0,
+                "net_required": max(
+                    0.0, round(total_req - (comp_prod.available_stock or 0), 2)
+                ),
+            }
+        )
+
+        # Recurse
+        _build_bom_tree_optimized(
+            comp_id, total_req, level + 1, current_path, results_list
+        )
+
+
+def _resolve_raw_materials_optimized(skus_with_net_required):
+    """
+    skus_with_net_required: dict mapping sku -> net_required
+    Returns aggregated raw materials.
+    """
+    raw_reqs = {}  # component_id -> total_required
+
+    def _traverse(prod_id, prod_sku, req_qty):
+        components = _get_direct_components_optimized(prod_id, prod_sku)
+        if not components:
+            # It's a leaf node (raw material)
+            raw_reqs[prod_id] = raw_reqs.get(prod_id, 0.0) + req_qty
+        else:
+            for comp in components:
+                c_qty = comp["qty_per_unit"] or 0
+                _traverse(comp["component_id"], "", req_qty * c_qty)
+
+    for sku, net_req in skus_with_net_required.items():
+        if net_req <= 0:
+            continue
+        prod = _get_product_by_sku(sku)
+        if prod:
+            _traverse(prod.id, prod.sku, net_req)
+
+    return raw_reqs
+
+
+# ── GET /hero/planning/bom-tree/<sku> ───────────────────────────────────────
+
+
+@hero_planner_bp.route("/planning/bom-tree/<string:sku>", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_hero_planning_bom_tree(user_id, user_role, sku):
+    parent_prod = _get_product_by_sku(sku)
+    if not parent_prod:
+        return APIResponse.respond([], 200)
+
+    net_required_input = request.args.get("net_required", type=float) or 0.0
+
+    results_list = []
+    _build_bom_tree_optimized(parent_prod.id, net_required_input, 1, "", results_list)
+
+    results_list.sort(key=lambda x: x["path"])
+    for item in results_list:
+        item.pop("path", None)
+
+    return APIResponse.respond(results_list, 200)
+
+
+# ── GET /hero/planning/raw-materials ───────────────────────────────────────
+
+import json
+from core.models.purchase_list.purchase_list import (
+    PurchaseList,
+    PurchaseListItem,
+    PurchaseListStatusEnum,
+)
+
+
+@hero_planner_bp.route("/planning/raw-materials", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_hero_planning_raw_materials(user_id, user_role):
+    """
+    Expects a JSON body or query param with SKUs and their net_required,
+    OR re-calculates everything based on `months` param.
+    Re-calculating is safer. Let's re-calculate.
+    """
+    months_param = request.args.get("months")
+    if not months_param:
+        return APIResponse.respond({"error": "months param required"}, 400)
+
+    selected_months = [m.strip() for m in months_param.split(",") if m.strip()]
+    if not selected_months:
+        return APIResponse.respond({"error": "months param cannot be empty"}, 400)
+
+    earliest_selected = min(selected_months)
+
+    selected_targets_query = (
+        db.session.query(
+            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("total_target")
+        )
+        .filter(HeroSKUTarget.month.in_(selected_months))
+        .group_by(HeroSKUTarget.sku)
+        .all()
+    )
+
+    # Explode Bundles into their components for calculating RM
+    raw_targets = {r.sku: float(r.total_target or 0) for r in selected_targets_query}
+    resolved_targets = {}
+
+    # Pre-populate request cache with target products to avoid N+1 queries
+    target_skus = list(raw_targets.keys())
+    if target_skus:
+        prefetched_prods = Product.query.filter(Product.sku.in_(target_skus)).all()
+        if has_request_context():
+            if not hasattr(g, "product_cache_by_sku"):
+                g.product_cache_by_sku = {}
+            if not hasattr(g, "product_cache_by_id"):
+                g.product_cache_by_id = {}
+            for p in prefetched_prods:
+                g.product_cache_by_sku[p.sku] = p
+                g.product_cache_by_id[p.id] = p
+
+    for sku, target_qty in raw_targets.items():
+        if target_qty <= 0:
+            continue
+        prod = _get_product_by_sku(sku)
+        if not prod:
+            continue
+
+        if prod.is_bundle:
+            comps = _get_direct_components_optimized(prod.id, prod.sku)
+            for comp in comps:
+                c_prod = _get_product_by_id(comp["component_id"])
+                if c_prod:
+                    resolved_targets[c_prod.sku] = resolved_targets.get(
+                        c_prod.sku, 0.0
+                    ) + (target_qty * (comp["qty_per_unit"] or 1))
+        else:
+            resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
+
+    skus = list(resolved_targets.keys())
+    if not skus:
+        return APIResponse.respond([], 200)
+
+    prior_targets_query = (
+        db.session.query(
+            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("prior_target")
+        )
+        .filter(HeroSKUTarget.month < earliest_selected)
+        .filter(HeroSKUTarget.sku.in_(skus))
+        .group_by(HeroSKUTarget.sku)
+        .all()
+    )
+    prior_target_map = {r.sku: float(r.prior_target or 0) for r in prior_targets_query}
+
+    products = db.session.query(Product).filter(Product.sku.in_(skus)).all()
+    product_map = {p.sku: p for p in products}
+    product_id_to_sku = {p.id: p.sku for p in products}
+
+    open_po_query = (
+        db.session.query(
+            OpenPurchaseOrder.item_name,
+            func.sum(OpenPurchaseOrder.balance_quantity).label("open_po_qty"),
+        )
+        .filter(OpenPurchaseOrder.item_name.in_(skus))
+        .filter(OpenPurchaseOrder.is_open == True)
+        .group_by(OpenPurchaseOrder.item_name)
+        .all()
+    )
+    open_po_map = {r.item_name: float(r.open_po_qty or 0) for r in open_po_query}
+
+    product_ids = list(product_id_to_sku.keys())
+    pr_pending_query = (
+        db.session.query(
+            SkuPRBifurcation.skuid,
+            func.sum(SkuPRBifurcation.qty).label("pr_pending_qty"),
+        )
+        .outerjoin(MR, SkuPRBifurcation.mrid == MR.id)
+        .join(PR, SkuPRBifurcation.prid == PR.id)
+        .filter(SkuPRBifurcation.skuid.in_(product_ids))
+        .filter((SkuPRBifurcation.mrid == None) | (MR.po_drive_id == None))
+        .filter(PR.is_new == True)
+        .group_by(SkuPRBifurcation.skuid)
+        .all()
+    )
+    pr_pending_map = {
+        product_id_to_sku[r.skuid]: float(r.pr_pending_qty or 0)
+        for r in pr_pending_query
+    }
+
+    proc_types = (
+        db.session.query(ProductProcurementType.product_id, ProcurementType.name)
+        .join(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
+        )
+        .filter(ProductProcurementType.product_id.in_(product_ids))
+        .all()
+    )
+    sku_proc_types = {}
+    for pt in proc_types:
+        sku = product_id_to_sku[pt.product_id]
+        if sku not in sku_proc_types:
+            sku_proc_types[sku] = []
+        sku_proc_types[sku].append(pt.name)
+
+    skus_with_net_required = {}
+    for sku, total_target in resolved_targets.items():
+        if total_target <= 0:
+            continue
+
+        p = product_map.get(sku)
+        if not p:
+            continue
+
+        p_types = sku_proc_types.get(sku, [])
+        is_inhouse = any(t.lower() == "in-house" for t in p_types)
+        if not is_inhouse:
+            continue
+
+        live_stock = float(p.available_stock or 0)
+        open_po_qty = open_po_map.get(sku, 0.0)
+        pr_pending_qty = pr_pending_map.get(sku, 0.0)
+        prior_target = prior_target_map.get(sku, 0.0)
+
+        effective_pipeline = max(
+            0.0, live_stock + open_po_qty + pr_pending_qty - prior_target
+        )
+        net_required = max(0.0, total_target - effective_pipeline)
+
+        if net_required > 0:
+            skus_with_net_required[sku] = net_required
+
+    raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
+
+    # Fetch Open Purchase Lists for these RM components
+    comp_ids = list(raw_reqs.keys())
+    open_pl_query = (
+        db.session.query(
+            PurchaseListItem.product_id,
+            func.array_agg(PurchaseList.id).label("list_ids"),
+            func.sum(PurchaseListItem.requested_qty).label("requested_qty"),
+            func.sum(PurchaseListItem.purchased_qty).label("purchased_qty"),
+        )
+        .join(PurchaseList, PurchaseListItem.purchase_list_id == PurchaseList.id)
+        .filter(PurchaseListItem.product_id.in_(comp_ids))
+        .filter(PurchaseList.status != PurchaseListStatusEnum.COMPLETED)
+        .group_by(PurchaseListItem.product_id)
+        .all()
+    )
+    pl_map = {}
+    for r in open_pl_query:
+        pl_map[r.product_id] = {
+            "list_ids": list(set([int(lid) for lid in (r.list_ids or []) if lid])),
+            "requested_qty": float(r.requested_qty or 0),
+            "purchased_qty": float(r.purchased_qty or 0),
+        }
+
+    results = []
+    for comp_id, total_req in raw_reqs.items():
+        comp_prod = _get_product_by_id(comp_id)
+        if comp_prod:
+            pl_data = pl_map.get(
+                comp_prod.id,
+                {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
+            )
+            results.append(
+                {
+                    "product_id": comp_prod.id,
+                    "sku": comp_prod.sku,
+                    "name": comp_prod.name,
+                    "image_url": comp_prod.image_url,
+                    "uom": comp_prod.unit_of_measure,
+                    "total_required": round(total_req, 2),
+                    "available_stock": comp_prod.available_stock or 0,
+                    "net_required": max(
+                        0.0, round(total_req - (comp_prod.available_stock or 0), 2)
+                    ),
+                    "open_purchase_list_ids": pl_data["list_ids"],
+                    "purchase_list_requested_qty": pl_data["requested_qty"],
+                    "purchase_list_purchased_qty": pl_data["purchased_qty"],
+                }
+            )
+
+    return APIResponse.respond(results, 200)
+
+
+# ── POST /hero/planning/lock ───────────────────────────────────────
+
+
+@hero_planner_bp.route("/planning/lock", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def lock_hero_planning(user_id, user_role):
+    """
+    Locks the plan for selected months and SKUs.
+    Body:
+    {
+        "months": ["2026-06", "2026-07"],
+        "plans": [
+            {
+                "sku": "SKU-1",
+                "calculated_net_required": 100,
+                "planned_qty": 120
+            }
+        ]
+    }
+    """
+    data = request.get_json()
+    months = data.get("months", [])
+    plans = data.get("plans", [])
+    plan_name = data.get("plan_name")
+
+    if not months or not plans:
+        return APIResponse.respond({"error": "months and plans are required"}, 400)
+
+    if not plan_name:
+        # Fallback if frontend didn't send a name
+        plan_name = (
+            "_".join(m.split("-")[1] for m in months) + "_" + months[0].split("-")[0]
+        )
+
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlan,
+        HeroSKUPlanItem,
+        HeroSKUPlanStatusEnum,
+        HeroSKUPlanItemStatusEnum,
+    )
+
+    # Create the Plan Container
+    new_plan = HeroSKUPlan(
+        name=plan_name,
+        months=months,
+        status=HeroSKUPlanStatusEnum.DRAFT,
+        created_by=user_id,
+    )
+    db.session.add(new_plan)
+    db.session.flush()  # To get new_plan.id
+
+    for p in plans:
+        sku = p.get("sku")
+        calc_req = float(p.get("calculated_net_required", 0))
+        planned = float(p.get("planned_qty", 0))
+
+        item = HeroSKUPlanItem(
+            plan_id=new_plan.id,
+            sku=sku,
+            net_required_qty=calc_req,
+            planned_qty=planned,
+            status=HeroSKUPlanItemStatusEnum.PLANNED,
+        )
+        db.session.add(item)
+
+    db.session.commit()
+    return APIResponse.respond(
+        {"message": "Plan locked successfully", "plan_id": new_plan.id}, 200
+    )
+
+
+# ── GET /hero/planning/locked ───────────────────────────────────────
+
+
+@hero_planner_bp.route("/planning/locked", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_locked_hero_planning(user_id, user_role):
+    """
+    Returns locked plans.
+    """
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlan,
+        HeroSKUPlanItem,
+        HeroSKUPlanDocument,
+    )
+
+    plans = HeroSKUPlan.query.order_by(HeroSKUPlan.created_at.desc()).all()
+
+    results = []
+    for p in plans:
+        items = HeroSKUPlanItem.query.filter_by(plan_id=p.id).all()
+        docs = HeroSKUPlanDocument.query.filter_by(plan_id=p.id).all()
+
+        results.append(
+            {
+                "id": p.id,
+                "name": p.name,
+                "months": p.months,
+                "status": p.status.value if p.status else "DRAFT",
+                "items": [
+                    {
+                        "sku": i.sku,
+                        "name": i.product.name if i.product else "",
+                        "image_url": i.product.image_url if i.product else "",
+                        "calculated_net_required": i.net_required_qty,
+                        "planned_qty": i.planned_qty,
+                        "status": i.status.value if i.status else "PENDING",
+                    }
+                    for i in items
+                ],
+                "documents": [
+                    {
+                        "type": d.document_type.value if d.document_type else "",
+                        "id": d.document_id,
+                    }
+                    for d in docs
+                ],
+            }
+        )
+
+    return APIResponse.respond(results, 200)
+
+
+# ── PATCH /hero/planning/update-status ───────────────────────────────────────
+
+
+# ── GET /hero/planning/locked-data ───────────────────────────────────────
+
+
+@hero_planner_bp.route("/planning/locked-data/<int:plan_id>", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_locked_planning_data(user_id, user_role, plan_id):
+    """
+    Returns the locked plans grouped by SKU with the same format as /planning
+    so the frontend can render it identically.
+    """
+    from core.models.planner.hero_sku_targets import HeroSKUPlan, HeroSKUPlanItem
+
+    plan = HeroSKUPlan.query.get(plan_id)
+    if not plan:
+        return APIResponse.respond({"error": "Plan not found"}, 404)
+
+    items = HeroSKUPlanItem.query.filter_by(plan_id=plan.id).all()
+    skus_locked = {
+        i.sku: float(i.planned_qty or 0)
+        for i in items
+        if i.planned_qty and float(i.planned_qty) > 0
+    }
+
+    if not skus_locked:
+        return APIResponse.respond({"procured": [], "inhouse": [], "warnings": []}, 200)
+
+    # Fetch products for these SKUs
+    products = Product.query.filter(Product.sku.in_(list(skus_locked.keys()))).all()
+    product_map = {p.sku: p for p in products}
+    product_ids = [p.id for p in products]
+
+    # Fetch procurement types
+    from core.models.product.product import ProductProcurementType, ProcurementType
+
+    proc_types = (
+        db.session.query(ProductProcurementType.product_id, ProcurementType.name)
+        .join(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
+        )
+        .filter(ProductProcurementType.product_id.in_(product_ids))
+        .all()
+    )
+    sku_proc_types = {}
+    for pt in proc_types:
+        sku = {v.id: k for k, v in product_map.items()}.get(pt.product_id)
+        if sku:
+            sku_proc_types.setdefault(sku, []).append(pt.name)
+
+    # Fetch live POs
+    open_po_query = (
+        db.session.query(
+            OpenPurchaseOrder.item_name,
+            func.sum(OpenPurchaseOrder.balance_quantity).label("open_po_qty"),
+            func.array_agg(OpenPurchaseOrder.order_number).label("po_numbers"),
+        )
+        .filter(OpenPurchaseOrder.item_name.in_(list(skus_locked.keys())))
+        .filter(OpenPurchaseOrder.is_open == True)
+        .group_by(OpenPurchaseOrder.item_name)
+        .all()
+    )
+    open_po_map = {}
+    for r in open_po_query:
+        open_po_map[r.item_name] = {
+            "qty": float(r.open_po_qty or 0),
+            "numbers": list(set([str(n) for n in (r.po_numbers or []) if n])),
+        }
+
+    # Fetch live PRs
+    pr_pending_query = (
+        db.session.query(
+            SkuPRBifurcation.skuid,
+            func.sum(SkuPRBifurcation.qty).label("pr_pending_qty"),
+            func.array_agg(SkuPRBifurcation.prid).label("pr_ids"),
+        )
+        .outerjoin(MR, SkuPRBifurcation.mrid == MR.id)
+        .join(PR, SkuPRBifurcation.prid == PR.id)
+        .filter(SkuPRBifurcation.skuid.in_(product_ids))
+        .filter((SkuPRBifurcation.mrid == None) | (MR.po_drive_id == None))
+        .filter(PR.is_new == True)
+        .group_by(SkuPRBifurcation.skuid)
+        .all()
+    )
+    pr_pending_map = {}
+    for r in pr_pending_query:
+        sku = {v.id: k for k, v in product_map.items()}.get(r.skuid)
+        if sku:
+            pr_pending_map[sku] = {
+                "qty": float(r.pr_pending_qty or 0),
+                "ids": list(set([int(pid) for pid in (r.pr_ids or []) if pid])),
+            }
+
+    procured_list = []
+    inhouse_list = []
+
+    for sku, planned_qty in skus_locked.items():
+        p = product_map.get(sku)
+        if not p:
+            continue
+
+        p_types = sku_proc_types.get(sku, [])
+        is_inhouse = any(t.lower() == "in-house" for t in p_types)
+        has_bom = True
+
+        po_data = open_po_map.get(sku, {"qty": 0.0, "numbers": []})
+        pr_data = pr_pending_map.get(sku, {"qty": 0.0, "ids": []})
+
+        item_data = {
+            "product_id": p.id,
+            "sku": sku,
+            "name": p.name,
+            "image_url": p.image_url,
+            "total_target": 0.0,
+            "available_stock": float(p.available_stock or 0),
+            "open_po_qty": po_data["qty"],
+            "po_numbers": po_data["numbers"],
+            "pr_pending_qty": pr_data["qty"],
+            "pr_ids": pr_data["ids"],
+            "prior_target_deduction": 0.0,
+            "net_required": planned_qty,  # OVERRIDE net_required with what was locked!
+            "procurement_types": p_types,
+            "is_inhouse": is_inhouse,
+            "has_bom": has_bom,
+        }
+
+        if is_inhouse:
+            inhouse_list.append(item_data)
+        else:
+            procured_list.append(item_data)
+
+    # Calculate Raw Materials from Locked In-house Plan
+    inhouse_planned = {}
+    for sku, planned_qty in skus_locked.items():
+        p = product_map.get(sku)
+        if p:
+            p_types = sku_proc_types.get(sku, [])
+            is_inhouse = any(t.lower() == "in-house" for t in p_types)
+            if is_inhouse and planned_qty > 0:
+                inhouse_planned[sku] = planned_qty
+
+    raw_reqs = _resolve_raw_materials_optimized(inhouse_planned)
+
+    comp_ids = list(raw_reqs.keys())
+    pl_map = {}
+    if comp_ids:
+        from core.models.purchase_list.purchase_list import (
+            PurchaseList,
+            PurchaseListItem,
+            PurchaseListStatusEnum,
+        )
+
+        open_pl_query = (
+            db.session.query(
+                PurchaseListItem.product_id,
+                func.array_agg(PurchaseList.id).label("list_ids"),
+                func.sum(PurchaseListItem.requested_qty).label("requested_qty"),
+                func.sum(PurchaseListItem.purchased_qty).label("purchased_qty"),
+            )
+            .join(PurchaseList, PurchaseListItem.purchase_list_id == PurchaseList.id)
+            .filter(PurchaseListItem.product_id.in_(comp_ids))
+            .filter(PurchaseList.status != PurchaseListStatusEnum.COMPLETED)
+            .group_by(PurchaseListItem.product_id)
+            .all()
+        )
+        for r in open_pl_query:
+            pl_map[r.product_id] = {
+                "list_ids": list(set([int(lid) for lid in (r.list_ids or []) if lid])),
+                "requested_qty": float(r.requested_qty or 0),
+                "purchased_qty": float(r.purchased_qty or 0),
+            }
+
+    raw_materials_list = []
+    for comp_id, total_req in raw_reqs.items():
+        comp_prod = _get_product_by_id(comp_id)
+        if comp_prod:
+            pl_data = pl_map.get(
+                comp_prod.id,
+                {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
+            )
+            raw_materials_list.append(
+                {
+                    "product_id": comp_prod.id,
+                    "sku": comp_prod.sku,
+                    "name": comp_prod.name,
+                    "image_url": comp_prod.image_url,
+                    "uom": comp_prod.unit_of_measure,
+                    "total_required": round(total_req, 2),
+                    "available_stock": comp_prod.available_stock or 0,
+                    "net_required": max(
+                        0.0, round(total_req - (comp_prod.available_stock or 0), 2)
+                    ),
+                    "open_purchase_list_ids": pl_data["list_ids"],
+                    "purchase_list_requested_qty": pl_data["requested_qty"],
+                    "purchase_list_purchased_qty": pl_data["purchased_qty"],
+                }
+            )
+
+    return APIResponse.respond(
+        {
+            "procured": procured_list,
+            "inhouse": inhouse_list,
+            "raw_materials": raw_materials_list,
+            "warnings": [],
+        },
+        200,
+    )
+
+
+@hero_planner_bp.route("/planning/update-status", methods=["PATCH"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def update_hero_plan_status(user_id, user_role):
+    """
+    Updates the status of a locked plan (e.g. after raising PR)
+    """
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlan,
+        HeroSKUPlanItem,
+        HeroSKUPlanStatusEnum,
+        HeroSKUPlanItemStatusEnum,
+    )
+
+    data = request.get_json()
+    plan_id = data.get("plan_id")
+    new_status = data.get("status")
+
+    if not plan_id or not new_status:
+        return APIResponse.respond({"error": "plan_id, status required"}, 400)
+
+    plan = HeroSKUPlan.query.get(plan_id)
+    if plan:
+        try:
+            plan.status = HeroSKUPlanStatusEnum[new_status]
+        except KeyError:
+            pass  # Invalid enum value, ignore or handle
+
+    db.session.commit()
+    return APIResponse.respond({"message": "Status updated"}, 200)
+
+
+@hero_planner_bp.route("/planning/link-document", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def link_hero_plan_document(user_id, user_role):
+    """
+    Links a PR, Ticket, or Purchase List to a Hero Plan.
+    Body:
+    {
+        "plan_id": 1,
+        "document_type": "PR",
+        "document_id": 123
+    }
+    """
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlanDocument,
+        HeroDocumentTypeEnum,
+        HeroSKUPlan,
+        HeroSKUPlanStatusEnum,
+    )
+
+    data = request.get_json()
+    plan_id = data.get("plan_id")
+    document_type = data.get("document_type")
+    document_id = data.get("document_id")
+
+    if not plan_id or not document_type or not document_id:
+        return APIResponse.respond(
+            {"error": "plan_id, document_type, document_id required"}, 400
+        )
+
+    new_doc = HeroSKUPlanDocument(
+        plan_id=plan_id,
+        document_type=HeroDocumentTypeEnum[document_type],
+        document_id=document_id,
+        created_by=user_id,
+    )
+    db.session.add(new_doc)
+
+    # Also update the plan status
+    plan = HeroSKUPlan.query.get(plan_id)
+    if plan:
+        if document_type == "PR":
+            plan.status = HeroSKUPlanStatusEnum.PR_RAISED
+        elif document_type == "TICKET":
+            plan.status = HeroSKUPlanStatusEnum.TICKET_RAISED
+        elif document_type == "PURCHASE_LIST":
+            plan.status = HeroSKUPlanStatusEnum.PURCHASE_LIST_RAISED
+
+    db.session.commit()
+    return APIResponse.respond({"message": "Document linked successfully"}, 200)
+
+
+@hero_planner_bp.route("/planning/unallocated", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_hero_unallocated(user_id, user_role):
+    """
+    Returns documents raised for Hero Plans and their unallocated balance.
+    """
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlanDocument,
+        HeroSKUAllocationLog,
+        HeroDocumentTypeEnum,
+        HeroSKUPlan,
+    )
+    from core.models.procurement.pr import PR
+
+    # from core.models.ticket.ticket import Ticket # Assuming tickets exist
+
+    docs = HeroSKUPlanDocument.query.order_by(
+        HeroSKUPlanDocument.created_at.desc()
+    ).all()
+    results = []
+
+    for doc in docs:
+        plan = HeroSKUPlan.query.get(doc.plan_id)
+        if not plan:
+            continue
+
+        allocated_logs = HeroSKUAllocationLog.query.filter_by(
+            plan_id=doc.plan_id,
+            document_type=doc.document_type,
+            document_id=doc.document_id,
+        ).all()
+
+        allocated_by_sku = {}
+        for log in allocated_logs:
+            allocated_by_sku[log.sku] = (
+                allocated_by_sku.get(log.sku, 0) + log.allocated_qty
+            )
+
+        doc_details = {
+            "plan_id": plan.id,
+            "plan_name": plan.name,
+            "document_type": doc.document_type.value,
+            "document_id": doc.document_id,
+            "items": [],
+        }
+
+        # Simplified: We just return the planned items and their allocation status.
+        # Ideally we fetch exact Inwarded Qty from GRN/QC, but for now we'll
+        # assume Inwarded Qty is tracked or mocked here until further specific GRN integration.
+        for item in plan.items:
+            alloc_qty = allocated_by_sku.get(item.sku, 0)
+            doc_details["items"].append(
+                {
+                    "sku": item.sku,
+                    "planned_qty": item.planned_qty,
+                    "inwarded_qty": item.planned_qty,  # MOCKED: Assume fully inwarded for allocation UI
+                    "allocated_qty": alloc_qty,
+                    "unallocated_qty": item.planned_qty - alloc_qty,
+                }
+            )
+
+        results.append(doc_details)
+
+    return APIResponse.respond(results, 200)
+
+
+@hero_planner_bp.route("/planning/allocate", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def allocate_hero_stock(user_id, user_role):
+    """
+    Allocates inwarded stock to specific channels/months.
+    """
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUAllocationLog,
+        HeroDocumentTypeEnum,
+    )
+
+    data = request.get_json()
+    allocations = data.get("allocations", [])
+
+    if not allocations:
+        return APIResponse.respond({"error": "No allocations provided"}, 400)
+
+    for alloc in allocations:
+        new_log = HeroSKUAllocationLog(
+            plan_id=alloc.get("plan_id"),
+            document_type=HeroDocumentTypeEnum[alloc.get("document_type")],
+            document_id=alloc.get("document_id"),
+            sku=alloc.get("sku"),
+            channel_name=alloc.get("channel_name"),
+            month=alloc.get("month"),
+            allocated_qty=alloc.get("allocated_qty"),
+            allocated_by=user_id,
+        )
+        db.session.add(new_log)
+
+    db.session.commit()
+    return APIResponse.respond({"message": "Stock allocated successfully"}, 200)
+
+
+# ── GET /hero/planning/available-months ───────────────────────────────────────
+
+
+@hero_planner_bp.route("/planning/available-months", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_available_planning_months(user_id, user_role):
+    """
+    Returns months for the Planning tab.
+    """
+    current_month = _current_month()
+    from core.models.planner.hero_sku_targets import HeroSKUPlan
+
+    # SOURCE OF TRUTH: only months where admin has finalized targets by locking them
+    target_locked_rows = db.session.query(HeroMonthLock.month).all()
+    target_locked_months = [m[0] for m in target_locked_rows if m[0] >= current_month]
+
+    # Months already committed to a plan in HeroSKUPlan
+    plans = db.session.query(HeroSKUPlan.months).all()
+    planned_set = set()
+    for p in plans:
+        if p.months:
+            for m in p.months:
+                if m >= current_month:
+                    planned_set.add(m)
+
+    available = sorted([m for m in target_locked_months if m not in planned_set])
+    planned = sorted([m for m in target_locked_months if m in planned_set])
+
+    return APIResponse.respond(
+        {
+            "available": available,
+            "planned": planned,
+        },
+        200,
+    )
+
+
+# ── GET /hero/allocations ──────────────────────────────────────────────────
+
+
+@hero_planner_bp.route("/allocations", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_hero_allocations(user_id, user_role):
+    """
+    Return allocation history for a specific month.
+    Query param `month`: YYYY-MM
+    Returns:
+    {
+        allocations: {
+            sku: {
+                channel_name: {
+                    total_allocated: int,
+                    logs: [ { qty, timestamp, allocated_by } ]
+                }
+            }
+        }
+    }
+    """
+    month = request.args.get("month")
+    if not month:
+        return APIResponse.respond({"error": "month param required (YYYY-MM)"}, 400)
+
+    from core.models.planner.hero_sku_targets import HeroSKUAllocationLog
+    from core.models.user.user import User
+
+    logs = (
+        db.session.query(HeroSKUAllocationLog, User.name.label("user_name"))
+        .outerjoin(User, HeroSKUAllocationLog.allocated_by == User.id)
+        .filter(HeroSKUAllocationLog.month == month)
+        .order_by(HeroSKUAllocationLog.allocated_at.desc())
+        .all()
+    )
+
+    allocation_map = {}
+    for log, user_name in logs:
+        sku = log.sku
+        ch = log.channel_name
+
+        if sku not in allocation_map:
+            allocation_map[sku] = {}
+        if ch not in allocation_map[sku]:
+            allocation_map[sku][ch] = {"total_allocated": 0, "logs": []}
+
+        allocation_map[sku][ch]["total_allocated"] += log.allocated_qty
+        allocation_map[sku][ch]["logs"].append(
+            {
+                "qty": log.allocated_qty,
+                "timestamp": log.allocated_at.isoformat() if log.allocated_at else None,
+                "allocated_by": user_name or "System",
+            }
+        )
+
+    return APIResponse.respond({"allocations": allocation_map}, 200)
+
+
+# ── POST /hero/planning/raise-pr ───────────────────────────────────────
+
+
+@hero_planner_bp.route("/planning/raise-pr", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def raise_hero_pr_directly(user_id, user_role):
+    """
+    Directly inserts a PR and its bifurcations for the selected Hero Plan items.
+    """
+    from datetime import timedelta
+
+    data = request.get_json()
+    plan_id = data.get("plan_id")
+    plan_name = data.get("plan_name", "")
+    items = data.get("items", [])
+
+    if not plan_id or not items:
+        return APIResponse.respond({"error": "plan_id and items are required"}, 400)
+
+    from core.models.procurement.pr import PR
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.mr_type import MRType
+    from core.models.procurement.mr_department import MRDepartment
+    from core.models.procurement.mr_reason import MRReason
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlanDocument,
+        HeroDocumentTypeEnum,
+        HeroSKUPlan,
+        HeroSKUPlanStatusEnum,
+    )
+    from core.models.product.product import Product
+    from core.libs import helpers
+
+    mr_type = MRType.query.filter(
+        func.lower(MRType.name).like("%finished%goods%")
+    ).first()
+    mr_dept = MRDepartment.query.filter(
+        func.lower(MRDepartment.name).like("%production%")
+    ).first()
+    mr_reason = MRReason.query.filter(
+        func.lower(MRReason.name).like("%inventory%")
+    ).first()
+
+    type_id = mr_type.id if mr_type else None
+    dept_id = mr_dept.id if mr_dept else None
+    reason_id = mr_reason.id if mr_reason else None
+
+    now = helpers.get_ist_now_datetime()
+
+    new_pr = PR(
+        owner=user_id,
+        is_new=True,
+        remarks="",
+        location="Ahmedabad",
+        type=type_id,
+        department=dept_id,
+        reason=reason_id,
+        is_priority=False,
+        created_by=user_id,
+        created_at=now,
+        updated_by=user_id,
+        updated_at=now,
+    )
+    db.session.add(new_pr)
+    db.session.flush()
+
+    for item in items:
+        sku = item.get("sku")
+        qty = item.get("qty")
+        if not sku or qty is None or float(qty) <= 0:
+            continue
+
+        prod = Product.query.filter_by(sku=sku).first()
+        if not prod:
+            continue
+
+        bif = SkuPRBifurcation(
+            prid=new_pr.id,
+            skuid=prod.id,
+            qty=float(qty),
+            delivery_date=now.date() + timedelta(days=30),
+            remarks=f"Raised from the Hero Sku Planner: {plan_name}",
+        )
+        db.session.add(bif)
+
+    new_doc = HeroSKUPlanDocument(
+        plan_id=plan_id,
+        document_type=HeroDocumentTypeEnum.PR,
+        document_id=new_pr.id,
+        created_by=user_id,
+    )
+    db.session.add(new_doc)
+
+    plan = HeroSKUPlan.query.get(plan_id)
+    if plan:
+        plan.status = HeroSKUPlanStatusEnum.PR_RAISED
+
+    db.session.commit()
+    return APIResponse.respond(
+        {"message": "PR Generated Successfully", "pr_id": new_pr.id}, 200
+    )
+
+
+# ── POST /hero/planning/raise-purchase-list ────────────────────────
+
+
+@hero_planner_bp.route("/planning/raise-purchase-list", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def raise_hero_purchase_list_directly(user_id, user_role):
+    data = request.get_json()
+    plan_id = data.get("plan_id")
+    plan_name = data.get("plan_name", "")
+    items = data.get("items", [])
+
+    if not plan_id or not items:
+        return APIResponse.respond({"error": "plan_id and items are required"}, 400)
+
+    from core.models.purchase_list.purchase_list import (
+        PurchaseList,
+        PurchaseListItem,
+        PurchaseListStatusEnum,
+    )
+    from core.models.procurement.mr_type import MRType
+    from core.models.procurement.mr_department import MRDepartment
+    from core.models.procurement.mr_reason import MRReason
+    from core.models.procurement.mr_location import MRLocation
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlanDocument,
+        HeroDocumentTypeEnum,
+        HeroSKUPlan,
+        HeroSKUPlanStatusEnum,
+    )
+    from core.models.product.product import Product
+    from core.libs import helpers
+    from datetime import timedelta
+
+    type_db = MRType.query.filter(
+        func.lower(MRType.name).like("%raw%material%")
+    ).first()
+    reason_db = MRReason.query.filter(
+        func.lower(MRReason.name).like("%inventory%")
+    ).first()
+    dept_db = MRDepartment.query.filter(
+        func.lower(MRDepartment.name).like("%production%")
+    ).first()
+    loc_db = MRLocation.query.filter(
+        func.lower(MRLocation.name).like("%ahmedabad%")
+    ).first()
+
+    now = helpers.get_ist_now_datetime()
+    deadline = now.date() + timedelta(days=30)
+
+    new_pl = PurchaseList(
+        type_id=type_db.id if type_db else None,
+        reason_id=reason_db.id if reason_db else None,
+        location_id=loc_db.id if loc_db else None,
+        department_id=dept_db.id if dept_db else None,
+        title=f"Hero Plan PL: {plan_name}",
+        deadline=deadline,
+        remarks=f"Raised from Hero Sku Planner for plan {plan_name}",
+        created_by_id=user_id,
+        status=PurchaseListStatusEnum.PENDING,
+    )
+    db.session.add(new_pl)
+    db.session.flush()
+
+    for item in items:
+        sku = item.get("sku")
+        qty = item.get("qty")
+        if not sku or qty is None or float(qty) <= 0:
+            continue
+
+        prod = Product.query.filter_by(sku=sku).first()
+        if not prod:
+            continue
+
+        list_item = PurchaseListItem(
+            purchase_list_id=new_pl.id, product_id=prod.id, requested_qty=float(qty)
+        )
+        db.session.add(list_item)
+
+    new_doc = HeroSKUPlanDocument(
+        plan_id=plan_id,
+        document_type=HeroDocumentTypeEnum.PURCHASE_LIST,
+        document_id=new_pl.id,
+        created_by=user_id,
+    )
+    db.session.add(new_doc)
+
+    plan = HeroSKUPlan.query.get(plan_id)
+    if plan:
+        plan.status = HeroSKUPlanStatusEnum.PURCHASE_LIST_RAISED
+
+    db.session.commit()
+    return APIResponse.respond(
+        {
+            "message": "Purchase List Generated Successfully",
+            "purchase_list_id": new_pl.id,
+        },
+        200,
+    )
+
+
+# ── POST /hero/planning/raise-ticket ───────────────────────────────
+
+
+@hero_planner_bp.route("/planning/raise-ticket", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def raise_hero_ticket_directly(user_id, user_role):
+    data = request.get_json()
+    plan_id = data.get("plan_id")
+    plan_name = data.get("plan_name", "")
+    items = data.get("items", [])
+
+    if not plan_id or not items:
+        return APIResponse.respond({"error": "plan_id and items are required"}, 400)
+
+    from core.models.Project.Ticket import Ticket
+    from core.models.Project.Ticket_sku import TicketSku
+    from core.models.user.user import User
+    from core.models.product.product import Product
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlanDocument,
+        HeroDocumentTypeEnum,
+        HeroSKUPlan,
+        HeroSKUPlanStatusEnum,
+    )
+    from core.libs import helpers
+    from datetime import timedelta
+
+    owner = User.query.filter_by(email="preksha@hairdramacompany.com").first()
+    owner_id = owner.id if owner else user_id  # Fallback
+
+    now = helpers.get_ist_now_datetime()
+    deadline_date = (now + timedelta(days=30)).strftime("%Y-%m-%d")
+
+    ticket = Ticket(
+        requester_id=user_id,
+        created_by=user_id,
+        updated_by=user_id,
+        project_name=plan_name,
+        owner_id=owner_id,
+        ticket_type="Inventory",
+        deadline_date=deadline_date,
+        remarks=f"Raised from Hero Sku Planner for plan {plan_name}",
+        assigned_department="Production",
+    )
+    db.session.add(ticket)
+    db.session.flush()
+
+    for item in items:
+        sku = item.get("sku")
+        qty = item.get("qty")
+        if not sku or qty is None or float(qty) <= 0:
+            continue
+
+        prod = Product.query.filter_by(sku=sku).first()
+        if not prod:
+            continue
+
+        t_sku = TicketSku(
+            ticket_id=ticket.project_id, sku_id=prod.id, qty=float(qty), uom="units"
+        )
+        db.session.add(t_sku)
+
+    new_doc = HeroSKUPlanDocument(
+        plan_id=plan_id,
+        document_type=HeroDocumentTypeEnum.TICKET,
+        document_id=ticket.project_id,
+        created_by=user_id,
+    )
+    db.session.add(new_doc)
+
+    plan = HeroSKUPlan.query.get(plan_id)
+    if plan:
+        plan.status = HeroSKUPlanStatusEnum.TICKET_RAISED
+
+    db.session.commit()
+
+    return APIResponse.respond(
+        {"message": "Ticket Generated Successfully", "ticket_id": ticket.project_id},
+        200,
+    )

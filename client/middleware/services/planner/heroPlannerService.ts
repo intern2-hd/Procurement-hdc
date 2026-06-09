@@ -38,6 +38,61 @@ export interface HeroTargetPayloadItem {
   target_qty: number;
 }
 
+export interface HeroAllocationLog {
+  qty: number;
+  timestamp: string | null;
+  allocated_by: string;
+}
+
+export interface HeroAllocationData {
+  total_allocated: number;
+  logs: HeroAllocationLog[];
+}
+
+export interface HeroPlanningItem {
+  product_id: number;
+  sku: string;
+  name: string;
+  image_url: string | null;
+  total_target: number;
+  available_stock: number;
+  open_po_qty: number;
+  pr_pending_qty: number;
+  prior_target_deduction: number;
+  net_required: number;
+  procurement_types: string[];
+  is_inhouse: boolean;
+  has_bom?: boolean;
+  pr_ids?: number[];
+  po_numbers?: string[];
+}
+
+export interface HeroPlanningRMItem {
+  product_id: number;
+  sku: string;
+  name: string;
+  image_url: string | null;
+  uom: string | null;
+  total_required: number;
+  available_stock: number;
+  net_required: number;
+  open_purchase_list_ids: number[];
+  purchase_list_requested_qty: number;
+  purchase_list_purchased_qty: number;
+}
+
+export interface HeroBOMNode {
+  sku: string;
+  name: string;
+  image_url: string | null;
+  level: string;
+  uom: string | null;
+  qty_per_unit: number;
+  total_required: number;
+  available_stock: number;
+  net_required: number;
+}
+
 export class HeroPlannerService {
   /** Combined Finished Goods + Bundles for the SKU picker */
   public static getCandidates(): CancelablePromise<{
@@ -52,6 +107,8 @@ export class HeroPlannerService {
   /** Load hero targets grid for a month (YYYY-MM) */
   public static getTargets(month: string): CancelablePromise<{
     skus: HeroSKURow[];
+    locked?: boolean;
+    allocations?: Record<string, Record<string, HeroAllocationData>>;
   }> {
     return __request(OpenAPI, {
       method: "GET",
@@ -99,6 +156,195 @@ export class HeroPlannerService {
         400: "Bad Request: Check file format or columns.",
         500: "Internal server error.",
       },
+    });
+  }
+
+  /** Check whether a month is manually locked */
+  public static getLockStatus(
+    month: string,
+  ): CancelablePromise<{ month: string; locked: boolean }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/lock-status",
+      query: { month },
+    });
+  }
+
+  /** Toggle (lock ↔ unlock) a month. Admin only (role 7 or user_id 11). */
+  public static toggleLockMonth(
+    month: string,
+  ): CancelablePromise<{ month: string; locked: boolean }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/lock-month",
+      body: { month },
+      errors: {
+        403: "Forbidden: You do not have permission to lock/unlock months.",
+        400: "Bad Request: Cannot lock a past month.",
+      },
+    });
+  }
+
+  /** Get allocation history for a specific month */
+  public static getAllocations(month: string): CancelablePromise<{
+    allocations: Record<string, Record<string, HeroAllocationData>>;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/allocations",
+      query: { month },
+    });
+  }
+
+  // ── Planning Phase APIs ───────────────────────────────────────
+
+  public static getAvailablePlanningMonths(): CancelablePromise<{
+    available: string[];
+    planned: string[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/planning/available-months",
+    });
+  }
+
+  public static getPlanningData(months: string): CancelablePromise<{
+    procured: HeroPlanningItem[];
+    inhouse: HeroPlanningItem[];
+    warnings: any[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/planning",
+      query: { months },
+    });
+  }
+
+  public static getLockedPlanningData(plan_id: number): CancelablePromise<{
+    procured: HeroPlanningItem[];
+    inhouse: HeroPlanningItem[];
+    warnings: any[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/hero/planning/locked-data/${plan_id}`,
+    });
+  }
+
+  public static getPlanningRawMaterials(
+    months: string,
+  ): CancelablePromise<HeroPlanningRMItem[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/planning/raw-materials",
+      query: { months },
+    });
+  }
+
+  public static getPlanningBomTree(
+    sku: string,
+    net_required: number,
+  ): CancelablePromise<HeroBOMNode[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/hero/planning/bom-tree/${encodeURIComponent(sku)}`,
+      query: { net_required },
+    });
+  }
+
+  public static lockPlanning(
+    months: string[],
+    plans: any[],
+    plan_name?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/lock",
+      body: { months, plans, plan_name },
+    });
+  }
+
+  public static getLockedPlans(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/planning/locked",
+    });
+  }
+
+  public static updatePlanStatus(
+    plan_id: number,
+    status: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/hero/planning/update-status",
+      body: { plan_id, status },
+    });
+  }
+
+  public static linkDocument(
+    plan_id: number,
+    document_type: string,
+    document_id: number,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/link-document",
+      body: { plan_id, document_type, document_id },
+    });
+  }
+
+  public static raiseHeroPR(
+    plan_id: number,
+    months: string[],
+    plan_name: string,
+    items: { sku: string; qty: number }[],
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/raise-pr",
+      body: { plan_id, months, plan_name, items },
+    });
+  }
+
+  public static raiseHeroPurchaseList(
+    plan_id: number,
+    months: string[],
+    plan_name: string,
+    items: { sku: string; qty: number }[],
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/raise-purchase-list",
+      body: { plan_id, months, plan_name, items },
+    });
+  }
+
+  public static raiseHeroTicket(
+    plan_id: number,
+    months: string[],
+    plan_name: string,
+    items: { sku: string; qty: number }[],
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/raise-ticket",
+      body: { plan_id, months, plan_name, items },
+    });
+  }
+
+  public static getUnallocated(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/planning/unallocated",
+    });
+  }
+
+  public static allocateStock(allocations: any[]): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/allocate",
+      body: { allocations },
     });
   }
 }
