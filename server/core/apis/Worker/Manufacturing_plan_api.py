@@ -925,12 +925,31 @@ def create_production_dispatch(user_id, user_role):
         date_str = datetime.now().strftime('%Y%m%d') if isinstance(current_time, str) else current_time.strftime('%Y%m%d')
         dispatch_no = f"DISP-{date_str}-{str(uuid.uuid4())[:4].upper()}"
         
+        # Check if any SKU being dispatched is linked to a "Repair-Maintenance" ticket
+        from core.models.Project.Ticket import Ticket
+        is_repair_maintenance = False
+        for item in items_to_process:
+            sku_id = item.get("sku_id")
+            if not sku_id:
+                continue
+            has_repair_link = db.session.query(ManufacturingTicketLink).join(
+                Ticket, ManufacturingTicketLink.ticket_id == Ticket.project_id
+            ).filter(
+                ManufacturingTicketLink.plan_id == plan_id,
+                ManufacturingTicketLink.sku_id == sku_id,
+                Ticket.ticket_type == 'Repair-Maintenance'
+            ).first()
+            if has_repair_link:
+                is_repair_maintenance = True
+                break
+
         # 2. Create the Daily Plan (Level 1)
         new_dispatch = ProductionDispatch(
             plan_id=plan_id,
             dispatch_no=dispatch_no,
             daily_plan_name=custom_plan_name, 
             status='Open',
+            batch_type="repair & maintance" if is_repair_maintenance else "normal",
             created_by=user_id
         )
         db.session.add(new_dispatch)
@@ -1055,6 +1074,7 @@ def list_production_dispatches(user_id, user_role):
                 "plan_id": d.plan_id,
                 "plan_name": d.plan.plan_name if d.plan else "N/A",
                 "status": d.status,
+                "batch_type": d.batch_type or "normal",
                 "sku_count": sku_count,
                 "preview_images": preview_images,
                 "manifest_skus": manifest_skus, # Used for SKU search
@@ -1446,7 +1466,7 @@ def delete_material_issue_line(user_id, user_role, line_id):
 @role_required([1, 2, 3, 4, 7])
 def get_mfg_plan_ledgers(user_id, user_role):
     try:
-        # Join logic to include DispatchManifest to check the current production status
+        from core.models.Project.Ticket import Ticket
         ledgers = (
             db.session.query(
                 ManufacturingTicketLink, 
@@ -1457,12 +1477,104 @@ def get_mfg_plan_ledgers(user_id, user_role):
             )
             .join(ManufacturingPlan, ManufacturingTicketLink.plan_id == ManufacturingPlan.id)
             .join(Product, ManufacturingTicketLink.sku_id == Product.id)
+            .join(Ticket, ManufacturingTicketLink.ticket_id == Ticket.project_id)
             .outerjoin(ProductionDispatch, ManufacturingTicketLink.daily_plan_id == ProductionDispatch.id)
             # Match the manifest using the daily plan (dispatch) and the SKU
             .outerjoin(DispatchManifest, db.and_(
                 DispatchManifest.dispatch_id == ProductionDispatch.id,
                 DispatchManifest.product_id == Product.id
             ))
+            .filter(db.or_(
+                ManufacturingTicketLink.is_material_issued == False,
+                ManufacturingTicketLink.is_production_complete == False,
+                ManufacturingTicketLink.is_qc_complete == False,
+                ManufacturingTicketLink.is_vinculum_updated == False
+            ))
+            .filter(Ticket.ticket_type != "Repair-Maintenance")
+            .order_by(ManufacturingTicketLink.created_at.desc())
+            .all()
+        )
+
+        result = []
+        for link, plan, product, dispatch, manifest in ledgers:
+            img = getattr(product, 'image_url', None) or getattr(product, 'main_image', None)
+            
+            # Determine overall SKU Status for the Ledger
+            overall_status = "Pending"
+            if manifest:
+                if manifest.status == 'completed':
+                    overall_status = "Return Completed"
+                elif manifest.status == 'issued_completed':
+                    overall_status = "Material Issued"
+                elif manifest.status == 'Issued_Started':
+                    overall_status = "Issue in Progress"
+
+            result.append({
+                "id": link.id,
+                "ticket_id": link.ticket_id,
+                "plan_id": link.plan_id,
+                "manifest_id": manifest.id if manifest else None,
+                "plan_name": plan.plan_name,
+                "daily_plan_id": link.daily_plan_id,
+                "daily_plan_name": dispatch.daily_plan_name if dispatch else "Not Assigned", 
+                "sku_code": product.sku,
+                "sku_name": product.name,
+                "product_image": img,
+                "qty": link.qty,
+                "adjusted_batch_qty": link.Adjusted_batch_qty,
+                "overall_status": overall_status, # Use this for a badge in UI
+                "is_material_issued": link.is_material_issued,
+                "is_production_complete": link.is_production_complete,
+                "is_extra_material_submitted": link.is_extra_material_submitted,
+                "bom_updated_procure": link.bom_updated_procure,
+                "bom_updated_tally": link.bom_updated_tally,
+                "tally_production_entry": link.tally_entry_complete,
+                "is_qc_complete": link.is_qc_complete,
+                "is_vinculum_updated": link.is_vinculum_updated,
+                "issued_qty": link.issued_qty,
+                "completed_qty": link.completed_qty,
+
+                # main Product part
+                "is_Bom_Apporved_Procure": product.is_bom_approved,
+                "is_Bom_Apporved_tally": product.is_bom_updated_tally,
+
+            })
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": "Internal Server Error", "details": str(e)}, 500)   
+
+
+@Manufacturing_Plan_Routes.route("/ledgers/completed", methods=["GET"],strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_mfg_plan_completed_ledgers(user_id, user_role):
+    try:
+        from core.models.Project.Ticket import Ticket
+        ledgers = (
+            db.session.query(
+                ManufacturingTicketLink, 
+                ManufacturingPlan, 
+                Product, 
+                ProductionDispatch,
+                DispatchManifest
+            )
+            .join(ManufacturingPlan, ManufacturingTicketLink.plan_id == ManufacturingPlan.id)
+            .join(Product, ManufacturingTicketLink.sku_id == Product.id)
+            .join(Ticket, ManufacturingTicketLink.ticket_id == Ticket.project_id)
+            .outerjoin(ProductionDispatch, ManufacturingTicketLink.daily_plan_id == ProductionDispatch.id)
+            # Match the manifest using the daily plan (dispatch) and the SKU
+            .outerjoin(DispatchManifest, db.and_(
+                DispatchManifest.dispatch_id == ProductionDispatch.id,
+                DispatchManifest.product_id == Product.id
+            ))
+            .filter(
+                ManufacturingTicketLink.is_material_issued == True,
+                ManufacturingTicketLink.is_production_complete == True,
+                ManufacturingTicketLink.is_qc_complete == True,
+                ManufacturingTicketLink.is_vinculum_updated == True
+            )
+            .filter(Ticket.ticket_type != "Repair-Maintenance")
             .order_by(ManufacturingTicketLink.created_at.desc())
             .all()
         )
@@ -2696,3 +2808,63 @@ def create_dispatch_with_qc(user_id, user_role):
             },
             500
         )
+
+
+@Manufacturing_Plan_Routes.route("/list-repair-tickets", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def list_repair_tickets(user_id, user_role):
+    try:
+        from core.models.Project.Ticket import Ticket
+        tickets = Ticket.query.filter(
+            Ticket.ticket_type == "Repair-Maintenance",
+            Ticket.status.in_(["Accepted", "Raised"])
+        ).order_by(Ticket.created_at.desc()).all()
+
+        result = []
+        for t in tickets:
+            result.append({
+                "ticket_id": t.project_id,
+                "ticket_name": t.project_name,
+                "status": t.status,
+                "created_at": t.created_at.isoformat() if t.created_at else None
+            })
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": "Internal Server Error", "details": str(e)}, 500)
+
+
+@Manufacturing_Plan_Routes.route("/get-repair-ticket-skus/<int:ticket_id>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_repair_ticket_skus(user_id, user_role, ticket_id):
+    try:
+        from core.models.Project.Ticket_sku import TicketSku
+        from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
+        from core.models.product.product import Product
+
+        # Find all SKU IDs already associated with a plan for this ticket
+        already_planned_skus = db.session.query(ManufacturingTicketLink.sku_id).filter_by(ticket_id=ticket_id).all()
+        planned_sku_ids = [item[0] for item in already_planned_skus]
+
+        # Query ticket SKUs that are not in the planned list
+        skus = db.session.query(TicketSku).join(Product, TicketSku.sku_id == Product.id).filter(
+            TicketSku.ticket_id == ticket_id,
+            ~TicketSku.sku_id.in_(planned_sku_ids)
+        ).all()
+
+        result = []
+        for ts in skus:
+            img = getattr(ts.sku, 'image_url', None) or getattr(ts.sku, 'main_image', None)
+            result.append({
+                "sku_id": ts.sku_id,
+                "sku_code": ts.sku.sku,
+                "sku_name": ts.sku.name,
+                "product_image": img,
+                "qty": ts.qty,
+                "min_batch": ts.sku.min_batch_qty or 1
+            })
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": "Internal Server Error", "details": str(e)}, 500)

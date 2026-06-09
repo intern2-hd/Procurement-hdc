@@ -37,6 +37,7 @@ const TICKET_TYPES = [
   { label: "Gate-Pass-Customer-Query", value: "Gate-Pass-Customer-Query" },
   { label: "Order-Customer-Query", value: "Order-Customer-Query" },
   { label: "NPD-Customer-Query", value: "NPD-Customer-Query" },
+  { label: "Repair-Maintenance", value: "Repair-Maintenance" },
 ];
 
 const DepartmentsTypes = [
@@ -56,6 +57,7 @@ const channelTypes = [
   { label: "Hamleys-Stores", value: "Hamleys-Stores" },
   { label: "Export-orders", value: "Export-orders" },
   { label: "Amazon-Exports", value: "Amazon-Exports" },
+  { label: "Exports-Exclusive", value: "Exports-Exclusive" },
   { label: "Promotional", value: "Promotional" },
   { label: "Offline-Order", value: "Offline-Order" },
   { label: "Other", value: "Other" },
@@ -137,9 +139,9 @@ const ticketFormSchema = z.object({
         owner_id: z.coerce.number().min(1, "Owner is required"),
         project_name: z.string().optional(),
 
-        deadline_date: z.string().optional(),
+        deadline_date: z.string().min(1,"deadline date is required"),
         remarks: z.string().optional(),
-        Assigned_department: z.string().optional(),
+        Assigned_department: z.string().min(1,"Assigned department is required"),
         channel: z.string().optional(),
         shipped_to_state_id: z.string().optional(),
         shipped_to_city: z.string().optional(),
@@ -161,6 +163,48 @@ const ticketFormSchema = z.object({
           quantity: z.coerce.number().min(1, "Quantity must be at least 1"),
           price: z.coerce.number().min(0, "Price must be >= 0"),
         })).optional(),
+
+        // Recipient (Ship To) fields
+        recipient_name: z.string().optional(),
+        recipient_company: z.string().optional(),
+        recipient_address: z.string().optional(),
+        recipient_pincode: z.string().optional(),
+        recipient_country: z.string().optional(),
+        recipient_state_id: z.string().optional(),
+        recipient_state_name: z.string().optional(),
+        recipient_city: z.string().optional(),
+        recipient_email: z.string().optional(),
+        recipient_phone: z.string().optional(),
+
+        // Bill To fields
+        bill_name: z.string().optional(),
+        bill_company: z.string().optional(),
+        bill_address: z.string().optional(),
+        bill_pincode: z.string().optional(),
+        bill_country: z.string().optional(),
+        bill_state_id: z.string().optional(),
+        bill_state_name: z.string().optional(),
+        bill_city: z.string().optional(),
+        bill_email: z.string().optional(),
+        bill_phone: z.string().optional(),
+      })
+      .superRefine((data, ctx) => {
+        if (["Export-orders", "Exports-Exclusive"].includes(data.channel || "")) {
+          if (!data.customer_pincode || data.customer_pincode.trim().length === 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Pincode is required for export channels",
+              path: ["customer_pincode"],
+            });
+          }
+          if (!data.customer_phone || data.customer_phone.trim().length === 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Phone number is required for export channels",
+              path: ["customer_phone"],
+            });
+          }
+        }
       }),
     )
     .min(1, "At least one ticket is required"),
@@ -198,6 +242,28 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
           shipped_to_country: "",
           shipped_to_state_name: "",
           export_items: [],
+
+          recipient_name: "",
+          recipient_company: "",
+          recipient_address: "",
+          recipient_pincode: "",
+          recipient_country: "",
+          recipient_state_id: "",
+          recipient_state_name: "",
+          recipient_city: "",
+          recipient_email: "",
+          recipient_phone: "",
+
+          bill_name: "",
+          bill_company: "",
+          bill_address: "",
+          bill_pincode: "",
+          bill_country: "",
+          bill_state_id: "",
+          bill_state_name: "",
+          bill_city: "",
+          bill_email: "",
+          bill_phone: "",
         },
       ],
     },
@@ -373,6 +439,39 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
         newT.shipped_to_state_id = "";
       }
 
+      // 4. Map recipient and bill countries
+      if (newT.recipient_country) {
+        const rCountryObj = Country.getCountryByCode(newT.recipient_country);
+        if (rCountryObj) newT.recipient_country = rCountryObj.name;
+      }
+      if (newT.bill_country) {
+        const bCountryObj = Country.getCountryByCode(newT.bill_country);
+        if (bCountryObj) newT.bill_country = bCountryObj.name;
+      }
+
+      // 5. Map recipient and bill states
+      if (newT.recipient_country === "India" || newT.recipient_country === "IN" || (newT.recipient_country === "" && (!newT.recipient_country || newT.recipient_country === "IN"))) {
+        if (newT.recipient_state_id) {
+          const foundId = Object.keys(STATE_ID_TO_ISO).find(
+            key => STATE_ID_TO_ISO[key] === newT.recipient_state_id
+          );
+          if (foundId) newT.recipient_state_id = foundId;
+        }
+      } else {
+        newT.recipient_state_id = "";
+      }
+
+      if (newT.bill_country === "India" || newT.bill_country === "IN" || (newT.bill_country === "" && (!newT.bill_country || newT.bill_country === "IN"))) {
+        if (newT.bill_state_id) {
+          const foundId = Object.keys(STATE_ID_TO_ISO).find(
+            key => STATE_ID_TO_ISO[key] === newT.bill_state_id
+          );
+          if (foundId) newT.bill_state_id = foundId;
+        }
+      } else {
+        newT.bill_state_id = "";
+      }
+
       return newT;
     });
 
@@ -488,6 +587,18 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
           const activeCountry = currentCountry || "IN";
           const rowStateOptions = State.getStatesOfCountry(activeCountry).map(s => ({ label: s.name, value: s.isoCode }));
           const rowCityOptions = currentStateIso ? City.getCitiesOfState(activeCountry, currentStateIso).map(c => ({ label: c.name, value: c.name })) : [];
+
+          // Recipient Country, State, City options
+          const currentRecipientCountry = form.watch(`tickets.${index}.recipient_country`) || "IN";
+          const currentRecipientStateIso = form.watch(`tickets.${index}.recipient_state_id`);
+          const recipientStateOptions = State.getStatesOfCountry(currentRecipientCountry).map(s => ({ label: s.name, value: s.isoCode }));
+          const recipientCityOptions = currentRecipientStateIso ? City.getCitiesOfState(currentRecipientCountry, currentRecipientStateIso).map(c => ({ label: c.name, value: c.name })) : [];
+
+          // Bill To Country, State, City options
+          const currentBillCountry = form.watch(`tickets.${index}.bill_country`) || "IN";
+          const currentBillStateIso = form.watch(`tickets.${index}.bill_state_id`);
+          const billStateOptions = State.getStatesOfCountry(currentBillCountry).map(s => ({ label: s.name, value: s.isoCode }));
+          const billCityOptions = currentBillStateIso ? City.getCitiesOfState(currentBillCountry, currentBillStateIso).map(c => ({ label: c.name, value: c.name })) : [];
 
           return (
             <div key={field.id}>
@@ -859,6 +970,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Phone"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_phone && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_phone?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -870,6 +986,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Pincode"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_pincode && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_pincode?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div className="md:col-span-4">
@@ -954,8 +1075,311 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                       </div>
                     )}
 
+                    {/* Exports-Exclusive Specific Fields */}
+                    {currentChannelType === "Exports-Exclusive" && (
+                      <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6 animate-in fade-in slide-in-from-top-1">
+                        
+                        {/* --- PART 1: RECIPIENT DETAILS --- */}
+                        <div className="space-y-4">
+                          <div className="flex items-center gap-2 pb-2 border-b border-blue-100 dark:border-blue-800">
+                            <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
+                              <Info className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                            </div>
+                            <h3 className="font-bold text-blue-900 dark:text-blue-100 uppercase tracking-tight">
+                              Recipient Details
+                            </h3>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Recipient Name
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.recipient_name`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Name"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Company Name
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.recipient_company`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Company Name"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Email Address
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.recipient_email`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Email"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Phone No
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.recipient_phone`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Phone"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Pincode
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.recipient_pincode`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Pincode"
+                              />
+                            </div>
+
+                            <div className="md:col-span-4">
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Delivery Address
+                              </label>
+                              <textarea
+                                {...form.register(`tickets.${index}.recipient_address`)}
+                                rows={2}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Full Address"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Country
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.recipient_country`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={rowCountryOptions}
+                                    value={field.value || ""}
+                                    onChange={(val) => {
+                                      field.onChange(val);
+                                      form.setValue(`tickets.${index}.recipient_state_id`, "");
+                                      form.setValue(`tickets.${index}.recipient_state_name`, "");
+                                      form.setValue(`tickets.${index}.recipient_city`, "");
+                                    }}
+                                    placeholder="Select Country"
+                                    className="w-full"
+                                  />
+                                )}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                State
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.recipient_state_id`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={recipientStateOptions}
+                                    value={field.value || ""}
+                                    onChange={(val) => {
+                                      field.onChange(val);
+                                      const sName = recipientStateOptions.find(s => s.value === val)?.label || "";
+                                      form.setValue(`tickets.${index}.recipient_state_name`, sName);
+                                      form.setValue(`tickets.${index}.recipient_city`, "");
+                                    }}
+                                    placeholder="Select State"
+                                    className="w-full"
+                                  />
+                                )}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                City
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.recipient_city`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={recipientCityOptions}
+                                    value={field.value || ""}
+                                    onChange={field.onChange}
+                                    placeholder="Select City"
+                                    className="w-full"
+                                  />
+                                )}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* --- PART 2: BILL TO PARTY DETAILS --- */}
+                        <div className="space-y-4 pt-4 border-t border-blue-100 dark:border-blue-800">
+                          <div className="flex items-center gap-2 pb-2">
+                            <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
+                              <Info className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                            </div>
+                            <h3 className="font-bold text-blue-900 dark:text-blue-100 uppercase tracking-tight">
+                              Bill To Party Details
+                            </h3>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Billing Name
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.bill_name`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Name"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Company Name
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.bill_company`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Company Name"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Email Address
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.bill_email`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Email"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Phone No
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.bill_phone`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Phone"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Pincode
+                              </label>
+                              <input
+                                {...form.register(`tickets.${index}.bill_pincode`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Pincode"
+                              />
+                            </div>
+
+                            <div className="md:col-span-4">
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Billing Address
+                              </label>
+                              <textarea
+                                {...form.register(`tickets.${index}.bill_address`)}
+                                rows={2}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Full Address"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Country
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.bill_country`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={rowCountryOptions}
+                                    value={field.value || ""}
+                                    onChange={(val) => {
+                                      field.onChange(val);
+                                      form.setValue(`tickets.${index}.bill_state_id`, "");
+                                      form.setValue(`tickets.${index}.bill_state_name`, "");
+                                      form.setValue(`tickets.${index}.bill_city`, "");
+                                    }}
+                                    placeholder="Select Country"
+                                    className="w-full"
+                                  />
+                                )}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                State
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.bill_state_id`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={billStateOptions}
+                                    value={field.value || ""}
+                                    onChange={(val) => {
+                                      field.onChange(val);
+                                      const sName = billStateOptions.find(s => s.value === val)?.label || "";
+                                      form.setValue(`tickets.${index}.bill_state_name`, sName);
+                                      form.setValue(`tickets.${index}.bill_city`, "");
+                                    }}
+                                    placeholder="Select State"
+                                    className="w-full"
+                                  />
+                                )}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                City
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.bill_city`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={billCityOptions}
+                                    value={field.value || ""}
+                                    onChange={field.onChange}
+                                    placeholder="Select City"
+                                    className="w-full"
+                                  />
+                                )}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                      </div>
+                    )}
+
                     {/* PMN Specific Fields */}
-                    {["PMN", "PMN-Customer-Query"].includes(currentTicketType) && !["Export-orders", "Amazon-Exports"].includes(currentChannelType || "") && (
+                    {["PMN", "PMN-Customer-Query"].includes(currentTicketType) && !["Export-orders", "Amazon-Exports", "Exports-Exclusive"].includes(currentChannelType || "") && (
                       <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6">
                         <div className="flex items-center gap-2 pb-2 border-b border-blue-100 dark:border-blue-800">
                           <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
@@ -988,6 +1412,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Phone"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_phone && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_phone?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -999,6 +1428,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Pincode"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_pincode && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_pincode?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -1362,7 +1796,7 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                   </div>
 
                   {/* ✅ NEW: Currency Dropdown (Visible only for Export-orders) */}
-                  {currentChannelType === "Export-orders" && (
+                  {["Export-orders", "Amazon-Exports", "Exports-Exclusive"].includes(currentChannelType || "") && (
                     <>
                       <div className="animate-in fade-in slide-in-from-top-1 mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>

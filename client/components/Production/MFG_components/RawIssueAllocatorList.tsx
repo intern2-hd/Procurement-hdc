@@ -35,34 +35,46 @@ export default function RmAllocatorPage() {
 
   // 🔍 GLOBAL FILTER LOGIC (Tabs + SKU/Name/ID)
   const filteredDispatches = useMemo(() => {
-  return dispatches.filter((d: any) => {
-    // 1. Tab Filtering (Active vs Completed)
-    const isCompleted = d.status?.toLowerCase() === "closed" || d.status?.toLowerCase() === "completed";
-    const matchesTab = activeTab === "completed" ? isCompleted : !isCompleted;
-    if (!matchesTab) return false;
+    return dispatches.filter((d: any) => {
+      // 1. Tab Filtering (Active vs Completed vs Rework vs Repair)
+      const bType = d.batch_type?.toLowerCase() || "normal";
+      const isCompleted = d.status?.toLowerCase() === "closed" || d.status?.toLowerCase() === "completed";
+      
+      let matchesTab = false;
+      if (activeTab === "active") {
+        matchesTab = !isCompleted && bType === "normal";
+      } else if (activeTab === "completed") {
+        matchesTab = isCompleted && bType === "normal";
+      } else if (activeTab === "rework") {
+        matchesTab = bType === "rework";
+      } else if (activeTab === "repair") {
+        matchesTab = bType === "repair & maintance";
+      }
 
-    // 2. Global Search Logic
-    const query = searchQuery.toLowerCase();
-    if (!query) return true;
+      if (!matchesTab) return false;
 
-    // Search in Manifest Header
-    const matchesHeader = 
-      d.dispatch_no?.toLowerCase().includes(query) || 
-      d.plan_name?.toLowerCase().includes(query) ||
-      d.id?.toString().includes(query);
+      // 2. Global Search Logic
+      const query = searchQuery.toLowerCase();
+      if (!query) return true;
 
-    // ✅ Search in the SKU list we just added to the Backend
-    const matchesSku = d.manifest_skus?.some((sku: string) => 
-      sku.toLowerCase().includes(query)
-    );
-    
-    const matchesSkuName = d.manifest_sku_names?.some((name: string) => 
-  name?.toLowerCase().includes(query) // Added '?' after name
-);
+      // Search in Manifest Header
+      const matchesHeader = 
+        d.dispatch_no?.toLowerCase().includes(query) || 
+        d.plan_name?.toLowerCase().includes(query) ||
+        d.id?.toString().includes(query);
 
-    return matchesHeader || matchesSku || matchesSkuName;
-  });
-}, [dispatches, searchQuery, activeTab]);
+      // ✅ Search in the SKU list we just added to the Backend
+      const matchesSku = d.manifest_skus?.some((sku: string) => 
+        sku.toLowerCase().includes(query)
+      );
+      
+      const matchesSkuName = d.manifest_sku_names?.some((name: string) => 
+        name?.toLowerCase().includes(query)
+      );
+
+      return matchesHeader || matchesSku || matchesSkuName;
+    });
+  }, [dispatches, searchQuery, activeTab]);
 
   if (isLoading) return (
     <div className="h-screen flex flex-col items-center justify-center space-y-4 bg-slate-50">
@@ -121,11 +133,17 @@ export default function RmAllocatorPage() {
           {/* 📑 TAB SEPARATION */}
           <Tabs defaultValue="active" onValueChange={setActiveTab} className="bg-slate-200/50 p-1.5 rounded-2xl">
             <TabsList className="bg-transparent gap-1">
-              <TabsTrigger value="active"  className="rounded-xl font-black uppercase text-[10px] px-8 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
+              <TabsTrigger value="active" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
                 Active
               </TabsTrigger>
-              <TabsTrigger value="completed" className="rounded-xl font-black uppercase text-[10px] px-8 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
+              <TabsTrigger value="completed" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
                 Completed
+              </TabsTrigger>
+              <TabsTrigger value="rework" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
+                QC Rework
+              </TabsTrigger>
+              <TabsTrigger value="repair" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
+                Repair & Maint.
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -171,10 +189,17 @@ export default function RmAllocatorPage() {
                     group-hover:bg-indigo-600 group-hover:text-white group-hover:rotate-12 shadow-sm`}>
                     <FolderKanban size={32} />
                   </div>
-                  <Badge className={`uppercase text-[9px] font-black px-4 py-1.5 rounded-full border-none shadow-sm
-                    ${dispatch.status === 'draft' ? 'bg-amber-500 text-white' : 'bg-blue-600 text-white'}`}>
-                    {dispatch.status}
-                  </Badge>
+                  <div className="flex flex-col items-end gap-1.5">
+                    <Badge className={`uppercase text-[9px] font-black px-4 py-1.5 rounded-full border-none shadow-sm
+                      ${dispatch.status === 'draft' ? 'bg-amber-500 text-white' : 'bg-blue-600 text-white'}`}>
+                      {dispatch.status}
+                    </Badge>
+                    {dispatch.batch_type && dispatch.batch_type !== 'normal' && (
+                      <Badge className="bg-rose-500 text-white uppercase text-[8px] font-black px-3 py-1 rounded-full border-none shadow-xs">
+                        {dispatch.batch_type === 'rework' ? 'QC Rework' : 'Repair & Maint.'}
+                      </Badge>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-3">

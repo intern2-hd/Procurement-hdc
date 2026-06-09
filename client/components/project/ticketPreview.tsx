@@ -151,6 +151,10 @@ export default function TicketPreview({
   }
 }, [skuViewDialogOpen]);
 
+  useEffect(() => {
+    setStatusTickets(tickets);
+  }, [tickets]);
+
 
 
 const buildItemsPayload = () => {
@@ -227,6 +231,7 @@ const handleSkuSync = async () => {
     | "All"
     | "marketing"
     | "customer-query"
+    | "repair-maintenance"
   >("bulk");
 
   const openStatuses = ["Accepted", "Raised"];
@@ -767,6 +772,15 @@ const handleSkuSync = async () => {
       );
     }
 
+    // ✅ REPAIR & MAINTENANCE TAB
+    else if (activeFilter === "repair-maintenance") {
+      workingTickets = workingTickets.filter(
+        (ticket) =>
+          openStatuses.includes(getStatus(ticket)) &&
+          ticket.ticket_type === "Repair-Maintenance",
+      );
+    }
+
     // ✅ CLOSED TAB
     else if (activeFilter === "closed") {
       workingTickets = workingTickets.filter((ticket) =>
@@ -861,7 +875,7 @@ const handleSkuSync = async () => {
       }));
 
       // ✅ If this is an Export-orders ticket, open price dialog directly
-      if (["Export-orders", "Amazon-Exports"].includes(ticket.channel || "")) {
+      if (["Export-orders", "Amazon-Exports", "Exports-Exclusive"].includes(ticket.channel || "")) {
         setExportPriceSkus(initialSkuData);
         setExportPriceTicketId(ticket.project_id);
         setExportPriceCurrency(ticket.currency || "$");
@@ -1125,6 +1139,7 @@ const handleSkuSync = async () => {
             "Packaging",
             "Marketing",
             "Customer-Query",
+            "Repair-Maintenance",
             "Closed",
           ] as const
         ).map((filter) => (
@@ -1139,7 +1154,8 @@ const handleSkuSync = async () => {
                   | "packaging"
                   | "closed"
                   | "customer-query"
-                  | "marketing",
+                  | "marketing"
+                  | "repair-maintenance",
               )
             }
             className={`

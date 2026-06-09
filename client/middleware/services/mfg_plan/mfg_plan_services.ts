@@ -304,15 +304,25 @@ public static scanAndIssueMaterial(barcode: string, manifestId: number): Cancela
     });
 }
 
-public static getMfgPlanLedger(): CancelablePromise<any> {
-    return __request(OpenAPI, {
-        method: "GET",
-        url: "/worker/manufacturing-plan/ledgers", // 👈 Make sure to create this backend route
-        errors: {
-            500: "Internal Server Error",
-        },
-    });
-}
+    public static getMfgPlanLedger(): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/ledgers", // 👈 Make sure to create this backend route
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static getMfgPlanCompletedLedger(): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/ledgers/completed",
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
 
 public static updateManifestStatus(manifestId: number, status: string): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -456,6 +466,27 @@ public static deleteMaterialIssueLine(lineId: number): CancelablePromise<any> {
         errors: {
             400: "Invalid request",
             404: "Record not found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static listRepairTickets(): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/manufacturing-plan/list-repair-tickets",
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static getRepairTicketSkus(ticketId: number): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/worker/manufacturing-plan/get-repair-ticket-skus/${ticketId}`,
+        errors: {
+            404: "Ticket not found",
             500: "Internal Server Error",
         },
     });
