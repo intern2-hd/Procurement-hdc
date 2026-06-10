@@ -5,6 +5,7 @@ from datetime import datetime
 from flask import Blueprint, request
 from core import db
 from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage
+from core.models.Project.Creative_Brief import CreativeBrief
 from core.models.user.user import User
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -417,5 +418,132 @@ def delete_npd_attachment(user_id, user_role, attachment_id):
 
         return APIResponse.respond({"message": "Attachment deleted successfully"}, 200)
 
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+@npd_ticket_resources.route("/creative-brief/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_creative_brief(user_id, user_role, ticket_id):
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+        
+        brief = CreativeBrief.query.filter_by(npd_ticket_id=ticket_id).first()
+        if not brief:
+            return APIResponse.respond({"data": None}, 200)
+            
+        brief_data = {
+            "id": brief.id,
+            "npd_ticket_id": brief.npd_ticket_id,
+            "status": brief.status,
+            "deliverable_type": brief.deliverable_type,
+            "objective_type": brief.objective_type,
+            "objective_detail": brief.objective_detail,
+            "product_name": brief.product_name,
+            "sku_code": brief.sku_code,
+            "category": brief.category,
+            "variant": brief.variant,
+            "mrp_size": brief.mrp_size,
+            "target_audience": brief.target_audience,
+            "audience_insights": brief.audience_insights,
+            "features_usp": brief.features_usp,
+            "mandatory_info": brief.mandatory_info,
+            "design_direction": brief.design_direction,
+            "reference_links": brief.reference_links,
+            "design_type": brief.design_type,
+            "packaging_type": brief.packaging_type,
+            "container_label_type": brief.container_label_type,
+            "dimensions": brief.dimensions,
+            "printing_details": brief.printing_details,
+            "pdp_image_req": brief.pdp_image_req,
+            "amazon_a_plus_req": brief.amazon_a_plus_req,
+            "tone_of_voice": brief.tone_of_voice,
+            "seo_keywords": brief.seo_keywords,
+            "meta_description": brief.meta_description,
+            "deliverables_needed": brief.deliverables_needed,
+            "deadline": brief.deadline.isoformat() if brief.deadline else None,
+            "priority_level": brief.priority_level,
+            "additional_context": brief.additional_context,
+            "created_at": brief.created_at.isoformat() if brief.created_at else None,
+        }
+        
+        return APIResponse.respond({"data": brief_data}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+@npd_ticket_resources.route("/creative-brief/<int:ticket_id>", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def create_or_update_creative_brief(user_id, user_role, ticket_id):
+    data = request.json
+    if not data:
+        return APIResponse.respond({"message": "No data provided"}, 400)
+        
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+            
+        if t.owner_id != user_id and user_role not in [1, 7]:
+            return APIResponse.respond({"message": "Only ticket owner or admin can edit the brief"}, 403)
+            
+        brief = CreativeBrief.query.filter_by(npd_ticket_id=ticket_id).first()
+        
+        if not brief:
+            brief = CreativeBrief(
+                npd_ticket_id=ticket_id,
+                created_by=user_id,
+            )
+            db.session.add(brief)
+            
+        brief.status = data.get("status", "Draft")
+        
+        if "deliverable_type" in data: brief.deliverable_type = data["deliverable_type"]
+        if "objective_type" in data: brief.objective_type = data["objective_type"]
+        if "objective_detail" in data: brief.objective_detail = data["objective_detail"]
+        if "product_name" in data: brief.product_name = data["product_name"]
+        if "sku_code" in data: brief.sku_code = data["sku_code"]
+        if "category" in data: brief.category = data["category"]
+        if "variant" in data: brief.variant = data["variant"]
+        if "mrp_size" in data: brief.mrp_size = data["mrp_size"]
+        if "target_audience" in data: brief.target_audience = data["target_audience"]
+        if "audience_insights" in data: brief.audience_insights = data["audience_insights"]
+        if "features_usp" in data: brief.features_usp = data["features_usp"]
+        if "mandatory_info" in data: brief.mandatory_info = data["mandatory_info"]
+        if "design_direction" in data: brief.design_direction = data["design_direction"]
+        if "reference_links" in data: brief.reference_links = data["reference_links"]
+        if "design_type" in data: brief.design_type = data["design_type"]
+        if "packaging_type" in data: brief.packaging_type = data["packaging_type"]
+        if "container_label_type" in data: brief.container_label_type = data["container_label_type"]
+        if "dimensions" in data: brief.dimensions = data["dimensions"]
+        if "printing_details" in data: brief.printing_details = data["printing_details"]
+        if "pdp_image_req" in data: brief.pdp_image_req = data["pdp_image_req"]
+        if "amazon_a_plus_req" in data: brief.amazon_a_plus_req = data["amazon_a_plus_req"]
+        if "tone_of_voice" in data: brief.tone_of_voice = data["tone_of_voice"]
+        if "seo_keywords" in data: brief.seo_keywords = data["seo_keywords"]
+        if "meta_description" in data: brief.meta_description = data["meta_description"]
+        if "deliverables_needed" in data: brief.deliverables_needed = data["deliverables_needed"]
+        
+        if "deadline" in data and data["deadline"]:
+            try:
+                brief.deadline = datetime.strptime(data["deadline"], "%Y-%m-%d").date()
+            except ValueError:
+                return APIResponse.respond({"message": "Invalid deadline date format (YYYY-MM-DD)"}, 400)
+        else:
+            brief.deadline = None
+            
+        if "priority_level" in data: brief.priority_level = data["priority_level"]
+        if "additional_context" in data: brief.additional_context = data["additional_context"]
+        
+        db.session.commit()
+        
+        return APIResponse.respond({
+            "message": f"Creative brief {'submitted' if brief.status == 'Submitted' else 'saved as draft'} successfully",
+            "brief_id": brief.id
+        }, 200)
+        
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
