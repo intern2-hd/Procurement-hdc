@@ -333,6 +333,18 @@ export class HeroPlannerService {
     });
   }
 
+  public static addSupplementarySku(
+    plan_id: number,
+    sku: string,
+    qty: number,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/add-supplementary-sku",
+      body: { plan_id, sku, qty },
+    });
+  }
+
   public static getUnallocated(): CancelablePromise<any[]> {
     return __request(OpenAPI, {
       method: "GET",

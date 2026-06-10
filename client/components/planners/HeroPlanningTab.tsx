@@ -7,6 +7,8 @@ import { PRService } from "@/middleware/services/procurement/PRService";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { PurchaseListService, UsersService } from "@/middleware";
 import { toast } from "sonner";
+import useAuthStore from "@/stores/authStore";
+import useSearchStore from "@/stores/searchStore";
 import {
   Table,
   TableBody,
@@ -31,6 +33,9 @@ import {
   ChevronRight,
   Package2,
   Eye,
+  Plus,
+  ShoppingCart,
+  FileText,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -102,6 +107,8 @@ interface PlanData {
   pr_pending_qty: number;
   prior_target_deduction: number;
   net_required: number;
+  planned_qty?: number;
+  moq?: number;
   procurement_types: string[];
   is_inhouse?: boolean;
   has_bom?: boolean;
@@ -155,6 +162,10 @@ function checkConsecutiveMonths(months: string[]): boolean {
 }
 
 export default function HeroPlanningTab() {
+  const user = useAuthStore((s) => s.user);
+  const isAllowedToRaise = user?.id === 11 || user?.role === 7;
+  const searchTerm = useSearchStore((state) => state.searchTerm);
+
   const [monthOptions, setMonthOptions] = useState<MonthOption[]>([]);
   const [selectedMonths, setSelectedMonths] = useState<string[]>([]);
 
@@ -166,12 +177,49 @@ export default function HeroPlanningTab() {
   const [inhouseItems, setInhouseItems] = useState<PlanData[]>([]);
   const [rawMaterials, setRawMaterials] = useState<any[]>([]);
 
+  const filteredProcuredItems = useMemo(() => {
+    const q = (searchTerm || "").toLowerCase().trim();
+    if (!q) return procuredItems;
+    return procuredItems.filter(
+      (item) =>
+        item.sku.toLowerCase().includes(q) ||
+        (item.name || "").toLowerCase().includes(q),
+    );
+  }, [procuredItems, searchTerm]);
+
+  const filteredInhouseItems = useMemo(() => {
+    const q = (searchTerm || "").toLowerCase().trim();
+    if (!q) return inhouseItems;
+    return inhouseItems.filter(
+      (item) =>
+        item.sku.toLowerCase().includes(q) ||
+        (item.name || "").toLowerCase().includes(q),
+    );
+  }, [inhouseItems, searchTerm]);
+
+  const filteredRawMaterials = useMemo(() => {
+    const q = (searchTerm || "").toLowerCase().trim();
+    if (!q) return rawMaterials;
+    return rawMaterials.filter(
+      (item) =>
+        item.sku.toLowerCase().includes(q) ||
+        (item.name || "").toLowerCase().includes(q),
+    );
+  }, [rawMaterials, searchTerm]);
+
   // Editable quantities (default = net_required)
   const [procuredEdits, setProcuredEdits] = useState<Record<string, number>>({});
   const [inhouseEdits, setInhouseEdits] = useState<Record<string, number>>({});
   const [rawEdits, setRawEdits] = useState<Record<string, number>>({});
 
   const [isLocking, setIsLocking] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isRaisingPR, setIsRaisingPR] = useState(false);
+  const [isRaisingTicket, setIsRaisingTicket] = useState(false);
+  const [isRaisingPL, setIsRaisingPL] = useState(false);
+  const [isAddingSku, setIsAddingSku] = useState(false);
+  const [suppSku, setSuppSku] = useState("");
+  const [suppQty, setSuppQty] = useState("");
   const [isLockedView, setIsLockedView] = useState(false);
   const [lockedPlans, setLockedPlans] = useState<LockedPlan[]>([]);
   const [lockedPlansList, setLockedPlansList] = useState<any[]>([]);
@@ -226,6 +274,14 @@ export default function HeroPlanningTab() {
 
   const toggleMonth = (value: string, status: MonthStatus) => {
     if (status !== "available") return;
+    if (isLockedView) {
+      setSelectedMonths([value]);
+      setIsLockedView(false);
+      setHasGenerated(false);
+      setActivePlan(null);
+      return;
+    }
+
     setSelectedMonths((prev) => {
       const next = prev.includes(value)
         ? prev.filter((x) => x !== value)
@@ -255,13 +311,15 @@ export default function HeroPlanningTab() {
       // Initialize edits from calculated net_required
       const pEdits: Record<string, number> = {};
       (res.procured || []).forEach((i: PlanData) => {
-        pEdits[i.sku] = i.net_required;
+        pEdits[i.sku] =
+          i.net_required > 0 ? Math.max(i.net_required, i.moq || 0) : 0;
       });
       setProcuredEdits(pEdits);
 
       const iEdits: Record<string, number> = {};
       (res.inhouse || []).forEach((i: PlanData) => {
-        iEdits[i.sku] = i.net_required;
+        iEdits[i.sku] =
+          i.net_required > 0 ? Math.max(i.net_required, i.moq || 0) : 0;
       });
       setInhouseEdits(iEdits);
 
@@ -332,8 +390,12 @@ export default function HeroPlanningTab() {
 
       await HeroPlannerService.lockPlanning(selectedMonths, plansToLock);
       toast.success("Plan Locked Successfully!");
-      await loadLockedView(selectedMonths.join(","));
+      setSelectedMonths([]);
+      setActivePlan(null);
+      setHasGenerated(false);
+      setIsLockedView(false);
       await fetchMonths(true); // refresh month badges silently
+      await fetchLockedPlans();
     } catch {
       toast.error("Failed to lock plan");
     } finally {
@@ -347,25 +409,37 @@ export default function HeroPlanningTab() {
     try {
       setActivePlan(plan);
       const dataRes = await HeroPlannerService.getLockedPlanningData(plan.id);
-      setProcuredItems(dataRes.procured || []);
-      setInhouseItems(dataRes.inhouse || []);
-      setRawMaterials(dataRes.raw_materials || []);
+      setProcuredItems(
+        (dataRes.procured || []).sort(
+          (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
+        ),
+      );
+      setInhouseItems(
+        (dataRes.inhouse || []).sort(
+          (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
+        ),
+      );
+      setRawMaterials(
+        (dataRes.raw_materials || []).sort(
+          (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
+        ),
+      );
 
       const pEdits: Record<string, number> = {};
       (dataRes.procured || []).forEach((i: PlanData) => {
-        pEdits[i.sku] = i.net_required;
+        pEdits[i.sku] = i.planned_qty ?? i.net_required;
       });
       setProcuredEdits(pEdits);
 
       const iEdits: Record<string, number> = {};
       (dataRes.inhouse || []).forEach((i: PlanData) => {
-        iEdits[i.sku] = i.net_required;
+        iEdits[i.sku] = i.planned_qty ?? i.net_required;
       });
       setInhouseEdits(iEdits);
 
       const rEdits: Record<string, number> = {};
       (dataRes.raw_materials || []).forEach((i: any) => {
-        rEdits[i.sku] = i.net_required;
+        rEdits[i.sku] = i.planned_qty ?? i.net_required;
       });
       setRawEdits(rEdits);
 
@@ -427,6 +501,7 @@ export default function HeroPlanningTab() {
     const currentPlan = activePlan;
     if (!currentPlan) return;
     try {
+      setIsRaisingPR(true);
       toast.loading("Raising PR for all procured items...", { id: "pr" });
       const bifurcations = procuredItems
         .map((item) => ({
@@ -454,6 +529,8 @@ export default function HeroPlanningTab() {
       loadLockedView(selectedMonths.join(","));
     } catch (e: any) {
       toast.error(e?.body?.message || "Failed to raise PR", { id: "pr" });
+    } finally {
+      setIsRaisingPR(false);
     }
   };
 
@@ -461,6 +538,7 @@ export default function HeroPlanningTab() {
     const currentPlan = activePlan;
     if (!currentPlan) return;
     try {
+      setIsRaisingTicket(true);
       toast.loading("Raising Ticket for all in-house items...", { id: "tkt" });
 
       const lineItems = inhouseItems
@@ -489,6 +567,8 @@ export default function HeroPlanningTab() {
       loadLockedView(selectedMonths.join(","));
     } catch (e: any) {
       toast.error(e?.body?.message || "Failed to raise Ticket", { id: "tkt" });
+    } finally {
+      setIsRaisingTicket(false);
     }
   };
 
@@ -496,6 +576,7 @@ export default function HeroPlanningTab() {
     const currentPlan = activePlan;
     if (!currentPlan) return;
     try {
+      setIsRaisingPL(true);
       toast.loading("Creating Purchase List...", { id: "pl" });
       const items = rawMaterials
         .map((rm) => ({ sku: rm.sku, qty: rawEdits[rm.sku] || 0 }))
@@ -526,7 +607,21 @@ export default function HeroPlanningTab() {
       toast.error(e?.body?.message || "Failed to create Purchase List", {
         id: "pl",
       });
+    } finally {
+      setIsRaisingPL(false);
     }
+  };
+
+  const handleCreateSupplementary = async () => {
+    if (!activePlan) return;
+
+    // Switch UI into draft mode
+    setIsLockedView(false);
+    setActivePlan(null);
+    setHasGenerated(false);
+
+    toast.success("Drafting supplementary plan. Loading SKUs...");
+    await handleGenerate();
   };
 
   const getLockedStatus = (sku: string) =>
@@ -535,6 +630,29 @@ export default function HeroPlanningTab() {
   const availableCount = monthOptions.filter(
     (m) => m.status === "available",
   ).length;
+
+  const prEligibleCount = procuredItems.filter(
+    (i) => (procuredEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
+  ).length;
+  const ticketEligibleCount = inhouseItems.filter(
+    (i) => (inhouseEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
+  ).length;
+  const plEligibleCount = rawMaterials.filter(
+    (i) => (rawEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
+  ).length;
+
+  const isPrRaised = activePlan?.documents?.some((d: any) => d.type === "PR");
+  const isTicketRaised = activePlan?.documents?.some(
+    (d: any) => d.type === "Ticket",
+  );
+  const isPlRaised = activePlan?.documents?.some(
+    (d: any) => d.type === "Purchase List",
+  );
+
+  const isAnyActionPending =
+    (!isPrRaised && prEligibleCount > 0) ||
+    (!isTicketRaised && ticketEligibleCount > 0) ||
+    (!isPlRaised && plEligibleCount > 0);
 
   return (
     <div className="space-y-5">
@@ -656,61 +774,101 @@ export default function HeroPlanningTab() {
             </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {lockedPlansList.map((plan) => (
-              <div
-                key={plan.id}
-                className="border rounded-lg p-3 space-y-2 bg-muted/20"
-              >
-                <div className="flex justify-between items-start">
-                  <span className="font-semibold text-sm">{plan.name}</span>
-                  <Badge variant="outline">{plan.status}</Badge>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {(Array.isArray(plan.months)
-                    ? plan.months
-                    : JSON.parse(plan.months || "[]")
-                  )
-                    .map(formatMonthLabel)
-                    .join(" + ")}
-                </p>
-
-                {plan.documents && plan.documents.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {plan.documents.map((doc: any, i: number) => (
-                      <Link
-                        key={i}
-                        href={
-                          doc.type === "PR"
-                            ? `/procurement/prs/${doc.id}`
-                            : doc.type === "PURCHASE_LIST"
-                              ? `/procurement/purchase-list/${doc.id}`
-                              : `/project-house/sub_project/${doc.id}`
-                        }
-                        target="_blank"
-                      >
-                        <Badge
-                          variant="secondary"
-                          className="text-[10px] cursor-pointer hover:bg-secondary/80"
-                        >
-                          {doc.type}-{doc.id}
-                        </Badge>
-                      </Link>
-                    ))}
+            {lockedPlansList
+              .filter((p) => !p.name.includes("_SUPPLEMENTARY"))
+              .map((plan) => (
+                <div
+                  key={plan.id}
+                  className="border rounded-lg p-3 space-y-2 bg-muted/20 flex flex-col"
+                >
+                  <div className="flex justify-between items-start">
+                    <span className="font-semibold text-sm">{plan.name}</span>
+                    <Badge variant="outline">{plan.status}</Badge>
                   </div>
-                )}
+                  <p className="text-xs text-muted-foreground">
+                    {(Array.isArray(plan.months)
+                      ? plan.months
+                      : JSON.parse(plan.months || "[]")
+                    )
+                      .map(formatMonthLabel)
+                      .join(" + ")}
+                  </p>
 
-                <div className="pt-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="w-full text-xs"
-                    onClick={() => loadLockedViewForPlan(plan)}
-                  >
-                    View & Manage
-                  </Button>
+                  {plan.documents && plan.documents.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {plan.documents.map((doc: any, i: number) => (
+                        <Link
+                          key={i}
+                          href={
+                            doc.type === "PR"
+                              ? `/procurement/prs/${doc.id}`
+                              : doc.type === "PURCHASE_LIST"
+                                ? `/procurement/purchase-list/${doc.id}`
+                                : `/project-house/sub_project/${doc.id}`
+                          }
+                          target="_blank"
+                        >
+                          <Badge
+                            variant="secondary"
+                            className="text-[10px] cursor-pointer hover:bg-secondary/80"
+                          >
+                            {doc.type}-{doc.id}
+                          </Badge>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="pt-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full text-xs"
+                      onClick={() => loadLockedViewForPlan(plan)}
+                    >
+                      View & Manage Base Plan
+                    </Button>
+                  </div>
+
+                  {/* Supplementary Plans */}
+                  {lockedPlansList.filter((sp) =>
+                    sp.name.startsWith(plan.name + "_SUPPLEMENTARY"),
+                  ).length > 0 && (
+                    <div className="pt-3 mt-1 border-t space-y-2">
+                      <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                        Supplementary Plans
+                      </p>
+                      {lockedPlansList
+                        .filter((sp) =>
+                          sp.name.startsWith(plan.name + "_SUPPLEMENTARY"),
+                        )
+                        .map((sp) => (
+                          <div
+                            key={sp.id}
+                            className="bg-background rounded border p-2 flex justify-between items-center"
+                          >
+                            <div>
+                              <span className="font-semibold text-xs text-foreground block">
+                                {sp.name.replace(plan.name + "_", "")}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground">
+                                {sp.status}
+                              </span>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 text-[10px] px-2 border border-input/50 bg-muted/30 hover:bg-muted"
+                              onClick={() => loadLockedViewForPlan(sp)}
+                            >
+                              View
+                            </Button>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              ))}
           </div>
         </div>
       )}
@@ -746,22 +904,38 @@ export default function HeroPlanningTab() {
 
             {isLockedView && activePlan && (
               <div className="flex items-center gap-2 mr-4">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 gap-2 border-green-200 bg-green-50 text-green-700 hover:bg-green-100"
-                  onClick={handleRaisePR}
-                >
-                  <Package className="w-4 h-4" /> Raise PR
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 gap-2 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
-                  onClick={handleRaiseTicket}
-                >
-                  <ClipboardList className="w-4 h-4" /> Raise Ticket
-                </Button>
+                {!isPrRaised && prEligibleCount > 0 && isAllowedToRaise && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-2 border-green-200 bg-green-50 text-green-700 hover:bg-green-100"
+                    onClick={handleRaisePR}
+                    disabled={isRaisingPR}
+                  >
+                    {isRaisingPR ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Package className="w-4 h-4" />
+                    )}
+                    Raise PR ({prEligibleCount.toString().padStart(2, "0")})
+                  </Button>
+                )}
+                {!isTicketRaised && ticketEligibleCount > 0 && isAllowedToRaise && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-2 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+                    onClick={handleRaiseTicket}
+                    disabled={isRaisingTicket}
+                  >
+                    {isRaisingTicket ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ClipboardList className="w-4 h-4" />
+                    )}
+                    Raise Ticket ({ticketEligibleCount.toString().padStart(2, "0")})
+                  </Button>
+                )}
               </div>
             )}
 
@@ -773,8 +947,31 @@ export default function HeroPlanningTab() {
             )}
           </div>
 
+          {/* Supplementary Plan Starter */}
+          {isLockedView && activePlan && !isAnyActionPending && (
+            <div className="flex items-center gap-3 px-4 pb-4">
+              <div className="flex-1 max-w-sm">
+                <p className="text-sm font-semibold text-muted-foreground">
+                  Need more material?
+                </p>
+                <p className="text-xs text-muted-foreground mb-1">
+                  Start a new supplementary plan for the same months.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 gap-2 border-primary/20 text-primary hover:bg-primary/5"
+                onClick={handleCreateSupplementary}
+              >
+                <Plus className="w-4 h-4" />
+                Create Supplementary Plan
+              </Button>
+            </div>
+          )}
+
           {/* Inner tabs: Procured / In-House / Raw Materials */}
-          <div className="p-4">
+          <div className="p-4 pt-0">
             <Tabs defaultValue="buy" className="w-full">
               <TabsList className="mb-4">
                 <TabsTrigger value="buy">
@@ -805,189 +1002,77 @@ export default function HeroPlanningTab() {
 
               {/* ── Procured Tab ── */}
               <TabsContent value="buy">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>SKU</TableHead>
-                      <TableHead className="text-right">Target</TableHead>
-                      <TableHead className="text-right">Live Stock</TableHead>
-                      <TableHead className="text-right">Open PO</TableHead>
-                      <TableHead className="text-right">Pending PR</TableHead>
-                      <TableHead className="text-right">Prior Deduction</TableHead>
-                      <TableHead className="text-right font-bold">
-                        Net Required
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {isLockedView ? "Order Qty" : "Plan Qty"}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {procuredItems.map((item) => (
-                      <TableRow key={item.sku}>
-                        <TableCell>
-                          <ProductImageHover
-                            sku={item.sku}
-                            name={item.name}
-                            imageUrl={item.image_url}
-                          />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {item.total_target.toLocaleString("en-IN")}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {item.available_stock.toLocaleString("en-IN")}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex flex-col items-end gap-1">
-                            {item.po_numbers && item.po_numbers.length > 0 ? (
-                              <HoverCard openDelay={150}>
-                                <HoverCardTrigger className="cursor-help underline decoration-dotted underline-offset-4">
-                                  {item.open_po_qty.toLocaleString("en-IN")}
-                                </HoverCardTrigger>
-                                <HoverCardContent className="w-auto p-2 max-w-xs z-50 text-left">
-                                  <p className="text-xs font-semibold mb-2 text-muted-foreground">
-                                    Open POs
-                                  </p>
-                                  <div className="flex flex-wrap gap-1">
-                                    {item.po_numbers.map((po) => (
-                                      <Badge
-                                        key={po}
-                                        variant="outline"
-                                        className="text-[10px] px-1.5 py-0 h-5"
-                                      >
-                                        {po}
-                                      </Badge>
-                                    ))}
-                                  </div>
-                                </HoverCardContent>
-                              </HoverCard>
-                            ) : (
-                              <span>
-                                {item.open_po_qty.toLocaleString("en-IN")}
-                              </span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex flex-col items-end gap-1">
-                            <span>
-                              {item.pr_pending_qty.toLocaleString("en-IN")}
-                            </span>
-                            {item.pr_ids && item.pr_ids.length > 0 && (
-                              <div className="flex flex-wrap justify-end gap-1">
-                                {item.pr_ids.map((pr) => (
-                                  <Link
-                                    key={pr}
-                                    href={`/procurement/prs/${pr}`}
-                                    target="_blank"
-                                  >
-                                    <Badge
-                                      variant="secondary"
-                                      className="text-[10px] px-1 py-0 h-4 hover:bg-secondary/80 cursor-pointer"
-                                    >
-                                      PR-{pr}
-                                    </Badge>
-                                  </Link>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right text-rose-500">
-                          -{item.prior_target_deduction.toLocaleString("en-IN")}
-                        </TableCell>
-                        <TableCell className="text-right font-bold text-foreground">
-                          {item.net_required.toLocaleString("en-IN")}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end">
-                            <Input
-                              type="number"
-                              className="w-24 h-8 text-right"
-                              value={procuredEdits[item.sku] ?? 0}
-                              onChange={(e) =>
-                                setProcuredEdits({
-                                  ...procuredEdits,
-                                  [item.sku]: Number(e.target.value),
-                                })
-                              }
-                            />
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {procuredItems.length === 0 && (
-                      <TableRow>
-                        <TableCell
-                          colSpan={8}
-                          className="text-center py-8 text-muted-foreground"
-                        >
-                          No procured SKUs in this plan
-                        </TableCell>
-                      </TableRow>
+                {isLockedView && activePlan && (
+                  <div className="flex justify-end mb-3">
+                    {!isPrRaised && prEligibleCount > 0 && isAllowedToRaise && (
+                      <Button
+                        size="sm"
+                        className="h-8"
+                        onClick={handleRaisePR}
+                        disabled={isRaisingPR}
+                      >
+                        {isRaisingPR ? (
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        ) : (
+                          <ShoppingCart className="w-4 h-4 mr-2" />
+                        )}
+                        Raise PR ({prEligibleCount.toString().padStart(2, "0")})
+                      </Button>
                     )}
-                  </TableBody>
-                </Table>
-              </TabsContent>
-
-              {/* ── In-House Tab ── */}
-              <TabsContent value="build">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>SKU</TableHead>
-                      <TableHead className="text-right">Target</TableHead>
-                      <TableHead className="text-right">Live Stock</TableHead>
-                      <TableHead className="text-right">Open PO</TableHead>
-                      <TableHead className="text-right">Pending PR</TableHead>
-                      <TableHead className="text-right">Prior Deduction</TableHead>
-                      <TableHead className="text-right font-bold">
-                        Net Required
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {isLockedView ? "Order Qty" : "Plan Qty"}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {inhouseItems.map((item) => (
-                      <React.Fragment key={item.sku}>
-                        <TableRow
-                          className={cn(
-                            expandedSkus.has(item.sku) && "bg-muted/30 border-b-0",
-                          )}
-                        >
+                    {isPrRaised && (
+                      <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
+                        <span className="text-sm font-medium text-muted-foreground">
+                          Linked Documents:
+                        </span>
+                        {activePlan.documents
+                          .filter((d: any) => d.type === "PR")
+                          .map((doc: any, i: number) => (
+                            <Link
+                              key={i}
+                              href={`/procurement/prs/${doc.id}`}
+                              target="_blank"
+                            >
+                              <Badge
+                                variant="secondary"
+                                className="cursor-pointer hover:bg-secondary/80 text-[10px]"
+                              >
+                                PR-{doc.id}
+                              </Badge>
+                            </Link>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="overflow-auto max-h-[calc(100vh-280px)] rounded-md border border-b-0">
+                  <Table>
+                    <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
+                      <TableRow>
+                        <TableHead>SKU</TableHead>
+                        <TableHead className="text-right">Target</TableHead>
+                        <TableHead className="text-right">Live Stock</TableHead>
+                        <TableHead className="text-right">Open PO</TableHead>
+                        <TableHead className="text-right">Pending PR</TableHead>
+                        <TableHead className="text-right">
+                          Prior Deduction
+                        </TableHead>
+                        <TableHead className="text-right font-bold">
+                          Net Required
+                        </TableHead>
+                        <TableHead className="text-right">
+                          {isLockedView ? "Order Qty" : "Plan Qty"}
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredProcuredItems.map((item) => (
+                        <TableRow key={item.sku}>
                           <TableCell>
-                            <div className="flex items-center gap-2">
-                              {item.has_bom && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-6 w-6 -ml-2 text-muted-foreground hover:text-foreground"
-                                  onClick={() => toggleBom(item)}
-                                >
-                                  {loadingSku === item.sku ? (
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                  ) : expandedSkus.has(item.sku) ? (
-                                    <ChevronDown className="h-4 w-4" />
-                                  ) : (
-                                    <ChevronRight className="h-4 w-4" />
-                                  )}
-                                </Button>
-                              )}
-                              {!item.has_bom && (
-                                <AlertTriangle
-                                  className="h-4 w-4 text-amber-500 mr-2"
-                                  title="BOM missing!"
-                                />
-                              )}
-                              <ProductImageHover
-                                sku={item.sku}
-                                name={item.name}
-                                imageUrl={item.image_url}
-                              />
-                            </div>
+                            <ProductImageHover
+                              sku={item.sku}
+                              name={item.name}
+                              imageUrl={item.image_url}
+                            />
                           </TableCell>
                           <TableCell className="text-right">
                             {item.total_target.toLocaleString("en-IN")}
@@ -1059,215 +1144,452 @@ export default function HeroPlanningTab() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end">
-                              <Input
-                                type="number"
-                                className="w-24 h-8 text-right"
-                                value={inhouseEdits[item.sku] ?? 0}
-                                onChange={(e) =>
-                                  setInhouseEdits({
-                                    ...inhouseEdits,
-                                    [item.sku]: Number(e.target.value),
-                                  })
-                                }
-                              />
+                              {isLockedView ? (
+                                <span className="font-semibold text-foreground pr-2">
+                                  {procuredEdits[item.sku] ?? 0}
+                                </span>
+                              ) : (
+                                <Input
+                                  type="number"
+                                  className="w-24 h-8 text-right"
+                                  value={procuredEdits[item.sku] ?? 0}
+                                  onChange={(e) =>
+                                    setProcuredEdits({
+                                      ...procuredEdits,
+                                      [item.sku]: Number(e.target.value),
+                                    })
+                                  }
+                                />
+                              )}
                             </div>
                           </TableCell>
                         </TableRow>
-                        {/* BOM Expanded Rows */}
-                        {expandedSkus.has(item.sku) && bomCache[item.sku] && (
-                          <TableRow className="bg-muted/5 hover:bg-muted/5 border-t-0">
-                            <TableCell colSpan={8} className="p-0 border-b">
-                              <div className="pl-12 py-3 pr-4 border-l-4 border-l-primary/30">
-                                <Table className="border rounded-md bg-background overflow-hidden shadow-sm">
-                                  <TableHeader className="bg-muted/40">
-                                    <TableRow>
-                                      <TableHead className="py-2 text-xs">
-                                        Component
-                                      </TableHead>
-                                      <TableHead className="py-2 text-xs text-right">
-                                        Per Unit
-                                      </TableHead>
-                                      <TableHead className="py-2 text-xs text-right">
-                                        Required
-                                      </TableHead>
-                                      <TableHead className="py-2 text-xs text-right">
-                                        Available
-                                      </TableHead>
-                                      <TableHead className="py-2 text-xs text-right font-bold">
-                                        Net Req
-                                      </TableHead>
-                                    </TableRow>
-                                  </TableHeader>
-                                  <TableBody>
-                                    {bomCache[item.sku].length === 0 ? (
-                                      <TableRow>
-                                        <TableCell
-                                          colSpan={5}
-                                          className="text-center text-xs text-muted-foreground py-4"
-                                        >
-                                          No valid components found in BOM.
-                                        </TableCell>
-                                      </TableRow>
+                      ))}
+                      {filteredProcuredItems.length === 0 && (
+                        <TableRow>
+                          <TableCell
+                            colSpan={8}
+                            className="text-center py-8 text-muted-foreground"
+                          >
+                            No procured SKUs in this plan
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              </TabsContent>
+
+              {/* ── In-House Tab ── */}
+              <TabsContent value="build">
+                {isLockedView && activePlan && (
+                  <div className="flex justify-end mb-3">
+                    {!isTicketRaised &&
+                      ticketEligibleCount > 0 &&
+                      isAllowedToRaise && (
+                        <Button
+                          size="sm"
+                          className="h-8"
+                          onClick={handleRaiseTicket}
+                          disabled={isRaisingTicket}
+                        >
+                          {isRaisingTicket ? (
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                          ) : (
+                            <FileText className="w-4 h-4 mr-2" />
+                          )}
+                          Raise Ticket (
+                          {ticketEligibleCount.toString().padStart(2, "0")})
+                        </Button>
+                      )}
+                    {isTicketRaised && (
+                      <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
+                        <span className="text-sm font-medium text-muted-foreground">
+                          Linked Documents:
+                        </span>
+                        {activePlan.documents
+                          .filter((d: any) => d.type === "Ticket")
+                          .map((doc: any, i: number) => (
+                            <Link
+                              key={i}
+                              href={`/project-house/sub_project/${doc.id}`}
+                              target="_blank"
+                            >
+                              <Badge
+                                variant="secondary"
+                                className="cursor-pointer hover:bg-secondary/80 text-[10px]"
+                              >
+                                Ticket-{doc.id}
+                              </Badge>
+                            </Link>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="overflow-auto max-h-[calc(100vh-280px)] rounded-md border border-b-0">
+                  <Table>
+                    <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
+                      <TableRow>
+                        <TableHead>SKU</TableHead>
+                        <TableHead className="text-right">Target</TableHead>
+                        <TableHead className="text-right">Live Stock</TableHead>
+                        <TableHead className="text-right">Ticket Req.</TableHead>
+                        <TableHead className="text-right">Ticket Comp.</TableHead>
+                        <TableHead className="text-right">
+                          Prior Deduction
+                        </TableHead>
+                        <TableHead className="text-right font-bold">
+                          Net Required
+                        </TableHead>
+                        <TableHead className="text-right">
+                          {isLockedView ? "Order Qty" : "Plan Qty"}
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredInhouseItems.map((item) => (
+                        <React.Fragment key={item.sku}>
+                          <TableRow
+                            className={cn(
+                              expandedSkus.has(item.sku) &&
+                                "bg-muted/30 border-b-0",
+                            )}
+                          >
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                {item.has_bom && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6 -ml-2 text-muted-foreground hover:text-foreground"
+                                    onClick={() => toggleBom(item)}
+                                  >
+                                    {loadingSku === item.sku ? (
+                                      <Loader2 className="h-4 w-4 animate-spin" />
+                                    ) : expandedSkus.has(item.sku) ? (
+                                      <ChevronDown className="h-4 w-4" />
                                     ) : (
-                                      bomCache[item.sku].map((node, i) => (
-                                        <TableRow key={`${node.sku}-${i}`}>
-                                          <TableCell className="py-1.5">
-                                            <div className="flex items-center gap-2">
-                                              <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-medium">
-                                                {node.level}
-                                              </span>
-                                              <ProductImageHover
-                                                sku={node.sku}
-                                                name={node.name}
-                                                imageUrl={node.image_url}
-                                              />
-                                            </div>
-                                          </TableCell>
-                                          <TableCell className="py-1.5 text-right text-xs">
-                                            {node.qty_per_unit} {node.uom}
-                                          </TableCell>
-                                          <TableCell className="py-1.5 text-right text-xs">
-                                            {node.total_required}
-                                          </TableCell>
-                                          <TableCell className="py-1.5 text-right text-xs">
-                                            {node.available_stock}
-                                          </TableCell>
-                                          <TableCell className="py-1.5 text-right text-xs font-bold text-rose-600">
-                                            {node.net_required}
-                                          </TableCell>
-                                        </TableRow>
-                                      ))
+                                      <ChevronRight className="h-4 w-4" />
                                     )}
-                                  </TableBody>
-                                </Table>
+                                  </Button>
+                                )}
+                                {!item.has_bom && (
+                                  <AlertTriangle
+                                    className="h-4 w-4 text-amber-500 mr-2"
+                                    title="BOM missing!"
+                                  />
+                                )}
+                                <ProductImageHover
+                                  sku={item.sku}
+                                  name={item.name}
+                                  imageUrl={item.image_url}
+                                />
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {item.total_target.toLocaleString("en-IN")}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {item.available_stock.toLocaleString("en-IN")}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex flex-col items-end gap-1">
+                                <span>
+                                  {item.ticket_requested_qty?.toLocaleString(
+                                    "en-IN",
+                                  ) || 0}
+                                </span>
+                                {item.ticket_ids && item.ticket_ids.length > 0 && (
+                                  <div className="flex flex-wrap justify-end gap-1 mt-1">
+                                    {item.ticket_ids.map((tid: number) => (
+                                      <Link
+                                        key={tid}
+                                        href={`/project-house/sub_project/${tid}`}
+                                        target="_blank"
+                                      >
+                                        <Badge
+                                          variant="secondary"
+                                          className="text-[10px] px-1 py-0 h-4 hover:bg-secondary/80 cursor-pointer"
+                                        >
+                                          Ticket-{tid}
+                                        </Badge>
+                                      </Link>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {item.ticket_completion_qty?.toLocaleString(
+                                "en-IN",
+                              ) || 0}
+                            </TableCell>
+                            <TableCell className="text-right text-rose-500">
+                              -{item.prior_target_deduction.toLocaleString("en-IN")}
+                            </TableCell>
+                            <TableCell className="text-right font-bold text-foreground">
+                              {item.net_required.toLocaleString("en-IN")}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex justify-end">
+                                {isLockedView ? (
+                                  <span className="font-semibold text-foreground pr-2">
+                                    {inhouseEdits[item.sku] ?? 0}
+                                  </span>
+                                ) : (
+                                  <Input
+                                    type="number"
+                                    className="w-24 h-8 text-right"
+                                    value={inhouseEdits[item.sku] ?? 0}
+                                    onChange={(e) =>
+                                      setInhouseEdits({
+                                        ...inhouseEdits,
+                                        [item.sku]: Number(e.target.value),
+                                      })
+                                    }
+                                  />
+                                )}
                               </div>
                             </TableCell>
                           </TableRow>
-                        )}
-                      </React.Fragment>
-                    ))}
-                    {inhouseItems.length === 0 && (
-                      <TableRow>
-                        <TableCell
-                          colSpan={8}
-                          className="text-center py-8 text-muted-foreground"
-                        >
-                          No in-house SKUs in this plan
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
+                          {/* BOM Expanded Rows */}
+                          {expandedSkus.has(item.sku) && bomCache[item.sku] && (
+                            <TableRow className="bg-muted/5 hover:bg-muted/5 border-t-0">
+                              <TableCell colSpan={8} className="p-0 border-b">
+                                <div className="pl-12 py-3 pr-4 border-l-4 border-l-primary/30">
+                                  <Table className="border rounded-md bg-background overflow-hidden shadow-sm">
+                                    <TableHeader className="bg-muted/40">
+                                      <TableRow>
+                                        <TableHead className="py-2 text-xs">
+                                          Component
+                                        </TableHead>
+                                        <TableHead className="py-2 text-xs text-right">
+                                          Per Unit
+                                        </TableHead>
+                                        <TableHead className="py-2 text-xs text-right">
+                                          Required
+                                        </TableHead>
+                                        <TableHead className="py-2 text-xs text-right">
+                                          Available
+                                        </TableHead>
+                                        <TableHead className="py-2 text-xs text-right font-bold">
+                                          Net Req
+                                        </TableHead>
+                                      </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                      {bomCache[item.sku].length === 0 ? (
+                                        <TableRow>
+                                          <TableCell
+                                            colSpan={5}
+                                            className="text-center text-xs text-muted-foreground py-4"
+                                          >
+                                            No valid components found in BOM.
+                                          </TableCell>
+                                        </TableRow>
+                                      ) : (
+                                        bomCache[item.sku].map((node, i) => (
+                                          <TableRow key={`${node.sku}-${i}`}>
+                                            <TableCell className="py-1.5">
+                                              <div className="flex items-center gap-2">
+                                                <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-medium">
+                                                  {node.level}
+                                                </span>
+                                                <ProductImageHover
+                                                  sku={node.sku}
+                                                  name={node.name}
+                                                  imageUrl={node.image_url}
+                                                />
+                                              </div>
+                                            </TableCell>
+                                            <TableCell className="py-1.5 text-right text-xs">
+                                              {node.qty_per_unit} {node.uom}
+                                            </TableCell>
+                                            <TableCell className="py-1.5 text-right text-xs">
+                                              {node.total_required}
+                                            </TableCell>
+                                            <TableCell className="py-1.5 text-right text-xs">
+                                              {node.available_stock}
+                                            </TableCell>
+                                            <TableCell className="py-1.5 text-right text-xs font-bold text-rose-600">
+                                              {node.net_required}
+                                            </TableCell>
+                                          </TableRow>
+                                        ))
+                                      )}
+                                    </TableBody>
+                                  </Table>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </React.Fragment>
+                      ))}
+                      {filteredInhouseItems.length === 0 && (
+                        <TableRow>
+                          <TableCell
+                            colSpan={8}
+                            className="text-center py-8 text-muted-foreground"
+                          >
+                            No in-house SKUs in this plan
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
               </TabsContent>
 
               {/* ── Raw Materials Tab ── */}
               <TabsContent value="rm">
                 {isLockedView && activePlan && (
                   <div className="flex justify-end mb-3">
-                    <Button
-                      onClick={handleRaisePurchaseList}
-                      size="sm"
-                      className="bg-purple-600 hover:bg-purple-700 text-white gap-2"
-                    >
-                      <Package className="w-4 h-4" />
-                      Raise Purchase List
-                    </Button>
+                    {!isPlRaised && plEligibleCount > 0 && isAllowedToRaise && (
+                      <Button
+                        size="sm"
+                        className="h-8"
+                        onClick={handleRaisePurchaseList}
+                        disabled={isRaisingPL}
+                      >
+                        {isRaisingPL ? (
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        ) : (
+                          <ShoppingCart className="w-4 h-4 mr-2" />
+                        )}
+                        Create Purchase List (
+                        {plEligibleCount.toString().padStart(2, "0")})
+                      </Button>
+                    )}
+                    {isPlRaised && (
+                      <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
+                        <span className="text-sm font-medium text-muted-foreground">
+                          Linked Documents:
+                        </span>
+                        {activePlan.documents
+                          .filter((d: any) => d.type === "Purchase List")
+                          .map((doc: any, i: number) => (
+                            <Link
+                              key={i}
+                              href={`/procurement/purchase-list/${doc.id}`}
+                              target="_blank"
+                            >
+                              <Badge
+                                variant="secondary"
+                                className="cursor-pointer hover:bg-secondary/80 text-[10px]"
+                              >
+                                PL-{doc.id}
+                              </Badge>
+                            </Link>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 )}
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Raw Material SKU</TableHead>
-                      <TableHead>UOM</TableHead>
-                      <TableHead className="text-right">Total Required</TableHead>
-                      <TableHead className="text-right">Live Stock</TableHead>
-                      <TableHead className="text-right">
-                        Open Purchase Lists
-                      </TableHead>
-                      <TableHead className="text-right font-bold">
-                        Net Required
-                      </TableHead>
-                      <TableHead className="text-right">Order Qty</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rawMaterials.map((item) => (
-                      <TableRow key={item.sku}>
-                        <TableCell>
-                          <ProductImageHover
-                            sku={item.sku}
-                            name={item.name}
-                            imageUrl={item.image_url}
-                          />
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {item.uom}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {item.total_required.toLocaleString("en-IN")}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {item.available_stock.toLocaleString("en-IN")}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex flex-col items-end gap-1">
-                            <span className="text-xs">
-                              {item.purchase_list_purchased_qty} /{" "}
-                              {item.purchase_list_requested_qty}
-                            </span>
-                            {item.open_purchase_list_ids &&
-                              item.open_purchase_list_ids.length > 0 && (
-                                <div className="flex flex-wrap justify-end gap-1">
-                                  {item.open_purchase_list_ids.map(
-                                    (lid: number) => (
-                                      <Link
-                                        key={lid}
-                                        href={`/procurement/purchase-list/${lid}`}
-                                        target="_blank"
-                                      >
-                                        <Badge
-                                          variant="outline"
-                                          className="text-[10px] px-1 py-0 h-4 border-purple-200 text-purple-700 bg-purple-50 hover:bg-purple-100 cursor-pointer"
-                                        >
-                                          PL-{lid}
-                                        </Badge>
-                                      </Link>
-                                    ),
-                                  )}
-                                </div>
-                              )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right font-bold">
-                          {item.net_required.toLocaleString("en-IN")}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Input
-                            type="number"
-                            className="w-24 h-8 text-right"
-                            value={rawEdits[item.sku] ?? 0}
-                            onChange={(e) =>
-                              setRawEdits({
-                                ...rawEdits,
-                                [item.sku]: Number(e.target.value),
-                              })
-                            }
-                          />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {rawMaterials.length === 0 && (
+                <div className="overflow-auto max-h-[calc(100vh-280px)] rounded-md border border-b-0">
+                  <Table>
+                    <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
                       <TableRow>
-                        <TableCell
-                          colSpan={7}
-                          className="text-center py-8 text-muted-foreground"
-                        >
-                          No raw materials required
-                        </TableCell>
+                        <TableHead>Raw Material SKU</TableHead>
+                        <TableHead>UOM</TableHead>
+                        <TableHead className="text-right">Total Required</TableHead>
+                        <TableHead className="text-right">Live Stock</TableHead>
+                        <TableHead className="text-right">
+                          Open Purchase Lists
+                        </TableHead>
+                        <TableHead className="text-right font-bold">
+                          Net Required
+                        </TableHead>
+                        <TableHead className="text-right">Order Qty</TableHead>
                       </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredRawMaterials.map((item) => (
+                        <TableRow key={item.sku}>
+                          <TableCell>
+                            <ProductImageHover
+                              sku={item.sku}
+                              name={item.name}
+                              imageUrl={item.image_url}
+                            />
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {item.uom}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {item.total_required.toLocaleString("en-IN")}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {item.available_stock.toLocaleString("en-IN")}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex flex-col items-end gap-1">
+                              <span className="text-xs">
+                                {item.purchase_list_purchased_qty} /{" "}
+                                {item.purchase_list_requested_qty}
+                              </span>
+                              {item.open_purchase_list_ids &&
+                                item.open_purchase_list_ids.length > 0 && (
+                                  <div className="flex flex-wrap justify-end gap-1">
+                                    {item.open_purchase_list_ids.map(
+                                      (lid: number) => (
+                                        <Link
+                                          key={lid}
+                                          href={`/procurement/purchase-list/${lid}`}
+                                          target="_blank"
+                                        >
+                                          <Badge
+                                            variant="outline"
+                                            className="text-[10px] px-1 py-0 h-4 border-purple-200 text-purple-700 bg-purple-50 hover:bg-purple-100 cursor-pointer"
+                                          >
+                                            PL-{lid}
+                                          </Badge>
+                                        </Link>
+                                      ),
+                                    )}
+                                  </div>
+                                )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-bold">
+                            {item.net_required.toLocaleString("en-IN")}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end">
+                              {isLockedView ? (
+                                <span className="font-semibold text-foreground pr-2">
+                                  {rawEdits[item.sku] ?? 0}
+                                </span>
+                              ) : (
+                                <Input
+                                  type="number"
+                                  className="w-24 h-8 text-right"
+                                  value={rawEdits[item.sku] ?? 0}
+                                  onChange={(e) =>
+                                    setRawEdits({
+                                      ...rawEdits,
+                                      [item.sku]: Number(e.target.value),
+                                    })
+                                  }
+                                />
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {filteredRawMaterials.length === 0 && (
+                        <TableRow>
+                          <TableCell
+                            colSpan={7}
+                            className="text-center py-8 text-muted-foreground"
+                          >
+                            No raw materials required
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
               </TabsContent>
             </Tabs>
           </div>

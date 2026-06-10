@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import useStore from "@/stores/authStore";
+import useSearchStore from "@/stores/searchStore";
 import {
   HeroPlannerService,
   HeroSKUCandidate,
@@ -10,6 +11,10 @@ import {
   HERO_CHANNELS,
   HeroAllocationData,
 } from "@/middleware/services/planner/heroPlannerService";
+import {
+  DashboardService,
+  BundleProduct,
+} from "@/middleware/services/dashboard/dashboardService";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -75,6 +80,7 @@ import {
   FileUp,
   FileDown,
   ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -133,11 +139,24 @@ const SkuCell = ({
   </HoverCard>
 );
 
+const trim = (num: number, digits: number) => {
+  return Number.isInteger(num) ? num.toString() : num.toFixed(digits);
+};
+
+const formatCurrency = (value: number) => {
+  if (value === 0) return "0";
+  if (value >= 1e7) return `₹${trim(value / 1e7, 1)}Cr`;
+  if (value >= 1e5) return `₹${trim(value / 1e5, 1)}L`;
+  if (value >= 1e3) return `₹${trim(value / 1e3, 1)}k`;
+  return `₹${trim(value, 0)}`;
+};
+
 // ── Main Page ───────────────────────────────────────────────────────────────
 
 export default function HeroTargetsTab() {
   const router = useRouter();
   const validationToken = useStore((s) => s.validationToken);
+  const searchTerm = useSearchStore((state) => state.searchTerm);
 
   // ── State ──
   const [selectedMonth, setSelectedMonth] = useState(CURRENT_MONTH);
@@ -151,6 +170,12 @@ export default function HeroTargetsTab() {
   const [uploadOpen, setUploadOpen] = useState(false);
   // local edit state: rowIndex → channelIndex → qty string
   const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
+
+  const [bundleDetails, setBundleDetails] = useState<Record<string, BundleProduct>>(
+    {},
+  );
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
+  const [isLocking, setIsLocking] = useState(false);
 
   const [isMonthLocked, setIsMonthLocked] = useState(false);
   const [allocations, setAllocations] = useState<
@@ -174,6 +199,22 @@ export default function HeroTargetsTab() {
     HeroPlannerService.getCandidates()
       .then((res) => setCandidates(res.candidates || []))
       .catch(() => toast.error("Failed to load SKU candidates"));
+
+    Promise.all([
+      DashboardService.getBundleInventory(),
+      DashboardService.getIndividualSkus(),
+    ])
+      .then(([bundles, individuals]) => {
+        const bundleMap: Record<string, BundleProduct> = {};
+        bundles.forEach((b) => {
+          bundleMap[b.sku] = b;
+        });
+        individuals.forEach((i) => {
+          bundleMap[i.sku] = i;
+        });
+        setBundleDetails(bundleMap);
+      })
+      .catch(() => console.error("Failed to load inventory details"));
   }, []);
 
   // ── Load targets whenever month changes ──
@@ -221,6 +262,17 @@ export default function HeroTargetsTab() {
   }, [candidates, addedSkus, skuSearch]);
 
   // ── Handlers ──
+  const toggleRow = (sku: string) => {
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(sku)) {
+        next.delete(sku);
+      } else {
+        next.add(sku);
+      }
+      return next;
+    });
+  };
 
   const handleAddSKU = (candidate: HeroSKUCandidate) => {
     if (addedSkus.has(candidate.sku)) {
@@ -263,6 +315,8 @@ export default function HeroTargetsTab() {
   };
 
   const handleToggleLock = async () => {
+    if (isLocking) return;
+    setIsLocking(true);
     try {
       const res = await HeroPlannerService.toggleLockMonth(selectedMonth);
       setIsMonthLocked(res.locked);
@@ -275,6 +329,8 @@ export default function HeroTargetsTab() {
       }
     } catch (err: any) {
       toast.error(err?.body?.error || "Failed to toggle lock");
+    } finally {
+      setIsLocking(false);
     }
   };
 
@@ -358,6 +414,15 @@ export default function HeroTargetsTab() {
   const isPastMonth = selectedMonth < CURRENT_MONTH;
   const isLockedView = isPastMonth || isMonthLocked;
 
+  const filteredRows = useMemo(() => {
+    const q = (searchTerm || "").toLowerCase().trim();
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        r.sku.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q),
+    );
+  }, [rows, searchTerm]);
+
   // ── Computed totals ──
   const totals = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -412,7 +477,7 @@ export default function HeroTargetsTab() {
   return (
     <div className="flex-1 overflow-hidden flex flex-col relative h-full">
       {/* ── Top Toolbar ── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 border-b">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-4 py-2 border-b">
         <div>
           <h2 className="text-lg font-bold tracking-tight">Channel Targets</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
@@ -455,13 +520,16 @@ export default function HeroTargetsTab() {
                   "bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400",
               )}
               onClick={handleToggleLock}
+              disabled={isLocking}
               title={
                 isMonthLocked
                   ? "Unlock targets for this month"
                   : "Lock targets for this month"
               }
             >
-              {isMonthLocked ? (
+              {isLocking ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isMonthLocked ? (
                 <Lock className="h-4 w-4" />
               ) : (
                 <Unlock className="h-4 w-4" />
@@ -597,17 +665,7 @@ export default function HeroTargetsTab() {
             <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
               Target Revenue
             </p>
-            <p className="text-2xl font-bold">
-              ₹
-              {rows
-                .reduce((sum, row) => {
-                  const rowQty = HERO_CHANNELS.reduce((q, ch) => {
-                    return q + Number(edits[row.sku]?.[ch] || 0);
-                  }, 0);
-                  return sum + rowQty * (row.asp || 0);
-                }, 0)
-                .toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-            </p>
+            <p className="text-2xl font-bold">{formatCurrency(grandRevenue)}</p>
           </div>
           <div className="rounded-lg border bg-card px-4 py-3">
             <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
@@ -636,16 +694,22 @@ export default function HeroTargetsTab() {
 
       {/* ── Main Grid ── */}
       {rows.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+        <div className="rounded-xl border bg-card shadow-sm overflow-hidden flex flex-col">
+          <div className="overflow-auto max-h-[calc(100vh-150px)]">
             <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableHead className="sticky left-0 z-20 bg-muted/50 min-w-[160px] font-semibold border-r">
+              <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
+                <TableRow className="bg-muted hover:bg-muted">
+                  <TableHead className="sticky left-0 z-40 bg-muted min-w-[160px] font-semibold border-r">
                     SKU
                   </TableHead>
                   <TableHead className="text-right border-r min-w-[70px] font-semibold">
                     ASP (₹)
+                  </TableHead>
+                  <TableHead className="text-right border-r min-w-[80px] font-semibold">
+                    Avail. Stock
+                  </TableHead>
+                  <TableHead className="text-right border-r min-w-[100px] font-semibold bg-primary/5">
+                    Qty & Rev
                   </TableHead>
                   {HERO_CHANNELS.map((ch) => (
                     <TableHead
@@ -655,240 +719,331 @@ export default function HeroTargetsTab() {
                       {ch}
                     </TableHead>
                   ))}
-                  <TableHead className="text-right min-w-[80px] font-semibold border-l bg-primary/5">
-                    Total Qty
-                  </TableHead>
-                  <TableHead className="text-right min-w-[100px] font-semibold bg-primary/5">
-                    Revenue (₹)
-                  </TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row) => {
+                {filteredRows.map((row) => {
                   const rowTotalQty = HERO_CHANNELS.reduce((acc, ch) => {
                     return acc + Number(edits[row.sku]?.[ch] || 0);
                   }, 0);
                   const rowRevenue = rowTotalQty * (row.asp || 0);
 
+                  const bundle = bundleDetails[row.sku];
+                  const hasComponents =
+                    bundle?.bom_components && bundle.bom_components.length > 0;
+                  const isExpanded = expandedRows.has(row.sku);
+
                   return (
-                    <TableRow
-                      key={row.sku}
-                      className="hover:bg-muted/30 transition-colors"
-                    >
-                      {/* SKU sticky column */}
-                      <TableCell className="sticky left-0 z-10 bg-background border-r py-2 px-3">
-                        <SkuCell
-                          sku={row.sku}
-                          name={row.name}
-                          imageUrl={row.image_url}
-                        />
-                      </TableCell>
+                    <React.Fragment key={row.sku}>
+                      <TableRow className="hover:bg-muted/30 transition-colors">
+                        {/* SKU sticky column */}
+                        <TableCell className="sticky left-0 z-10 bg-background border-r py-2 px-3">
+                          <div className="flex items-center gap-1.5">
+                            {hasComponents ? (
+                              <button
+                                onClick={() => toggleRow(row.sku)}
+                                className="p-0.5 hover:bg-muted rounded text-muted-foreground flex-shrink-0"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="h-4 w-4" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4" />
+                                )}
+                              </button>
+                            ) : (
+                              <div className="w-[20px]" />
+                            )}
+                            <SkuCell
+                              sku={row.sku}
+                              name={row.name}
+                              imageUrl={row.image_url}
+                            />
+                          </div>
+                        </TableCell>
 
-                      {/* ASP */}
-                      <TableCell className="text-right border-r py-2 text-sm text-muted-foreground">
-                        {row.asp > 0
-                          ? row.asp.toLocaleString("en-IN", {
-                              maximumFractionDigits: 0,
-                            })
-                          : "—"}
-                      </TableCell>
+                        {/* ASP */}
+                        <TableCell className="text-right border-r py-2 text-sm text-muted-foreground">
+                          {row.asp > 0
+                            ? row.asp.toLocaleString("en-IN", {
+                                maximumFractionDigits: 0,
+                              })
+                            : "—"}
+                        </TableCell>
 
-                      {/* Channel qty inputs */}
-                      {HERO_CHANNELS.map((ch) => {
-                        const val = edits[row.sku]?.[ch] ?? "";
-                        const numVal = Number(val);
-                        const revenue =
-                          val !== "" && !isNaN(numVal) && row.asp > 0
-                            ? numVal * row.asp
-                            : null;
-                        return (
-                          <TableCell
-                            key={ch}
-                            className="text-center border-r last:border-r-0 py-1.5 px-2"
-                          >
-                            <div className="flex flex-col items-center gap-0.5">
-                              {isLockedView ? (
-                                (() => {
-                                  const alloc =
-                                    allocations[row.sku]?.[ch]?.total_allocated ||
-                                    0;
-                                  return (
-                                    <div
-                                      className="flex flex-col items-center gap-0.5 cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors"
-                                      onClick={() => {
-                                        setActiveLogs({
-                                          sku: row.sku,
-                                          channel: ch,
-                                          data: allocations[row.sku]?.[ch] || {
-                                            total_allocated: 0,
-                                            logs: [],
-                                          },
-                                        });
-                                        setLogsModalOpen(true);
-                                      }}
-                                    >
-                                      <span
-                                        className={cn(
-                                          "text-sm font-semibold whitespace-nowrap",
-                                          numVal > 0
-                                            ? "text-foreground"
-                                            : "text-muted-foreground/40",
-                                        )}
+                        {/* Avail. Stock */}
+                        <TableCell className="text-right border-r py-2 text-sm text-muted-foreground font-medium">
+                          {bundleDetails[row.sku]?.available_qty ?? "—"}
+                        </TableCell>
+
+                        {/* Row totals */}
+                        <TableCell className="text-right border-r bg-primary/5 py-2 font-semibold text-sm">
+                          <div className="flex flex-col items-end">
+                            <span>
+                              {rowTotalQty > 0
+                                ? rowTotalQty.toLocaleString("en-IN")
+                                : "—"}
+                            </span>
+                            {rowRevenue > 0 && (
+                              <span className="text-[10px] text-muted-foreground font-medium mt-0.5">
+                                {formatCurrency(rowRevenue)}
+                              </span>
+                            )}
+                          </div>
+                        </TableCell>
+
+                        {/* Channel qty inputs */}
+                        {HERO_CHANNELS.map((ch) => {
+                          const val = edits[row.sku]?.[ch] ?? "";
+                          const numVal = Number(val);
+                          const revenue =
+                            val !== "" && !isNaN(numVal) && row.asp > 0
+                              ? numVal * row.asp
+                              : null;
+                          return (
+                            <TableCell
+                              key={ch}
+                              className="text-center border-r last:border-r-0 py-1.5 px-2"
+                            >
+                              <div className="flex flex-col items-center gap-0.5">
+                                {isLockedView ? (
+                                  (() => {
+                                    const alloc =
+                                      allocations[row.sku]?.[ch]?.total_allocated ||
+                                      0;
+                                    return (
+                                      <div
+                                        className="flex flex-col items-center gap-0.5 cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors"
+                                        onClick={() => {
+                                          setActiveLogs({
+                                            sku: row.sku,
+                                            channel: ch,
+                                            data: allocations[row.sku]?.[ch] || {
+                                              total_allocated: 0,
+                                              logs: [],
+                                            },
+                                          });
+                                          setLogsModalOpen(true);
+                                        }}
                                       >
                                         <span
-                                          className={
-                                            alloc > 0 ? "text-emerald-600" : ""
-                                          }
+                                          className={cn(
+                                            "text-sm font-semibold whitespace-nowrap",
+                                            numVal > 0
+                                              ? "text-foreground"
+                                              : "text-muted-foreground/40",
+                                          )}
                                         >
-                                          {alloc > 0
-                                            ? alloc.toLocaleString("en-IN")
+                                          <span
+                                            className={
+                                              alloc > 0 ? "text-emerald-600" : ""
+                                            }
+                                          >
+                                            {alloc > 0
+                                              ? alloc.toLocaleString("en-IN")
+                                              : "0"}
+                                          </span>
+                                          {" / "}
+                                          {numVal > 0
+                                            ? numVal.toLocaleString("en-IN")
                                             : "0"}
                                         </span>
-                                        {" / "}
-                                        {numVal > 0
-                                          ? numVal.toLocaleString("en-IN")
-                                          : "0"}
-                                      </span>
-                                      {revenue !== null && revenue > 0 && (
-                                        <span className="text-[9px] text-muted-foreground">
-                                          ₹
-                                          {revenue.toLocaleString("en-IN", {
-                                            maximumFractionDigits: 0,
-                                          })}
-                                        </span>
-                                      )}
-                                    </div>
-                                  );
-                                })()
-                              ) : (
-                                <>
-                                  <Input
-                                    type="number"
-                                    min={0}
-                                    value={val}
-                                    onChange={(e) =>
-                                      handleEditQty(row.sku, ch, e.target.value)
-                                    }
-                                    onBlur={(e) =>
-                                      handleBlur(row.sku, ch, e.target.value)
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter") {
-                                        (e.target as HTMLInputElement).blur();
+                                        {revenue !== null && revenue > 0 && (
+                                          <span className="text-[9px] text-muted-foreground">
+                                            {formatCurrency(revenue)}
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })()
+                                ) : (
+                                  <>
+                                    <Input
+                                      type="number"
+                                      min={0}
+                                      value={val}
+                                      onChange={(e) =>
+                                        handleEditQty(row.sku, ch, e.target.value)
                                       }
-                                    }}
-                                    placeholder="0"
-                                    className={cn(
-                                      "h-7 w-20 text-center text-xs px-1",
-                                      numVal > 0 &&
-                                        "border-primary/40 bg-primary/5 font-semibold",
+                                      onBlur={(e) =>
+                                        handleBlur(row.sku, ch, e.target.value)
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          (e.target as HTMLInputElement).blur();
+                                        }
+                                      }}
+                                      placeholder="0"
+                                      className={cn(
+                                        "h-7 w-20 text-center text-xs px-1",
+                                        numVal > 0 &&
+                                          "border-primary/40 bg-primary/5 font-semibold",
+                                      )}
+                                    />
+                                    {revenue !== null && revenue > 0 && (
+                                      <span className="text-[9px] text-muted-foreground">
+                                        {formatCurrency(revenue)}
+                                      </span>
                                     )}
-                                  />
-                                  {revenue !== null && revenue > 0 && (
-                                    <span className="text-[9px] text-muted-foreground">
-                                      ₹
-                                      {revenue.toLocaleString("en-IN", {
-                                        maximumFractionDigits: 0,
-                                      })}
-                                    </span>
-                                  )}
-                                </>
-                              )}
+                                  </>
+                                )}
+                              </div>
+                            </TableCell>
+                          );
+                        })}
+
+                        {/* Delete — hidden for locked months */}
+                        <TableCell className="py-2 px-2">
+                          {!isLockedView && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-destructive/50 hover:text-destructive hover:bg-destructive/10"
+                              onClick={() => handleDeleteRow(row.sku)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                      {isExpanded && hasComponents && (
+                        <TableRow className="bg-muted/20 border-b">
+                          <TableCell
+                            colSpan={5 + HERO_CHANNELS.length}
+                            className="p-4"
+                          >
+                            <div className="pl-6 border-l-2 border-primary/20 ml-3">
+                              <p className="text-[10px] font-bold mb-3 text-muted-foreground uppercase tracking-wider">
+                                Bundle Components
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                                {bundle.bom_components.map((comp) => (
+                                  <div
+                                    key={comp.component_sku}
+                                    className="flex items-center gap-3 p-2.5 border border-muted-foreground/20 rounded-md bg-background shadow-sm hover:border-primary/30 transition-colors"
+                                  >
+                                    <HoverCard openDelay={200} closeDelay={100}>
+                                      <HoverCardTrigger asChild>
+                                        <div className="cursor-help relative flex-shrink-0">
+                                          {comp.image_url ? (
+                                            <img
+                                              src={comp.image_url}
+                                              alt={comp.component_sku}
+                                              className="w-10 h-10 object-contain rounded border"
+                                            />
+                                          ) : (
+                                            <div className="w-10 h-10 bg-muted rounded border flex items-center justify-center text-[8px] text-muted-foreground text-center">
+                                              No Img
+                                            </div>
+                                          )}
+                                        </div>
+                                      </HoverCardTrigger>
+                                      <HoverCardContent className="w-56 p-0 overflow-hidden border shadow-xl z-[100]">
+                                        <div className="relative aspect-square bg-muted flex items-center justify-center">
+                                          <img
+                                            src={
+                                              comp.image_url ||
+                                              "https://placehold.co/300x300?text=No+Image"
+                                            }
+                                            alt={comp.component_sku}
+                                            className="w-full h-full object-contain p-2"
+                                            onError={(e) => {
+                                              (e.target as any).src =
+                                                "https://placehold.co/300x300?text=No+Image";
+                                            }}
+                                          />
+                                        </div>
+                                        <div className="p-2 bg-muted/30 border-t">
+                                          <p className="text-[10px] font-bold text-primary tracking-tight">
+                                            {comp.component_sku}
+                                          </p>
+                                          <p className="text-[10px] text-muted-foreground truncate">
+                                            {comp.component_name}
+                                          </p>
+                                        </div>
+                                      </HoverCardContent>
+                                    </HoverCard>
+                                    <div className="flex-1 min-w-0">
+                                      <p className="text-[11px] font-bold text-primary truncate">
+                                        {comp.component_sku}
+                                      </p>
+                                      <p className="text-[9px] text-muted-foreground truncate">
+                                        {comp.component_name}
+                                      </p>
+                                    </div>
+                                    <div className="text-right flex-shrink-0 pl-3 border-l pr-3 border-r">
+                                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">
+                                        Live Stock
+                                      </p>
+                                      <p
+                                        className={cn(
+                                          "text-xs font-semibold",
+                                          comp.available_qty < comp.required_qty
+                                            ? "text-destructive"
+                                            : "text-primary",
+                                        )}
+                                      >
+                                        {comp.available_qty}
+                                      </p>
+                                    </div>
+                                    <div className="text-right flex-shrink-0 pl-3">
+                                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">
+                                        Qty/Unit
+                                      </p>
+                                      <p className="text-sm font-black">
+                                        {comp.required_qty}
+                                      </p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           </TableCell>
-                        );
-                      })}
-
-                      {/* Row totals */}
-                      <TableCell className="text-right border-l bg-primary/5 py-2 font-semibold text-sm">
-                        {rowTotalQty > 0
-                          ? rowTotalQty.toLocaleString("en-IN")
-                          : "—"}
-                      </TableCell>
-                      <TableCell className="text-right bg-primary/5 py-2 text-sm font-semibold">
-                        {rowRevenue > 0
-                          ? `₹${rowRevenue.toLocaleString("en-IN", {
-                              maximumFractionDigits: 0,
-                            })}`
-                          : "—"}
-                      </TableCell>
-
-                      {/* Delete — hidden for locked months */}
-                      <TableCell className="py-2 px-2">
-                        {!isLockedView && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 text-destructive/50 hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => handleDeleteRow(row.sku)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
+                        </TableRow>
+                      )}
+                    </React.Fragment>
                   );
                 })}
 
-                {/* Qty totals row */}
-                <TableRow className="bg-muted/60 font-bold border-t-2">
-                  <TableCell className="sticky left-0 z-10 bg-muted/60 border-r py-2 px-3 text-xs font-bold uppercase text-muted-foreground">
-                    Qty Totals
+                {/* Combined totals row */}
+                <TableRow className="sticky bottom-0 z-20 bg-muted/90 backdrop-blur-sm border-t-2 font-bold shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] hover:bg-muted/90">
+                  <TableCell className="sticky left-0 z-40 bg-muted border-r py-3 px-3 text-sm font-bold text-primary">
+                    GRAND TOTALS
                   </TableCell>
-                  <TableCell className="border-r" />
+                  <TableCell className="border-r bg-muted/50" />
+                  <TableCell className="border-r bg-muted/50" />
+                  <TableCell className="text-right border-r bg-primary/10 py-2 font-bold text-primary">
+                    <div className="flex flex-col items-end">
+                      <span className="text-sm">
+                        {grandTotal.toLocaleString("en-IN")}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground mt-0.5">
+                        {formatCurrency(grandRevenue)}
+                      </span>
+                    </div>
+                  </TableCell>
                   {HERO_CHANNELS.map((ch) => (
                     <TableCell
                       key={ch}
-                      className="text-center border-r last:border-r-0 py-2 text-sm"
+                      className="text-center border-r last:border-r-0 py-2"
                     >
-                      {totals[ch] > 0 ? (
-                        <span className="font-bold text-primary">
-                          {totals[ch].toLocaleString("en-IN")}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground text-xs">—</span>
-                      )}
+                      <div className="flex flex-col items-center">
+                        {totals[ch] > 0 ? (
+                          <span className="font-bold text-primary text-sm">
+                            {totals[ch].toLocaleString("en-IN")}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground text-xs">—</span>
+                        )}
+                        {revenueTotals[ch] > 0 && (
+                          <span className="text-[10px] font-semibold text-primary/70 mt-0.5">
+                            {formatCurrency(revenueTotals[ch])}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                   ))}
-                  <TableCell className="text-right border-l bg-primary/10 py-2 font-bold text-primary">
-                    {grandTotal.toLocaleString("en-IN")}
-                  </TableCell>
-                  <TableCell className="text-right bg-primary/10 py-2 font-bold text-primary text-sm" />
-                  <TableCell />
-                </TableRow>
-
-                {/* Revenue totals row */}
-                <TableRow className="bg-primary/5 font-bold border-t">
-                  <TableCell className="sticky left-0 z-10 bg-primary/5 border-r py-2 px-3 text-xs font-bold uppercase text-primary/70">
-                    Revenue (₹)
-                  </TableCell>
-                  <TableCell className="border-r" />
-                  {HERO_CHANNELS.map((ch) => (
-                    <TableCell
-                      key={ch}
-                      className="text-center border-r last:border-r-0 py-2 text-xs"
-                    >
-                      {revenueTotals[ch] > 0 ? (
-                        <span className="font-semibold text-primary">
-                          ₹
-                          {revenueTotals[ch].toLocaleString("en-IN", {
-                            maximumFractionDigits: 0,
-                          })}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground text-xs">—</span>
-                      )}
-                    </TableCell>
-                  ))}
-                  <TableCell className="text-right border-l bg-primary/10 py-2 font-bold text-primary text-sm" />
-                  <TableCell className="text-right bg-primary/10 py-2 font-bold text-primary text-sm">
-                    ₹
-                    {grandRevenue.toLocaleString("en-IN", {
-                      maximumFractionDigits: 0,
-                    })}
-                  </TableCell>
-                  <TableCell />
+                  <TableCell className="bg-muted/50" />
                 </TableRow>
               </TableBody>
             </Table>

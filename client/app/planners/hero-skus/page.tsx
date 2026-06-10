@@ -57,6 +57,7 @@ export default function HeroSKUsPage() {
             </TabsTrigger>
             <TabsTrigger
               value="unallocated"
+              disabled
               className="flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium transition-all data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
             >
               <ClipboardList className="w-4 h-4" />

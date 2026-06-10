@@ -844,6 +844,33 @@ def get_hero_planning(user_id, user_role):
             sku_proc_types[sku] = []
         sku_proc_types[sku].append(pt.name)
 
+    from core.models.Project.Ticket import Ticket
+    from core.models.Project.Ticket_sku import TicketSku
+
+    open_tickets_query = (
+        db.session.query(
+            TicketSku.sku_id,
+            func.sum(TicketSku.qty).label("requested_qty"),
+            func.sum(TicketSku.completion_qty).label("completion_qty"),
+            func.array_agg(Ticket.project_id).label("ticket_ids"),
+        )
+        .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
+        .filter(Ticket.ticket_type == "Inventory")
+        .filter(Ticket.assigned_department == "Production")
+        .filter(Ticket.status != "Completed")
+        .filter(Ticket.status != "Cancelled")
+        .filter(TicketSku.sku_id.in_(product_ids))
+        .group_by(TicketSku.sku_id)
+        .all()
+    )
+    open_tickets_map = {}
+    for r in open_tickets_query:
+        open_tickets_map[product_id_to_sku.get(r.sku_id)] = {
+            "requested_qty": float(r.requested_qty or 0),
+            "completion_qty": float(r.completion_qty or 0),
+            "ids": list(set([int(tid) for tid in (r.ticket_ids or []) if tid])),
+        }
+
     procured_list = []
     inhouse_list = []
 
@@ -882,6 +909,7 @@ def get_hero_planning(user_id, user_role):
             "sku": sku,
             "name": p.name,
             "image_url": p.image_url,
+            "moq": p.moq or 0,
             "total_target": total_target,
             "available_stock": live_stock,
             "open_po_qty": open_po_qty,
@@ -894,9 +922,15 @@ def get_hero_planning(user_id, user_role):
         if is_inhouse:
             item["is_inhouse"] = True
             # To-do: check if has BOM actually
-            item["has_bom"] = (
-                True  # For now assuming true, but will add actual BOM check if needed
+            item["has_bom"] = True
+
+            ticket_data = open_tickets_map.get(
+                sku, {"requested_qty": 0.0, "completion_qty": 0.0, "ids": []}
             )
+            item["ticket_requested_qty"] = ticket_data["requested_qty"]
+            item["ticket_completion_qty"] = ticket_data["completion_qty"]
+            item["ticket_ids"] = ticket_data["ids"]
+
             inhouse_list.append(item)
         else:
             item["is_inhouse"] = False
@@ -1133,10 +1167,12 @@ def get_hero_planning_raw_materials(user_id, user_role):
     if not skus:
         return APIResponse.respond([], 200)
 
+    current_month_str = _current_month()
     prior_targets_query = (
         db.session.query(
             HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("prior_target")
         )
+        .filter(HeroSKUTarget.month >= current_month_str)
         .filter(HeroSKUTarget.month < earliest_selected)
         .filter(HeroSKUTarget.sku.in_(skus))
         .group_by(HeroSKUTarget.sku)
@@ -1194,6 +1230,31 @@ def get_hero_planning_raw_materials(user_id, user_role):
         if sku not in sku_proc_types:
             sku_proc_types[sku] = []
         sku_proc_types[sku].append(pt.name)
+    from core.models.planner.hero_sku_targets import HeroSKUPlan, HeroSKUPlanItem
+
+    all_plans = HeroSKUPlan.query.all()
+    matching_plan_ids = []
+    for p in all_plans:
+        p_months = (
+            p.months if isinstance(p.months, list) else json.loads(p.months or "[]")
+        )
+        if set(p_months) == set(selected_months):
+            matching_plan_ids.append(p.id)
+
+    already_planned_map = {}
+    if matching_plan_ids:
+        already_planned_query = (
+            db.session.query(
+                HeroSKUPlanItem.sku,
+                func.sum(HeroSKUPlanItem.planned_qty).label("total_planned"),
+            )
+            .filter(HeroSKUPlanItem.plan_id.in_(matching_plan_ids))
+            .group_by(HeroSKUPlanItem.sku)
+            .all()
+        )
+        already_planned_map = {
+            r.sku: float(r.total_planned or 0) for r in already_planned_query
+        }
 
     skus_with_net_required = {}
     for sku, total_target in resolved_targets.items():
@@ -1262,6 +1323,7 @@ def get_hero_planning_raw_materials(user_id, user_role):
                     "name": comp_prod.name,
                     "image_url": comp_prod.image_url,
                     "uom": comp_prod.unit_of_measure,
+                    "moq": comp_prod.moq or 0,
                     "total_required": round(total_req, 2),
                     "available_stock": comp_prod.available_stock or 0,
                     "net_required": max(
@@ -1300,16 +1362,28 @@ def lock_hero_planning(user_id, user_role):
     data = request.get_json()
     months = data.get("months", [])
     plans = data.get("plans", [])
-    plan_name = data.get("plan_name")
 
     if not months or not plans:
         return APIResponse.respond({"error": "months and plans are required"}, 400)
 
-    if not plan_name:
-        # Fallback if frontend didn't send a name
-        plan_name = (
-            "_".join(m.split("-")[1] for m in months) + "_" + months[0].split("-")[0]
-        )
+    import calendar
+
+    month_names = []
+    year = ""
+    for m in months:
+        try:
+            y, mon = m.split("-")
+            month_names.append(calendar.month_abbr[int(mon)].upper())
+            if not year:
+                year = y
+        except:
+            pass
+
+    base_plan_name = (
+        "_".join(month_names) + "_" + str(year)
+        if month_names
+        else data.get("plan_name", "UNKNOWN_PLAN")
+    )
 
     from core.models.planner.hero_sku_targets import (
         HeroSKUPlan,
@@ -1317,6 +1391,25 @@ def lock_hero_planning(user_id, user_role):
         HeroSKUPlanStatusEnum,
         HeroSKUPlanItemStatusEnum,
     )
+
+    import json
+
+    existing_plans = HeroSKUPlan.query.all()
+    supp_count = 0
+    for ep in existing_plans:
+        ep_months = (
+            ep.months if isinstance(ep.months, list) else json.loads(ep.months or "[]")
+        )
+        if set(ep_months) == set(months):
+            supp_count += 1
+
+    plan_name = base_plan_name
+    if supp_count > 0:
+        plan_name = (
+            f"{base_plan_name}_SUPPLEMENTARY_{supp_count}"
+            if supp_count > 1
+            else f"{base_plan_name}_SUPPLEMENTARY"
+        )
 
     # Create the Plan Container
     new_plan = HeroSKUPlan(
@@ -1382,6 +1475,7 @@ def get_locked_hero_planning(user_id, user_role):
                         "sku": i.sku,
                         "name": i.product.name if i.product else "",
                         "image_url": i.product.image_url if i.product else "",
+                        "moq": i.product.moq if i.product else 0,
                         "calculated_net_required": i.net_required_qty,
                         "planned_qty": i.planned_qty,
                         "status": i.status.value if i.status else "PENDING",
@@ -1423,13 +1517,52 @@ def get_locked_planning_data(user_id, user_role, plan_id):
 
     items = HeroSKUPlanItem.query.filter_by(plan_id=plan.id).all()
     skus_locked = {
-        i.sku: float(i.planned_qty or 0)
+        i.sku: {
+            "planned_qty": float(i.planned_qty or 0),
+            "net_required_qty": float(i.net_required_qty or 0),
+        }
         for i in items
-        if i.planned_qty and float(i.planned_qty) > 0
     }
 
     if not skus_locked:
         return APIResponse.respond({"procured": [], "inhouse": [], "warnings": []}, 200)
+
+    import json
+    from core.models.planner.hero_sku_targets import HeroSKUTarget
+
+    plan_months = (
+        plan.months
+        if isinstance(plan.months, list)
+        else json.loads(plan.months or "[]")
+    )
+
+    # Re-calculate targets for these months to show in the locked view
+    raw_targets_query = (
+        db.session.query(
+            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("total_qty")
+        )
+        .filter(HeroSKUTarget.month.in_(plan_months))
+        .group_by(HeroSKUTarget.sku)
+        .all()
+    )
+    raw_targets = {r.sku: float(r.total_qty or 0) for r in raw_targets_query}
+    resolved_targets = {}
+    for sku, target_qty in raw_targets.items():
+        if target_qty <= 0:
+            continue
+        prod = _get_product_by_sku(sku)
+        if not prod:
+            continue
+        if prod.is_bundle:
+            comps = _get_direct_components_optimized(prod.id, prod.sku)
+            for comp in comps:
+                c_prod = _get_product_by_id(comp["component_id"])
+                if c_prod:
+                    resolved_targets[c_prod.sku] = resolved_targets.get(
+                        c_prod.sku, 0.0
+                    ) + (target_qty * (comp["qty_per_unit"] or 1))
+        else:
+            resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
 
     # Fetch products for these SKUs
     products = Product.query.filter(Product.sku.in_(list(skus_locked.keys()))).all()
@@ -1497,10 +1630,41 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                 "ids": list(set([int(pid) for pid in (r.pr_ids or []) if pid])),
             }
 
+    from core.models.Project.Ticket import Ticket
+    from core.models.Project.Ticket_sku import TicketSku
+
+    open_tickets_query = (
+        db.session.query(
+            TicketSku.sku_id,
+            func.sum(TicketSku.qty).label("requested_qty"),
+            func.sum(TicketSku.completion_qty).label("completion_qty"),
+            func.array_agg(Ticket.project_id).label("ticket_ids"),
+        )
+        .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
+        .filter(Ticket.ticket_type == "Inventory")
+        .filter(Ticket.assigned_department == "Production")
+        .filter(Ticket.status != "Completed")
+        .filter(Ticket.status != "Cancelled")
+        .filter(TicketSku.sku_id.in_(product_ids))
+        .group_by(TicketSku.sku_id)
+        .all()
+    )
+    open_tickets_map = {}
+    for r in open_tickets_query:
+        sku = {v.id: k for k, v in product_map.items()}.get(r.sku_id)
+        if sku:
+            open_tickets_map[sku] = {
+                "requested_qty": float(r.requested_qty or 0),
+                "completion_qty": float(r.completion_qty or 0),
+                "ids": list(set([int(tid) for tid in (r.ticket_ids or []) if tid])),
+            }
+
     procured_list = []
     inhouse_list = []
 
-    for sku, planned_qty in skus_locked.items():
+    for sku, sku_data in skus_locked.items():
+        planned_qty = sku_data["planned_qty"]
+        net_req = sku_data["net_required_qty"]
         p = product_map.get(sku)
         if not p:
             continue
@@ -1511,20 +1675,28 @@ def get_locked_planning_data(user_id, user_role, plan_id):
 
         po_data = open_po_map.get(sku, {"qty": 0.0, "numbers": []})
         pr_data = pr_pending_map.get(sku, {"qty": 0.0, "ids": []})
+        ticket_data = open_tickets_map.get(
+            sku, {"requested_qty": 0.0, "completion_qty": 0.0, "ids": []}
+        )
 
         item_data = {
             "product_id": p.id,
             "sku": sku,
             "name": p.name,
             "image_url": p.image_url,
-            "total_target": 0.0,
+            "moq": p.moq or 0,
+            "total_target": resolved_targets.get(sku, 0.0),
             "available_stock": float(p.available_stock or 0),
             "open_po_qty": po_data["qty"],
             "po_numbers": po_data["numbers"],
             "pr_pending_qty": pr_data["qty"],
             "pr_ids": pr_data["ids"],
+            "ticket_requested_qty": ticket_data["requested_qty"],
+            "ticket_completion_qty": ticket_data["completion_qty"],
+            "ticket_ids": ticket_data["ids"],
             "prior_target_deduction": 0.0,
-            "net_required": planned_qty,  # OVERRIDE net_required with what was locked!
+            "net_required": net_req,
+            "planned_qty": planned_qty,
             "procurement_types": p_types,
             "is_inhouse": is_inhouse,
             "has_bom": has_bom,
@@ -1537,7 +1709,8 @@ def get_locked_planning_data(user_id, user_role, plan_id):
 
     # Calculate Raw Materials from Locked In-house Plan
     inhouse_planned = {}
-    for sku, planned_qty in skus_locked.items():
+    for sku, sku_data in skus_locked.items():
+        planned_qty = sku_data["planned_qty"]
         p = product_map.get(sku)
         if p:
             p_types = sku_proc_types.get(sku, [])
@@ -1591,6 +1764,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                     "name": comp_prod.name,
                     "image_url": comp_prod.image_url,
                     "uom": comp_prod.unit_of_measure,
+                    "moq": comp_prod.moq or 0,
                     "total_required": round(total_req, 2),
                     "available_stock": comp_prod.available_stock or 0,
                     "net_required": max(
@@ -2182,3 +2356,50 @@ def raise_hero_ticket_directly(user_id, user_role):
         {"message": "Ticket Generated Successfully", "ticket_id": ticket.project_id},
         200,
     )
+
+
+# ── POST /hero/planning/add-supplementary-sku ───────────────────────
+
+
+@hero_planner_bp.route("/planning/add-supplementary-sku", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def add_supplementary_hero_sku(user_id, user_role):
+    data = request.get_json()
+    plan_id = data.get("plan_id")
+    sku = data.get("sku")
+    qty = data.get("qty")
+
+    if not plan_id or not sku or not qty:
+        return APIResponse.respond({"error": "plan_id, sku, and qty are required"}, 400)
+
+    try:
+        qty = float(qty)
+    except:
+        return APIResponse.respond({"error": "qty must be a number"}, 400)
+
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUPlan,
+        HeroSKUPlanItem,
+        HeroSKUPlanItemStatusEnum,
+    )
+
+    plan = HeroSKUPlan.query.get(plan_id)
+    if not plan:
+        return APIResponse.respond({"error": "Plan not found"}, 404)
+
+    existing_item = HeroSKUPlanItem.query.filter_by(plan_id=plan.id, sku=sku).first()
+    if existing_item:
+        existing_item.planned_qty = float(existing_item.planned_qty or 0) + qty
+    else:
+        new_item = HeroSKUPlanItem(
+            plan_id=plan.id,
+            sku=sku,
+            net_required_qty=0.0,
+            planned_qty=qty,
+            status=HeroSKUPlanItemStatusEnum.PLANNED,
+        )
+        db.session.add(new_item)
+
+    db.session.commit()
+    return APIResponse.respond({"message": "Supplementary SKU added successfully"}, 200)
