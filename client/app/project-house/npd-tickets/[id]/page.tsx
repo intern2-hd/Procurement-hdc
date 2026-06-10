@@ -14,10 +14,11 @@ import {
   Trash2,
   CheckCircle,
   XCircle,
-  Edit2,
   Save,
   Play,
-  FileText
+  FileText,
+  FileEdit,
+  Edit2
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
@@ -307,6 +308,26 @@ export default function NpdTicketDetailPage() {
                     className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all active:scale-95 shadow-lg shadow-emerald-500/20"
                   >
                     <CheckCircle size={16} /> Approve Moodboard
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Link to Creative Brief */}
+            {ticket.moodboard_approved_by_email && (
+              <div className="bg-purple-50/50 dark:bg-purple-950/10 border-2 border-dashed border-purple-200 dark:border-purple-900 p-6 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-extrabold text-purple-800 dark:text-purple-400 text-base">Content & Creative Brief</h3>
+                  <p className="text-xs text-purple-600 dark:text-purple-500 mt-0.5">
+                    Moodboard is approved. You can now create or review the creative brief.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => router.push(`/project-house/npd-tickets/${ticketId}/create-brief`)}
+                    className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-5 py-2.5 rounded-xl font-bold transition-all active:scale-95 shadow-lg shadow-purple-500/20"
+                  >
+                    <FileEdit size={16} /> Open Creative Brief
                   </button>
                 </div>
               </div>
