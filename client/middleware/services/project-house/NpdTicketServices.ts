@@ -139,4 +139,29 @@ export class NpdTicketServices {
       },
     });
   }
+
+  public static getCreativeBrief(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/creative-brief/${ticketId}`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static createOrUpdateCreativeBrief(ticketId: number, data: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/creative-brief/${ticketId}`,
+      body: data,
+      errors: {
+        400: "Invalid input or missing fields",
+        403: "Unauthorized to edit",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
 }
