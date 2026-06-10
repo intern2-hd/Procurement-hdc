@@ -44,6 +44,9 @@ def po_release_mail(
     public_url,
     challan_url=None,
     is_job_work=False,
+    vendor_email=None,
+    po_filepath=None,
+    challan_path=None,
 ):
     mail = setup_mail()
 
@@ -81,8 +84,8 @@ def po_release_mail(
         cc_list.append("inv.ahmd@hairdramacompany.com")
 
     # remove duplicates
-    recipients = list(set(recipients))
-    cc_list = list(set(cc_list))
+    recipients = list(set(filter(None, recipients)))
+    cc_list = list(set(filter(None, cc_list)))
 
     msg = Message(
         subject=f"#MR-{mrid} | PO-{po_number} Released",
@@ -92,7 +95,53 @@ def po_release_mail(
     )
 
     mail.send(msg)
-    print(f"PO Release mail sent for MR {mrid} (JobWork={is_job_work})")
+    print(f"PO Release internal mail sent for MR {mrid} (JobWork={is_job_work})")
+
+    # --- Send official email to vendor if email exists ---
+    if vendor_email:
+        vendor_mail_body = f"""
+        <p>Dear {vendor_code},</p>
+        <p>We are pleased to share the newly released Purchase Order <b>{po_number}</b> with you.</p>
+        <p>Please find the official PO document attached for your reference and processing.</p>
+        """
+
+        if is_job_work and challan_url:
+            vendor_mail_body += """
+            <p>Additionally, please find the Material Out Challan attached.</p>
+            """
+
+        vendor_mail_body += """
+        <br>
+        <p>Best Regards,</p>
+        <p><b>Hair Drama Company</b></p>
+        """
+
+        vendor_msg = Message(
+            subject=f"Purchase Order Released: {po_number}",
+            recipients=[vendor_email],
+            html=vendor_mail_body,
+        )
+
+        # Attach the PO PDF
+        if po_filepath and os.path.exists(po_filepath):
+            with open(po_filepath, "rb") as f:
+                vendor_msg.attach(
+                    f"{po_number.replace('/', '_')}.pdf", "application/pdf", f.read()
+                )
+
+        # Attach the Challan PDF
+        if is_job_work and challan_path and os.path.exists(challan_path):
+            with open(challan_path, "rb") as f:
+                challan_filename = os.path.basename(challan_path)
+                vendor_msg.attach(challan_filename, "application/pdf", f.read())
+
+        try:
+            mail.send(vendor_msg)
+            print(
+                f"Official Vendor PO Release mail sent for MR {mrid} to {vendor_email}"
+            )
+        except Exception as e:
+            print(f"Failed to send Official Vendor PO Release mail: {e}")
 
 
 def send_magic_link_email(email, magic_link_url):

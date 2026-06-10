@@ -1268,6 +1268,9 @@ def po_upload(user_id, user_role, mrid):
             "public_url": public_url,
             "challan_url": challan_url,
             "is_job_work": (mr.type == job_work_type.id),
+            "vendor_email": vendor_data.email,
+            "po_filepath": po_filepath,
+            "challan_path": challan_path,
         }
 
         threading.Thread(

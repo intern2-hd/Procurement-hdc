@@ -1291,18 +1291,26 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     try {
       // If product is already approved, prevent saving if required fields are removed
       if (product.is_product_approved) {
-        const { isReadyForSync, stage2Missing, isBarcodeMissing } =
-          checkStageReadiness();
-        if (!isReadyForSync) {
-          toast.error(
-            `Approved products require all mandatory fields: ${[
-              ...stage2Missing,
-              isBarcodeMissing ? "Barcode" : "",
-            ]
-              .filter(Boolean)
-              .join(", ")}`,
-          );
-          return;
+        // Exclude the SKUs that are created before 5th June 2026
+        const createdDate = (product as any).created_at
+          ? new Date((product as any).created_at)
+          : new Date(0);
+        const cutoffDate = new Date("2026-06-05T00:00:00Z");
+
+        if (createdDate >= cutoffDate) {
+          const { isReadyForSync, stage2Missing, isBarcodeMissing } =
+            checkStageReadiness();
+          if (!isReadyForSync) {
+            toast.error(
+              `Approved products require all mandatory fields: ${[
+                ...stage2Missing,
+                isBarcodeMissing ? "Barcode" : "",
+              ]
+                .filter(Boolean)
+                .join(", ")}`,
+            );
+            return;
+          }
         }
       }
 
