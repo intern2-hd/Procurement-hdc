@@ -943,14 +943,14 @@ def export_barcode_pending(user_id, user_role):
                 "Mass Measurement Unit": "Grams",
                 "Gross Weight": 200,
                 "Net Weight": 200,
-                "Target Market": "",
+                "Target Market": "India",
                 "MRP Location": "Gujarat",
                 "MRP (InRupees)": p.mrp,
                 "MRP Activation Date (YYYY-MM-DD)": download_date,
                 "HS Code": hsn_code,
                 "IGST (Without %)": hsn_tax,
                 "Date of Activation (YYYY-MM-DD)": download_date,
-                "Date of De-activation (YYYY-MM-DD)": download_date[:5] + "2099",
+                "Date of De-activation (YYYY-MM-DD)": download_date[:6] + "2099",
                 "Country of Origin": "India",
             }
             # Fill empty columns up to 86

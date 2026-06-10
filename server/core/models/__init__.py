@@ -7,4 +7,11 @@ from .Project import *
 from .warehouse.packing import PackingOrder, PackingOrderItem
 from .purchase_list.purchase_list import *
 from .issue import *
-from .planner.hero_sku_targets import HeroSKUTarget
+from .planner.hero_sku_targets import (
+    HeroSKUTarget,
+    HeroMonthLock,
+    HeroSKUPlan,
+    HeroSKUPlanItem,
+    HeroSKUPlanDocument,
+    HeroSKUAllocationLog,
+)
