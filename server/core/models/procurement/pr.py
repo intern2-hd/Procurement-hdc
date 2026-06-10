@@ -50,7 +50,7 @@ class PR(db.Model):
     )
 
     job_works = db.relationship(
-        "JobWork", back_populates="pr", cascade="all, delete-orphan"
+        "core.models.procurement.job_work.JobWork", back_populates="pr", cascade="all, delete-orphan"
     )
 
     @classmethod

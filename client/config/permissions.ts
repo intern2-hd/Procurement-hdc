@@ -150,6 +150,11 @@ export const projectNavLinks: NavLink[] = [
     roles: [1, 2, 3, 4, 5, 7],
   },
   {
+    name: "NPD-Tickets",
+    url: "/project-house/npd-tickets",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
+  {
     name: "Pendency-Orders",
     url: "/project-house/pendency",
     roles: [1, 2, 3, 4, 5, 7, 9, 10],

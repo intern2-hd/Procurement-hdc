@@ -139,9 +139,9 @@ const ticketFormSchema = z.object({
         owner_id: z.coerce.number().min(1, "Owner is required"),
         project_name: z.string().optional(),
 
-        deadline_date: z.string().optional(),
+        deadline_date: z.string().min(1,"deadline date is required"),
         remarks: z.string().optional(),
-        Assigned_department: z.string().optional(),
+        Assigned_department: z.string().min(1,"Assigned department is required"),
         channel: z.string().optional(),
         shipped_to_state_id: z.string().optional(),
         shipped_to_city: z.string().optional(),
@@ -187,6 +187,24 @@ const ticketFormSchema = z.object({
         bill_city: z.string().optional(),
         bill_email: z.string().optional(),
         bill_phone: z.string().optional(),
+      })
+      .superRefine((data, ctx) => {
+        if (["Export-orders", "Exports-Exclusive"].includes(data.channel || "")) {
+          if (!data.customer_pincode || data.customer_pincode.trim().length === 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Pincode is required for export channels",
+              path: ["customer_pincode"],
+            });
+          }
+          if (!data.customer_phone || data.customer_phone.trim().length === 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Phone number is required for export channels",
+              path: ["customer_phone"],
+            });
+          }
+        }
       }),
     )
     .min(1, "At least one ticket is required"),
@@ -952,6 +970,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Phone"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_phone && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_phone?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -963,6 +986,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Pincode"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_pincode && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_pincode?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div className="md:col-span-4">
@@ -1384,6 +1412,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Phone"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_phone && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_phone?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -1395,6 +1428,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Pincode"
                             />
+                            {form.formState.errors.tickets?.[index]?.customer_pincode && (
+                              <p className="text-xs text-red-500 mt-1 font-bold">
+                                {form.formState.errors.tickets[index].customer_pincode?.message}
+                              </p>
+                            )}
                           </div>
 
                           <div>

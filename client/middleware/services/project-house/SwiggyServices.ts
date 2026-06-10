@@ -142,4 +142,71 @@ public static processSwiggyVinculumInvoice(
             },
         });
     }
+
+    public static getSwiggyVinculumInvoice(
+        swiggyFileId: string
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/swiggy/file-details/${swiggyFileId}`,
+            errors: {
+                500: "Internal Server Error",
+                404: "Not found",
+            },
+        });
+    }
+
+    public static uploadSwiggyEwayBill(
+        fileId: string,
+        pdf: File
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/swiggy/upload-ewaybill/${fileId}`,
+            formData: {
+                file: pdf,
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                500: "Internal Server Error",
+                404: "File not found",
+                400: "Bad Request",
+            },
+        });
+    }
+
+    public static getSwiggyEwayBillComparison(
+        fileId: number
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/swiggy/ewaybill/compare/${fileId}`,
+            errors: {
+                404: "Not found",
+                500: "Internal server error",
+            },
+        });
+    }
+
+    public static approveSwiggyDispatch(
+        fileId: number,
+        force_approve: boolean = false,
+        remarks: string = "",
+        delay_remark: string = ""
+    ): CancelablePromise<{ status: string; message: string; details?: string[] }> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/swiggy/approve-dispatch/${fileId}`,
+            body: {
+                force_approve,
+                remarks,
+                delay_remark,
+            },
+            errors: {
+                400: "Validation Failed",
+                404: "Record Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
 }

@@ -27,6 +27,8 @@ const ProductionSkuDashboard = ({ initialTickets, workers }: DashboardProps) => 
   const [selectedSku, setSelectedSku] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [analysisSearch, setAnalysisSearch] = useState(""); // 🔍 New state for Analysis search
+  const [selectedPriorities, setSelectedPriorities] = useState<string[]>([]);
+  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
 
   // 1. Fetch the Department-wise Analytics Data
   const { data: analyticsRes, isLoading: isAnalysisLoading } = useQuery({
@@ -59,11 +61,33 @@ const ProductionSkuDashboard = ({ initialTickets, workers }: DashboardProps) => 
     return list;
   }, [initialTickets]);
 
+  // Unique projects and priorities for interactive filters
+  const uniqueProjects = useMemo(() => {
+    const names = flattenedSkus.map(item => item.project_name).filter(Boolean);
+    return Array.from(new Set(names));
+  }, [flattenedSkus]);
+
+  const uniquePriorities = useMemo(() => {
+    const priorities = flattenedSkus.map(item => item.priority?.toUpperCase()).filter(Boolean);
+    return Array.from(new Set(priorities));
+  }, [flattenedSkus]);
+
   // Filter for Allocation Tab
-  const filteredSkus = flattenedSkus.filter(item => 
-    item.sku_code?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.project_name?.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredSkus = useMemo(() => {
+    return flattenedSkus.filter(item => {
+      const matchesSearch = !searchTerm || 
+        item.sku_code?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        item.project_name?.toLowerCase().includes(searchTerm.toLowerCase());
+      
+      const matchesPriority = selectedPriorities.length === 0 || 
+        selectedPriorities.includes(item.priority?.toUpperCase());
+
+      const matchesProject = selectedProjects.length === 0 || 
+        selectedProjects.includes(item.project_name);
+
+      return matchesSearch && matchesPriority && matchesProject;
+    });
+  }, [flattenedSkus, searchTerm, selectedPriorities, selectedProjects]);
 
   // 🔍 Filter for Analytics Tab
   const filteredAnalysis = useMemo(() => {
@@ -111,16 +135,95 @@ const ProductionSkuDashboard = ({ initialTickets, workers }: DashboardProps) => 
               <h2 className="text-xl font-bold flex items-center gap-2 text-white">
                 <Zap className="text-yellow-500 w-5 h-5" /> Pending Allocation
               </h2>
-              <div className="relative w-64">
-                <Search className="absolute left-3 top-2.5 w-4 h-4 text-gray-500" />
-                <input 
-                  type="text"
-                  placeholder="Search SKU Code..."
-                  className="w-full bg-gray-900 border border-gray-800 rounded-lg pl-10 pr-4 py-2 text-sm text-white focus:border-yellow-500 outline-none transition-all"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                />
+            </div>
+
+            {/* 🔍 FILTER SECTION */}
+            <div className="bg-gray-900/40 p-5 rounded-2xl border border-gray-800 space-y-4 mb-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-2.5 w-4 h-4 text-gray-500" />
+                  <input 
+                    type="text"
+                    placeholder="Search SKU Code or Project..."
+                    className="w-full bg-gray-950 border border-gray-800 rounded-lg pl-10 pr-4 py-2 text-sm text-white focus:border-yellow-500 outline-none transition-all"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                  />
+                </div>
+                
+                {(searchTerm || selectedPriorities.length > 0 || selectedProjects.length > 0) && (
+                  <button
+                    onClick={() => {
+                      setSearchTerm("");
+                      setSelectedPriorities([]);
+                      setSelectedProjects([]);
+                    }}
+                    className="text-xs font-bold text-red-400 hover:text-red-300 transition-colors uppercase tracking-widest flex items-center gap-1.5 self-end sm:self-auto"
+                  >
+                    Clear Filters
+                  </button>
+                )}
               </div>
+
+              {/* Priority Multi-select Badges */}
+              {uniquePriorities.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider mr-2">Priority:</span>
+                  {uniquePriorities.map((priority) => {
+                    const isSelected = selectedPriorities.includes(priority);
+                    return (
+                      <button
+                        key={priority}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPriorities(prev => 
+                            prev.includes(priority) 
+                              ? prev.filter(p => p !== priority) 
+                              : [...prev, priority]
+                          );
+                        }}
+                        className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full border transition-all ${
+                          isSelected
+                            ? "bg-yellow-500 text-black border-yellow-500 shadow-sm"
+                            : "bg-gray-950 text-gray-400 border-gray-800 hover:border-gray-700 hover:text-white"
+                        }`}
+                      >
+                        {priority}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Project Multi-select Badges */}
+              {uniqueProjects.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider mr-2">Project:</span>
+                  {uniqueProjects.map((project) => {
+                    const isSelected = selectedProjects.includes(project);
+                    return (
+                      <button
+                        key={project}
+                        type="button"
+                        onClick={() => {
+                          setSelectedProjects(prev => 
+                            prev.includes(project) 
+                              ? prev.filter(p => p !== project) 
+                              : [...prev, project]
+                          );
+                        }}
+                        className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full border transition-all ${
+                          isSelected
+                            ? "bg-yellow-500 text-black border-yellow-500 shadow-sm"
+                            : "bg-gray-950 text-gray-400 border-gray-800 hover:border-gray-700 hover:text-white"
+                        }`}
+                      >
+                        {project}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             {/* ... SKU List Rendering ... */}
             <div className="grid grid-cols-1 gap-3 overflow-y-auto max-h-[60vh] pr-2 custom-scrollbar">
