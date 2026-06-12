@@ -114,6 +114,7 @@ interface PlanData {
   has_bom?: boolean;
   pr_ids?: number[];
   po_numbers?: string[];
+  rm_multipliers?: Record<string, number>;
 }
 
 interface LockedPlan {
@@ -175,7 +176,10 @@ export default function HeroPlanningTab() {
 
   const [procuredItems, setProcuredItems] = useState<PlanData[]>([]);
   const [inhouseItems, setInhouseItems] = useState<PlanData[]>([]);
-  const [rawMaterials, setRawMaterials] = useState<any[]>([]);
+  const [rawMaterialsCatalog, setRawMaterialsCatalog] = useState<
+    Record<string, any>
+  >({});
+  const [lockedRawMaterials, setLockedRawMaterials] = useState<any[]>([]);
 
   const filteredProcuredItems = useMemo(() => {
     const q = (searchTerm || "").toLowerCase().trim();
@@ -197,20 +201,72 @@ export default function HeroPlanningTab() {
     );
   }, [inhouseItems, searchTerm]);
 
-  const filteredRawMaterials = useMemo(() => {
-    const q = (searchTerm || "").toLowerCase().trim();
-    if (!q) return rawMaterials;
-    return rawMaterials.filter(
-      (item) =>
-        item.sku.toLowerCase().includes(q) ||
-        (item.name || "").toLowerCase().includes(q),
-    );
-  }, [rawMaterials, searchTerm]);
-
   // Editable quantities (default = net_required)
   const [procuredEdits, setProcuredEdits] = useState<Record<string, number>>({});
   const [inhouseEdits, setInhouseEdits] = useState<Record<string, number>>({});
   const [rawEdits, setRawEdits] = useState<Record<string, number>>({});
+
+  const [isLockedView, setIsLockedView] = useState(false);
+
+  const calculatedRawMaterials = useMemo(() => {
+    if (isLockedView) return lockedRawMaterials;
+
+    const rawReqs: Record<string, number> = {};
+    inhouseItems.forEach((item) => {
+      const qty = inhouseEdits[item.sku] ?? item.net_required;
+      if (qty > 0 && item.rm_multipliers) {
+        Object.entries(item.rm_multipliers).forEach(([rmSku, mult]) => {
+          rawReqs[rmSku] = (rawReqs[rmSku] || 0) + qty * mult;
+        });
+      }
+    });
+
+    const list: any[] = [];
+    Object.entries(rawReqs).forEach(([rmSku, totalReq]) => {
+      const cat = rawMaterialsCatalog[rmSku];
+      if (!cat) return;
+      const netReq = Math.max(
+        0,
+        Number((totalReq - (cat.available_stock || 0)).toFixed(2)),
+      );
+      list.push({
+        ...cat,
+        total_required: Number(totalReq.toFixed(2)),
+        net_required: netReq,
+      });
+    });
+
+    return list.sort((a, b) => b.net_required - a.net_required);
+  }, [
+    inhouseItems,
+    inhouseEdits,
+    rawMaterialsCatalog,
+    isLockedView,
+    lockedRawMaterials,
+  ]);
+
+  // Sync rawEdits automatically when calculated net_required changes,
+  // but ONLY if we are in draft mode.
+  useEffect(() => {
+    if (isLockedView) return;
+    setRawEdits((prev) => {
+      const next = { ...prev };
+      calculatedRawMaterials.forEach((rm) => {
+        next[rm.sku] = rm.net_required;
+      });
+      return next;
+    });
+  }, [calculatedRawMaterials, isLockedView]);
+
+  const filteredRawMaterials = useMemo(() => {
+    const q = (searchTerm || "").toLowerCase().trim();
+    if (!q) return calculatedRawMaterials;
+    return calculatedRawMaterials.filter(
+      (item) =>
+        item.sku.toLowerCase().includes(q) ||
+        (item.name || "").toLowerCase().includes(q),
+    );
+  }, [calculatedRawMaterials, searchTerm]);
 
   const [isLocking, setIsLocking] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -220,7 +276,7 @@ export default function HeroPlanningTab() {
   const [isAddingSku, setIsAddingSku] = useState(false);
   const [suppSku, setSuppSku] = useState("");
   const [suppQty, setSuppQty] = useState("");
-  const [isLockedView, setIsLockedView] = useState(false);
+
   const [lockedPlans, setLockedPlans] = useState<LockedPlan[]>([]);
   const [lockedPlansList, setLockedPlansList] = useState<any[]>([]);
   const [activePlan, setActivePlan] = useState<any | null>(null);
@@ -323,15 +379,9 @@ export default function HeroPlanningTab() {
       });
       setInhouseEdits(iEdits);
 
-      // Fetch Raw Materials
-      const rmRes = await HeroPlannerService.getPlanningRawMaterials(monthsStr);
-      const rmList = rmRes || [];
-      setRawMaterials(rmList);
-      const rEdits: Record<string, number> = {};
-      rmList.forEach((i: any) => {
-        rEdits[i.sku] = i.net_required;
-      });
-      setRawEdits(rEdits);
+      setRawMaterialsCatalog(res.raw_materials_catalog || {});
+
+      // Raw materials are now dynamically calculated via useMemo
 
       setHasGenerated(true);
     } catch {
@@ -419,7 +469,7 @@ export default function HeroPlanningTab() {
           (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
         ),
       );
-      setRawMaterials(
+      setLockedRawMaterials(
         (dataRes.raw_materials || []).sort(
           (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
         ),
@@ -578,7 +628,7 @@ export default function HeroPlanningTab() {
     try {
       setIsRaisingPL(true);
       toast.loading("Creating Purchase List...", { id: "pl" });
-      const items = rawMaterials
+      const items = calculatedRawMaterials
         .map((rm) => ({ sku: rm.sku, qty: rawEdits[rm.sku] || 0 }))
         .filter((rm) => rm.qty > 0);
 
@@ -637,7 +687,7 @@ export default function HeroPlanningTab() {
   const ticketEligibleCount = inhouseItems.filter(
     (i) => (inhouseEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
   ).length;
-  const plEligibleCount = rawMaterials.filter(
+  const plEligibleCount = calculatedRawMaterials.filter(
     (i) => (rawEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
   ).length;
 
@@ -992,9 +1042,9 @@ export default function HeroPlanningTab() {
                 </TabsTrigger>
                 <TabsTrigger value="rm">
                   Raw Materials
-                  {rawMaterials.length > 0 && (
+                  {calculatedRawMaterials.length > 0 && (
                     <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
-                      {rawMaterials.length}
+                      {calculatedRawMaterials.length}
                     </span>
                   )}
                 </TabsTrigger>
