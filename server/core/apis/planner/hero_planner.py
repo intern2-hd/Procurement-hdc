@@ -1002,6 +1002,8 @@ def get_hero_planning(user_id, user_role):
     procured_list = []
     inhouse_list = []
 
+    all_rm_skus = set()
+
     for sku, total_target in resolved_targets.items():
         if total_target <= 0:
             continue
@@ -1059,6 +1061,15 @@ def get_hero_planning(user_id, user_role):
             item["ticket_completion_qty"] = ticket_data["completion_qty"]
             item["ticket_ids"] = ticket_data["ids"]
 
+            rm_multipliers_by_id = _resolve_raw_materials_optimized({sku: 1.0})
+            rm_multipliers = {}
+            for rm_id, qty in rm_multipliers_by_id.items():
+                rm_prod = _get_product_by_id(rm_id)
+                if rm_prod:
+                    rm_multipliers[rm_prod.sku] = round(qty, 4)
+                    all_rm_skus.add(rm_prod.sku)
+            item["rm_multipliers"] = rm_multipliers
+
             inhouse_list.append(item)
         else:
             item["is_inhouse"] = False
@@ -1066,8 +1077,64 @@ def get_hero_planning(user_id, user_role):
             item["po_numbers"] = po_data["numbers"]
             procured_list.append(item)
 
+    raw_materials_catalog = {}
+    if all_rm_skus:
+        from core.models.purchase_list.purchase_list import (
+            PurchaseList,
+            PurchaseListItem,
+            PurchaseListStatusEnum,
+        )
+
+        rm_products = Product.query.filter(Product.sku.in_(all_rm_skus)).all()
+        rm_ids = [p.id for p in rm_products]
+
+        open_pl_query = (
+            db.session.query(
+                PurchaseListItem.product_id,
+                func.array_agg(PurchaseList.id).label("list_ids"),
+                func.sum(PurchaseListItem.requested_qty).label("requested_qty"),
+                func.sum(PurchaseListItem.purchased_qty).label("purchased_qty"),
+            )
+            .join(PurchaseList, PurchaseListItem.purchase_list_id == PurchaseList.id)
+            .filter(PurchaseListItem.product_id.in_(rm_ids))
+            .filter(PurchaseList.status != PurchaseListStatusEnum.COMPLETED)
+            .group_by(PurchaseListItem.product_id)
+            .all()
+        )
+        pl_map = {}
+        for r in open_pl_query:
+            pl_map[r.product_id] = {
+                "list_ids": list(set([int(lid) for lid in (r.list_ids or []) if lid])),
+                "requested_qty": float(r.requested_qty or 0),
+                "purchased_qty": float(r.purchased_qty or 0),
+            }
+
+        for rm_prod in rm_products:
+            pl_data = pl_map.get(
+                rm_prod.id,
+                {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
+            )
+            raw_materials_catalog[rm_prod.sku] = {
+                "product_id": rm_prod.id,
+                "sku": rm_prod.sku,
+                "name": rm_prod.name,
+                "image_url": rm_prod.image_url,
+                "uom": rm_prod.unit_of_measure,
+                "moq": rm_prod.moq or 0,
+                "available_stock": rm_prod.available_stock or 0,
+                "open_purchase_list_ids": pl_data["list_ids"],
+                "purchase_list_requested_qty": pl_data["requested_qty"],
+                "purchase_list_purchased_qty": pl_data["purchased_qty"],
+            }
+
     return APIResponse.respond(
-        {"procured": procured_list, "inhouse": inhouse_list, "warnings": []}, 200
+        {
+            "procured": procured_list,
+            "inhouse": inhouse_list,
+            "raw_materials_catalog": raw_materials_catalog,
+            "warnings": [],
+        },
+        200,
     )
 
 

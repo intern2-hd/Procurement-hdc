@@ -74,6 +74,8 @@ export interface HeroPlanningItem {
   has_bom?: boolean;
   pr_ids?: number[];
   po_numbers?: string[];
+  planned_qty?: number;
+  rm_multipliers?: Record<string, number>;
 }
 
 export interface HeroPlanningRMItem {
@@ -223,7 +225,8 @@ export class HeroPlannerService {
   public static getPlanningData(months: string): CancelablePromise<{
     procured: HeroPlanningItem[];
     inhouse: HeroPlanningItem[];
-    warnings: any[];
+    raw_materials_catalog?: Record<string, any>;
+    warnings: { sku: string; reason: string }[];
   }> {
     return __request(OpenAPI, {
       method: "GET",
