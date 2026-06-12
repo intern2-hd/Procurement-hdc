@@ -38,7 +38,8 @@ class HeroSKUTarget(db.Model):
     month = db.Column(
         db.String(7), nullable=False, index=True
     )  # "YYYY-MM" format, e.g. "2026-06"
-    target_qty = db.Column(db.Float, nullable=False, default=0.0)
+    sales_qty = db.Column(db.Float, nullable=False, default=0.0)
+    inventory_qty = db.Column(db.Float, nullable=False, default=0.0)
 
     updated_at = db.Column(
         db.DateTime(timezone=True),

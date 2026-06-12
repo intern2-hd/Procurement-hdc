@@ -29,13 +29,22 @@ export interface HeroSKURow {
   name: string;
   asp: number;
   image_url: string | null;
-  channels: Record<string, number>;
+  channels: Record<
+    string,
+    {
+      sales_qty: number;
+      inventory_qty: number;
+      mtd_qty?: number;
+      mtd_amount?: number;
+    }
+  >;
 }
 
 export interface HeroTargetPayloadItem {
   sku: string;
   channel: string;
-  target_qty: number;
+  sales_qty: number;
+  inventory_qty: number;
 }
 
 export interface HeroAllocationLog {
@@ -107,8 +116,9 @@ export class HeroPlannerService {
   /** Load hero targets grid for a month (YYYY-MM) */
   public static getTargets(month: string): CancelablePromise<{
     skus: HeroSKURow[];
-    locked?: boolean;
-    allocations?: Record<string, Record<string, HeroAllocationData>>;
+    locked: boolean;
+    allocations: Record<string, Record<string, HeroAllocationData>>;
+    progress_date?: string;
   }> {
     return __request(OpenAPI, {
       method: "GET",
@@ -145,6 +155,8 @@ export class HeroPlannerService {
     message: string;
     saved: number;
     skipped: number;
+    past_month_skipped?: number;
+    created_skus_count?: number;
     errors: string[];
   }> {
     return __request(OpenAPI, {

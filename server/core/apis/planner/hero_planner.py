@@ -72,7 +72,7 @@ ALLOWED_ROLES = [1, 2, 3, 5, 7, 10]
 def _bulk_upsert_hero(payload):
     """
     Batch upsert into hero_sku_targets using PostgreSQL ON CONFLICT DO UPDATE.
-    payload: list of dicts with keys: sku, channel_name, month, target_qty
+    payload: list of dicts with keys: sku, channel_name, month, sales_qty, inventory_qty
     """
     if not payload:
         return
@@ -81,7 +81,10 @@ def _bulk_upsert_hero(payload):
         stmt = pg_insert(HeroSKUTarget).values(batch)
         stmt = stmt.on_conflict_do_update(
             constraint="unique_hero_sku_channel_month",
-            set_={"target_qty": stmt.excluded.target_qty},
+            set_={
+                "sales_qty": stmt.excluded.sales_qty,
+                "inventory_qty": stmt.excluded.inventory_qty,
+            },
         )
         db.session.execute(stmt)
 
@@ -160,25 +163,38 @@ def get_hero_targets(user_id, user_role):
         db.session.query(
             HeroSKUTarget.sku,
             HeroSKUTarget.channel_name,
-            HeroSKUTarget.target_qty,
+            HeroSKUTarget.sales_qty,
+            HeroSKUTarget.inventory_qty,
         )
         .filter(HeroSKUTarget.month == month)
         .all()
     )
 
-    # Build a sku → {channel: qty} map
-    # Sanitise target_qty: NaN / None → 0  (prevents invalid JSON output)
+    # Build a sku → {channel: {sales_qty, inventory_qty}} map
+    # Sanitise qtys: NaN / None → 0  (prevents invalid JSON output)
     sku_map: dict[str, dict] = {}
     for r in rows:
         if r.sku not in sku_map:
-            sku_map[r.sku] = {ch: 0 for ch in HERO_CHANNELS}
-        qty = r.target_qty
-        if qty is None or (isinstance(qty, float) and math.isnan(qty)):
-            qty = 0
-        sku_map[r.sku][r.channel_name] = float(qty)
+            sku_map[r.sku] = {
+                ch: {"sales_qty": 0, "inventory_qty": 0} for ch in HERO_CHANNELS
+            }
+
+        sqty = r.sales_qty
+        if sqty is None or (isinstance(sqty, float) and math.isnan(sqty)):
+            sqty = 0
+        iqty = r.inventory_qty
+        if iqty is None or (isinstance(iqty, float) and math.isnan(iqty)):
+            iqty = 0
+
+        sku_map[r.sku][r.channel_name] = {
+            "sales_qty": float(sqty),
+            "inventory_qty": float(iqty),
+        }
 
     locked = _is_month_locked(month)
     allocations = {}
+    mtd_map = {}  # sku -> channel -> { mtd_qty, mtd_amount }
+
     if locked:
         from core.models.planner.hero_sku_targets import HeroSKUAllocationLog
         from core.models.user.user import User
@@ -211,6 +227,26 @@ def get_hero_targets(user_id, user_role):
                 }
             )
 
+        # Fetch MTD sales data for locked month
+        mtd_rows = (
+            db.session.query(
+                ProductMTDSales.sku,
+                ProductMTDSales.channel_name,
+                ProductMTDSales.qty_mtd,
+                ProductMTDSales.sale_amount_mtd,
+            )
+            .filter(ProductMTDSales.month == month)
+            .filter(ProductMTDSales.sku.in_(list(sku_map.keys())))
+            .all()
+        )
+        for mr in mtd_rows:
+            if mr.sku not in mtd_map:
+                mtd_map[mr.sku] = {}
+            mtd_map[mr.sku][mr.channel_name] = {
+                "mtd_qty": float(mr.qty_mtd or 0),
+                "mtd_amount": float(mr.sale_amount_mtd or 0),
+            }
+
     if not sku_map:
         return APIResponse.respond(
             {"skus": [], "locked": locked, "allocations": allocations}, 200
@@ -227,6 +263,12 @@ def get_hero_targets(user_id, user_role):
     result = []
     for sku, channels in sku_map.items():
         p = product_map.get(sku)
+        # Merge MTD data into channels if locked
+        if locked and sku in mtd_map:
+            for ch_name in channels:
+                mtd_ch = mtd_map.get(sku, {}).get(ch_name, {})
+                channels[ch_name]["mtd_qty"] = mtd_ch.get("mtd_qty", 0)
+                channels[ch_name]["mtd_amount"] = mtd_ch.get("mtd_amount", 0)
         result.append(
             {
                 "sku": sku,
@@ -237,8 +279,32 @@ def get_hero_targets(user_id, user_role):
             }
         )
 
+    # Fetch progress_date from TopSalesData
+    progress_date_str = None
+    if locked:
+        from core.models.sales.sales_data import TopSalesData
+
+        latest_date_row = (
+            db.session.query(TopSalesData.metric_date)
+            .order_by(TopSalesData.metric_date.desc())
+            .first()
+        )
+        import datetime
+
+        progress_date_str = (
+            latest_date_row[0].isoformat()
+            if latest_date_row
+            else datetime.datetime.now().date().isoformat()
+        )
+
     return APIResponse.respond(
-        {"skus": result, "locked": locked, "allocations": allocations}, 200
+        {
+            "skus": result,
+            "locked": locked,
+            "allocations": allocations,
+            "progress_date": progress_date_str,
+        },
+        200,
     )
 
 
@@ -298,17 +364,24 @@ def save_hero_targets(user_id, user_role):
     for t in targets:
         sku = t.get("sku")
         channel = t.get("channel")
-        qty = float(t.get("target_qty", 0))
+        sqty = float(t.get("sales_qty", 0))
+        iqty = float(t.get("inventory_qty", 0))
 
         if not sku or not channel:
             continue
 
         hero_payload.append(
-            {"sku": sku, "channel_name": channel, "month": month, "target_qty": qty}
+            {
+                "sku": sku,
+                "channel_name": channel,
+                "month": month,
+                "sales_qty": sqty,
+                "inventory_qty": iqty,
+            }
         )
 
-        # Sync to product_mtd_sales ONLY when there is an actual target
-        if qty > 0:
+        # Sync to product_mtd_sales ONLY when there is an actual sales target
+        if sqty > 0:
             asp = asp_map.get(sku, 0)
             mtd_payload.append(
                 {
@@ -317,8 +390,8 @@ def save_hero_targets(user_id, user_role):
                     "month": month,
                     "qty_mtd": 0.0,
                     "sale_amount_mtd": 0.0,
-                    "target_qty": qty,
-                    "target_amount": round(qty * asp, 2),
+                    "target_qty": sqty,
+                    "target_amount": round(sqty * asp, 2),
                 }
             )
 
@@ -539,23 +612,39 @@ def bulk_upload_hero_targets(user_id, user_role):
             400,
         )
 
-    # Only keep channel columns that exist in the file
-    channel_cols_map = {
-        ch.lower(): ch for ch in HERO_CHANNELS
-    }  # normalised → canonical name
-    file_channel_cols = [col for col in df.columns if col in channel_cols_map]
+    channel_cols_map = {ch.lower(): ch for ch in HERO_CHANNELS}
 
-    if not file_channel_cols:
+    # Check if there are any valid channel columns (either direct name or _sales/_inventory suffix)
+    has_valid_channel_col = False
+    for col in df.columns:
+        if (
+            col in channel_cols_map
+            or col.endswith("_sales")
+            and col[:-6] in channel_cols_map
+            or col.endswith("_inventory")
+            and col[:-10] in channel_cols_map
+        ):
+            has_valid_channel_col = True
+            break
+
+    if not has_valid_channel_col:
         return APIResponse.respond(
             {
-                "error": "No channel columns found. Expected at least one of: "
-                + ", ".join(HERO_CHANNELS)
+                "error": "No valid channel columns found. Expected format like 'Shopify_Sales' or 'Shopify_Inventory'."
             },
             400,
         )
 
+    # Uppercase the SKUs from the file
+    skus_in_file = [
+        str(x).strip().upper()
+        for x in df["sku"].dropna().unique().tolist()
+        if str(x).strip()
+    ]
+
+    from core.models.product.product import Product, ProductStatusEnum
+
     # Pre-load ASP for all SKUs that appear in the file (single query)
-    skus_in_file = df["sku"].dropna().str.strip().unique().tolist()
     asp_map = {
         p.sku: float(p.asp or 0)
         for p in db.session.query(Product.sku, Product.asp)
@@ -565,6 +654,27 @@ def bulk_upload_hero_targets(user_id, user_role):
 
     # Pre-validate which SKUs exist in our product table
     valid_skus = set(asp_map.keys())
+    missing_skus = set(skus_in_file) - valid_skus
+    created_skus_count = 0
+
+    if missing_skus:
+        new_products = []
+        for missing_sku in missing_skus:
+            new_p = Product(
+                sku=missing_sku,
+                name="Auto created by sales targets",
+                is_product_approved=False,
+                status=ProductStatusEnum.active,
+            )
+            new_products.append(new_p)
+        db.session.add_all(new_products)
+        db.session.flush()
+
+        for missing_sku in missing_skus:
+            valid_skus.add(missing_sku)
+            asp_map[missing_sku] = 0.0
+
+        created_skus_count = len(missing_skus)
 
     saved = 0
     skipped = 0
@@ -576,7 +686,7 @@ def bulk_upload_hero_targets(user_id, user_role):
 
     # ── Phase 1: Parse & validate rows into payloads (zero DB queries) ────
     for idx, row in df.iterrows():
-        sku = str(row.get("sku") or "").strip()
+        sku = str(row.get("sku") or "").strip().upper()
         month = str(row.get("month") or "").strip()
 
         if not sku or not month:
@@ -599,6 +709,12 @@ def bulk_upload_hero_targets(user_id, user_role):
             past_month_skipped += 1
             continue
 
+        # Guard: skip locked-month rows
+        if _is_month_locked(month):
+            errors.append(f"Row {idx + 2}: month '{month}' is locked — skipped")
+            skipped += 1
+            continue
+
         if sku not in valid_skus:
             errors.append(f"Row {idx + 2}: SKU '{sku}' not found in products")
             skipped += 1
@@ -607,47 +723,56 @@ def bulk_upload_hero_targets(user_id, user_role):
         asp = asp_map.get(sku, 0)
         row_had_value = False
 
-        for col in file_channel_cols:
-            channel = channel_cols_map[col]  # canonical channel name
-            raw_val = str(row.get(col) or "").strip()
+        for ch in HERO_CHANNELS:
+            ch_lower = ch.lower()
 
-            # Skip blank/empty/NaN cells — never overwrite existing values
-            if not raw_val or raw_val.lower() == "nan":
+            raw_sales = str(
+                row.get(f"{ch_lower}_sales") or row.get(ch_lower) or ""
+            ).strip()
+            raw_inv = str(row.get(f"{ch_lower}_inventory") or "").strip()
+
+            if (not raw_sales or raw_sales.lower() == "nan") and (
+                not raw_inv or raw_inv.lower() == "nan"
+            ):
                 continue
 
             try:
-                qty = float(raw_val)
+                sqty = (
+                    float(raw_sales)
+                    if raw_sales and raw_sales.lower() != "nan"
+                    else 0.0
+                )
+                iqty = float(raw_inv) if raw_inv and raw_inv.lower() != "nan" else 0.0
             except ValueError:
                 errors.append(
-                    f"Row {idx + 2}, channel '{channel}': "
-                    f"'{raw_val}' is not a number — skipped"
+                    f"Row {idx + 2}, channel '{ch}': " f"invalid number found — skipped"
                 )
                 continue
 
-            # Sanitise: NaN from float conversion
-            if math.isnan(qty):
+            if math.isnan(sqty) or math.isnan(iqty):
                 continue
 
             row_had_value = True
             hero_payload.append(
                 {
                     "sku": sku,
-                    "channel_name": channel,
+                    "channel_name": ch,
                     "month": month,
-                    "target_qty": qty,
+                    "sales_qty": sqty,
+                    "inventory_qty": iqty,
                 }
             )
 
-            if qty > 0:
+            if sqty > 0:
                 mtd_payload.append(
                     {
                         "sku": sku,
-                        "channel_name": channel,
+                        "channel_name": ch,
                         "month": month,
                         "qty_mtd": 0.0,
                         "sale_amount_mtd": 0.0,
-                        "target_qty": qty,
-                        "target_amount": round(qty * asp, 2),
+                        "target_qty": sqty,
+                        "target_amount": round(sqty * asp, 2),
                     }
                 )
 
@@ -674,6 +799,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                 "saved": saved,
                 "skipped": skipped,
                 "past_month_skipped": past_month_skipped,
+                "created_skus_count": created_skus_count,
                 "errors": errors[:20],
             },
             200,
@@ -718,7 +844,8 @@ def get_hero_planning(user_id, user_role):
     # sum(target_qty) grouped by sku
     selected_targets_query = (
         db.session.query(
-            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("total_target")
+            HeroSKUTarget.sku,
+            func.sum(HeroSKUTarget.inventory_qty).label("total_target"),
         )
         .filter(HeroSKUTarget.month.in_(selected_months))
         .group_by(HeroSKUTarget.sku)
@@ -769,7 +896,8 @@ def get_hero_planning(user_id, user_role):
     # 2. Fetch targets for ALL PRIOR months for these SKUs to deduct from stock/pipeline
     prior_targets_query = (
         db.session.query(
-            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("prior_target")
+            HeroSKUTarget.sku,
+            func.sum(HeroSKUTarget.inventory_qty).label("prior_target"),
         )
         .filter(HeroSKUTarget.month < earliest_selected)
         .filter(HeroSKUTarget.sku.in_(skus))
@@ -1121,7 +1249,8 @@ def get_hero_planning_raw_materials(user_id, user_role):
 
     selected_targets_query = (
         db.session.query(
-            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("total_target")
+            HeroSKUTarget.sku,
+            func.sum(HeroSKUTarget.inventory_qty).label("total_target"),
         )
         .filter(HeroSKUTarget.month.in_(selected_months))
         .group_by(HeroSKUTarget.sku)
@@ -1170,7 +1299,8 @@ def get_hero_planning_raw_materials(user_id, user_role):
     current_month_str = _current_month()
     prior_targets_query = (
         db.session.query(
-            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("prior_target")
+            HeroSKUTarget.sku,
+            func.sum(HeroSKUTarget.inventory_qty).label("prior_target"),
         )
         .filter(HeroSKUTarget.month >= current_month_str)
         .filter(HeroSKUTarget.month < earliest_selected)
@@ -1539,7 +1669,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     # Re-calculate targets for these months to show in the locked view
     raw_targets_query = (
         db.session.query(
-            HeroSKUTarget.sku, func.sum(HeroSKUTarget.target_qty).label("total_qty")
+            HeroSKUTarget.sku, func.sum(HeroSKUTarget.inventory_qty).label("total_qty")
         )
         .filter(HeroSKUTarget.month.in_(plan_months))
         .group_by(HeroSKUTarget.sku)
