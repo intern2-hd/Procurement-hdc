@@ -33,6 +33,7 @@ from core.models.Worker.Mra_mfg_plan import ManufacturingPlanMRA
 from core.models.Worker.DailyProductionBatch import DailyProductionPlan, RawMaterialIssueNote
 from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest, MaterialIssueLine
 from core.models.Worker.ProductionTask import ProductionTask
+from core.models.Worker.TaskSession import TaskSession
 from core.models.product.BOMMaterial import BOMMaterial
 import math # Make sure this is at the top of your file
 from core.models.product.bombing import ProductBombing
@@ -114,7 +115,7 @@ def create_mfg_plan(user_id, user_role):
                     plan_id=new_plan.id,
                     ticket_id=ticket_id,
                     sku_id=sku_id,
-                    qty=raw_qty,
+                    
                     Adjusted_batch_qty=adjusted_qty
                 )
                 db.session.add(new_link)
@@ -982,17 +983,79 @@ def create_production_dispatch(user_id, user_role):
             db.session.add(manifest_item)
             db.session.flush() 
 
-            # 🚀 NEW: Link Traceability for the Dashboard
-            # Find all ticket links for this SKU in this plan and update with the Daily Plan ID
+            # 🚀 NEW: Link Traceability for the Dashboard with Splitting
+            # Find all unassigned ticket links for this SKU in this plan
             ticket_links = ManufacturingTicketLink.query.filter_by(
                 plan_id=plan_id, 
-                sku_id=sku_id
-            ).all()
+                sku_id=sku_id,
+                daily_plan_id=None
+            ).order_by(ManufacturingTicketLink.id.asc()).all()
             
+            remaining_qty = batch_qty
             for link in ticket_links:
-                # We assign the daily_plan_id so the dashboard knows which daily batch 
-                # this ticket's quantity is currently part of.
-                link.daily_plan_id = new_dispatch.id
+                if remaining_qty <= 0:
+                    break
+                
+                link_target_qty = link.Adjusted_batch_qty if link.Adjusted_batch_qty is not None else (link.qty or 0.0)
+                link_qty = link.qty if link.qty is not None else 0.0
+                
+                if remaining_qty >= link_target_qty:
+                    # Assign the entire link to this daily batch
+                    link.daily_plan_id = new_dispatch.id
+                    link.Adjusted_batch_qty = link_target_qty
+                    remaining_qty -= link_target_qty
+                else:
+                    # Split the link!
+                    # The portion assigned to the batch gets remaining_qty
+                    ratio = remaining_qty / link_target_qty if link_target_qty > 0 else 0
+                    
+                    leftover_target_qty = link_target_qty - remaining_qty
+                    leftover_qty = link_qty - (link_qty * ratio)
+                    
+                    # Update the existing link to be assigned to the batch
+                    link.daily_plan_id = new_dispatch.id
+                    link.Adjusted_batch_qty = remaining_qty
+                    link.qty = link_qty * ratio
+                    
+                    # Create the new unassigned link for the leftovers
+                    leftover_link = ManufacturingTicketLink(
+                        plan_id=link.plan_id,
+                        ticket_id=link.ticket_id,
+                        sku_id=link.sku_id,
+                        qty=leftover_qty,
+                        Adjusted_batch_qty=leftover_target_qty,
+                        bom_updated_procure=link.bom_updated_procure,
+                        bom_updated_tally=link.bom_updated_tally,
+                        tally_entry_complete=link.tally_entry_complete,
+                        is_qc_complete=link.is_qc_complete,
+                        is_vinculum_updated=link.is_vinculum_updated,
+                        daily_plan_id=None
+                    )
+                    db.session.add(leftover_link)
+                    
+                    remaining_qty = 0.0
+
+            # If there's still remaining_qty left (meaning batch_qty was larger than unassigned monthly plan qty)
+            if remaining_qty > 0:
+                any_link = ManufacturingTicketLink.query.filter_by(
+                    plan_id=plan_id,
+                    sku_id=sku_id
+                ).first()
+                if any_link:
+                    new_link = ManufacturingTicketLink(
+                        plan_id=any_link.plan_id,
+                        ticket_id=any_link.ticket_id,
+                        sku_id=any_link.sku_id,
+                        qty=remaining_qty,
+                        Adjusted_batch_qty=remaining_qty,
+                        bom_updated_procure=any_link.bom_updated_procure,
+                        bom_updated_tally=any_link.bom_updated_tally,
+                        tally_entry_complete=any_link.tally_entry_complete,
+                        is_qc_complete=any_link.is_qc_complete,
+                        is_vinculum_updated=any_link.is_vinculum_updated,
+                        daily_plan_id=new_dispatch.id
+                    )
+                    db.session.add(new_link)
 
             # 4. Create Material Issue Lines (Level 3)
             product = db.session.get(Product, sku_id)
@@ -1537,6 +1600,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 # main Product part
                 "is_Bom_Apporved_Procure": product.is_bom_approved,
                 "is_Bom_Apporved_tally": product.is_bom_updated_tally,
+                "has_tasks": len(link.tasks) > 0,
 
             })
 
@@ -1621,6 +1685,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 # main Product part
                 "is_Bom_Apporved_Procure": product.is_bom_approved,
                 "is_Bom_Apporved_tally": product.is_bom_updated_tally,
+                "has_tasks": len(link.tasks) > 0,
 
             })
 
@@ -1708,6 +1773,41 @@ def force_complete_production(user_id, user_role):
         elif level == 'manifest':
             manifest = db.session.get(DispatchManifest, target_id)
             manifest.status = 'Completed'
+
+        # --- LEVEL: TICKET LINK (SKU) ---
+        elif level == 'link':
+            link = db.session.get(ManufacturingTicketLink, target_id)
+            if not link:
+                return APIResponse.respond({"error": "Ticket link not found"}, 404)
+            
+            link.is_material_issued = True
+            link.is_production_complete = True
+            link.is_qc_complete = True
+            link.is_vinculum_updated = True
+            link.is_extra_material_submitted = True
+            link.completed_qty = link.Adjusted_batch_qty or link.qty or 0.0
+            link.issued_qty = link.Adjusted_batch_qty or link.qty or 0.0
+            
+            # Find and complete all production tasks for this link
+            tasks = ProductionTask.query.filter_by(mfg_link_id=link.id).all()
+            for task in tasks:
+                task.status = 'completed'
+                task.completed_qty = task.assigned_qty
+                
+                # Close any active task sessions
+                active_sessions = TaskSession.query.filter_by(task_id=task.id, status='active').all()
+                for session in active_sessions:
+                    session.status = 'completed'
+                    session.end_time = now
+                    if session.start_time:
+                        duration = now - session.start_time
+                        session.total_seconds = int(duration.total_seconds())
+            
+            # Find and complete any associated DispatchManifest records
+            if link.daily_plan_id:
+                manifests = DispatchManifest.query.filter_by(dispatch_id=link.daily_plan_id, product_id=link.sku_id).all()
+                for manifest in manifests:
+                    manifest.status = 'Completed'
 
         db.session.commit()
         return APIResponse.respond({"message": f"Force completion successful at {level} level"}, 200)

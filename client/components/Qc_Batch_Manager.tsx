@@ -17,6 +17,9 @@ import {
 } from "@/components/ui/select";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { toast } from "sonner";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { X, Image as ImageIcon } from "lucide-react";
 
 export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: any) {
   const [availableSkus, setAvailableSkus] = useState<any[]>([]);
@@ -24,6 +27,15 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
   const [loading, setLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
+
+  // 🚨 QC Threshold Breach States
+  const [isBreachDialogOpen, setIsBreachDialogOpen] = useState(false);
+  const [breachInfo, setBreachInfo] = useState<any>(null);
+  const [failureReason, setFailureReason] = useState("");
+  const [failureRemarks, setFailureRemarks] = useState("");
+  const [uploadedUrls, setUploadedUrls] = useState<string[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   // 📊 Calculate Overall Totals for the Summary Bar
   const overallStats = useMemo(() => {
@@ -95,21 +107,83 @@ const handleFinalizeQC = async () => {
 
   setIsFinalizing(true);
   try {
-    await GateEntryPointService.QcFinialedBatches(gateEntryId);
+    const res = await GateEntryPointService.QcFinialedBatches(gateEntryId);
+    const responseData = res?.data || res;
+    
+    if (responseData && responseData.status === "threshold_exceeded") {
+      setBreachInfo(responseData);
+      setUploadedUrls([]);
+      setFailureReason("");
+      setFailureRemarks("");
+      setIsBreachDialogOpen(true);
+      toast.warning(`QC Failure exceeds allowed threshold (5%).`);
+      return;
+    }
+    
     toast.success("QC Finalized Successfully");
     
     // 🚀 REDIRECT WITH TAB PARAMETER
-    // This tells the next page to specifically open "QC Pending"
     window.location.replace("/procurement/process?tab=QC Pending"); 
     
     if (onComplete) onComplete();
-  } catch (err) {
+  } catch (err: any) {
     const errorMsg = err.response?.data?.message || "Finalization failed";
-  toast.error(errorMsg, {
-    description: "Check if all items from GRN were added to batches."
-  });
+    toast.error(errorMsg, {
+      description: "Check if all items from GRN were added to batches."
+    });
   } finally {
     setIsFinalizing(false);
+  }
+};
+
+const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  if (!e.target.files || e.target.files.length === 0) return;
+  setIsUploading(true);
+  const formData = new FormData();
+  for (let i = 0; i < e.target.files.length; i++) {
+    formData.append("images", e.target.files[i]);
+  }
+  try {
+    const res = await GateEntryPointService.uploadQcReviewImages(formData);
+    const urls = res.image_urls || res.data?.image_urls || [];
+    setUploadedUrls(prev => [...prev, ...urls]);
+    toast.success("Image(s) uploaded successfully");
+  } catch (err) {
+    toast.error("Image upload failed");
+  } finally {
+    setIsUploading(false);
+  }
+};
+
+const handleRemoveImage = (url: string) => {
+  setUploadedUrls(prev => prev.filter(u => u !== url));
+};
+
+const handleSubmitQCReview = async () => {
+  if (!failureReason.trim()) {
+    toast.error("Please enter a failure reason");
+    return;
+  }
+  if (uploadedUrls.length === 0) {
+    toast.error("Please upload at least 1 image");
+    return;
+  }
+  setIsSubmittingReview(true);
+  try {
+    await GateEntryPointService.QcFinialedBatches(gateEntryId, {
+      reason: failureReason,
+      remarks: failureRemarks,
+      images: uploadedUrls
+    });
+    toast.success("QC Review submitted successfully");
+    setIsBreachDialogOpen(false);
+    window.location.replace("/procurement/process?tab=qc-review"); 
+    if (onComplete) onComplete();
+  } catch (err: any) {
+    const msg = err.response?.data?.message || "Submission failed";
+    toast.error(msg);
+  } finally {
+    setIsSubmittingReview(false);
   }
 };
 
@@ -178,6 +252,126 @@ const handleFinalizeQC = async () => {
           />
         ))}
       </div>
+
+      {/* 🚨 QC Threshold Breach Dialog */}
+      <Dialog open={isBreachDialogOpen} onOpenChange={setIsBreachDialogOpen}>
+        <DialogContent className="max-w-md bg-white p-6 rounded-[2.5rem] shadow-2xl">
+          <DialogHeader className="mb-4">
+            <DialogTitle className="text-2xl font-black text-slate-900 uppercase tracking-tighter flex items-center gap-2">
+              <AlertCircle className="text-red-500" size={24} />
+              QC Threshold Breached
+            </DialogTitle>
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
+              Failure rate exceeds the allowed 5% threshold
+            </p>
+          </DialogHeader>
+
+          {breachInfo && (
+            <div className="space-y-4">
+              {/* Breach Summary Card */}
+              <div className="bg-red-50/50 border border-red-100 rounded-3xl p-4 grid grid-cols-2 gap-4 text-center">
+                <div>
+                  <p className="text-[8px] font-black text-slate-400 uppercase mb-0.5">Failed Quantity</p>
+                  <p className="text-xl font-black text-red-500">{breachInfo.failed_qty} Units</p>
+                </div>
+                <div className="border-l border-red-100">
+                  <p className="text-[8px] font-black text-slate-400 uppercase mb-0.5">Failure Rate</p>
+                  <p className="text-xl font-black text-red-600">{breachInfo.failure_rate}%</p>
+                </div>
+              </div>
+
+              {/* Reason Input */}
+              <div className="space-y-1">
+                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Failure Reason <span className="text-red-500">*</span></span>
+                <Input
+                  placeholder="e.g. Elastic issue and color mismatch"
+                  value={failureReason}
+                  onChange={(e) => setFailureReason(e.target.value)}
+                  className="rounded-2xl border-slate-200 text-xs font-semibold h-11"
+                />
+              </div>
+
+              {/* Remarks Input */}
+              <div className="space-y-1">
+                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Remarks</span>
+                <Textarea
+                  placeholder="Provide additional details or remarks..."
+                  value={failureRemarks}
+                  onChange={(e) => setFailureRemarks(e.target.value)}
+                  className="min-h-[80px] rounded-2xl border-slate-200 text-xs font-medium"
+                />
+              </div>
+
+              {/* Image Upload Input */}
+              <div className="space-y-2">
+                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider block">QC Evidence Images <span className="text-red-500">*</span> (min 1)</span>
+                
+                {/* Upload Trigger button */}
+                <div className="flex gap-2">
+                  <label className="flex-1 flex items-center justify-center border-2 border-dashed border-slate-200 rounded-2xl p-4 hover:border-blue-400 cursor-pointer transition">
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleFileUpload}
+                      disabled={isUploading}
+                    />
+                    <div className="flex flex-col items-center gap-1">
+                      {isUploading ? (
+                        <Loader2 className="animate-spin text-blue-600" size={24} />
+                      ) : (
+                        <ImageIcon className="text-slate-400" size={24} />
+                      )}
+                      <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                        {isUploading ? "Uploading..." : "Upload Images"}
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Uploaded Images List */}
+                {uploadedUrls.length > 0 && (
+                  <div className="grid grid-cols-4 gap-2 mt-2">
+                    {uploadedUrls.map((url, idx) => (
+                      <div key={idx} className="relative group aspect-square rounded-2xl overflow-hidden border border-slate-200">
+                        <img src={url} alt="Evidence" className="object-cover w-full h-full" />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveImage(url)}
+                          className="absolute top-1 right-1 bg-black/60 hover:bg-black/80 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition"
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
+              <DialogFooter className="pt-4 border-t border-slate-100 flex gap-2 justify-end">
+                <Button
+                  disabled={isSubmittingReview}
+                  variant="outline"
+                  onClick={() => setIsBreachDialogOpen(false)}
+                  className="rounded-2xl font-black uppercase text-[10px] h-10 px-6"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  disabled={isSubmittingReview || isUploading || !failureReason.trim() || uploadedUrls.length === 0}
+                  onClick={handleSubmitQCReview}
+                  className="bg-red-600 hover:bg-red-700 text-white rounded-2xl font-black uppercase text-[10px] h-10 px-6 flex items-center gap-1 shadow-lg shadow-red-100"
+                >
+                  {isSubmittingReview ? <Loader2 className="animate-spin" size={12} /> : null}
+                  Submit QC Review
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -263,6 +457,7 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
            <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">
                 {batch.status === 'completed' ? 'RECORD LOCKED' : 'DRAFT MODE'}
+                {batch.created_by_name && ` • WORKER: ${batch.created_by_name.toUpperCase()}`}
               </p>
               <div className="flex items-center gap-2">
                 <h4 className="font-black text-xl uppercase tracking-tight text-slate-900 dark:text-slate-100">{batch.batch_no}</h4>
