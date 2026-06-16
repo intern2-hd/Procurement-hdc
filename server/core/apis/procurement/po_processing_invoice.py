@@ -145,6 +145,11 @@ def upload_po_invoice(user_id, user_role, order_number):
         # 🚀 CHALLAN → INVOICE FLOW
         # -------------------------
         grn_synced = False
+        
+        if gateEntryId:
+            entry = GateEntry.query.filter_by(id=gateEntryId).first()
+            if entry and is_challan:
+                entry.is_challan_flow = True
 
         if not is_challan and gateEntryId:
 

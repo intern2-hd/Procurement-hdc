@@ -27,17 +27,22 @@ import {
 } from "lucide-react";
 
 import TallyEntryDialog from "./TallyMfgSkuEntryDialog";
+import PendingMfgTicketList from "./PendingMfgTicketList";
+import { toast } from "sonner";
+import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 
 interface MfgWorkflowTableProps {
   data: any[];
-  activeTab: "pending" | "completed";
-  setActiveTab: (tab: "pending" | "completed") => void;
+  activeTab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending";
+  setActiveTab: (tab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending") => void;
+  refetch?: () => void;
 }
 
 export default function MfgWorkflowTable({
   data,
   activeTab,
   setActiveTab,
+  refetch,
 }: MfgWorkflowTableProps) {
 
   const [selectedTallyManifest, setSelectedTallyManifest] =
@@ -48,6 +53,39 @@ export default function MfgWorkflowTable({
 
   const [isTallyOpen, setIsTallyOpen] =
     React.useState(false);
+
+  const [selectedRowIds, setSelectedRowIds] = React.useState<number[]>([]);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
+
+  // Clear selections when tab changes
+  React.useEffect(() => {
+    setSelectedRowIds([]);
+  }, [activeTab]);
+
+  const handleForceCompleteSelected = async () => {
+    if (selectedRowIds.length === 0) return;
+    
+    setIsSubmitting(true);
+    const promiseToast = toast.loading(`Force completing ${selectedRowIds.length} item(s)...`);
+    
+    try {
+      await Promise.all(
+        selectedRowIds.map((id) =>
+          ManufacturingPlanService.forceComplete({ id, level: "link" })
+        )
+      );
+      toast.success("Successfully force completed selected items!", { id: promiseToast });
+      setSelectedRowIds([]);
+      if (refetch) {
+        refetch();
+      }
+    } catch (error: any) {
+      console.error(error);
+      toast.error(error.message || "Failed to force complete some items.", { id: promiseToast });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   // =========================================================
   // FILTER STATE
@@ -122,6 +160,15 @@ export default function MfgWorkflowTable({
 
   const filteredData = React.useMemo(() => {
     let result = data;
+
+    // Filter out rows that have daily plan assigned if on Batch-plan tab
+    if (activeTab === "batch_plan") {
+      result = result.filter((row) => !row.daily_plan_id);
+    } else if (activeTab === "task_pending") {
+      result = result.filter((row) => row.daily_plan_id && !row.has_tasks);
+    } else if (activeTab === "pending") {
+      result = result.filter((row) => row.daily_plan_id);
+    }
 
     // 1. Search Query Filter
     if (skuSearchQuery.trim().length > 0) {
@@ -243,6 +290,58 @@ export default function MfgWorkflowTable({
       {/* TABS FOR PENDING / COMPLETED FLOW */}
       {/* ================================================= */}
       <div className="flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+
+        <button
+          onClick={() => {
+            setActiveTab("pending_tickets");
+            setSelectedSkus([]);
+            setSelectedStages([]);
+            setSkuSearchQuery("");
+          }}
+          className={cn(
+            "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
+            activeTab === "pending_tickets"
+              ? "bg-slate-900 text-white shadow-md"
+              : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
+          )}
+        >
+          Mfg Plan
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab("batch_plan");
+            setSelectedSkus([]);
+            setSelectedStages([]);
+            setSkuSearchQuery("");
+          }}
+          className={cn(
+            "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
+            activeTab === "batch_plan"
+              ? "bg-slate-900 text-white shadow-md"
+              : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
+          )}
+        >
+          Batch-plan
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab("task_pending");
+            setSelectedSkus([]);
+            setSelectedStages([]);
+            setSkuSearchQuery("");
+          }}
+          className={cn(
+            "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
+            activeTab === "task_pending"
+              ? "bg-slate-900 text-white shadow-md"
+              : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
+          )}
+        >
+          Task Pending
+        </button>
+
         <button
           onClick={() => {
             setActiveTab("pending");
@@ -275,12 +374,17 @@ export default function MfgWorkflowTable({
         >
           Completed Tasks
         </button>
+        
       </div>
 
-      {/* ================================================= */}
-      {/* TOP FILTER BAR */}
-      {/* ================================================= */}
-      <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-[1.6rem] p-6 shadow-xl space-y-6">
+      {activeTab === "pending_tickets" ? (
+        <PendingMfgTicketList />
+      ) : (
+        <>
+          {/* ================================================= */}
+          {/* TOP FILTER BAR */}
+          {/* ================================================= */}
+          <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-[1.6rem] p-6 shadow-xl space-y-6">
         
         {/* Search & Clear Filters */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -296,6 +400,17 @@ export default function MfgWorkflowTable({
           </div>
 
           <div className="flex items-center gap-4">
+            {selectedRowIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleForceCompleteSelected}
+                disabled={isSubmitting}
+                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs uppercase tracking-wide transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:pointer-events-none flex items-center gap-2"
+              >
+                {isSubmitting ? "Completing..." : `Force Complete Selected (${selectedRowIds.length})`}
+              </button>
+            )}
+
             <Badge className="h-10 px-4 rounded-xl bg-indigo-600 text-white font-black tracking-wide uppercase">
               {filteredData.length} SKUs
             </Badge>
@@ -433,6 +548,26 @@ export default function MfgWorkflowTable({
 
               <TableRow className="hover:bg-slate-900 border-none">
 
+                {activeTab !== "completed" && (
+                  <TableHead className="w-12 text-center text-white font-black uppercase text-[10px] tracking-widest">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 accent-indigo-600 cursor-pointer"
+                      checked={
+                        filteredData.length > 0 &&
+                        filteredData.every((row) => selectedRowIds.includes(row.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedRowIds(filteredData.map((row) => row.id));
+                        } else {
+                          setSelectedRowIds([]);
+                        }
+                      }}
+                    />
+                  </TableHead>
+                )}
+
                 <TableHead className="text-white text-center font-black uppercase text-[10px] tracking-widest h-16">
                   Ticket
                 </TableHead>
@@ -490,7 +625,7 @@ export default function MfgWorkflowTable({
                 <TableRow>
 
                   <TableCell
-                    colSpan={14}
+                    colSpan={activeTab === "completed" ? 14 : 15}
                     className="h-52 text-center"
                   >
 
@@ -524,6 +659,23 @@ export default function MfgWorkflowTable({
                         : "bg-slate-50/30 dark:bg-slate-900/20"
                     )}
                   >
+
+                    {activeTab !== "completed" && (
+                      <TableCell className="text-center">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 accent-indigo-600 cursor-pointer"
+                          checked={selectedRowIds.includes(row.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedRowIds((prev) => [...prev, row.id]);
+                            } else {
+                              setSelectedRowIds((prev) => prev.filter((id) => id !== row.id));
+                            }
+                          }}
+                        />
+                      </TableCell>
+                    )}
 
                     {/* ================================================= */}
                     {/* TICKET */}
@@ -767,6 +919,8 @@ export default function MfgWorkflowTable({
         </div>
 
       </div>
+      </>
+      )}
 
       {/* ================================================= */}
       {/* TALLY DIALOG */}

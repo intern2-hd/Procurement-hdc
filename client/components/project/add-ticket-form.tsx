@@ -63,6 +63,11 @@ const channelTypes = [
   { label: "Other", value: "Other" },
 ];
 
+const locationOptions = [
+  { label: "Ahmedabad", value: "Ahmedabad" },
+  { label: "Delhi", value: "Delhi" },
+];
+
 const CURRENCY_TYPES = [
   { label: "USD ($)", value: "$" },
   { label: "INR (₹)", value: "₹" },
@@ -142,6 +147,7 @@ const ticketFormSchema = z.object({
         deadline_date: z.string().min(1,"deadline date is required"),
         remarks: z.string().optional(),
         Assigned_department: z.string().min(1,"Assigned department is required"),
+        location: z.string().optional(),
         channel: z.string().optional(),
         shipped_to_state_id: z.string().optional(),
         shipped_to_city: z.string().optional(),
@@ -228,6 +234,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
           deadline_date: "",
           remarks: "",
           Assigned_department: "",
+          location: "Ahmedabad",
           channel: "",
           currency: "",
           courier_charges: "",
@@ -387,6 +394,8 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
       project_name: "",
       deadline_date: "",
       remarks: "",
+      Assigned_department: "",
+      location: "Ahmedabad",
       company_name: "",
       customer_name: "",
       customer_address: "",
@@ -768,6 +777,34 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                           </p>
                         )}
                     </div>
+                    
+                    {/* Location */}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                        Location *
+                      </label>
+
+                      <Controller
+                        name={`tickets.${index}.location`}
+                        control={form.control}
+                        render={({ field }) => (
+                          <Combobox
+                            options={locationOptions}
+                            value={field.value || "Ahmedabad"}
+                            onChange={field.onChange}
+                            placeholder="Select Location"
+                            className="w-full"
+                          />
+                        )}
+                      />
+
+                      {form.formState.errors.tickets?.[index]?.location && (
+                        <p className="text-red-500 text-xs mt-1">
+                          {form.formState.errors.tickets[index].location?.message}
+                        </p>
+                      )}
+                    </div>
+                    
                     {/* Remarks */}
                     <div className="col-span-1 md:col-span-2">
                       <label className="block text-sm font-medium text-gray-900 dark:text-white">

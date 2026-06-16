@@ -39,9 +39,11 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
       toast.error("Please enter GRN Number");
       return;
     }
-    if (!totalGrnQty || parseFloat(totalGrnQty) <= 0) {
-      toast.error("Please enter a valid Total GRN Quantity");
-      return;
+    if (isQcRequired) {
+      if (!totalGrnQty || parseFloat(totalGrnQty) <= 0) {
+        toast.error("Please enter a valid Total GRN Quantity");
+        return;
+      }
     }
 
     try {
@@ -50,7 +52,7 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
         gate_entry_id: gateEntryId,
         invoice_id: invoice_id,
         grn_number: grnNumber.trim(),
-        total_grn_qty: parseFloat(totalGrnQty),
+        total_grn_qty: isQcRequired ? parseFloat(totalGrnQty) : 0,
         is_qc_required: isQcRequired,
       };
 
@@ -63,7 +65,7 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
       // 2. Callback to parent with the full data object
       onGrnSubmitSuccess({
         grnNumber: grnNumber.trim(),
-        totalGrnQty: parseFloat(totalGrnQty),
+        totalGrnQty: isQcRequired ? parseFloat(totalGrnQty) : 0,
         isQcRequired: isQcRequired
       });
 
@@ -143,20 +145,22 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
             </div>
 
             {/* TOTAL GRN QTY */}
-            <div className="space-y-2">
-              <Label htmlFor="qty-input" className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
-                Total GRN Quantity <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                id="qty-input"
-                type="number"
-                placeholder="Enter total qty received"
-                value={totalGrnQty}
-                onChange={(e) => setTotalGrnQty(e.target.value)}
-                disabled={isLoading}
-                className="h-11 bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 transition-all"
-              />
-            </div>
+            {isQcRequired && (
+              <div className="space-y-2">
+                <Label htmlFor="qty-input" className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+                  Total GRN Quantity <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="qty-input"
+                  type="number"
+                  placeholder="Enter total qty received"
+                  value={totalGrnQty}
+                  onChange={(e) => setTotalGrnQty(e.target.value)}
+                  disabled={isLoading}
+                  className="h-11 bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 transition-all"
+                />
+              </div>
+            )}
 
             {/* QC TOGGLE */}
             <div className="flex items-center justify-between p-3 rounded-xl border border-zinc-100 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50">

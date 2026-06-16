@@ -88,7 +88,9 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                 }else if (role === 13) {
                 // Redirecting to your new worker dashboard
                 router.replace("/workers/workers_page");
-            }
+                }else if(role == 14){
+                    router.replace("/WarehouseQcPart")
+                }
                 
                 else {
                     router.replace("/");

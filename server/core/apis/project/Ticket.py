@@ -301,6 +301,7 @@ def ticket_creation(user_id, user_role):
                 parent_id=parent_id,
                 remarks=remarks,
                 assigned_department=assigned_department,
+                location=data.get("location"),
                 channel=channel,
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
@@ -537,6 +538,7 @@ def list_all(user_id, user_role):
                 "assigned_department": t.assigned_department,
                 "tally_voucher_no": t.tally_voucher_number,
                 "activity_log": t.activity_log,
+                "location": t.location,
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,
@@ -3683,6 +3685,12 @@ def get_unallocated_production_skus(user_id, user_role):
                         product.available_stock
                         if product
                         else 0
+                    ),
+
+                    "min_batch_qty": (
+                        product.min_batch_qty
+                        if product and product.min_batch_qty
+                        else 1
                     ),
                 }
             )
