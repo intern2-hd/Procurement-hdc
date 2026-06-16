@@ -38,6 +38,23 @@ interface MfgWorkflowTableProps {
   refetch?: () => void;
 }
 
+const StatusCell = ({ value }: { value: any }) => {
+  return value ? (
+    <div className="flex justify-center">
+      <div className="bg-emerald-600 rounded-md p-1 shadow-md">
+        <CheckCircle2
+          className="h-4 w-4 text-white"
+          strokeWidth={3}
+        />
+      </div>
+    </div>
+  ) : (
+    <div className="flex justify-center">
+      <div className="h-6 w-6 rounded-md border-2 border-slate-300 dark:border-slate-700" />
+    </div>
+  );
+};
+
 export default function MfgWorkflowTable({
   data,
   activeTab,
@@ -238,27 +255,7 @@ export default function MfgWorkflowTable({
     return result;
   }, [data, skuSearchQuery, selectedStages, selectedSkus]);
 
-  // =========================================================
-  // STATUS CELL
-  // =========================================================
 
-  const StatusCell = ({ value }: { value: any }) => {
-
-    return value ? (
-      <div className="flex justify-center">
-        <div className="bg-emerald-600 rounded-md p-1 shadow-md">
-          <CheckCircle2
-            className="h-4 w-4 text-white"
-            strokeWidth={3}
-          />
-        </div>
-      </div>
-    ) : (
-      <div className="flex justify-center">
-        <div className="h-6 w-6 rounded-md border-2 border-slate-300 dark:border-slate-700" />
-      </div>
-    );
-  };
 
   // =========================================================
   // OPEN TALLY
