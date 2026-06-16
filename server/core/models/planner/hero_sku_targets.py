@@ -17,6 +17,12 @@ HERO_CHANNELS = [
 ]
 
 
+class HeroSKUPriorityEnum(enum.Enum):
+    DIAMOND = "Diamond"
+    HERO = "Hero"
+    NORMAL = "Normal"
+
+
 class HeroSKUTarget(db.Model):
     """
     Stores month-wise, channel-wise target quantities for Hero SKUs.
@@ -40,6 +46,12 @@ class HeroSKUTarget(db.Model):
     )  # "YYYY-MM" format, e.g. "2026-06"
     sales_qty = db.Column(db.Float, nullable=False, default=0.0)
     inventory_qty = db.Column(db.Float, nullable=False, default=0.0)
+
+    priority = db.Column(
+        db.Enum(HeroSKUPriorityEnum),
+        default=HeroSKUPriorityEnum.NORMAL,
+        nullable=False,
+    )
 
     updated_at = db.Column(
         db.DateTime(timezone=True),
@@ -83,7 +95,7 @@ class HeroMonthLock(db.Model):
     )
 
 
-class HeroSKUPlanStatusEnum(str, enum.Enum):
+class HeroSKUPlanStatusEnum(enum.Enum):
     DRAFT = "Draft"
     CONFIRMED = "Confirmed"
     COMPLETED = "Completed"
@@ -92,12 +104,12 @@ class HeroSKUPlanStatusEnum(str, enum.Enum):
     PURCHASE_LIST_RAISED = "Purchase List Raised"
 
 
-class HeroSKUPlanItemStatusEnum(str, enum.Enum):
+class HeroSKUPlanItemStatusEnum(enum.Enum):
     PLANNED = "Planned"
     DOCS_RAISED = "Docs Raised"
 
 
-class HeroDocumentTypeEnum(str, enum.Enum):
+class HeroDocumentTypeEnum(enum.Enum):
     PR = "PR"
     TICKET = "Ticket"
     PURCHASE_LIST = "Purchase List"
@@ -117,7 +129,7 @@ class HeroSKUPlan(db.Model):
     months = db.Column(db.JSON, nullable=False)  # e.g. ["2026-06", "2026-07"]
 
     status = db.Column(
-        db.Enum(HeroSKUPlanStatusEnum, native_enum=False, length=100),
+        db.Enum(HeroSKUPlanStatusEnum),
         nullable=False,
         default=HeroSKUPlanStatusEnum.DRAFT,
         index=True,
@@ -157,7 +169,7 @@ class HeroSKUPlanItem(db.Model):
     planned_qty = db.Column(db.Float, nullable=False, default=0.0)
 
     status = db.Column(
-        db.Enum(HeroSKUPlanItemStatusEnum, native_enum=False, length=100),
+        db.Enum(HeroSKUPlanItemStatusEnum),
         nullable=False,
         default=HeroSKUPlanItemStatusEnum.PLANNED,
         index=True,
@@ -199,7 +211,7 @@ class HeroSKUPlanDocument(db.Model):
         index=True,
     )
     document_type = db.Column(
-        db.Enum(HeroDocumentTypeEnum, native_enum=False, length=100),
+        db.Enum(HeroDocumentTypeEnum),
         nullable=False,
         index=True,
     )
@@ -226,7 +238,7 @@ class HeroSKUAllocationLog(db.Model):
         index=True,
     )
     document_type = db.Column(
-        db.Enum(HeroDocumentTypeEnum, native_enum=False, length=100),
+        db.Enum(HeroDocumentTypeEnum),
         nullable=False,
         index=True,
     )

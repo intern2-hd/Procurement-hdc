@@ -2008,9 +2008,12 @@ def update_hero_plan_status(user_id, user_role):
     plan = HeroSKUPlan.query.get(plan_id)
     if plan:
         try:
-            plan.status = HeroSKUPlanStatusEnum[new_status]
-        except KeyError:
-            pass  # Invalid enum value, ignore or handle
+            plan.status = HeroSKUPlanStatusEnum(new_status)
+        except ValueError:
+            try:
+                plan.status = HeroSKUPlanStatusEnum[new_status]
+            except KeyError:
+                pass  # Invalid enum value, ignore or handle
 
     db.session.commit()
     return APIResponse.respond({"message": "Status updated"}, 200)
@@ -2046,9 +2049,17 @@ def link_hero_plan_document(user_id, user_role):
             {"error": "plan_id, document_type, document_id required"}, 400
         )
 
+    try:
+        dt_enum = HeroDocumentTypeEnum(document_type)
+    except ValueError:
+        try:
+            dt_enum = HeroDocumentTypeEnum[document_type]
+        except KeyError:
+            return APIResponse.respond({"error": "Invalid document_type"}, 400)
+
     new_doc = HeroSKUPlanDocument(
         plan_id=plan_id,
-        document_type=HeroDocumentTypeEnum[document_type],
+        document_type=dt_enum,
         document_id=document_id,
         created_by=user_id,
     )
@@ -2154,9 +2165,15 @@ def allocate_hero_stock(user_id, user_role):
         return APIResponse.respond({"error": "No allocations provided"}, 400)
 
     for alloc in allocations:
+        doc_type_raw = alloc.get("document_type")
+        try:
+            dt_enum = HeroDocumentTypeEnum(doc_type_raw)
+        except ValueError:
+            dt_enum = HeroDocumentTypeEnum[doc_type_raw]
+
         new_log = HeroSKUAllocationLog(
             plan_id=alloc.get("plan_id"),
-            document_type=HeroDocumentTypeEnum[alloc.get("document_type")],
+            document_type=dt_enum,
             document_id=alloc.get("document_id"),
             sku=alloc.get("sku"),
             channel_name=alloc.get("channel_name"),
