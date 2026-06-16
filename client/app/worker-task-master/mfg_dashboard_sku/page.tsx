@@ -19,7 +19,7 @@ import MfgWorkflowTable from "@/components/Production/MFG_components/MfgWorkflow
 
 export default function MfgPlanLedgerPage() {
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeTab, setActiveTab] = useState<"pending" | "completed">("pending");
+  const [activeTab, setActiveTab] = useState<"pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending">("pending");
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -27,8 +27,8 @@ export default function MfgPlanLedgerPage() {
       const storedTab = sessionStorage.getItem("mfg_activeTab");
       const storedSearchTerm = sessionStorage.getItem("mfg_searchTerm");
 
-      if (storedTab === "pending" || storedTab === "completed") {
-        setActiveTab(storedTab);
+      if (storedTab === "pending" || storedTab === "completed" || storedTab === "pending_tickets" || storedTab === "batch_plan" || storedTab === "task_pending") {
+        setActiveTab(storedTab as any);
       }
       if (storedSearchTerm) {
         setSearchTerm(storedSearchTerm);
@@ -59,22 +59,34 @@ export default function MfgPlanLedgerPage() {
     queryFn: () => activeTab === "completed" 
       ? ManufacturingPlanService.getMfgPlanCompletedLedger() 
       : ManufacturingPlanService.getMfgPlanLedger(),
+    enabled: activeTab !== "pending_tickets",
     staleTime: 1000 * 60,
   });
 
-  const ledgerData = Array.isArray(ledgerRes) ? ledgerRes : ledgerRes?.data || [];
+  const ledgerData = useMemo(() => {
+    if (activeTab === "pending_tickets") return [];
+    return Array.isArray(ledgerRes) ? ledgerRes : ledgerRes?.data || [];
+  }, [ledgerRes, activeTab]);
 
   console.log("Ledger Data:", ledgerData);
 
   // Filter logic
   const filteredData = useMemo(() => {
-    return ledgerData.filter((item: any) => 
+    let result = ledgerData;
+    if (activeTab === "batch_plan") {
+      result = result.filter((item: any) => !item.daily_plan_id);
+    } else if (activeTab === "task_pending") {
+      result = result.filter((item: any) => item.daily_plan_id && !item.has_tasks);
+    } else if (activeTab === "pending") {
+      result = result.filter((item: any) => item.daily_plan_id);
+    }
+    return result.filter((item: any) => 
       item.sku_code?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.sku_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.ticket_id?.toString().includes(searchTerm) ||
       item.plan_name?.toLowerCase().includes(searchTerm.toLowerCase())
     );
-  }, [ledgerData, searchTerm]);
+  }, [ledgerData, searchTerm, activeTab]);
 
   // Aggregate Stats
   const stats = useMemo(() => {
@@ -123,19 +135,22 @@ export default function MfgPlanLedgerPage() {
       </div>
 
       <div className="max-w-[1700px] mx-auto px-2 -mt-8">
-        <div className="bg-white rounded-[2rem] shadow-xl border border-slate-200 overflow-hidden">
-            <div className="grid grid-cols-2 md:grid-cols-4 border-b">
-                <StatCard label={activeTab === "completed" ? "Completed Items" : "Active Items"} value={filteredData.length} subLabel="Total SKU Links" icon={<FileText size={18}/>} />
-                <StatCard label="Total Production" value={stats.totalQty} subLabel="Units Required" icon={<PackageCheck size={18} className="text-indigo-500"/>} />
-                <StatCard label="Material Ready" value={stats.issued} subLabel="Issuance Complete" icon={<CheckCircle2 size={18} className="text-emerald-500"/>} />
-                <StatCard label="Closed Loops" value={stats.completed} subLabel="Production Done" icon={<CheckCircle2 size={18} className="text-blue-500"/>} />
-            </div>
+        <div className={`bg-white rounded-[2rem] shadow-xl border border-slate-200 overflow-hidden ${activeTab === "pending_tickets" ? "pt-12" : ""}`}>
+            {activeTab !== "pending_tickets" && (
+                <div className="grid grid-cols-2 md:grid-cols-4 border-b">
+                    <StatCard label={activeTab === "completed" ? "Completed Items" : "Active Items"} value={filteredData.length} subLabel="Total SKU Links" icon={<FileText size={18}/>} />
+                    <StatCard label="Total Production" value={stats.totalQty} subLabel="Units Required" icon={<PackageCheck size={18} className="text-indigo-500"/>} />
+                    <StatCard label="Material Ready" value={stats.issued} subLabel="Issuance Complete" icon={<CheckCircle2 size={18} className="text-emerald-500"/>} />
+                    <StatCard label="Closed Loops" value={stats.completed} subLabel="Production Done" icon={<CheckCircle2 size={18} className="text-blue-500"/>} />
+                </div>
+            )}
 
             <div className="p-2">
                 <MfgWorkflowTable 
                   data={filteredData} 
                   activeTab={activeTab}
                   setActiveTab={setActiveTab}
+                  refetch={refetch}
                 />
             </div>
         </div>

@@ -4,6 +4,11 @@ from core.models.user.user import User
 from core.models.product import Product
 from core.models.Project.States import State
 from core.models.Project.HamleysStores import HamleysStore
+import enum
+
+class TicketLocation(enum.Enum):
+    AHMEDABAD = "Ahmedabad"
+    DELHI = "Delhi"
 
 
 class Ticket(db.Model):
@@ -84,6 +89,8 @@ class Ticket(db.Model):
     status_remarks = db.Column(db.String(500), nullable=True)
 
     assigned_department = db.Column(db.String(200), nullable=True)
+
+    location = db.Column(db.String(50), default=TicketLocation.AHMEDABAD.value, server_default=TicketLocation.AHMEDABAD.value, nullable=True)
 
     channel = db.Column(db.String(200), nullable=True, index=True)
 

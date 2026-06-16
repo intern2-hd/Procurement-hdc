@@ -36,6 +36,18 @@ export class GateEntryPointService {
     });
   }
 
+  public static getGateEntryByQCPending(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/list/qc-pending",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+ 
+
   public static getGateEntryByInvoiceUpload(
     page: number,
     limit: number,
@@ -55,24 +67,7 @@ export class GateEntryPointService {
     });
   }
 
-  public static getGateEntryByQCPending(
-    page: number,
-    limit: number,
-    search?: string,
-  ): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/procurement/gate-entry/list/qc-pending",
-      query: {
-        page,
-        limit,
-        ...(search ? { search } : {}),
-      },
-      errors: {
-        500: "Internal Server Error",
-      },
-    });
-  }
+ 
   public static getGateEntryByChallanUpload(
     page: number,
     limit: number,
@@ -287,6 +282,7 @@ public static getDashboardOverview(
       failed: number;
       remarks: string;
     }>;
+    finalize_batch?: boolean;
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -328,10 +324,11 @@ public static getDashboardOverview(
     });
   }
 
-  public static QcFinialedBatches(gateEntryId: number): CancelablePromise<any> {
+  public static QcFinialedBatches(gateEntryId: number, body?: any): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST", // 🚀 CHANGE THIS FROM "GET" TO "POST"
       url: `/procurement/gate-entry/qc/finalize-gate-entry/${gateEntryId}`,
+      body: body,
       errors: {
         400: "Incomplete Batches",
         404: "Not Found",
@@ -339,4 +336,79 @@ public static getDashboardOverview(
       },
     });
   }
+
+  public static uploadQcReviewImages(formData: FormData): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/gate-entry/qc/upload-review-images",
+      body: formData,
+      formData: true, // Tell OpenAPI request client it is form data
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getQcReviews(
+    page: number,
+    limit: number,
+    search?: string,
+    status?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/qc/review/list",
+      query: {
+        page,
+        limit,
+        ...(search ? { search } : {}),
+        ...(status ? { status } : {}),
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getQcReviewDetail(gateEntryId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/gate-entry/qc/review/detail/${gateEntryId}`,
+      errors: {
+        404: "Review not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static approveQcReview(
+    gateEntryId: number,
+    body: { review_note?: string },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/gate-entry/qc/review/approve/${gateEntryId}`,
+      body: body,
+      errors: {
+        404: "Review not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static rejectQcReview(
+    gateEntryId: number,
+    body: { review_note?: string },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/gate-entry/qc/review/reject/${gateEntryId}`,
+      body: body,
+      errors: {
+        404: "Review not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
 }

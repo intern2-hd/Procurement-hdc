@@ -21,8 +21,8 @@ import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogFooter, DialogHeader } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
-// 🆕 Added Activity Icon
-import { Activity } from "lucide-react";
+import { toast } from "sonner";
+import { Activity, ShieldAlert, CheckCircle2, XCircle, Clock, ExternalLink, Loader2 } from "lucide-react";
 
 type GateEntry = {
   id: number;
@@ -52,6 +52,14 @@ type GateEntry = {
     total_passed: number;
     total_failed: number;
   };
+  failure_rate?: number;
+  failed_qty?: number;
+  submitted_by_name?: string;
+  submitted_at?: string;
+  status?: string;
+  review_note?: string;
+  gate_entry_id?: number;
+  grn_qty?: number;
 };
 
 export default function GateEntryList({
@@ -76,7 +84,8 @@ export default function GateEntryList({
     | "QC Pending"
     | "challan-uploaded"
     | "grn-uploaded"
-    | "closed";
+    | "closed"
+    | "qc-review";
   setActiveTab?: (
     tab:
       | "pending"
@@ -84,7 +93,8 @@ export default function GateEntryList({
       | "QC Pending"
       | "challan-uploaded"
       | "grn-uploaded"
-      | "closed",
+      | "closed"
+      | "qc-review",
   ) => void;
   total_count?: number;
   totalPages?: number;
@@ -105,6 +115,54 @@ export default function GateEntryList({
   const [selectedEntry, setSelectedEntry] = useState<GateEntry | null>(null);
   const [tempRemarks, setTempRemarks] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+
+  // QC Review Modal States
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+  const [reviewDetail, setReviewDetail] = useState<any>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewNote, setReviewNote] = useState("");
+  const [isActioning, setIsActioning] = useState(false);
+
+  const handleOpenReview = async (entry: any) => {
+    setReviewDetail(null);
+    setReviewNote("");
+    setIsReviewModalOpen(true);
+    setReviewLoading(true);
+    try {
+      const res = await GateEntryPointService.getQcReviewDetail(entry.gate_entry_id || entry.id);
+      setReviewDetail(res?.data || res);
+    } catch (err) {
+      toast.error("Failed to load review details");
+      setIsReviewModalOpen(false);
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const handleActionReview = async (action: "approve" | "reject") => {
+    if (!reviewDetail) return;
+    setIsActioning(true);
+    try {
+      if (action === "approve") {
+        await GateEntryPointService.approveQcReview(reviewDetail.gate_entry_id, {
+          review_note: reviewNote,
+        });
+        toast.success("QC Review approved successfully");
+      } else {
+        await GateEntryPointService.rejectQcReview(reviewDetail.gate_entry_id, {
+          review_note: reviewNote,
+        });
+        toast.error("QC Review rejected");
+      }
+      setIsReviewModalOpen(false);
+      reload();
+    } catch (err: any) {
+      const msg = err.response?.data?.message || "Operation failed";
+      toast.error(msg);
+    } finally {
+      setIsActioning(false);
+    }
+  };
 
   // 3. Handler to open modal
   const handleOpenRemarks = (e: React.MouseEvent, entry: GateEntry) => {
@@ -262,6 +320,16 @@ export default function GateEntryList({
         >
           Closed {activeTab === "closed" && !isLoading && ` (${total_count})`}
         </Button>
+
+        <Button
+          variant={activeTab === "qc-review" ? "default" : "outline"}
+          onClick={() => {
+            setActiveTab("qc-review");
+            setPage(1);
+          }}
+        >
+          QC Review {activeTab === "qc-review" && !isLoading && ` (${total_count})`}
+        </Button>
       </div>
 
       {/* FILTER BAR */}
@@ -289,36 +357,101 @@ export default function GateEntryList({
       <div className="hidden sm:block border rounded-lg overflow-x-auto">
         <Table>
           <TableHeader>
-            <TableRow>
-              <TableHead>Gate-Entry No</TableHead>
-              <TableHead>Received Date</TableHead>
-              <TableHead>Inward-Type</TableHead>
-              <TableHead>Vendor Name</TableHead>
-              <TableHead>Name on Parcel</TableHead>
-              <TableHead>No. Of Cartons</TableHead>
-              <TableHead>Bill No</TableHead>
-              <TableHead>Invoice Status</TableHead>
-              <TableHead>GRN Status</TableHead>
-              <TableHead>QC Status</TableHead>
-              <TableHead>PB Status</TableHead>
-              <TableHead>Remarks</TableHead>
-              <TableHead>GRN Qty</TableHead>
-              <TableHead>QC Batches</TableHead>
-              <TableHead>QC Result (P/F)</TableHead>
-            </TableRow>
+            {activeTab === "qc-review" ? (
+              <TableRow>
+                <TableHead>Gate-Entry No</TableHead>
+                <TableHead>Vendor</TableHead>
+                <TableHead>GRN Qty</TableHead>
+                <TableHead>Failed Qty</TableHead>
+                <TableHead>Failure %</TableHead>
+                <TableHead>Submitted By</TableHead>
+                <TableHead>Submitted Date</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Action</TableHead>
+              </TableRow>
+            ) : (
+              <TableRow>
+                <TableHead>Gate-Entry No</TableHead>
+                <TableHead>Received Date</TableHead>
+                <TableHead>Inward-Type</TableHead>
+                <TableHead>Vendor Name</TableHead>
+                <TableHead>Name on Parcel</TableHead>
+                <TableHead>No. Of Cartons</TableHead>
+                <TableHead>Bill No</TableHead>
+                <TableHead>Invoice Status</TableHead>
+                <TableHead>GRN Status</TableHead>
+                <TableHead>QC Status</TableHead>
+                <TableHead>PB Status</TableHead>
+                <TableHead>Remarks</TableHead>
+                <TableHead>GRN Qty</TableHead>
+                <TableHead>QC Batches</TableHead>
+                <TableHead>QC Result (P/F)</TableHead>
+              </TableRow>
+            )}
           </TableHeader>
 
           <TableBody>
             {isLoading ? (
               [...Array(6)].map((_, i) => (
                 <TableRow key={i}>
-                  {[...Array(COLUMN_COUNT)].map((_, j) => (
+                  {[...Array(activeTab === "qc-review" ? 9 : COLUMN_COUNT)].map((_, j) => (
                     <TableCell key={j}>
                       <Skeleton className="h-5 w-full max-w-[120px]" />
                     </TableCell>
                   ))}
                 </TableRow>
               ))
+            ) : activeTab === "qc-review" ? (
+              <>
+                {filteredEntries.map((e) => (
+                  <TableRow
+                    key={e.id}
+                    className="cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800"
+                    onClick={() => handleOpenReview(e)}
+                  >
+                    <TableCell className="font-semibold">{e.gate_entry_no}</TableCell>
+                    <TableCell>{e.vendor_name || "—"}</TableCell>
+                    <TableCell className="font-semibold text-blue-600">{e.grn_qty || e.total_grn_qty || 0}</TableCell>
+                    <TableCell className="font-semibold text-red-600">{e.failed_qty ?? "—"}</TableCell>
+                    <TableCell>
+                      <span className="font-bold text-red-700 bg-red-50 dark:bg-red-950/20 px-2.5 py-1 rounded text-center inline-block text-xs">
+                        {e.failure_rate != null ? `${e.failure_rate}%` : "—"}
+                      </span>
+                    </TableCell>
+                    <TableCell>{e.submitted_by_name || "—"}</TableCell>
+                    <TableCell>{formatDateGlobal(e.submitted_at)}</TableCell>
+                    <TableCell>
+                      <span
+                        className={`inline-block px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
+                          e.status === "reviewed"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : e.status === "rejected"
+                            ? "bg-red-100 text-red-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {e.status === "reviewed"
+                          ? "Approved"
+                          : e.status === "rejected"
+                          ? "Rejected"
+                          : "Pending Review"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right" onClick={(event) => { event.stopPropagation(); handleOpenReview(e); }}>
+                      <Button size="sm" className="bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-wider px-4">
+                        Review
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {filteredEntries.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={9} className="text-center py-6 text-gray-500">
+                      No QC reviews found
+                    </TableCell>
+                  </TableRow>
+                )}
+              </>
             ) : (
               <>
                 {filteredEntries.map((e) => (
@@ -497,6 +630,155 @@ export default function GateEntryList({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        {/* QC Review Dialog */}
+        <Dialog open={isReviewModalOpen} onOpenChange={setIsReviewModalOpen}>
+          <DialogContent className="max-w-2xl bg-white p-6 rounded-[2.5rem] shadow-2xl">
+            <DialogHeader className="mb-4">
+              <DialogTitle className="text-2xl font-black text-slate-900 uppercase tracking-tighter">QC Review Details</DialogTitle>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                Gate Entry: {reviewDetail?.gate_entry_no || "—"}
+              </p>
+            </DialogHeader>
+
+            {reviewLoading ? (
+              <div className="flex flex-col items-center justify-center py-12">
+                <Loader2 className="animate-spin text-blue-600 mb-2" size={32} />
+                <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Syncing Review Details...</p>
+              </div>
+            ) : reviewDetail ? (
+              <div className="space-y-6">
+                {/* Summary Metrics */}
+                <div className="grid grid-cols-4 gap-4 bg-slate-50 dark:bg-slate-800 p-4 rounded-3xl border border-slate-100">
+                  <div className="text-center font-semibold">
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">GRN Qty</p>
+                    <p className="text-lg font-black text-slate-800">{reviewDetail.total_grn_qty}</p>
+                  </div>
+                  <div className="text-center border-l border-slate-200">
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Passed</p>
+                    <p className="text-lg font-black text-emerald-600">{reviewDetail.passed_qty}</p>
+                  </div>
+                  <div className="text-center border-l border-slate-200">
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Failed</p>
+                    <p className="text-lg font-black text-red-500">{reviewDetail.failed_qty}</p>
+                  </div>
+                  <div className="text-center border-l border-slate-200">
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Failure %</p>
+                    <p className="text-lg font-black text-red-600">{reviewDetail.failure_rate}%</p>
+                  </div>
+                </div>
+
+                {/* Submitter Info */}
+                <div className="grid grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">Vendor</span>
+                    <span className="font-black text-slate-800">{reviewDetail.vendor_name}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">PO Number</span>
+                    <span className="font-black text-slate-800">{reviewDetail.po_number}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">Submitted By</span>
+                    <span className="font-bold text-slate-700">{reviewDetail.submitted_by_name}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">Submitted At</span>
+                    <span className="font-bold text-slate-700">{formatDateGlobal(reviewDetail.submitted_at)}</span>
+                  </div>
+                </div>
+
+                {/* Reasons and Remarks */}
+                <div className="space-y-2 border-t border-slate-100 pt-4">
+                  <div>
+                    <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Failure Reason</span>
+                    <p className="bg-red-50 text-red-900 p-3 rounded-2xl font-semibold text-xs border border-red-100">{reviewDetail.reason}</p>
+                  </div>
+                  {reviewDetail.remarks && (
+                    <div>
+                      <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Remarks</span>
+                      <p className="bg-slate-50 text-slate-800 p-3 rounded-2xl text-xs font-semibold">{reviewDetail.remarks}</p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Uploaded Images */}
+                {reviewDetail.images && reviewDetail.images.length > 0 && (
+                  <div className="border-t border-slate-100 pt-4">
+                    <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider block mb-2">Evidence Images</span>
+                    <div className="grid grid-cols-4 gap-2">
+                      {reviewDetail.images.map((img: string, idx: number) => (
+                        <a key={idx} href={img} target="_blank" rel="noopener noreferrer" className="relative group block aspect-square rounded-2xl overflow-hidden bg-slate-50 border border-slate-200">
+                          <img src={img} alt={`QC Evid ${idx + 1}`} className="object-cover w-full h-full group-hover:scale-110 transition duration-300" />
+                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
+                            <ExternalLink size={16} className="text-white" />
+                          </div>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Action Form or Logs */}
+                <div className="border-t border-slate-100 pt-4 space-y-4">
+                  {reviewDetail.status === "pending_review" ? (
+                    <>
+                      <div className="space-y-1">
+                        <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Review Note / Remarks</span>
+                        <Textarea
+                          placeholder="Provide audit decision reason..."
+                          value={reviewNote}
+                          onChange={(e) => setReviewNote(e.target.value)}
+                          className="min-h-[80px] rounded-2xl border-slate-200 text-xs font-medium"
+                        />
+                      </div>
+                      <div className="flex gap-2 justify-end">
+                        <Button
+                          disabled={isActioning}
+                          variant="outline"
+                          onClick={() => handleActionReview("reject")}
+                          className="rounded-2xl font-black uppercase text-[10px] h-10 px-6 border-red-200 text-red-600 hover:bg-red-50 flex items-center gap-1"
+                        >
+                          Reject Lot
+                        </Button>
+                        <Button
+                          disabled={isActioning}
+                          onClick={() => handleActionReview("approve")}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black uppercase text-[10px] h-10 px-6 flex items-center gap-1 shadow-lg shadow-emerald-100"
+                        >
+                          Approve Review
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="bg-slate-50 p-4 rounded-3xl space-y-2 border border-slate-100 text-xs font-semibold font-semibold">
+                      <div className="flex justify-between items-center">
+                        <span className="font-black text-[10px] text-slate-400 uppercase">Audit Result</span>
+                        <span className={`font-black uppercase tracking-wider text-[10px] ${reviewDetail.status === "reviewed" ? "text-emerald-600" : "text-red-600"}`}>
+                          {reviewDetail.status === "reviewed" ? "Approved" : "Rejected"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-slate-400 block text-[9px] uppercase">Reviewed By</span>
+                        <span className="font-black text-slate-700">{reviewDetail.reviewed_by_name || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-slate-400 block text-[9px] uppercase">Reviewed At</span>
+                        <span className="font-bold text-slate-600">{formatDateGlobal(reviewDetail.reviewed_at)}</span>
+                      </div>
+                      {reviewDetail.review_note && (
+                        <div>
+                          <span className="font-bold text-slate-400 block text-[9px] uppercase">Review Note</span>
+                          <span className="font-medium text-slate-800">{reviewDetail.review_note}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </DialogContent>
+        </Dialog>
       </div>
 
       {/* MOBILE CARD VIEW */}
@@ -515,14 +797,54 @@ export default function GateEntryList({
                 </div>
               </div>
             ))
-          : filteredEntries.map((e) => (
-              <div
-                key={e.id}
-                className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
-                onClick={() => router.push(`/procurement/process/${e.id}`)}
-                role="button"
-                tabIndex={0}
-              >
+          : activeTab === "qc-review" ? (
+              filteredEntries.map((e) => (
+                <div
+                  key={e.id}
+                  className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
+                  onClick={() => handleOpenReview(e)}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <div className="flex justify-between">
+                    <div>
+                      <div className="text-xs text-slate-400 font-bold uppercase tracking-wider">Gate Entry</div>
+                      <div className="font-bold text-base">{e.gate_entry_no}</div>
+                    </div>
+                    <div>
+                      <span
+                        className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                          e.status === "reviewed"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : e.status === "rejected"
+                            ? "bg-red-100 text-red-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {e.status === "reviewed"
+                          ? "Approved"
+                          : e.status === "rejected"
+                          ? "Rejected"
+                          : "Pending"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-2 text-xs space-y-1 font-semibold text-slate-700">
+                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Vendor:</span> {e.vendor_name || "—"}</div>
+                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Failure Rate:</span> <span className="font-bold text-red-600">{e.failure_rate}%</span></div>
+                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Failed Qty:</span> {e.failed_qty}</div>
+                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Submitted:</span> {formatDateGlobal(e.submitted_at)}</div>
+                  </div>
+                </div>
+              ))
+            ) : filteredEntries.map((e) => (
+                <div
+                  key={e.id}
+                  className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
+                  onClick={() => router.push(`/procurement/process/${e.id}`)}
+                  role="button"
+                  tabIndex={0}
+                >
                 <div className="flex justify-between">
                   <div>
                     <div className="text-sm text-muted-foreground">Entry</div>

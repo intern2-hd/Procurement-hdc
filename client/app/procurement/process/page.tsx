@@ -15,7 +15,8 @@ type TabType =
   | "QC Pending"
   | "challan-uploaded"
   | "grn-uploaded"
-  | "closed";
+  | "closed"
+  | "qc-review";
 
 // 1. Move the logic into a separate internal component 🚀
 function GateEntryProcessContent() {
@@ -83,6 +84,13 @@ function GateEntryProcessContent() {
           break;
         case "closed":
           data = await GateEntryPointService.getGateEntryByClosed(
+            page,
+            limit,
+            search,
+          );
+          break;
+        case "qc-review":
+          data = await GateEntryPointService.getQcReviews(
             page,
             limit,
             search,

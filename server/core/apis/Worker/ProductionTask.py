@@ -1253,11 +1253,65 @@ def admin_manage_task(user_id, user_role, task_id):
                 if new_status in ["completed", "paused", "raised"]:
                     active_session = TaskSession.query.filter_by(task_id=task_id, status='active').first()
                     if active_session:
-                        active_session.status = "paused"
+                        active_session.status = "completed" if new_status == "completed" else "paused"
                         active_session.end_time = now
                         # Calculate time elapsed before closing
                         duration = now - active_session.start_time
                         active_session.total_seconds = int(duration.total_seconds())
+
+                    # If admin completes task, perform finalization logic (mirror worker route)
+                    if new_status == "completed":
+                        # Ensure the quantity is transferred
+                        task.completed_qty = task.assigned_qty 
+
+                        if task.mfg_link_id:
+                            link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
+
+                            if link:
+                                if task.flow_type == "parallel" or task.is_last_stage:
+                                   # Add this worker's work to the total dashboard qty
+                                   link.completed_qty = (link.completed_qty or 0) + task.completed_qty
+
+                                # Auto-check the "Production Complete" checkbox
+                                if link.completed_qty >= (link.Adjusted_batch_qty or 0):
+                                   link.is_production_complete = True  
+                        
+                        if task.work_type == "qc_rework":
+                            qc_line = (
+                                ProductionQcLine.query
+                                .filter(
+                                    db.or_(
+                                        ProductionQcLine.component_id == task.sku_id,
+                                        ProductionQcLine.product_id == task.sku_id
+                                    ),
+                                    ProductionQcLine.status.in_(["open", "rework_created"]),
+                                    ProductionQcLine.action_required == "rework"
+                                )
+                                .order_by(ProductionQcLine.created_at.asc())
+                                .first()
+                            )
+                            if qc_line:
+                                qc_line.status = "completed"
+                
+                # If Admin changes status to in_progress, start the session
+                elif new_status == "in_progress" and task.worker_id:
+                    # First, pause any other active sessions for this worker
+                    active_sessions = TaskSession.query.filter_by(worker_id=task.worker_id, status='active').all()
+                    for old_session in active_sessions:
+                        old_session.status = "paused"
+                        old_session.end_time = now
+                        duration = now - old_session.start_time
+                        old_session.total_seconds = int(duration.total_seconds())
+
+                    # Start new session for this task and worker
+                    existing_active = TaskSession.query.filter_by(task_id=task_id, worker_id=task.worker_id, status='active').first()
+                    if not existing_active:
+                        db.session.add(TaskSession(
+                            task_id=task_id,
+                            worker_id=task.worker_id,
+                            start_time=now,
+                            status='active'
+                        ))
                 
                 task.status = new_status
 

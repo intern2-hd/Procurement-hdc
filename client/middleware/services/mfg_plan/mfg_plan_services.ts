@@ -332,7 +332,7 @@ public static updateManifestStatus(manifestId: number, status: string): Cancelab
     });
 }
 
-public static forceComplete(payload: { id: number, level: 'plan' | 'batch' | 'manifest' }): CancelablePromise<any> {
+public static forceComplete(payload: { id: number, level: 'plan' | 'batch' | 'manifest' | 'link' }): CancelablePromise<any> {
     return __request(OpenAPI, {
         method: "PUT",
         url: "/worker/manufacturing-plan/force-complete-production",

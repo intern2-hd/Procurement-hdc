@@ -1,3 +1,4 @@
+import enum
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
@@ -63,3 +64,85 @@ class QCBatchItem(db.Model):
 
     def __repr__(self):
         return f"<QCBatchItem SKU: {self.sku_id} | Batch: {self.batch_id}>"
+
+class QCWorkerStatus(enum.Enum):
+    in_progress = "in_progress"
+    paused = "paused"
+    completed = "completed"
+
+class QCWorkerSession(db.Model):
+    __tablename__ = "qc_worker_sessions"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    gate_entry_id = db.Column(db.Integer, db.ForeignKey('gate_entries.id'), nullable=False)
+    batch_item_id = db.Column(db.Integer, db.ForeignKey('qc_batch_items.id'), nullable=False)
+    worker_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    
+    # Status: using Python Enum (native_enum=False forces VARCHAR with CHECK constraint for safe Postgres migrations)
+    status = db.Column(
+        db.Enum(QCWorkerStatus, name="qc_worker_status_enum", native_enum=False), 
+        default=QCWorkerStatus.in_progress, 
+        nullable=False
+    )
+
+    # Time Tracking
+    current_session_start = db.Column(db.DateTime, default=helpers.get_ist_now)
+    duration_seconds = db.Column(db.Integer, default=0)
+
+    # Worker-Specific Quantities
+    session_passed_qty = db.Column(db.Integer, default=0)
+    session_failed_qty = db.Column(db.Integer, default=0)
+    
+    created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
+    updated_at = db.Column(db.DateTime, default=helpers.get_ist_now, onupdate=helpers.get_ist_now)
+
+    # Relationships
+    gate_entry = db.relationship("GateEntry", backref="qc_worker_sessions")
+    batch_item = db.relationship("QCBatchItem", backref="worker_sessions")
+    worker = db.relationship("User", foreign_keys=[worker_id])
+
+    def __repr__(self):
+        return f"<QCWorkerSession | Worker: {self.worker_id} | BatchItem: {self.batch_item_id} | Status: {self.status.value}>"
+
+
+class QCReview(db.Model):
+    __tablename__ = "qc_reviews"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    gate_entry_id = db.Column(db.Integer, db.ForeignKey(GateEntry.id), nullable=False)
+    failure_rate = db.Column(db.Float, nullable=False, default=0.0)
+    failed_qty = db.Column(db.Float, nullable=False, default=0.0)
+    reason = db.Column(db.Text, nullable=False)
+    remarks = db.Column(db.Text, nullable=True)
+    
+    # Status: pending_review, reviewed, rejected
+    status = db.Column(db.String(50), default="pending_review", nullable=False)
+
+    submitted_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
+    submitted_at = db.Column(db.DateTime, default=helpers.get_ist_now, nullable=False)
+
+    reviewed_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    review_note = db.Column(db.Text, nullable=True)
+
+    # Relationships
+    gate_entry = db.relationship("GateEntry", backref=db.backref("qc_reviews", lazy=True))
+    submitter = db.relationship("User", foreign_keys=[submitted_by], backref="qc_reviews_submitted")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by], backref="qc_reviews_reviewed")
+
+    def __repr__(self):
+        return f"<QCReview {self.id} | GateEntry: {self.gate_entry_id} | Status: {self.status}>"
+
+
+class QCReviewImage(db.Model):
+    __tablename__ = "qc_review_images"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    qc_review_id = db.Column(db.Integer, db.ForeignKey('qc_reviews.id'), nullable=False)
+    image_path = db.Column(db.Text, nullable=False)
+
+    # Relationships
+    qc_review = db.relationship("QCReview", backref=db.backref("images", cascade="all, delete-orphan"))
+
+    def __repr__(self):
+        return f"<QCReviewImage {self.id} | Review: {self.qc_review_id}>"

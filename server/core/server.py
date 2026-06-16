@@ -36,7 +36,7 @@ from core.models.Worker.ProductionDailyPlan import (
 from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.gate_entry_point import GateEntry
 from core.models.procurement.payment import POAdvance, Payment
-from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+from core.models.procurement.QC_Batch import QCBatch, QCBatchItem, QCWorkerStatus, QCWorkerSession, QCReview, QCReviewImage
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 
 # Other Project & Integration Models
