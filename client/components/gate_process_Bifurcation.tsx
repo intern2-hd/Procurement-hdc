@@ -32,7 +32,6 @@ import {
   LockOpen,
   Check,
   Info,
-  Badge,
   ShieldCheck,
   Plus,
 } from "lucide-react"; // Import LockOpen for the change button
@@ -41,6 +40,7 @@ import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 import GrnUploadComponent from "./grn-upload-invoice";
 import PurchaseBookingComponent from "./purchase-booking-componant";
+import { Badge } from "@/components/ui/badge";
 import { set } from "date-fns";
 import { Checkbox } from "@radix-ui/react-checkbox";
 import {
@@ -1300,6 +1300,14 @@ export default function GateEntryBifurcation({ entry }) {
           </p>
           <p>
             <strong>Total GRN QTY:</strong> {entry?.total_grn_qty}
+          </p>
+          <p>
+            <strong>Process Flow:</strong>{" "}
+            {entry?.is_challan_flow ? (
+              <Badge variant="outline" className="bg-orange-50 text-orange-700 border-orange-200 ml-1">Challan Flow</Badge>
+            ) : (
+              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 ml-1">Normal (Invoice)</Badge>
+            )}
           </p>
         </div>
       </div>

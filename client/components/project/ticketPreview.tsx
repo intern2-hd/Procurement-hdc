@@ -15,6 +15,7 @@ import {
   Clock,
   Calendar,
   PlusCircle,
+  X,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -137,6 +138,23 @@ export default function TicketPreview({
   const [selectedPlanId, setSelectedPlanId] = useState(null);
 
   const [newPlanName, setNewPlanName] = useState("");
+
+  const [selectedLocation, setSelectedLocation] = useState<string>("All");
+  const [isLocationLoaded, setIsLocationLoaded] = useState(false);
+
+  useEffect(() => {
+    const saved = sessionStorage.getItem("ticketPreviewLocation");
+    if (saved) {
+      setSelectedLocation(saved);
+    }
+    setIsLocationLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (isLocationLoaded) {
+      sessionStorage.setItem("ticketPreviewLocation", selectedLocation);
+    }
+  }, [selectedLocation, isLocationLoaded]);
 
 
   useEffect(() => {
@@ -788,6 +806,14 @@ const handleSkuSync = async () => {
       );
     }
 
+    // ✅ LOCATION FILTER
+    if (selectedLocation && selectedLocation !== "All") {
+      workingTickets = workingTickets.filter((ticket) => {
+        const loc = ticket.location || "Ahmedabad";
+        return loc === selectedLocation;
+      });
+    }
+
     // ✅ SORTING
     workingTickets.sort((a, b) => {
       const { field, order } = sortConfig;
@@ -1171,8 +1197,35 @@ const handleSkuSync = async () => {
           </button>
         ))}
         <div className="flex-grow"></div>
-        <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
-          Total Tickets: {filteredTickets.length}
+        <div className="flex items-center space-x-4">
+          {/* ✅ Location Filter with Clear Option */}
+          <div className="flex items-center bg-gray-50 dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-0.5 shadow-sm">
+            <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 mr-2 uppercase tracking-wider">
+              Location:
+            </label>
+            <select
+              value={selectedLocation}
+              onChange={(e) => setSelectedLocation(e.target.value)}
+              className="bg-transparent text-sm py-1 focus:outline-none text-gray-700 dark:text-gray-200 cursor-pointer font-medium appearance-none"
+            >
+              <option value="All">All Locations</option>
+              <option value="Ahmedabad">Ahmedabad</option>
+              <option value="Delhi">Delhi</option>
+            </select>
+            {selectedLocation !== "All" && (
+              <button
+                onClick={() => setSelectedLocation("All")}
+                className="ml-2 text-gray-400 hover:text-red-500 transition-colors flex items-center justify-center bg-gray-200 dark:bg-gray-700 rounded-full p-0.5"
+                title="Clear Location Filter"
+              >
+                <X size={12} strokeWidth={3} />
+              </button>
+            )}
+          </div>
+
+          <div className="text-sm font-medium text-gray-500 dark:text-gray-400 py-2">
+            Total Tickets: {filteredTickets.length}
+          </div>
         </div>
       </div>
 
@@ -1208,6 +1261,7 @@ const handleSkuSync = async () => {
                 </th>
                 <th className="px-6 py-3 text-left">Ticket Type</th>
                 <th className="px-6 py-3 text-left">Department</th>
+                <th className="px-6 py-3 text-left">Location</th>
                 <th className="px-6 py-3 text-left">Status</th>
                 <th className="px-6 py-3 text-left">Raised On</th>
                 {showPackagingVoucherColumn && (
@@ -1565,6 +1619,15 @@ const handleSkuSync = async () => {
                     </td>
                     <td className="px-4 py-4 dark:text-purple-500">
                       {ticket.assigned_department || "N/A"}{" "}
+                    </td>
+                    <td className="px-4 py-4">
+                      {ticket.location ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 shadow-sm border border-blue-200 dark:border-blue-700">
+                          {ticket.location}
+                        </span>
+                      ) : (
+                        <span className="text-gray-400 text-xs italic">Ahmedabad</span>
+                      )}
                     </td>
 
                     <td className="px-4 py-4 text-center">

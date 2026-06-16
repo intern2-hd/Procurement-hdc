@@ -14,74 +14,6 @@ def mm_to_points(mm_value):
     return mm_value * mm
 
 # this demo label processing work Rs added ........... 
-# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
-#     """
-#     General label drawing with proper left/right margins.
-#     x_offset → left margin
-#     y_offset → bottom margin
-#     """
-
-#     now = datetime.now()
-#     month = now.strftime("%b").upper()
-#     year = now.year
-
-#     for _ in range(copies):
-#         # 1. TOP ROW - Keep high to save space
-#         top_y = height - y_offset - 7 
-#         c.setFont("Helvetica-Bold", 10)
-#         c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}/-")
-        
-#         c.setFont("Helvetica", 7)
-#         c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
-        
-#         c.setFont("Helvetica-Bold", 9)
-#         c.drawRightString(width - x_offset, top_y, f"{sku}")
-
-#         # 2. BARCODE - Significant height reduction to 0.07
-#         # This is the "emergency brake" to stop content from cutting
-#         barcode = code128.Code128(barcode_data, barHeight=height * 0.07, barWidth=width * 0.006)
-#         bc_x = (width - barcode.width) / 2
-#         bc_y = top_y - 15  # Moved up from 18
-#         barcode.drawOn(c, bc_x, bc_y)
-
-#         # Barcode number text
-#         c.setFont("Helvetica-Bold", 6.5)
-#         bc_text_y = bc_y - 6
-#         c.drawCentredString(width / 2, bc_text_y, barcode_data)
-
-#         # 3. CONTENT BLOCK - Ultra-tight leading (5.5 - 6 pts)
-#         y_line = bc_text_y - 8
-        
-#         c.setFont("Helvetica-Bold", 6.5)
-#         c.drawString(x_offset, y_line, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
-        
-#         y_line -= 6 
-#         c.setFont("Helvetica-Bold", 6.5)
-#         c.drawString(x_offset, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
-        
-#         c.setFont("Helvetica", 5.5) # Dropped font size slightly for address
-#         y_line -= 5.5
-#         c.drawString(x_offset, y_line, "10th Floor, Kataria Arcade, Makarba, Ahmedabad, GJ 380051")
-        
-#         y_line -= 5.5
-#         contact_combined = f"Web: hairdramacompany.com | Ph: +91 7228956411"
-#         c.drawString(x_offset, y_line, contact_combined)
-        
-#         y_line -= 5.5
-#         c.drawString(x_offset, y_line, "Mail: contact@hairdramacompany.com")
-
-#         # 4. FOOTER - Now fits because of compression above
-#         y_line -= 7
-#         c.setFont("Helvetica-Bold", 7)
-#         c.drawString(x_offset, y_line, f"Category: {category}")
-        
-#         c.setFont("Helvetica", 6)
-#         c.drawRightString(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
-
-#         c.showPage()
-
-#  current demo lebel and all ... in live 
-
 def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
     """
     General label drawing with proper left/right margins.
@@ -90,56 +22,127 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
     """
 
     now = datetime.now()
-    month = now.strftime("%B").upper()
+    month = now.strftime("%b").upper()
     year = now.year
 
-    if len(month) > 3:
-        month = month[:3]
+    # Increase default margin so the printer doesn't cut off text on the left
+    if x_offset < 8:
+        x_offset = 8
 
     for _ in range(copies):
+        # 1. TOP ROW - Shifted up to use top space and prevent bottom stickiness
+        top_y = height - y_offset - 3 
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}/-")
+        
+        c.setFont("Helvetica", 7)
+        c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
+        
+        c.setFont("Helvetica-Bold", 9)
+        c.drawRightString(width - x_offset, top_y, f"{sku}")
 
-        # Top row
-        c.setFont("Helvetica-Bold", 11)
-        # MOVED UP: Changed -10 to -7 to use top space and shift everything up
-        top_y = height - y_offset - 5.5
-        c.drawString(x_offset, top_y, f"MRP-{mrp}")
-        c.drawRightString(width - x_offset - 9, top_y, f"{sku}")
+        # 2. BARCODE - Increased height (0.09) and width (0.0075) for better scanning
+        barcode = code128.Code128(barcode_data, barHeight=height * 0.12, barWidth=width * 0.0075)
+        bc_x = (width - barcode.width) / 2
+        bc_y = top_y - 18  # Spaced slightly down
+        barcode.drawOn(c, bc_x, bc_y)
 
-        # Barcode centered between margins (Wide Quiet Zone)
-        barcode = code128.Code128(
-            # Optimized for quiet zones
-            barcode_data, barHeight=height * 0.12, barWidth=width * 0.0065
-        )
-        x = (width - barcode.width) / 2
-        # Adjusted Y coordinate relative to the new top_y position
-        y = top_y - 17 
-        barcode.drawOn(c, x, y)
+        # Barcode number text
+        c.setFont("Helvetica-Bold", 6.5)
+        bc_text_y = bc_y - 7
+        c.drawCentredString(width / 2, bc_text_y, barcode_data)
 
-        # Barcode number
-        text_y = y - 6
+        # 3. CONTENT BLOCK - Increased line gaps to use the extra bottom space
+        y_line = bc_text_y - 10
+        
+        c.setFont("Helvetica-Bold", 6.5)
+        c.drawString(x_offset, y_line, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
+        
+        y_line -= 7 
+        c.setFont("Helvetica-Bold", 6.5)
+        c.drawString(x_offset, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
+        
+        c.setFont("Helvetica", 5.5) 
+        y_line -= 6.5
+        c.drawString(x_offset, y_line, "10th Floor, Kataria Arcade, Makarba, Ahmedabad, GJ 380051")
+        
+        y_line -= 6.5
+        contact_combined = f"Web: hairdramacompany.com | Ph: +91 7228956411"
+        c.drawString(x_offset, y_line, contact_combined)
+        
+        y_line -= 6.5
+        c.drawString(x_offset, y_line, "Mail: contact@hairdramacompany.com")
+
+        # 4. FOOTER - Pushed further down
+        y_line -= 7.5
         c.setFont("Helvetica-Bold", 7)
-        c.drawCentredString(width / 2, text_y, barcode_data)
-
-        # Product info (Spacing reduced slightly to keep it compact)
-        y_moto = text_y - 9 
-        c.drawString(x_offset, y_moto, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
-
-        # Keeping subsequent lines with tight -7 spacing
-        y_man = y_moto - 7
-        c.drawString(x_offset, y_man, "Mfd and Mktd by: Hairdrama Co India Pvt. Ltd")
-
-        y_care = y_man - 7
-        c.drawString(x_offset, y_care, "Customer care Executive:  + 91 7228956411")
-
-        y_date = y_care - 7
-        c.drawString(x_offset, y_date, f"PMY: {month} {year} COUNTRY OF ORIGIN: INDIA")
-
-        # Category bold
-        c.setFont("Helvetica-Bold", 8)
-        y_category = y_date - 10
-        c.drawString(x_offset, y_category, f"Category:- {category}")
+        c.drawString(x_offset, y_line, f"Category: {category}")
+        
+        c.setFont("Helvetica", 6)
+        c.drawRightStrg(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
 
         c.showPage()
+
+#  current demo lebel and all ... in live 
+
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
+#     """
+#     General label drawing with proper left/right margins.
+#     x_offset → left margin
+#     y_offset → bottom margin
+#     """
+
+#     now = datetime.now()
+#     month = now.strftime("%B").upper()
+#     year = now.year
+
+#     if len(month) > 3:
+#         month = month[:3]
+
+#     for _ in range(copies):
+
+#         # Top row
+#         c.setFont("Helvetica-Bold", 11)
+#         # MOVED UP: Changed -10 to -7 to use top space and shift everything up
+#         top_y = height - y_offset - 5.5
+#         c.drawString(x_offset, top_y, f"MRP-{mrp}")
+#         c.drawRightString(width - x_offset - 9, top_y, f"{sku}")
+
+#         # Barcode centered between margins (Wide Quiet Zone)
+#         barcode = code128.Code128(
+#             # Optimized for quiet zones
+#             barcode_data, barHeight=height * 0.12, barWidth=width * 0.0065
+#         )
+#         x = (width - barcode.width) / 2
+#         # Adjusted Y coordinate relative to the new top_y position
+#         y = top_y - 17 
+#         barcode.drawOn(c, x, y)
+
+#         # Barcode number
+#         text_y = y - 6
+#         c.setFont("Helvetica-Bold", 7)
+#         c.drawCentredString(width / 2, text_y, barcode_data)
+
+#         # Product info (Spacing reduced slightly to keep it compact)
+#         y_moto = text_y - 9 
+#         c.drawString(x_offset, y_moto, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
+
+#         # Keeping subsequent lines with tight -7 spacing
+#         y_man = y_moto - 7
+#         c.drawString(x_offset, y_man, "Mfd and Mktd by: Hairdrama Co India Pvt. Ltd")
+
+#         y_care = y_man - 7
+#         c.drawString(x_offset, y_care, "Customer care Executive:  + 91 7228956411")
+
+#         y_date = y_care - 7
+#         c.drawString(x_offset, y_date, f"PMY: {month} {year} COUNTRY OF ORIGIN: INDIA")
+
+#         # Category bold
+#         c.setFont("Helvetica-Bold", 8)
+#         y_category = y_date - 10
+#         c.drawString(x_offset, y_category, f"Category:- {category}")
+
+#         c.showPage()
 
 
 
