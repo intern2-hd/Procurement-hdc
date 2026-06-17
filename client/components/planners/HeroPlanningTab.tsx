@@ -36,6 +36,8 @@ import {
   Plus,
   ShoppingCart,
   FileText,
+  Gem,
+  Star,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -46,14 +48,26 @@ import {
 } from "@/components/ui/hover-card";
 import Link from "next/link";
 
+const PriorityIcon = ({ priority }: { priority?: string }) => {
+  if (priority === "DIAMOND") {
+    return <Gem className="h-3 w-3 text-blue-500 shrink-0" />;
+  }
+  if (priority === "HERO") {
+    return <Star className="h-3 w-3 text-yellow-500 fill-yellow-500 shrink-0" />;
+  }
+  return null;
+};
+
 const ProductImageHover = ({
   sku,
   name,
   imageUrl,
+  priority,
 }: {
   sku: string;
   name?: string;
   imageUrl?: string;
+  priority?: string;
 }) => (
   <HoverCard openDelay={150}>
     <HoverCardTrigger asChild>
@@ -61,6 +75,7 @@ const ProductImageHover = ({
         <span className="font-bold group-hover:text-blue-600 transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
           {sku}
         </span>
+        {priority && <PriorityIcon priority={priority} />}
         {imageUrl && (
           <ImageIcon className="h-3 w-3 text-muted-foreground/40 group-hover:text-blue-500" />
         )}
@@ -115,6 +130,10 @@ interface PlanData {
   pr_ids?: number[];
   po_numbers?: string[];
   rm_multipliers?: Record<string, number>;
+  priority?: string;
+  ticket_requested_qty?: number;
+  ticket_completion_qty?: number;
+  ticket_ids?: number[];
 }
 
 interface LockedPlan {
@@ -693,10 +712,10 @@ export default function HeroPlanningTab() {
 
   const isPrRaised = activePlan?.documents?.some((d: any) => d.type === "PR");
   const isTicketRaised = activePlan?.documents?.some(
-    (d: any) => d.type === "Ticket",
+    (d: any) => d.type === "TICKET",
   );
   const isPlRaised = activePlan?.documents?.some(
-    (d: any) => d.type === "Purchase List",
+    (d: any) => d.type === "PURCHASE_LIST",
   );
 
   const isAnyActionPending =
@@ -1121,7 +1140,8 @@ export default function HeroPlanningTab() {
                             <ProductImageHover
                               sku={item.sku}
                               name={item.name}
-                              imageUrl={item.image_url}
+                              imageUrl={item.image_url!}
+                              priority={item.priority}
                             />
                           </TableCell>
                           <TableCell className="text-right">
@@ -1258,7 +1278,7 @@ export default function HeroPlanningTab() {
                           Linked Documents:
                         </span>
                         {activePlan.documents
-                          .filter((d: any) => d.type === "Ticket")
+                          .filter((d: any) => d.type === "TICKET")
                           .map((doc: any, i: number) => (
                             <Link
                               key={i}
@@ -1334,6 +1354,7 @@ export default function HeroPlanningTab() {
                                   sku={item.sku}
                                   name={item.name}
                                   imageUrl={item.image_url}
+                                  priority={item.priority}
                                 />
                               </div>
                             </TableCell>
@@ -1450,6 +1471,7 @@ export default function HeroPlanningTab() {
                                                   sku={node.sku}
                                                   name={node.name}
                                                   imageUrl={node.image_url}
+                                                  priority={node.priority}
                                                 />
                                               </div>
                                             </TableCell>
@@ -1517,7 +1539,7 @@ export default function HeroPlanningTab() {
                           Linked Documents:
                         </span>
                         {activePlan.documents
-                          .filter((d: any) => d.type === "Purchase List")
+                          .filter((d: any) => d.type === "PURCHASE_LIST")
                           .map((doc: any, i: number) => (
                             <Link
                               key={i}
@@ -1561,6 +1583,7 @@ export default function HeroPlanningTab() {
                               sku={item.sku}
                               name={item.name}
                               imageUrl={item.image_url}
+                              priority={item.priority}
                             />
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">
