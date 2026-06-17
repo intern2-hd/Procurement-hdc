@@ -1,0 +1,171 @@
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+export class CycleCountService {
+  /**
+   * Upload Main Stock Bin Allocation Spreadsheet (Excel/CSV)
+   * @param file The Excel/CSV file to process
+   */
+  public static postUploadMainStock(file: File): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/cycle-count/upload-main-stock",
+      body: formData,
+      errors: {
+        400: "Invalid File Format or Columns",
+        401: "Unauthorized",
+        403: "Access Denied",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Create a Daily Cycle Count Batch from date & movement files
+   * @param batchDate String in YYYY-MM-DD format
+   * @param salesFile Optional sales report file
+   * @param movementFile Optional stock movement file
+   * @param adjustmentFile Optional stock adjustment report
+   */
+  public static postCreateBatch(
+    batchDate: string,
+    salesFile?: File,
+    movementFile?: File,
+    adjustmentFile?: File
+  ): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("batch_date", batchDate);
+    if (salesFile) formData.append("sales_file", salesFile);
+    if (movementFile) formData.append("movement_file", movementFile);
+    if (adjustmentFile) formData.append("adjustment_file", adjustmentFile);
+
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/cycle-count/create-batch",
+      body: formData,
+      errors: {
+        400: "Today's stock not uploaded, completed batch already exists, or no SKUs found",
+        401: "Unauthorized",
+        403: "Access Denied",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Get list of all cycle count batches
+   */
+  public static getBatches(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/warehouse/cycle-count/batches",
+      errors: {
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Get specific batch details (grouped by SKU)
+   * @param batchId ID of the batch
+   */
+  public static getBatchDetails(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/warehouse/cycle-count/batch/${batchId}`,
+      errors: {
+        404: "Batch not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Update the counted physical quantity for a specific bin item
+   * @param itemId Batch Item ID
+   * @param physicalQty Counted count
+   */
+  public static postUpdateItem(
+    itemId: number,
+    physicalQty: number
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/cycle-count/update-item",
+      body: {
+        item_id: itemId,
+        physical_qty: physicalQty,
+      },
+      errors: {
+        400: "Batch is completed and locked or invalid quantities",
+        404: "Item not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Complete physical count verification SKU-wise (defaults empty bins to system qty)
+   * @param batchId Batch ID
+   * @param sku SKU code
+   */
+  public static postCompleteSku(
+    batchId: number,
+    sku: string
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/cycle-count/complete-sku",
+      body: {
+        batch_id: batchId,
+        sku: sku,
+      },
+      errors: {
+        400: "Batch completed and locked",
+        404: "SKU not found in batch",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Add a new bin count dynamically for a SKU in a batch
+   * @param batchId Batch ID
+   * @param sku SKU code
+   * @param bin Bin name
+   * @param invBucket Inventory Bucket
+   * @param physicalQty Physical counted qty
+   */
+  public static postAddBatchBin(
+    batchId: number,
+    sku: string,
+    bin: string,
+    invBucket: string,
+    physicalQty: number
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/cycle-count/add-batch-bin",
+      body: {
+        batch_id: batchId,
+        sku: sku,
+        bin: bin,
+        inv_bucket: invBucket,
+        physical_qty: physicalQty,
+      },
+      errors: {
+        400: "Batch completed and locked or missing params",
+        404: "SKU or Batch not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+}
