@@ -36,6 +36,7 @@ export interface HeroSKURow {
       inventory_qty: number;
       mtd_qty?: number;
       mtd_amount?: number;
+      priority?: string;
     }
   >;
 }
@@ -45,6 +46,7 @@ export interface HeroTargetPayloadItem {
   channel: string;
   sales_qty: number;
   inventory_qty: number;
+  priority: string;
 }
 
 export interface HeroAllocationLog {
@@ -76,6 +78,7 @@ export interface HeroPlanningItem {
   po_numbers?: string[];
   planned_qty?: number;
   rm_multipliers?: Record<string, number>;
+  priority?: string;
 }
 
 export interface HeroPlanningRMItem {
@@ -90,6 +93,7 @@ export interface HeroPlanningRMItem {
   open_purchase_list_ids: number[];
   purchase_list_requested_qty: number;
   purchase_list_purchased_qty: number;
+  priority?: string;
 }
 
 export interface HeroBOMNode {
