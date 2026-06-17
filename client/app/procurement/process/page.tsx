@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, Suspense } from "react";
+import { useEffect, useState, useCallback, Suspense, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
@@ -21,7 +21,6 @@ type TabType =
 // 1. Move the logic into a separate internal component 🚀
 function GateEntryProcessContent() {
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get("tab") as TabType) || "pending";
 
   const [entries, setEntries] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -29,8 +28,8 @@ function GateEntryProcessContent() {
   const limit = 20;
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabType>("pending");
+  const isInitializedRef = useRef(false);
 
   // 🔍 Global search state — lifted up so it drives API calls, not client-side filtering
   const [searchText, setSearchText] = useState("");
@@ -55,14 +54,14 @@ function GateEntryProcessContent() {
         setActiveTab(tabToSet);
       }
     }
-    setIsLoaded(true);
+    isInitializedRef.current = true;
   }, [searchParams]);
 
   useEffect(() => {
-    if (isLoaded && typeof window !== "undefined") {
+    if (isInitializedRef.current && typeof window !== "undefined") {
       sessionStorage.setItem("procurement_process_activeTab", activeTab);
     }
-  }, [activeTab, isLoaded]);
+  }, [activeTab]);
 
   const loadGateEntries = useCallback(async () => {
     try {
