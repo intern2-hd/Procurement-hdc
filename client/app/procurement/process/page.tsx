@@ -30,16 +30,39 @@ function GateEntryProcessContent() {
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
+  const [isLoaded, setIsLoaded] = useState(false);
 
   // 🔍 Global search state — lifted up so it drives API calls, not client-side filtering
   const [searchText, setSearchText] = useState("");
 
   useEffect(() => {
-    const tabFromUrl = searchParams.get("tab") as TabType;
-    if (tabFromUrl && tabFromUrl !== activeTab) {
-      setActiveTab(tabFromUrl);
+    if (typeof window !== "undefined") {
+      const storedTab = sessionStorage.getItem("procurement_process_activeTab") as TabType;
+      const urlTab = searchParams.get("tab") as TabType;
+      const tabToSet = urlTab || storedTab;
+
+      const validTabs: TabType[] = [
+        "pending",
+        "invoice-uploaded",
+        "QC Pending",
+        "challan-uploaded",
+        "grn-uploaded",
+        "closed",
+        "qc-review",
+      ];
+
+      if (tabToSet && validTabs.includes(tabToSet)) {
+        setActiveTab(tabToSet);
+      }
     }
+    setIsLoaded(true);
   }, [searchParams]);
+
+  useEffect(() => {
+    if (isLoaded && typeof window !== "undefined") {
+      sessionStorage.setItem("procurement_process_activeTab", activeTab);
+    }
+  }, [activeTab, isLoaded]);
 
   const loadGateEntries = useCallback(async () => {
     try {

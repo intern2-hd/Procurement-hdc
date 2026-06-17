@@ -2828,7 +2828,7 @@ def generate_sku_excel():
         ws = wb.active
         ws.title = "SKUs"
 
-        ws.append(["SKU ID", "SKU Code", "Qty", "UOM"])
+        ws.append(["SKU ID", "SKU Code", "Product Name", "Qty", "UOM", "Completion Qty", "Sent Qty"])
 
         for cell in ws[1]:
             cell.font = Font(bold=True)
@@ -2838,14 +2838,20 @@ def generate_sku_excel():
             product = s.sku  # Product object
 
             sku_code = product.sku if product else f"SKU-{s.sku_id}"
-            sku_uom = product.unit_of_measure if product else "N/A"
+            product_name = product.name if product else "Unknown"
+            sku_uom = s.uom or (product.unit_of_measure if product else "N/A")
+            completion_qty = s.completion_qty or 0
+            sent_qty = s.sent_qty or 0
 
             ws.append(
                 [
                     s.sku_id,
                     sku_code,
+                    product_name,
                     s.qty,
                     sku_uom,
+                    completion_qty,
+                    sent_qty,
                 ]
             )
 
