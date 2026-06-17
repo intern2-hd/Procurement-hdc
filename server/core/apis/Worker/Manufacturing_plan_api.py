@@ -1558,6 +1558,17 @@ def get_mfg_plan_ledgers(user_id, user_role):
             .all()
         )
 
+        link_ids = [link.id for link, _, _, _, _ in ledgers]
+        links_with_tasks = set()
+        if link_ids:
+            task_links = (
+                db.session.query(ProductionTask.mfg_link_id)
+                .filter(ProductionTask.mfg_link_id.in_(link_ids))
+                .distinct()
+                .all()
+            )
+            links_with_tasks = {r[0] for r in task_links if r[0] is not None}
+
         result = []
         for link, plan, product, dispatch, manifest in ledgers:
             img = getattr(product, 'image_url', None) or getattr(product, 'main_image', None)
@@ -1600,7 +1611,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 # main Product part
                 "is_Bom_Apporved_Procure": product.is_bom_approved,
                 "is_Bom_Apporved_tally": product.is_bom_updated_tally,
-                "has_tasks": len(link.tasks) > 0,
+                "has_tasks": link.id in links_with_tasks,
 
             })
 
@@ -1643,6 +1654,17 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
             .all()
         )
 
+        link_ids = [link.id for link, _, _, _, _ in ledgers]
+        links_with_tasks = set()
+        if link_ids:
+            task_links = (
+                db.session.query(ProductionTask.mfg_link_id)
+                .filter(ProductionTask.mfg_link_id.in_(link_ids))
+                .distinct()
+                .all()
+            )
+            links_with_tasks = {r[0] for r in task_links if r[0] is not None}
+
         result = []
         for link, plan, product, dispatch, manifest in ledgers:
             img = getattr(product, 'image_url', None) or getattr(product, 'main_image', None)
@@ -1685,7 +1707,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 # main Product part
                 "is_Bom_Apporved_Procure": product.is_bom_approved,
                 "is_Bom_Apporved_tally": product.is_bom_updated_tally,
-                "has_tasks": len(link.tasks) > 0,
+                "has_tasks": link.id in links_with_tasks,
 
             })
 

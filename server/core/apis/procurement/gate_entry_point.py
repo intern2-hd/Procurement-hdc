@@ -2803,33 +2803,94 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
             db.session.commit()
 
             # Email notifications
-            qc_manager_email = os.getenv("QC_MANAGER_EMAIL", "utsav@hairdramacompany.com")
-            # procurement_head_email = os.getenv("PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com")
-            # factory_manager_email = os.getenv("FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com")
+            It_Email = os.getenv("IT_EMAIL", "utsav@hairdramacompany.com")
+            qc_manager_email = os.getenv("QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com")
+            procurement_head_email = os.getenv("PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com")
+            factory_manager_email = os.getenv("FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com")
             
-            recipients = [qc_manager_email]
+            recipients = [It_Email, qc_manager_email, procurement_head_email, factory_manager_email]
             
             img_html = ""
             for img in images:
-                img_html += f'<li><a href="{img}" target="_blank">{img.split("/")[-1]}</a><br><img src="{img}" width="150" style="margin-top: 5px; border: 1px solid #ccc; border-radius: 4px;" /></li>'
+                img_name = img.split("/")[-1]
+                img_html += f"""
+                <div style="display: inline-block; width: 45%; margin-right: 4%; margin-bottom: 15px; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background-color: #f8fafc; padding: 8px; box-sizing: border-box; vertical-align: top; text-align: center;">
+                    <img src="{img}" style="width: 100%; max-height: 150px; object-fit: cover; border-radius: 4px;" />
+                    <a href="{img}" target="_blank" style="display: block; margin-top: 6px; font-size: 11px; color: #3b82f6; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600;">{img_name}</a>
+                </div>
+                """
                 
             html_content = f"""
-            <h3>QC Threshold Breach Notification</h3>
-            <p>Gate Entry Number: <strong>{entry.gate_entry_no}</strong></p>
-            <p>Vendor Name: <strong>{entry.vendor_name or entry.parcel_name or "N/A"}</strong></p>
-            <p>PO Number: <strong>{entry.po_number or "N/A"}</strong></p>
-            <p>Passed Qty: <strong>{total_passed}</strong></p>
-            <p>Failed Qty: <strong>{total_failed}</strong></p>
-            <p>Failure %: <strong>{round(failure_rate, 2)}%</strong></p>
-            <p>Reason: <strong>{reason}</strong></p>
-            <p>Remarks: <strong>{remarks or "N/A"}</strong></p>
-            <h4>QC Images:</h4>
-            <ul>
-              {img_html}
-            </ul>
-            <br>
-            <p>This entry is now held in the <strong>QC Review Queue</strong> pending reviewer approval.</p>
-            <p>Regards,<br><strong>System Auto-Notification</strong></p>
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            </head>
+            <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #333333; background-color: #f8fafc; margin: 0; padding: 20px;">
+              <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -1px rgba(0,0,0,0.06);">
+                <div style="background-color: #ef4444; color: #ffffff; padding: 24px; text-align: center;">
+                  <h2 style="margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;">QC Threshold Breach Alert</h2>
+                </div>
+                <div style="padding: 24px;">
+                  <div style="background-color: #fef2f2; border-left: 4px solid #ef4444; color: #991b1b; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; line-height: 1.5;">
+                    <strong>Attention:</strong> A Gate Entry has failed the Quality Control check and exceeded the maximum allowable failure rate threshold.
+                  </div>
+                  
+                  <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Gate Entry No</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 700;">
+                        <span style="display: inline-block; padding: 4px 8px; font-size: 12px; font-weight: 700; border-radius: 6px; text-transform: uppercase; background-color: #f1f5f9; color: #475569;">{entry.gate_entry_no}</span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Vendor Name</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 500;">{entry.vendor_name or entry.parcel_name or "N/A"}</td>
+                    </tr>
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">PO Number</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 500;">{entry.po_number or "N/A"}</td>
+                    </tr>
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Passed Qty</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #10b981; font-weight: 600;">{total_passed}</td>
+                    </tr>
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Failed Qty</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #ef4444; font-weight: 600;">{total_failed}</td>
+                    </tr>
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Failure Rate</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #ef4444; font-weight: 700;">
+                        <span style="display: inline-block; padding: 4px 8px; font-size: 12px; font-weight: 700; border-radius: 6px; text-transform: uppercase; background-color: #fee2e2; color: #ef4444;">{round(failure_rate, 2)}%</span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Reason</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 500;">{reason}</td>
+                    </tr>
+                    <tr>
+                      <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Remarks</th>
+                      <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 500;">{remarks or "N/A"}</td>
+                    </tr>
+                  </table>
+                  
+                  {"<h3 style='font-size: 16px; font-weight: 600; margin: 0 0 16px 0; color: #1e293b; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px;'>QC Inspection Images</h3>" if images else ""}
+                  <div style="margin-top: 10px; margin-bottom: 10px;">
+                    {img_html}
+                  </div>
+                  
+                  <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-top: 24px; margin-bottom: 0;">
+                    This entry is now held in the <strong>QC Review Queue</strong> pending reviewer approval.
+                  </p>
+                </div>
+                <div style="background-color: #f8fafc; padding: 16px 24px; border-top: 1px solid #e2e8f0; text-align: center; font-size: 12px; color: #64748b;">
+                  <p style="margin: 0; font-weight: 500;">This is an automated notification from the HairDrama Procurement System.</p>
+                </div>
+              </div>
+            </body>
+            </html>
             """
             
             try:
