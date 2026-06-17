@@ -14,6 +14,7 @@ import {
   Icon,
   History,
   Calendar,
+  FileDown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNow } from "date-fns";
@@ -37,6 +38,7 @@ import {
 } from "@/components/ui/dialog";
 import SkuQtyEditor from "./SkuQtyEditor";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
+import { OpenAPI } from "@/middleware/core/OpenAPI";
 import { ExportOrderServices } from "@/middleware/services/project-house/ExportOrderServices";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
@@ -678,6 +680,42 @@ export default function SubProjectDetails({
     return inventoryData.get(skuId) ?? 0;
   };
 
+  const handleDownloadExcel = async (ticketId: number) => {
+    try {
+      const token = localStorage.getItem("token");
+      const headers: HeadersInit = {};
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+
+      const response = await fetch(
+        `${OpenAPI.BASE}/project/ticket/generate-sku-excel?project_id=${ticketId}`,
+        {
+          method: "GET",
+          headers,
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to download Excel");
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ticket_${ticketId}_skus.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+      toast.success("Excel downloaded successfully!");
+    } catch (error) {
+      console.error("Excel download failed:", error);
+      toast.error("Failed to download Excel file");
+    }
+  };
+
   // ✅ Fetch export order form data when ticket is export-orders
   useEffect(() => {
     if (!hasExportsOrder || !mainTicket.project_id) return;
@@ -701,6 +739,12 @@ export default function SubProjectDetails({
           Project Details: {mainTicket.project_name} (#{mainTicket.project_id})
         </h1>
         <div className="flex space-x-3">
+          <Button
+            onClick={() => handleDownloadExcel(mainTicket.project_id)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center"
+          >
+            <FileDown className="h-4 w-4 mr-1" /> Export Excel
+          </Button>
           <Link href={`/project-house/add-sub-ticket/${mainTicket.project_id}`}>
             <Button className="bg-green-600 hover:bg-green-700 text-white">
               <PlusCircle className="h-4 w-4 mr-1" /> Add Sub-Ticket
@@ -901,6 +945,15 @@ export default function SubProjectDetails({
                             }}
                           >
                             <History size={18} />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="text-emerald-600 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+                            title="Download SKU Excel"
+                            onClick={() => handleDownloadExcel(ticket.project_id)}
+                          >
+                            <FileDown size={18} />
                           </Button>
                         </div>
                       </TableCell>

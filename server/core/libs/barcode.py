@@ -79,7 +79,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         c.drawString(x_offset, y_line, f"Category: {category}")
         
         c.setFont("Helvetica", 6)
-        c.drawRightStrg(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
+        c.drawRightString(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
 
         c.showPage()
 
