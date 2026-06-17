@@ -2903,23 +2903,12 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
 
             # Email notifications
             It_Email = os.getenv("IT_EMAIL", "utsav@hairdramacompany.com")
-            qc_manager_email = os.getenv(
-                "QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com"
-            )
-            procurement_head_email = os.getenv(
-                "PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com"
-            )
-            factory_manager_email = os.getenv(
-                "FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com"
-            )
-
-            recipients = [
-                It_Email,
-                qc_manager_email,
-                procurement_head_email,
-                factory_manager_email,
-            ]
-
+            qc_manager_email = os.getenv("QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com")
+            procurement_head_email = os.getenv("PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com")
+            factory_manager_email = os.getenv("FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com")
+            
+            recipients = [It_Email, qc_manager_email, procurement_head_email, factory_manager_email]
+            
             img_html = ""
             for img in images:
                 img_name = img.split("/")[-1]
@@ -2929,7 +2918,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                     <a href="{img}" target="_blank" style="display: block; margin-top: 6px; font-size: 11px; color: #3b82f6; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600;">{img_name}</a>
                 </div>
                 """
-
+                
             html_content = f"""
             <!DOCTYPE html>
             <html>
@@ -2946,7 +2935,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                   <div style="background-color: #fef2f2; border-left: 4px solid #ef4444; color: #991b1b; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; line-height: 1.5;">
                     <strong>Attention:</strong> A Gate Entry has failed the Quality Control check and exceeded the maximum allowable failure rate threshold.
                   </div>
-
+                  
                   <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
                     <tr>
                       <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Gate Entry No</th>
@@ -2985,12 +2974,12 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                       <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 500;">{remarks or "N/A"}</td>
                     </tr>
                   </table>
-
+                  
                   {"<h3 style='font-size: 16px; font-weight: 600; margin: 0 0 16px 0; color: #1e293b; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px;'>QC Inspection Images</h3>" if images else ""}
                   <div style="margin-top: 10px; margin-bottom: 10px;">
                     {img_html}
                   </div>
-
+                  
                   <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-top: 24px; margin-bottom: 0;">
                     This entry is now held in the <strong>QC Review Queue</strong> pending reviewer approval.
                   </p>
