@@ -84,6 +84,7 @@ def _bulk_upsert_hero(payload):
             set_={
                 "sales_qty": stmt.excluded.sales_qty,
                 "inventory_qty": stmt.excluded.inventory_qty,
+                "priority": stmt.excluded.priority,
             },
         )
         db.session.execute(stmt)
@@ -165,6 +166,7 @@ def get_hero_targets(user_id, user_role):
             HeroSKUTarget.channel_name,
             HeroSKUTarget.sales_qty,
             HeroSKUTarget.inventory_qty,
+            HeroSKUTarget.priority,
         )
         .filter(HeroSKUTarget.month == month)
         .all()
@@ -176,7 +178,8 @@ def get_hero_targets(user_id, user_role):
     for r in rows:
         if r.sku not in sku_map:
             sku_map[r.sku] = {
-                ch: {"sales_qty": 0, "inventory_qty": 0} for ch in HERO_CHANNELS
+                ch: {"sales_qty": 0, "inventory_qty": 0, "priority": "NORMAL"}
+                for ch in HERO_CHANNELS
             }
 
         sqty = r.sales_qty
@@ -189,6 +192,7 @@ def get_hero_targets(user_id, user_role):
         sku_map[r.sku][r.channel_name] = {
             "sales_qty": float(sqty),
             "inventory_qty": float(iqty),
+            "priority": r.priority.name if r.priority else "NORMAL",
         }
 
     locked = _is_month_locked(month)
@@ -217,12 +221,21 @@ def get_hero_targets(user_id, user_role):
                 allocations[sku][ch] = {"total_allocated": 0, "logs": []}
 
             allocations[sku][ch]["total_allocated"] += log.allocated_qty
+            # Ensure timezone-aware serialization
+            ts = log.allocated_at
+            if ts:
+                import pytz
+
+                if ts.tzinfo is None:
+                    # Old records stored via get_ist_now (naive string interpreted as UTC by PG)
+                    ts = pytz.utc.localize(ts)
+                ts_str = ts.astimezone(pytz.timezone("Asia/Kolkata")).isoformat()
+            else:
+                ts_str = None
             allocations[sku][ch]["logs"].append(
                 {
                     "qty": log.allocated_qty,
-                    "timestamp": (
-                        log.allocated_at.isoformat() if log.allocated_at else None
-                    ),
+                    "timestamp": ts_str,
                     "allocated_by": user_name or "System",
                 }
             )
@@ -366,6 +379,7 @@ def save_hero_targets(user_id, user_role):
         channel = t.get("channel")
         sqty = float(t.get("sales_qty", 0))
         iqty = float(t.get("inventory_qty", 0))
+        priority_str = t.get("priority", "NORMAL")
 
         if not sku or not channel:
             continue
@@ -377,6 +391,7 @@ def save_hero_targets(user_id, user_role):
                 "month": month,
                 "sales_qty": sqty,
                 "inventory_qty": iqty,
+                "priority": priority_str,
             }
         )
 
@@ -846,6 +861,7 @@ def get_hero_planning(user_id, user_role):
         db.session.query(
             HeroSKUTarget.sku,
             func.sum(HeroSKUTarget.inventory_qty).label("total_target"),
+            func.array_agg(HeroSKUTarget.priority).label("priorities"),
         )
         .filter(HeroSKUTarget.month.in_(selected_months))
         .group_by(HeroSKUTarget.sku)
@@ -856,8 +872,30 @@ def get_hero_planning(user_id, user_role):
         return APIResponse.respond({"procured": [], "inhouse": [], "warnings": []}, 200)
 
     # Resolve Bundles into their components
+    def _max_priority(p1, p2):
+        order = {"DIAMOND": 3, "HERO": 2, "NORMAL": 1}
+        return p1 if order.get(p1, 1) > order.get(p2, 1) else p2
+
+    def _extract_max_priority(p_list):
+        if not p_list:
+            return "NORMAL"
+        names = [
+            p.name if hasattr(p, "name") else str(p).replace("HeroSKUPriorityEnum.", "")
+            for p in p_list
+            if p
+        ]
+        if "DIAMOND" in names:
+            return "DIAMOND"
+        if "HERO" in names:
+            return "HERO"
+        return "NORMAL"
+
     raw_targets = {r.sku: float(r.total_target or 0) for r in selected_targets_query}
+    raw_priorities = {
+        r.sku: _extract_max_priority(r.priorities) for r in selected_targets_query
+    }
     resolved_targets = {}
+    resolved_priorities = {}
     # Pre-populate request cache with target products to avoid N+1 queries
     target_skus = list(raw_targets.keys())
     if target_skus:
@@ -886,8 +924,16 @@ def get_hero_planning(user_id, user_role):
                     resolved_targets[c_prod.sku] = resolved_targets.get(
                         c_prod.sku, 0.0
                     ) + (target_qty * (comp["qty_per_unit"] or 1))
+                    resolved_priorities[c_prod.sku] = _max_priority(
+                        resolved_priorities.get(c_prod.sku, "NORMAL"),
+                        raw_priorities.get(sku, "NORMAL"),
+                    )
         else:
             resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
+            resolved_priorities[sku] = _max_priority(
+                resolved_priorities.get(sku, "NORMAL"),
+                raw_priorities.get(sku, "NORMAL"),
+            )
 
     skus = list(resolved_targets.keys())
     if not skus:
@@ -1003,6 +1049,7 @@ def get_hero_planning(user_id, user_role):
     inhouse_list = []
 
     all_rm_skus = set()
+    rm_priorities = {}
 
     for sku, total_target in resolved_targets.items():
         if total_target <= 0:
@@ -1047,6 +1094,7 @@ def get_hero_planning(user_id, user_role):
             "prior_target_deduction": prior_target,
             "net_required": net_required,
             "procurement_types": p_types,
+            "priority": resolved_priorities.get(sku, "NORMAL"),
         }
 
         if is_inhouse:
@@ -1068,6 +1116,9 @@ def get_hero_planning(user_id, user_role):
                 if rm_prod:
                     rm_multipliers[rm_prod.sku] = round(qty, 4)
                     all_rm_skus.add(rm_prod.sku)
+                    rm_priorities[rm_prod.sku] = _max_priority(
+                        rm_priorities.get(rm_prod.sku, "NORMAL"), item["priority"]
+                    )
             item["rm_multipliers"] = rm_multipliers
 
             inhouse_list.append(item)
@@ -1125,6 +1176,7 @@ def get_hero_planning(user_id, user_role):
                 "open_purchase_list_ids": pl_data["list_ids"],
                 "purchase_list_requested_qty": pl_data["requested_qty"],
                 "purchase_list_purchased_qty": pl_data["purchased_qty"],
+                "priority": rm_priorities.get(rm_prod.sku, "NORMAL"),
             }
 
     return APIResponse.respond(
@@ -1666,7 +1718,7 @@ def get_locked_hero_planning(user_id, user_role):
                 "id": p.id,
                 "name": p.name,
                 "months": p.months,
-                "status": p.status.value if p.status else "DRAFT",
+                "status": p.status.name if p.status else "DRAFT",
                 "items": [
                     {
                         "sku": i.sku,
@@ -1675,13 +1727,13 @@ def get_locked_hero_planning(user_id, user_role):
                         "moq": i.product.moq if i.product else 0,
                         "calculated_net_required": i.net_required_qty,
                         "planned_qty": i.planned_qty,
-                        "status": i.status.value if i.status else "PENDING",
+                        "status": i.status.name if i.status else "PENDING",
                     }
                     for i in items
                 ],
                 "documents": [
                     {
-                        "type": d.document_type.value if d.document_type else "",
+                        "type": d.document_type.name if d.document_type else "",
                         "id": d.document_id,
                     }
                     for d in docs
@@ -1736,14 +1788,39 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     # Re-calculate targets for these months to show in the locked view
     raw_targets_query = (
         db.session.query(
-            HeroSKUTarget.sku, func.sum(HeroSKUTarget.inventory_qty).label("total_qty")
+            HeroSKUTarget.sku,
+            func.sum(HeroSKUTarget.inventory_qty).label("total_qty"),
+            func.array_agg(HeroSKUTarget.priority).label("priorities"),
         )
         .filter(HeroSKUTarget.month.in_(plan_months))
         .group_by(HeroSKUTarget.sku)
         .all()
     )
+
+    def _max_priority(p1, p2):
+        order = {"DIAMOND": 3, "HERO": 2, "NORMAL": 1}
+        return p1 if order.get(p1, 1) > order.get(p2, 1) else p2
+
+    def _extract_max_priority(p_list):
+        if not p_list:
+            return "NORMAL"
+        names = [
+            p.name if hasattr(p, "name") else str(p).replace("HeroSKUPriorityEnum.", "")
+            for p in p_list
+            if p
+        ]
+        if "DIAMOND" in names:
+            return "DIAMOND"
+        if "HERO" in names:
+            return "HERO"
+        return "NORMAL"
+
     raw_targets = {r.sku: float(r.total_qty or 0) for r in raw_targets_query}
+    raw_priorities = {
+        r.sku: _extract_max_priority(r.priorities) for r in raw_targets_query
+    }
     resolved_targets = {}
+    resolved_priorities = {}
     for sku, target_qty in raw_targets.items():
         if target_qty <= 0:
             continue
@@ -1758,8 +1835,16 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                     resolved_targets[c_prod.sku] = resolved_targets.get(
                         c_prod.sku, 0.0
                     ) + (target_qty * (comp["qty_per_unit"] or 1))
+                    resolved_priorities[c_prod.sku] = _max_priority(
+                        resolved_priorities.get(c_prod.sku, "NORMAL"),
+                        raw_priorities.get(sku, "NORMAL"),
+                    )
         else:
             resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
+            resolved_priorities[sku] = _max_priority(
+                resolved_priorities.get(sku, "NORMAL"),
+                raw_priorities.get(sku, "NORMAL"),
+            )
 
     # Fetch products for these SKUs
     products = Product.query.filter(Product.sku.in_(list(skus_locked.keys()))).all()
@@ -1897,6 +1982,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
             "procurement_types": p_types,
             "is_inhouse": is_inhouse,
             "has_bom": has_bom,
+            "priority": resolved_priorities.get(sku, "NORMAL"),
         }
 
         if is_inhouse:
@@ -1906,6 +1992,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
 
     # Calculate Raw Materials from Locked In-house Plan
     inhouse_planned = {}
+    rm_priorities = {}
     for sku, sku_data in skus_locked.items():
         planned_qty = sku_data["planned_qty"]
         p = product_map.get(sku)
@@ -1914,6 +2001,14 @@ def get_locked_planning_data(user_id, user_role, plan_id):
             is_inhouse = any(t.lower() == "in-house" for t in p_types)
             if is_inhouse and planned_qty > 0:
                 inhouse_planned[sku] = planned_qty
+                parent_priority = resolved_priorities.get(sku, "NORMAL")
+                rm_multipliers = _resolve_raw_materials_optimized({sku: 1.0})
+                for rm_id in rm_multipliers.keys():
+                    rm_prod = _get_product_by_id(rm_id)
+                    if rm_prod:
+                        rm_priorities[rm_prod.sku] = _max_priority(
+                            rm_priorities.get(rm_prod.sku, "NORMAL"), parent_priority
+                        )
 
     raw_reqs = _resolve_raw_materials_optimized(inhouse_planned)
 
@@ -1970,6 +2065,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                     "open_purchase_list_ids": pl_data["list_ids"],
                     "purchase_list_requested_qty": pl_data["requested_qty"],
                     "purchase_list_purchased_qty": pl_data["purchased_qty"],
+                    "priority": rm_priorities.get(comp_prod.sku, "NORMAL"),
                 }
             )
 

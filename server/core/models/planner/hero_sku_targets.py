@@ -255,7 +255,9 @@ class HeroSKUAllocationLog(db.Model):
 
     allocated_qty = db.Column(db.Float, nullable=False, default=0.0)
 
-    allocated_at = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+    allocated_at = db.Column(
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
+    )
     allocated_by = db.Column(
         db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
