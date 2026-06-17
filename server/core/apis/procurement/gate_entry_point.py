@@ -28,7 +28,12 @@ from core.models.product import Product
 from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.mr import MR
 
-from core.models.procurement.QC_Batch import QCBatch, QCBatchItem, QCWorkerSession, QCWorkerStatus
+from core.models.procurement.QC_Batch import (
+    QCBatch,
+    QCBatchItem,
+    QCWorkerSession,
+    QCWorkerStatus,
+)
 
 from core.models.procurement.job_work import JobWork
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
@@ -38,7 +43,7 @@ from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 
 # on invoice and challn uploded status pending_verification
 
-# on checked physical invocie and is_grn_required = false than go to invocie tab staus = invocie_pending 
+# on checked physical invocie and is_grn_required = false than go to invocie tab staus = invocie_pending
 # on checked physical invocie and is_grn_required = false and is not challn_flow than need to
 
 
@@ -557,7 +562,7 @@ def list_po_uploaded_entries(user_id, user_role):
 
 @gate_entry_resource.route("/list/qc-pending", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12,14])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12, 14])
 def list_qc_pending_entries(user_id, user_role):
     try:
         page = int(request.args.get("page", 1))
@@ -632,7 +637,7 @@ def list_qc_pending_entries(user_id, user_role):
             data["qc_completed"] = g.qc_completed
             serialized.append(data)
 
-            print("qc entries",serialized)
+            print("qc entries", serialized)
 
         return APIResponse.respond(
             {
@@ -996,7 +1001,7 @@ def list_process_closed_entries(user_id, user_role):
 
 @gate_entry_resource.route("/detail/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12,14])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12, 14])
 def gate_entry_detail(user_id, user_role, id):
     try:
         gate_entry = GateEntry.query.filter_by(id=id).first()
@@ -1266,10 +1271,10 @@ def update_gate_entry_status(user_id, user_role, id):
             # Auto-fill logic if GRN not required
             if is_grn_required_val is False:
                 entry.grn_number = "Not Required"
-                
+
                 # If GRN is not required, QC is always bypassed to prevent items getting stuck
                 entry.is_qc_required = False
-                
+
                 linked_invoice = PoInvoice.query.filter_by(
                     gate_entry_id=entry.id
                 ).first()
@@ -1401,6 +1406,13 @@ def update_gate_entry_extra(user_id, user_role, id):
             # If QC is NOT required, mark it as completed immediately
             entry.qc_completed = not is_qc_required
 
+        # 🆕 Trigger lead time calculation if QC is bypassed and GRN is completed
+        if entry.is_qc_required is False and entry.grn_number:
+            try:
+                calculate_and_update_vendor_lead_time(entry)
+            except Exception as ex:
+                print("Error calculating vendor lead time on GRN complete:", ex)
+
         # 3. Handle Purchase Booking
         if purchase_booking_number is not None:
             entry.purchase_booking_number = purchase_booking_number
@@ -1424,55 +1436,80 @@ def update_gate_entry_extra(user_id, user_role, id):
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
-def calculate_and_update_vendor_lead_time(entry):
+def get_gate_entry_physical_completion_date(entry):
     """
-    Calculates the actual vendor lead time (QC Done - PR Raised) and updates the Product.
+    Returns the datetime when the physical flow is completed.
+    - QC Required: max end_time of completed QC batches, if qc_completed is True.
+    - QC Bypassed: grn_done_at (fallback to closed_at/updated_at), if grn_number is set.
     """
     from core.models.procurement.QC_Batch import QCBatch
+
+    if entry.is_qc_required:
+        if not entry.qc_completed:
+            return None
+        completed_batches = [
+            b
+            for b in entry.qc_batches
+            if b.status == "completed" and b.end_time is not None
+        ]
+        if not completed_batches:
+            return None
+        max_end_time = max(b.end_time for b in completed_batches)
+        return force_naive_datetime(max_end_time)
+    else:
+        # QC not required: physical flow completes at GRN stage
+        if not entry.grn_number:
+            return None
+        grn_date = entry.grn_done_at or entry.closed_at or entry.updated_at
+        return force_naive_datetime(grn_date)
+
+
+def get_average_lead_time_for_sku(sku_code, product_id):
+    """
+    Finds the last 5 completed gate entries for a given SKU and averages their lead times.
+    """
+    from core.models.procurement.gate_entry_point import GateEntry
     from core.models.procurement.mr import MR
     from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
     from core.models.procurement.pr import PR
-    from core.models.product.product import Product
 
-    if not entry.po_number or not entry.identified_items:
-        return
-
-    # Find the latest QC Batch end_time
-    qc_batch = (
-        QCBatch.query.filter_by(gate_entry_id=entry.id)
-        .filter(QCBatch.end_time != None)
-        .order_by(QCBatch.end_time.desc())
-        .first()
-    )
-    if not qc_batch or not qc_batch.end_time:
-        return
-
-    qc_done_date = (
-        qc_batch.end_time.replace(tzinfo=None)
-        if qc_batch.end_time.tzinfo
-        else qc_batch.end_time
+    # Query gate entries containing this SKU
+    entries = (
+        GateEntry.query.filter(GateEntry.po_number != None)
+        .filter(GateEntry.identified_items.cast(db.String).like(f'%"{sku_code}"%'))
+        .all()
     )
 
-    # Find the MR for this PO
-    mr_record = MR.query.filter_by(po_number=entry.po_number).first()
-    if not mr_record:
-        return
+    lead_times = []
 
-    for item in entry.identified_items:
-        # identified_items contains {"sku": "HDC-...", "qty": ...}
-        sku_code = item.get("sku")
-        if not sku_code:
+    for entry in entries:
+        items = entry.identified_items
+        if isinstance(items, str):
+            try:
+                import json
+
+                items = json.loads(items)
+            except:
+                continue
+        if not isinstance(items, list):
             continue
 
-        # Find Product by sku code
-        product = Product.query.filter_by(sku=sku_code).first()
-        if not product:
+        sku_in_items = any(
+            item.get("sku") == sku_code for item in items if isinstance(item, dict)
+        )
+        if not sku_in_items:
             continue
 
-        sku_id = product.id
+        completion_date = get_gate_entry_physical_completion_date(entry)
+        if not completion_date:
+            continue
+
+        mr_record = MR.query.filter_by(po_number=entry.po_number).first()
+        if not mr_record:
+            continue
 
         pr_link = SkuPRBifurcation.query.filter_by(
-            mrid=mr_record.id, skuid=sku_id
+            mrid=mr_record.id, skuid=product_id
         ).first()
         if not pr_link or not pr_link.prid:
             continue
@@ -1481,17 +1518,66 @@ def calculate_and_update_vendor_lead_time(entry):
         if not pr or not pr.created_at:
             continue
 
-        pr_raised_date = (
-            pr.created_at.replace(tzinfo=None)
-            if pr.created_at.tzinfo
-            else pr.created_at
-        )
+        pr_raised_date = force_naive_datetime(pr.created_at)
 
-        diff = qc_done_date - pr_raised_date
+        diff = completion_date - pr_raised_date
         lead_time_days = diff.days
-
         if lead_time_days >= 0:
-            product.vendor_lead_time = lead_time_days
+            lead_times.append((completion_date, lead_time_days))
+
+    if not lead_times:
+        return None
+
+    # Sort by completion date descending (most recent first)
+    lead_times.sort(key=lambda x: x[0], reverse=True)
+
+    # Take the top 5 most recent
+    recent_lead_times = lead_times[:5]
+
+    total_days = sum(item[1] for item in recent_lead_times)
+    avg_days = round(total_days / len(recent_lead_times))
+    return avg_days
+
+
+def calculate_and_update_vendor_lead_time(entry):
+    """
+    Calculates the rolling average vendor lead time over the last 5 completed flows
+    and updates the Product's vendor_lead_time.
+    """
+    from core.models.procurement.mr import MR
+    from core.models.product.product import Product
+
+    if not entry.po_number or not entry.identified_items:
+        return
+
+    # Flush session to make sure queries see current entry updates (like qc_completed or grn_done_at)
+    db.session.flush()
+
+    # Verify if this entry has completed its physical receipt stage
+    completion_date = get_gate_entry_physical_completion_date(entry)
+    if not completion_date:
+        return
+
+    # Check if MR exists
+    mr_record = MR.query.filter_by(po_number=entry.po_number).first()
+    if not mr_record:
+        return
+
+    for item in entry.identified_items:
+        if not isinstance(item, dict):
+            continue
+        sku_code = item.get("sku")
+        if not sku_code:
+            continue
+
+        product = Product.query.filter_by(sku=sku_code).first()
+        if not product:
+            continue
+
+        # Calculate average lead time for this SKU across the last 5 completed flows
+        avg_lead_time = get_average_lead_time_for_sku(sku_code, product.id)
+        if avg_lead_time is not None:
+            product.vendor_lead_time = avg_lead_time
 
 
 @gate_entry_resource.route("/report/all", methods=["GET"])
@@ -2574,8 +2660,16 @@ def save_batch_items(user_id, user_role):
                         st = now_dt
 
                 # Ensure both are offset-naive before subtracting
-                st_naive = st.replace(tzinfo=None) if hasattr(st, "tzinfo") and st.tzinfo is not None else st
-                now_naive = now_dt.replace(tzinfo=None) if hasattr(now_dt, "tzinfo") and now_dt.tzinfo is not None else now_dt
+                st_naive = (
+                    st.replace(tzinfo=None)
+                    if hasattr(st, "tzinfo") and st.tzinfo is not None
+                    else st
+                )
+                now_naive = (
+                    now_dt.replace(tzinfo=None)
+                    if hasattr(now_dt, "tzinfo") and now_dt.tzinfo is not None
+                    else now_dt
+                )
 
                 diff = now_naive - st_naive
                 batch.duration_seconds = int(diff.total_seconds())
@@ -2657,7 +2751,9 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
             # Get creator's name
             creator_name = "System"
             if b.creator:
-                creator_name = b.creator.name or b.creator.email or f"Worker #{b.created_by}"
+                creator_name = (
+                    b.creator.name or b.creator.email or f"Worker #{b.created_by}"
+                )
 
             result.append(
                 {
@@ -2697,14 +2793,15 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
 
         # 1. Check for incomplete batches
         incomplete_batches = QCBatch.query.filter(
-            QCBatch.gate_entry_id == gate_entry_id,
-            QCBatch.status != "completed"
+            QCBatch.gate_entry_id == gate_entry_id, QCBatch.status != "completed"
         ).count()
 
         if incomplete_batches > 0:
             return APIResponse.respond(
-                {"message": f"Please lock all {incomplete_batches} active batches first"},
-                400
+                {
+                    "message": f"Please lock all {incomplete_batches} active batches first"
+                },
+                400,
             )
 
         # 2. Calculate Total Allocated QC Quantity
@@ -2733,7 +2830,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                         "grn_qty": total_grn_qty,
                         "qc_qty": total_qc_qty,
                     },
-                    400
+                    400,
                 )
 
         # 4. Compute Failure Rate
@@ -2753,7 +2850,9 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         )
 
         total_checked = total_passed + total_failed
-        failure_rate = (total_failed / total_checked * 100) if total_checked > 0 else 0.0
+        failure_rate = (
+            (total_failed / total_checked * 100) if total_checked > 0 else 0.0
+        )
 
         # 5. Handle Failure Rate Threshold Breach (> 5%)
         if failure_rate > 5.0:
@@ -2768,13 +2867,14 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                         "status": "threshold_exceeded",
                         "failure_rate": round(failure_rate, 2),
                         "failed_qty": total_failed,
-                        "message": f"QC Failure ({round(failure_rate, 2)}%) exceeds allowed threshold of 5%. Please provide failure reason and upload at least 1 image."
+                        "message": f"QC Failure ({round(failure_rate, 2)}%) exceeds allowed threshold of 5%. Please provide failure reason and upload at least 1 image.",
                     },
-                    200
+                    200,
                 )
 
             # Create QCReview record
             from core.models.procurement.QC_Batch import QCReview, QCReviewImage
+
             review = QCReview(
                 gate_entry_id=gate_entry_id,
                 failure_rate=round(failure_rate, 2),
@@ -2783,7 +2883,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                 remarks=remarks,
                 status="pending_review",
                 submitted_by=user_id,
-                submitted_at=helpers.get_ist_now_datetime()
+                submitted_at=helpers.get_ist_now_datetime(),
             )
             db.session.add(review)
             db.session.flush()
@@ -2791,8 +2891,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
             # Create QCReviewImage records
             for img_path in images:
                 review_image = QCReviewImage(
-                    qc_review_id=review.id,
-                    image_path=img_path
+                    qc_review_id=review.id, image_path=img_path
                 )
                 db.session.add(review_image)
 
@@ -2804,12 +2903,23 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
 
             # Email notifications
             It_Email = os.getenv("IT_EMAIL", "utsav@hairdramacompany.com")
-            qc_manager_email = os.getenv("QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com")
-            procurement_head_email = os.getenv("PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com")
-            factory_manager_email = os.getenv("FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com")
-            
-            recipients = [It_Email, qc_manager_email, procurement_head_email, factory_manager_email]
-            
+            qc_manager_email = os.getenv(
+                "QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com"
+            )
+            procurement_head_email = os.getenv(
+                "PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com"
+            )
+            factory_manager_email = os.getenv(
+                "FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com"
+            )
+
+            recipients = [
+                It_Email,
+                qc_manager_email,
+                procurement_head_email,
+                factory_manager_email,
+            ]
+
             img_html = ""
             for img in images:
                 img_name = img.split("/")[-1]
@@ -2819,7 +2929,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                     <a href="{img}" target="_blank" style="display: block; margin-top: 6px; font-size: 11px; color: #3b82f6; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600;">{img_name}</a>
                 </div>
                 """
-                
+
             html_content = f"""
             <!DOCTYPE html>
             <html>
@@ -2836,7 +2946,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                   <div style="background-color: #fef2f2; border-left: 4px solid #ef4444; color: #991b1b; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; line-height: 1.5;">
                     <strong>Attention:</strong> A Gate Entry has failed the Quality Control check and exceeded the maximum allowable failure rate threshold.
                   </div>
-                  
+
                   <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
                     <tr>
                       <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Gate Entry No</th>
@@ -2875,12 +2985,12 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                       <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 500;">{remarks or "N/A"}</td>
                     </tr>
                   </table>
-                  
+
                   {"<h3 style='font-size: 16px; font-weight: 600; margin: 0 0 16px 0; color: #1e293b; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px;'>QC Inspection Images</h3>" if images else ""}
                   <div style="margin-top: 10px; margin-bottom: 10px;">
                     {img_html}
                   </div>
-                  
+
                   <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-top: 24px; margin-bottom: 0;">
                     This entry is now held in the <strong>QC Review Queue</strong> pending reviewer approval.
                   </p>
@@ -2892,23 +3002,24 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
             </body>
             </html>
             """
-            
+
             try:
                 send_warehouse_email(
                     subject=f"QC Breach Alert: Gate Entry {entry.gate_entry_no} (Failure: {round(failure_rate, 2)}%)",
                     recipients=recipients,
-                    html=html_content
+                    html=html_content,
                 )
             except Exception as email_err:
                 print(f"Failed to send warehouse breach email: {email_err}")
                 import traceback
+
                 traceback.print_exc()
 
             return APIResponse.respond(
                 {
                     "message": "QC Failure exceeds allowed threshold. QC Review record has been submitted for approval."
                 },
-                200
+                200,
             )
 
         # 6. Success Path (Failure Rate <= 5%)
@@ -2916,17 +3027,21 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         entry.status = "pending_pb"  # Moves to Purchase Booking Pending
         entry.updated_by = user_id
 
+        # 🆕 Trigger lead time calculation on success finalization
+        try:
+            calculate_and_update_vendor_lead_time(entry)
+        except Exception as ex:
+            print("Error calculating vendor lead time on QC finalization:", ex)
+
         db.session.commit()
         return APIResponse.respond(
-            {
-                "message": "QC Finalized successfully. Ready for Purchase Booking."
-            },
-            200
+            {"message": "QC Finalized successfully. Ready for Purchase Booking."}, 200
         )
 
     except Exception as e:
         db.session.rollback()
         import traceback
+
         traceback.print_exc()
         return APIResponse.respond({"message": "Server Error", "error": str(e)}, 500)
 
@@ -2959,7 +3074,11 @@ def upload_qc_review_images(user_id, user_role):
         public_urls = []
         for file in files:
             if file:
-                ext = file.filename.rsplit(".", 1)[1].lower() if "." in file.filename else "jpg"
+                ext = (
+                    file.filename.rsplit(".", 1)[1].lower()
+                    if "." in file.filename
+                    else "jpg"
+                )
                 unique_name = f"{uuid4().hex}.{ext}"
                 temp_path = os.path.join(UPLOAD_FOLDER, unique_name)
                 file.save(temp_path)
@@ -2983,6 +3102,7 @@ def upload_qc_review_images(user_id, user_role):
 
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         return {"error": str(e)}, 500
 
@@ -2992,61 +3112,82 @@ def upload_qc_review_images(user_id, user_role):
 def get_qc_reviews(user_id, user_role):
     try:
         from core.models.procurement.QC_Batch import QCReview
-        
+
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
         status = request.args.get("status")
         search = request.args.get("search", "").strip()
-        
+
         query = QCReview.query
-        
+
         if status:
             query = query.filter_by(status=status)
-            
+
         if search:
             like_pattern = f"%{search}%"
             query = query.join(GateEntry).filter(
                 or_(
                     GateEntry.gate_entry_no.ilike(like_pattern),
                     GateEntry.vendor_name.ilike(like_pattern),
-                    GateEntry.parcel_name.ilike(like_pattern)
+                    GateEntry.parcel_name.ilike(like_pattern),
                 )
             )
-            
+
         total_count = query.count()
         total_pages = max((total_count + limit - 1) // limit, 1)
-        
-        reviews = query.order_by(QCReview.submitted_at.desc()).limit(limit).offset(offset).all()
-        
+
+        reviews = (
+            query.order_by(QCReview.submitted_at.desc())
+            .limit(limit)
+            .offset(offset)
+            .all()
+        )
+
         result = []
         for r in reviews:
-            result.append({
-                "id": r.id,
-                "gate_entry_id": r.gate_entry_id,
-                "gate_entry_no": r.gate_entry.gate_entry_no,
-                "vendor_name": r.gate_entry.vendor_name or r.gate_entry.parcel_name or "N/A",
-                "po_number": r.gate_entry.po_number or "N/A",
-                "grn_qty": r.gate_entry.total_grn_qty or 0,
-                "failed_qty": r.failed_qty,
-                "failure_rate": r.failure_rate,
-                "status": r.status,
-                "submitted_by_name": r.submitter.name or r.submitter.email if r.submitter else "System",
-                "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
-                "reviewed_by_name": r.reviewer.name or r.reviewer.email if r.reviewer else None,
-                "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
-                "review_note": r.review_note
-            })
-            
-        return APIResponse.respond({
-            "entries": result,
-            "page": page,
-            "limit": limit,
-            "total_count": total_count,
-            "total_pages": total_pages
-        }, 200)
+            result.append(
+                {
+                    "id": r.id,
+                    "gate_entry_id": r.gate_entry_id,
+                    "gate_entry_no": r.gate_entry.gate_entry_no,
+                    "vendor_name": r.gate_entry.vendor_name
+                    or r.gate_entry.parcel_name
+                    or "N/A",
+                    "po_number": r.gate_entry.po_number or "N/A",
+                    "grn_qty": r.gate_entry.total_grn_qty or 0,
+                    "failed_qty": r.failed_qty,
+                    "failure_rate": r.failure_rate,
+                    "status": r.status,
+                    "submitted_by_name": (
+                        r.submitter.name or r.submitter.email
+                        if r.submitter
+                        else "System"
+                    ),
+                    "submitted_at": (
+                        r.submitted_at.isoformat() if r.submitted_at else None
+                    ),
+                    "reviewed_by_name": (
+                        r.reviewer.name or r.reviewer.email if r.reviewer else None
+                    ),
+                    "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+                    "review_note": r.review_note,
+                }
+            )
+
+        return APIResponse.respond(
+            {
+                "entries": result,
+                "page": page,
+                "limit": limit,
+                "total_count": total_count,
+                "total_pages": total_pages,
+            },
+            200,
+        )
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         return APIResponse.respond({"error": str(e)}, 500)
 
@@ -3056,11 +3197,15 @@ def get_qc_reviews(user_id, user_role):
 def get_qc_review_detail(user_id, user_role, gate_entry_id):
     try:
         from core.models.procurement.QC_Batch import QCReview
-        
-        review = QCReview.query.filter_by(gate_entry_id=gate_entry_id).order_by(QCReview.id.desc()).first()
+
+        review = (
+            QCReview.query.filter_by(gate_entry_id=gate_entry_id)
+            .order_by(QCReview.id.desc())
+            .first()
+        )
         if not review:
             return {"message": "QC Review not found"}, 404
-            
+
         total_passed = (
             db.session.query(func.sum(func.coalesce(QCBatchItem.passed_qty, 0)))
             .join(QCBatch, QCBatchItem.batch_id == QCBatch.id)
@@ -3075,14 +3220,16 @@ def get_qc_review_detail(user_id, user_role, gate_entry_id):
             .scalar()
             or 0.0
         )
-        
+
         images = [img.image_path for img in review.images]
-        
+
         result = {
             "id": review.id,
             "gate_entry_id": review.gate_entry_id,
             "gate_entry_no": review.gate_entry.gate_entry_no,
-            "vendor_name": review.gate_entry.vendor_name or review.gate_entry.parcel_name or "N/A",
+            "vendor_name": review.gate_entry.vendor_name
+            or review.gate_entry.parcel_name
+            or "N/A",
             "po_number": review.gate_entry.po_number or "N/A",
             "total_grn_qty": review.gate_entry.total_grn_qty or 0,
             "passed_qty": total_passed,
@@ -3091,17 +3238,30 @@ def get_qc_review_detail(user_id, user_role, gate_entry_id):
             "reason": review.reason,
             "remarks": review.remarks,
             "status": review.status,
-            "submitted_by_name": review.submitter.name or review.submitter.email if review.submitter else "System",
-            "submitted_at": review.submitted_at.isoformat() if review.submitted_at else None,
-            "reviewed_by_name": review.reviewer.name or review.reviewer.email if review.reviewer else None,
-            "reviewed_at": review.reviewed_at.isoformat() if review.reviewed_at else None,
+            "submitted_by_name": (
+                review.submitter.name or review.submitter.email
+                if review.submitter
+                else "System"
+            ),
+            "submitted_at": (
+                review.submitted_at.isoformat() if review.submitted_at else None
+            ),
+            "reviewed_by_name": (
+                review.reviewer.name or review.reviewer.email
+                if review.reviewer
+                else None
+            ),
+            "reviewed_at": (
+                review.reviewed_at.isoformat() if review.reviewed_at else None
+            ),
             "review_note": review.review_note,
-            "images": images
+            "images": images,
         }
-        
+
         return APIResponse.respond(result, 200)
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         return APIResponse.respond({"error": str(e)}, 500)
 
@@ -3111,30 +3271,43 @@ def get_qc_review_detail(user_id, user_role, gate_entry_id):
 def approve_qc_review(user_id, user_role, gate_entry_id):
     try:
         from core.models.procurement.QC_Batch import QCReview
-        
-        review = QCReview.query.filter_by(gate_entry_id=gate_entry_id, status="pending_review").order_by(QCReview.id.desc()).first()
+
+        review = (
+            QCReview.query.filter_by(
+                gate_entry_id=gate_entry_id, status="pending_review"
+            )
+            .order_by(QCReview.id.desc())
+            .first()
+        )
         if not review:
             return {"message": "Pending QC Review not found"}, 404
-            
+
         data = request.get_json() or {}
         review_note = data.get("review_note")
-        
+
         review.status = "reviewed"
         review.reviewed_by = user_id
         review.reviewed_at = helpers.get_ist_now_datetime()
         review.review_note = review_note
-        
+
         entry = GateEntry.query.get(gate_entry_id)
         if entry:
             entry.status = "pending_pb"
             entry.qc_completed = True
             entry.updated_by = user_id
-            
+
+            # 🆕 Trigger lead time calculation on approval
+            try:
+                calculate_and_update_vendor_lead_time(entry)
+            except Exception as ex:
+                print("Error calculating vendor lead time on QC review approval:", ex)
+
         db.session.commit()
         return {"message": "QC Review approved successfully"}, 200
     except Exception as e:
         db.session.rollback()
         import traceback
+
         traceback.print_exc()
         return {"error": str(e)}, 500
 
@@ -3144,29 +3317,36 @@ def approve_qc_review(user_id, user_role, gate_entry_id):
 def reject_qc_review(user_id, user_role, gate_entry_id):
     try:
         from core.models.procurement.QC_Batch import QCReview
-        
-        review = QCReview.query.filter_by(gate_entry_id=gate_entry_id, status="pending_review").order_by(QCReview.id.desc()).first()
+
+        review = (
+            QCReview.query.filter_by(
+                gate_entry_id=gate_entry_id, status="pending_review"
+            )
+            .order_by(QCReview.id.desc())
+            .first()
+        )
         if not review:
             return {"message": "Pending QC Review not found"}, 404
-            
+
         data = request.get_json() or {}
         review_note = data.get("review_note")
-        
+
         review.status = "rejected"
         review.reviewed_by = user_id
         review.reviewed_at = helpers.get_ist_now_datetime()
         review.review_note = review_note
-        
+
         entry = GateEntry.query.get(gate_entry_id)
         if entry:
             entry.status = "qc_rejected"
             entry.updated_by = user_id
-            
+
         db.session.commit()
         return {"message": "QC Review rejected successfully"}, 200
     except Exception as e:
         db.session.rollback()
         import traceback
+
         traceback.print_exc()
         return {"error": str(e)}, 500
 
@@ -3174,6 +3354,7 @@ def reject_qc_review(user_id, user_role, gate_entry_id):
 # ==========================================
 # MULTI-WORKER MOBILE QC ROUTES
 # ==========================================
+
 
 @gate_entry_resource.route("/qc/worker/start-session", methods=["POST"])
 @check_jwt
@@ -3188,14 +3369,15 @@ def qc_worker_start_session(user_id, user_role):
     try:
         # Check and pause any other in-progress session for this worker (auto-pausing)
         active_sessions = QCWorkerSession.query.filter_by(
-            worker_id=user_id,
-            status=QCWorkerStatus.in_progress
+            worker_id=user_id, status=QCWorkerStatus.in_progress
         ).all()
         for active_sess in active_sessions:
             if active_sess.current_session_start:
                 now_dt = helpers.get_ist_now()
                 if isinstance(now_dt, str):
-                    now_dt = datetime.strptime(now_dt.split(".")[0], "%Y-%m-%d %H:%M:%S")
+                    now_dt = datetime.strptime(
+                        now_dt.split(".")[0], "%Y-%m-%d %H:%M:%S"
+                    )
                 st = active_sess.current_session_start
                 if isinstance(st, str):
                     st = datetime.strptime(st.split(".")[0], "%Y-%m-%d %H:%M:%S")
@@ -3207,12 +3389,13 @@ def qc_worker_start_session(user_id, user_role):
 
         # Check if a QCBatch exists for this Gate Entry created by this specific worker, if not create one
         master_batch = QCBatch.query.filter_by(
-            gate_entry_id=gate_entry_id,
-            created_by=user_id
+            gate_entry_id=gate_entry_id, created_by=user_id
         ).first()
         if not master_batch:
             # Count the existing batches to dynamically increment the batch number sequence
-            existing_batches_count = QCBatch.query.filter_by(gate_entry_id=gate_entry_id).count()
+            existing_batches_count = QCBatch.query.filter_by(
+                gate_entry_id=gate_entry_id
+            ).count()
             next_batch_num = existing_batches_count + 1
             master_batch = QCBatch(
                 gate_entry_id=gate_entry_id,
@@ -3224,14 +3407,16 @@ def qc_worker_start_session(user_id, user_role):
             db.session.commit()
 
         # Check if QCBatchItem exists for this SKU
-        batch_item = QCBatchItem.query.filter_by(batch_id=master_batch.id, sku_id=sku_id).first()
+        batch_item = QCBatchItem.query.filter_by(
+            batch_id=master_batch.id, sku_id=sku_id
+        ).first()
         if not batch_item:
             batch_item = QCBatchItem(
                 batch_id=master_batch.id,
                 sku_id=sku_id,
                 received_qty=0,
                 passed_qty=0,
-                failed_qty=0
+                failed_qty=0,
             )
             db.session.add(batch_item)
             db.session.commit()
@@ -3247,33 +3432,48 @@ def qc_worker_start_session(user_id, user_role):
         db.session.add(new_session)
         db.session.commit()
 
-        return APIResponse.respond({
-            "session_id": new_session.id,
-            "status": new_session.status.value,
-            "start_time": new_session.current_session_start.isoformat() if new_session.current_session_start else None
-        }, 200)
+        return APIResponse.respond(
+            {
+                "session_id": new_session.id,
+                "status": new_session.status.value,
+                "start_time": (
+                    new_session.current_session_start.isoformat()
+                    if new_session.current_session_start
+                    else None
+                ),
+            },
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()
         import traceback
+
         traceback.print_exc()
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
-@gate_entry_resource.route("/qc/worker/pause-session/<int:session_id>", methods=["POST"])
+@gate_entry_resource.route(
+    "/qc/worker/pause-session/<int:session_id>", methods=["POST"]
+)
 @check_jwt
 def qc_worker_pause_session(user_id, user_role, session_id):
     try:
-        session = QCWorkerSession.query.filter_by(id=session_id, worker_id=user_id).first()
+        session = QCWorkerSession.query.filter_by(
+            id=session_id, worker_id=user_id
+        ).first()
         if not session:
             return {"message": "Session not found or unauthorized"}, 404
 
-        if session.status == QCWorkerStatus.in_progress and session.current_session_start:
+        if (
+            session.status == QCWorkerStatus.in_progress
+            and session.current_session_start
+        ):
             # Calculate duration
             now_dt = helpers.get_ist_now()
             if isinstance(now_dt, str):
                 now_dt = datetime.strptime(now_dt.split(".")[0], "%Y-%m-%d %H:%M:%S")
-                
+
             st = session.current_session_start
             if isinstance(st, str):
                 st = datetime.strptime(st.split(".")[0], "%Y-%m-%d %H:%M:%S")
@@ -3285,27 +3485,34 @@ def qc_worker_pause_session(user_id, user_role, session_id):
         session.current_session_start = None
         db.session.commit()
 
-        return APIResponse.respond({"message": "Session paused", "duration_seconds": session.duration_seconds}, 200)
+        return APIResponse.respond(
+            {"message": "Session paused", "duration_seconds": session.duration_seconds},
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()
         return {"message": str(e)}, 500
 
 
-@gate_entry_resource.route("/qc/worker/resume-session/<int:session_id>", methods=["POST"])
+@gate_entry_resource.route(
+    "/qc/worker/resume-session/<int:session_id>", methods=["POST"]
+)
 @check_jwt
 def qc_worker_resume_session(user_id, user_role, session_id):
     try:
-        session = QCWorkerSession.query.filter_by(id=session_id, worker_id=user_id).first()
+        session = QCWorkerSession.query.filter_by(
+            id=session_id, worker_id=user_id
+        ).first()
         if not session:
             return {"message": "Session not found or unauthorized"}, 404
 
         session.status = QCWorkerStatus.in_progress
-        
+
         now_dt = helpers.get_ist_now()
         if isinstance(now_dt, str):
             now_dt = datetime.strptime(now_dt.split(".")[0], "%Y-%m-%d %H:%M:%S")
-            
+
         session.current_session_start = now_dt
         db.session.commit()
 
@@ -3324,7 +3531,9 @@ def qc_worker_update_qty(user_id, user_role, session_id):
     new_failed = int(data.get("failed_qty", 0))
 
     try:
-        session = QCWorkerSession.query.filter_by(id=session_id, worker_id=user_id).first()
+        session = QCWorkerSession.query.filter_by(
+            id=session_id, worker_id=user_id
+        ).first()
         if not session:
             return {"message": "Session not found or unauthorized"}, 404
 
@@ -3353,20 +3562,27 @@ def qc_worker_update_qty(user_id, user_role, session_id):
         return {"message": str(e)}, 500
 
 
-@gate_entry_resource.route("/qc/worker/complete-session/<int:session_id>", methods=["POST"])
+@gate_entry_resource.route(
+    "/qc/worker/complete-session/<int:session_id>", methods=["POST"]
+)
 @check_jwt
 def qc_worker_complete_session(user_id, user_role, session_id):
     try:
-        session = QCWorkerSession.query.filter_by(id=session_id, worker_id=user_id).first()
+        session = QCWorkerSession.query.filter_by(
+            id=session_id, worker_id=user_id
+        ).first()
         if not session:
             return {"message": "Session not found or unauthorized"}, 404
 
         # Finalize time if it was running
-        if session.status == QCWorkerStatus.in_progress and session.current_session_start:
+        if (
+            session.status == QCWorkerStatus.in_progress
+            and session.current_session_start
+        ):
             now_dt = helpers.get_ist_now()
             if isinstance(now_dt, str):
                 now_dt = datetime.strptime(now_dt.split(".")[0], "%Y-%m-%d %H:%M:%S")
-                
+
             st = session.current_session_start
             if isinstance(st, str):
                 st = datetime.strptime(st.split(".")[0], "%Y-%m-%d %H:%M:%S")
@@ -3378,7 +3594,13 @@ def qc_worker_complete_session(user_id, user_role, session_id):
         session.current_session_start = None
         db.session.commit()
 
-        return APIResponse.respond({"message": "Session completed", "duration_seconds": session.duration_seconds}, 200)
+        return APIResponse.respond(
+            {
+                "message": "Session completed",
+                "duration_seconds": session.duration_seconds,
+            },
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()
@@ -3389,32 +3611,41 @@ def qc_worker_complete_session(user_id, user_role, session_id):
 @check_jwt
 def qc_worker_current_session(user_id, user_role):
     try:
-        session = QCWorkerSession.query.filter(
-            QCWorkerSession.worker_id == user_id,
-            QCWorkerSession.status.in_([QCWorkerStatus.in_progress, QCWorkerStatus.paused])
-        ).order_by(QCWorkerSession.updated_at.desc()).first()
-        
+        session = (
+            QCWorkerSession.query.filter(
+                QCWorkerSession.worker_id == user_id,
+                QCWorkerSession.status.in_(
+                    [QCWorkerStatus.in_progress, QCWorkerStatus.paused]
+                ),
+            )
+            .order_by(QCWorkerSession.updated_at.desc())
+            .first()
+        )
+
         if not session:
             return APIResponse.respond({"session": None}, 200)
-            
+
         # Fetch SKU and gate entry details
         batch_item = QCBatchItem.query.get(session.batch_item_id)
         sku_code = "N/A"
         product_name = "Unknown Product"
         image_url = None
-        
+
         if batch_item:
             product = Product.query.get(batch_item.sku_id)
             if product:
                 sku_code = product.sku
                 product_name = product.name
                 image_url = product.image_url
-                
+
         gate_entry = GateEntry.query.get(session.gate_entry_id)
         gate_entry_no = gate_entry.gate_entry_no if gate_entry else "N/A"
-        
+
         duration = session.duration_seconds
-        if session.status == QCWorkerStatus.in_progress and session.current_session_start:
+        if (
+            session.status == QCWorkerStatus.in_progress
+            and session.current_session_start
+        ):
             now_dt = helpers.get_ist_now()
             if isinstance(now_dt, str):
                 now_dt = datetime.strptime(now_dt.split(".")[0], "%Y-%m-%d %H:%M:%S")
@@ -3423,31 +3654,41 @@ def qc_worker_current_session(user_id, user_role):
                 st = datetime.strptime(st.split(".")[0], "%Y-%m-%d %H:%M:%S")
             diff = now_dt - st
             duration += int(diff.total_seconds())
-            
-        return APIResponse.respond({
-            "session": {
-                "id": session.id,
-                "gate_entry_id": session.gate_entry_id,
-                "gate_entry_no": gate_entry_no,
-                "batch_item_id": session.batch_item_id,
-                "status": session.status.value,
-                "duration_seconds": duration,
-                "current_session_start": session.current_session_start.isoformat() if session.current_session_start else None,
-                "session_passed_qty": session.session_passed_qty,
-                "session_failed_qty": session.session_failed_qty,
-                "sku_id": batch_item.sku_id if batch_item else None,
-                "sku_code": sku_code,
-                "product_name": product_name,
-                "image_url": image_url
-            }
-        }, 200)
+
+        return APIResponse.respond(
+            {
+                "session": {
+                    "id": session.id,
+                    "gate_entry_id": session.gate_entry_id,
+                    "gate_entry_no": gate_entry_no,
+                    "batch_item_id": session.batch_item_id,
+                    "status": session.status.value,
+                    "duration_seconds": duration,
+                    "current_session_start": (
+                        session.current_session_start.isoformat()
+                        if session.current_session_start
+                        else None
+                    ),
+                    "session_passed_qty": session.session_passed_qty,
+                    "session_failed_qty": session.session_failed_qty,
+                    "sku_id": batch_item.sku_id if batch_item else None,
+                    "sku_code": sku_code,
+                    "product_name": product_name,
+                    "image_url": image_url,
+                }
+            },
+            200,
+        )
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         return {"message": str(e)}, 500
 
 
-@gate_entry_resource.route("/detail/<int:gate_entry_id>", methods=["GET"], strict_slashes=False)
+@gate_entry_resource.route(
+    "/detail/<int:gate_entry_id>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12, 14])
 def get_gate_entry_detail_for_qc(user_id, user_role, gate_entry_id):
@@ -3455,18 +3696,19 @@ def get_gate_entry_detail_for_qc(user_id, user_role, gate_entry_id):
         gate_entry = GateEntry.query.get(gate_entry_id)
         if not gate_entry:
             return APIResponse.respond({"message": "Gate entry not found"}, 404)
-        
+
         data = serialize_gate_entry(gate_entry)
-        
+
         # Parse identified_items if it's stored as a string
         identified_items = gate_entry.identified_items
         if isinstance(identified_items, str):
             import json
+
             try:
                 identified_items = json.loads(identified_items)
             except:
                 identified_items = []
-                
+
         if not identified_items and gate_entry.po_number:
             try:
                 # Fetch expected SKUs from MR / PO using same logic as inward-skus route
@@ -3516,26 +3758,39 @@ def get_gate_entry_detail_for_qc(user_id, user_role, gate_entry_id):
                     is_job_work_po = len(job_work_items) > 0
                     items_list = []
                     if is_job_work_po:
-                        for j_record, j_sku, j_name, j_img, parent_sku, uom_j in job_work_items:
+                        for (
+                            j_record,
+                            j_sku,
+                            j_name,
+                            j_img,
+                            parent_sku,
+                            uom_j,
+                        ) in job_work_items:
                             qty = j_record.qty or 0
                             rate = j_record.Vendor_rate or 0
-                            items_list.append({
-                                "skuid": j_record.skuid,
-                                "sku": j_sku,
-                                "product_name": j_name,
-                                "image_url": j_img,
-                                "expected_qty": qty,
-                                "received_qty": qty,
-                                "rate": rate,
-                                "balance_qty": qty,
-                                "is_job_work": True,
-                                "parent_sku": parent_sku,
-                                "is_other_charge": False,
-                                "uom": uom_j,
-                            })
+                            items_list.append(
+                                {
+                                    "skuid": j_record.skuid,
+                                    "sku": j_sku,
+                                    "product_name": j_name,
+                                    "image_url": j_img,
+                                    "expected_qty": qty,
+                                    "received_qty": qty,
+                                    "rate": rate,
+                                    "balance_qty": qty,
+                                    "is_job_work": True,
+                                    "parent_sku": parent_sku,
+                                    "is_other_charge": False,
+                                    "uom": uom_j,
+                                }
+                            )
                     else:
-                        opo_rows = OpenPurchaseOrder.query.filter_by(order_number=gate_entry.po_number).all()
-                        opo_item_names = [opo.item_name for opo in opo_rows if opo.item_name]
+                        opo_rows = OpenPurchaseOrder.query.filter_by(
+                            order_number=gate_entry.po_number
+                        ).all()
+                        opo_item_names = [
+                            opo.item_name for opo in opo_rows if opo.item_name
+                        ]
                         fallback_products_map = {}
                         if opo_item_names:
                             fallback_prods = (
@@ -3555,9 +3810,13 @@ def get_gate_entry_detail_for_qc(user_id, user_role, gate_entry_id):
                             for p_id, p_sku, p_name, p_img, p_uom in fallback_prods:
                                 prod_data = {"id": p_id, "uom": p_uom, "img": p_img}
                                 if p_sku:
-                                    fallback_products_map[p_sku.strip().lower()] = prod_data
+                                    fallback_products_map[p_sku.strip().lower()] = (
+                                        prod_data
+                                    )
                                 if p_name:
-                                    fallback_products_map[p_name.strip().lower()] = prod_data
+                                    fallback_products_map[p_name.strip().lower()] = (
+                                        prod_data
+                                    )
 
                         for opo in opo_rows:
                             item_name_clean = (opo.item_name or "").strip().lower()
@@ -3572,11 +3831,19 @@ def get_gate_entry_detail_for_qc(user_id, user_role, gate_entry_id):
                                 s = (db_sku or "").strip().lower()
                                 if n == item_name_clean or s == item_name_clean:
                                     return True
-                                if len(n) > 4 and (n in item_name_clean or item_name_clean in n):
+                                if len(n) > 4 and (
+                                    n in item_name_clean or item_name_clean in n
+                                ):
                                     return True
                                 return False
 
-                            for s_record, sku_code, product_name, img, uom_s in skus_with_details:
+                            for (
+                                s_record,
+                                sku_code,
+                                product_name,
+                                img,
+                                uom_s,
+                            ) in skus_with_details:
                                 if is_match(product_name, sku_code):
                                     matched_sku = sku_code
                                     matched_name = product_name
@@ -3589,11 +3856,24 @@ def get_gate_entry_detail_for_qc(user_id, user_role, gate_entry_id):
                                 matched_sku = opo.item_name
 
                             is_other = False
-                            if any(x in item_name_clean for x in ["freight", "shipping", "cgst", "sgst", "igst", "tax", "discount"]):
+                            if any(
+                                x in item_name_clean
+                                for x in [
+                                    "freight",
+                                    "shipping",
+                                    "cgst",
+                                    "sgst",
+                                    "igst",
+                                    "tax",
+                                    "discount",
+                                ]
+                            ):
                                 is_other = True
 
                             if not matched_uom and not is_other:
-                                search_term = (matched_sku or matched_name or "").strip().lower()
+                                search_term = (
+                                    (matched_sku or matched_name or "").strip().lower()
+                                )
                                 if search_term in fallback_products_map:
                                     prod_data = fallback_products_map[search_term]
                                     matched_uom = prod_data["uom"]
@@ -3602,31 +3882,38 @@ def get_gate_entry_detail_for_qc(user_id, user_role, gate_entry_id):
                                     if not matched_img:
                                         matched_img = prod_data["img"]
 
-                            ordered_qty = opo.ordered_quantity if opo.ordered_quantity is not None else 0
+                            ordered_qty = (
+                                opo.ordered_quantity
+                                if opo.ordered_quantity is not None
+                                else 0
+                            )
                             item_rate = opo.rate or 0
 
-                            items_list.append({
-                                "skuid": matched_skuid,
-                                "sku": matched_sku,
-                                "product_name": matched_name,
-                                "image_url": matched_img,
-                                "expected_qty": ordered_qty,
-                                "received_qty": ordered_qty,
-                                "rate": item_rate,
-                                "balance_qty": ordered_qty,
-                                "is_job_work": False,
-                                "parent_sku": None,
-                                "is_other_charge": is_other,
-                                "uom": matched_uom,
-                            })
+                            items_list.append(
+                                {
+                                    "skuid": matched_skuid,
+                                    "sku": matched_sku,
+                                    "product_name": matched_name,
+                                    "image_url": matched_img,
+                                    "expected_qty": ordered_qty,
+                                    "received_qty": ordered_qty,
+                                    "rate": item_rate,
+                                    "balance_qty": ordered_qty,
+                                    "is_job_work": False,
+                                    "parent_sku": None,
+                                    "is_other_charge": is_other,
+                                    "uom": matched_uom,
+                                }
+                            )
                     identified_items = items_list
             except Exception as inner_e:
                 print("Error loading fallback PO items in detail API:", inner_e)
-                
+
         data["identified_items"] = identified_items or []
-        
+
         return APIResponse.respond(data, 200)
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         return APIResponse.respond({"error": str(e)}, 500)

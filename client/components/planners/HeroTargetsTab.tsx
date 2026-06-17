@@ -64,6 +64,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+  TooltipPortal,
+} from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import { format, addMonths, startOfMonth } from "date-fns";
 import {
@@ -73,6 +80,7 @@ import {
   Save,
   Loader2,
   Target,
+  AlertTriangle,
   Lock,
   Upload,
   Download,
@@ -81,6 +89,8 @@ import {
   FileDown,
   ChevronDown,
   ChevronRight,
+  Gem,
+  Star,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getDaysInMonth, getDate } from "date-fns";
@@ -319,6 +329,234 @@ const AllocationBadge = React.memo(
 );
 AllocationBadge.displayName = "AllocationBadge";
 
+// ── ConcentricProgressCircles (Smart Sales + Time-Weighted Allocation) ──────
+const ConcentricProgressCircles = React.memo(
+  ({
+    salesActual,
+    salesTarget,
+    allocActual,
+    allocTarget,
+    allocLogs,
+    selectedMonth,
+    progressDate,
+    size = "small",
+  }: {
+    salesActual: number;
+    salesTarget: number;
+    allocActual: number;
+    allocTarget: number;
+    allocLogs?: { qty: number; timestamp: string | null }[];
+    selectedMonth: string;
+    progressDate?: string;
+    size?: "small" | "large";
+  }) => {
+    // ── Shared date calculations ──
+    const dateInfo = useMemo(() => {
+      const [y, mo] = selectedMonth.split("-").map(Number);
+      const totalDays = getDaysInMonth(new Date(y, mo - 1));
+      const dateToUse = progressDate ? new Date(progressDate) : new Date();
+      const isCurrentMonth =
+        dateToUse.getFullYear() === y && dateToUse.getMonth() + 1 === mo;
+      const progressDay = isCurrentMonth ? getDate(dateToUse) : totalDays;
+      return { y, mo, totalDays, progressDay };
+    }, [selectedMonth, progressDate]);
+
+    // ── OUTER: Sales vs Sales Target (pure time-paced) ──
+    const salesMetrics = useMemo(() => {
+      if (!salesTarget || salesTarget <= 0) return null;
+      const { totalDays, progressDay } = dateInfo;
+      const idealPace = (salesTarget / totalDays) * progressDay;
+      const percentage = idealPace > 0 ? (salesActual / idealPace) * 100 : 0;
+
+      let colorClass = "text-rose-500";
+      if (percentage >= 100) colorClass = "text-emerald-500";
+      else if (percentage >= 85) colorClass = "text-amber-500";
+
+      return { percentage, colorClass, idealPace };
+    }, [salesActual, salesTarget, dateInfo]);
+
+    // ── INNER: Time-Weighted Allocation Score ──
+    const allocMetrics = useMemo(() => {
+      if (!allocTarget || allocTarget <= 0) return null;
+      const { mo, y, progressDay } = dateInfo;
+
+      // idealSum = if all inventory was allocated on Day 1
+      const idealSum = allocTarget * progressDay;
+      if (idealSum <= 0) return null;
+
+      let weightedSum = 0;
+
+      if (allocLogs && allocLogs.length > 0) {
+        for (const log of allocLogs) {
+          const logQty = Number(log.qty) || 0;
+          if (logQty <= 0 || !log.timestamp) continue;
+
+          const logDate = new Date(log.timestamp);
+          const logDay =
+            logDate.getFullYear() === y && logDate.getMonth() + 1 === mo
+              ? logDate.getDate()
+              : logDate < new Date(y, mo - 1, 1)
+                ? 1
+                : progressDay;
+
+          const daysAvailable = Math.max(1, progressDay - logDay + 1);
+          weightedSum += logQty * daysAvailable;
+        }
+      } else if (allocActual > 0) {
+        // Fallback: no logs available, assume allocated evenly (conservative)
+        weightedSum = allocActual * (progressDay / 2);
+      }
+
+      const percentage = (weightedSum / idealSum) * 100;
+
+      let colorClass = "text-rose-500";
+      if (percentage >= 85) colorClass = "text-emerald-600";
+      else if (percentage >= 50) colorClass = "text-amber-500";
+
+      return { percentage, colorClass, weightedSum, idealSum };
+    }, [allocActual, allocTarget, allocLogs, dateInfo]);
+
+    if (!salesMetrics && !allocMetrics) {
+      return (
+        <div className="flex flex-col items-center justify-center text-center">
+          <span className="text-[10px] text-muted-foreground/40">—</span>
+        </div>
+      );
+    }
+
+    const isSmall = size === "small";
+    const dim = isSmall ? 48 : 64;
+    const outerRadius = isSmall ? 20 : 28;
+    const innerRadius = isSmall ? 14 : 20;
+    const stroke = isSmall ? 3.5 : 4.5;
+
+    const outerCircumference = 2 * Math.PI * outerRadius;
+    const outerDashoffset = salesMetrics
+      ? outerCircumference -
+        (Math.min(salesMetrics.percentage, 100) / 100) * outerCircumference
+      : outerCircumference;
+
+    const innerCircumference = 2 * Math.PI * innerRadius;
+    const innerDashoffset = allocMetrics
+      ? innerCircumference -
+        (Math.min(allocMetrics.percentage, 100) / 100) * innerCircumference
+      : innerCircumference;
+
+    const tooltipText = [
+      salesMetrics
+        ? `Sales: ${salesActual} / ${salesTarget} (pace: ${salesMetrics.idealPace.toFixed(
+            0,
+          )}) → ${salesMetrics.percentage.toFixed(0)}%`
+        : null,
+      allocMetrics
+        ? `Alloc: ${allocActual} / ${allocTarget} (time-weighted: ${allocMetrics.percentage.toFixed(
+            0,
+          )}%)`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+
+    return (
+      <div
+        className={cn(
+          "flex flex-col items-center gap-0.5 w-full",
+          isSmall ? "p-0" : "p-1",
+        )}
+      >
+        <div
+          className="relative flex items-center justify-center overflow-hidden"
+          style={{ width: dim, height: dim }}
+          title={tooltipText}
+        >
+          <svg className="absolute inset-0 w-full h-full -rotate-90">
+            {/* Backgrounds */}
+            <circle
+              cx={dim / 2}
+              cy={dim / 2}
+              r={outerRadius}
+              stroke="currentColor"
+              strokeWidth={stroke}
+              fill="transparent"
+              className="text-muted/30"
+            />
+            <circle
+              cx={dim / 2}
+              cy={dim / 2}
+              r={innerRadius}
+              stroke="currentColor"
+              strokeWidth={stroke}
+              fill="transparent"
+              className="text-muted/30"
+            />
+
+            {/* Progress Rings */}
+            {salesMetrics && (
+              <circle
+                cx={dim / 2}
+                cy={dim / 2}
+                r={outerRadius}
+                stroke="currentColor"
+                strokeWidth={stroke}
+                fill="transparent"
+                strokeDasharray={outerCircumference}
+                style={{ strokeDashoffset: outerDashoffset }}
+                strokeLinecap="round"
+                className={cn(
+                  "transition-all duration-700 ease-in-out",
+                  salesMetrics.colorClass,
+                )}
+              />
+            )}
+            {allocMetrics && (
+              <circle
+                cx={dim / 2}
+                cy={dim / 2}
+                r={innerRadius}
+                stroke="currentColor"
+                strokeWidth={stroke}
+                fill="transparent"
+                strokeDasharray={innerCircumference}
+                style={{ strokeDashoffset: innerDashoffset }}
+                strokeLinecap="round"
+                className={cn(
+                  "transition-all duration-700 ease-in-out",
+                  allocMetrics.colorClass,
+                )}
+              />
+            )}
+          </svg>
+        </div>
+        <div className="flex gap-1.5">
+          {salesMetrics && (
+            <span
+              className={cn(
+                "font-black tracking-tighter leading-none",
+                salesMetrics.colorClass,
+                isSmall ? "text-[9px]" : "text-xs",
+              )}
+            >
+              {salesMetrics.percentage.toFixed(0)}%
+            </span>
+          )}
+          {allocMetrics && (
+            <span
+              className={cn(
+                "font-black tracking-tighter leading-none",
+                allocMetrics.colorClass,
+                isSmall ? "text-[9px]" : "text-xs",
+              )}
+            >
+              {allocMetrics.percentage.toFixed(0)}%
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  },
+);
+ConcentricProgressCircles.displayName = "ConcentricProgressCircles";
+
 // ── Sort icon ───────────────────────────────────────────────────────────────
 const SortIcon = ({
   active,
@@ -337,6 +575,17 @@ const SortIcon = ({
     )}
   </span>
 );
+
+// ── Priority Icon ────────────────────────────────────────────────────────────
+const PriorityIcon = ({ priority }: { priority?: string }) => {
+  if (priority === "DIAMOND") {
+    return <Gem className="h-3 w-3 text-blue-500 shrink-0" />;
+  }
+  if (priority === "HERO") {
+    return <Star className="h-3 w-3 text-yellow-500 fill-yellow-500 shrink-0" />;
+  }
+  return null;
+};
 
 // ── Main Page ───────────────────────────────────────────────────────────────
 
@@ -421,7 +670,7 @@ export default function HeroTargetsTab() {
       // Prefill edit state from loaded data
       const initEdits: Record<
         string,
-        Record<string, { sales: string; inventory: string }>
+        Record<string, { sales: string; inventory: string; priority: string }>
       > = {};
       res.skus.forEach((row) => {
         initEdits[row.sku] = {};
@@ -429,6 +678,7 @@ export default function HeroTargetsTab() {
           initEdits[row.sku][ch] = {
             sales: String(row.channels[ch]?.sales_qty ?? ""),
             inventory: String(row.channels[ch]?.inventory_qty ?? ""),
+            priority: row.channels[ch]?.priority || "NORMAL",
           };
         });
       });
@@ -490,14 +740,20 @@ export default function HeroTargetsTab() {
       asp: candidate.asp,
       image_url: candidate.image_url,
       channels: Object.fromEntries(
-        HERO_CHANNELS.map((ch) => [ch, { sales_qty: 0, inventory_qty: 0 }]),
+        HERO_CHANNELS.map((ch) => [
+          ch,
+          { sales_qty: 0, inventory_qty: 0, priority: "NORMAL" },
+        ]),
       ),
     };
     setRows((prev) => [...prev, newRow]);
     setEdits((prev) => ({
       ...prev,
       [candidate.sku]: Object.fromEntries(
-        HERO_CHANNELS.map((ch) => [ch, { sales: "", inventory: "" }]),
+        HERO_CHANNELS.map((ch) => [
+          ch,
+          { sales: "", inventory: "", priority: "NORMAL" },
+        ]),
       ),
     }));
     setAddOpen(false);
@@ -511,7 +767,11 @@ export default function HeroTargetsTab() {
       [sku]: {
         ...(prev[sku] || {}),
         [channel]: {
-          ...(prev[sku]?.[channel] || { sales: "", inventory: "" }),
+          ...(prev[sku]?.[channel] || {
+            sales: "",
+            inventory: "",
+            priority: "NORMAL",
+          }),
           sales: val,
         },
       },
@@ -525,8 +785,29 @@ export default function HeroTargetsTab() {
       [sku]: {
         ...(prev[sku] || {}),
         [channel]: {
-          ...(prev[sku]?.[channel] || { sales: "", inventory: "" }),
+          ...(prev[sku]?.[channel] || {
+            sales: "",
+            inventory: "",
+            priority: "NORMAL",
+          }),
           inventory: val,
+        },
+      },
+    }));
+  };
+
+  const handleEditPriority = (sku: string, channel: string, val: string) => {
+    setEdits((prev) => ({
+      ...prev,
+      [sku]: {
+        ...(prev[sku] || {}),
+        [channel]: {
+          ...(prev[sku]?.[channel] || {
+            sales: "",
+            inventory: "",
+            priority: "NORMAL",
+          }),
+          priority: val,
         },
       },
     }));
@@ -535,11 +816,12 @@ export default function HeroTargetsTab() {
   const handleBlur = async (sku: string, channel: string) => {
     const s = edits[sku]?.[channel]?.sales;
     const i = edits[sku]?.[channel]?.inventory;
+    const p = edits[sku]?.[channel]?.priority || "NORMAL";
     const sqty = s === "" || s === undefined ? 0 : Number(s);
     const iqty = i === "" || i === undefined ? 0 : Number(i);
     try {
       await HeroPlannerService.saveTargets(selectedMonth, [
-        { sku, channel, sales_qty: sqty, inventory_qty: iqty },
+        { sku, channel, sales_qty: sqty, inventory_qty: iqty, priority: p },
       ]);
     } catch {
       toast.error(`Failed to auto-save ${sku} for ${channel}`);
@@ -597,6 +879,7 @@ export default function HeroTargetsTab() {
         HERO_CHANNELS.forEach((ch) => {
           const rawS = edits[row.sku]?.[ch]?.sales;
           const rawI = edits[row.sku]?.[ch]?.inventory;
+          const p = edits[row.sku]?.[ch]?.priority || "NORMAL";
           const sqty = rawS === "" || rawS === undefined ? 0 : Number(rawS);
           const iqty = rawI === "" || rawI === undefined ? 0 : Number(rawI);
           targets.push({
@@ -604,6 +887,7 @@ export default function HeroTargetsTab() {
             channel: ch,
             sales_qty: sqty,
             inventory_qty: iqty,
+            priority: p,
           });
         });
       });
@@ -676,6 +960,12 @@ export default function HeroTargetsTab() {
     }
     // Apply sorting
     if (sortConfig.key) {
+      const getPriorityScore = (p?: string) => {
+        if (p === "DIAMOND") return 3;
+        if (p === "HERO") return 2;
+        return 1;
+      };
+
       result = [...result].sort((a, b) => {
         let aVal = 0,
           bVal = 0;
@@ -766,6 +1056,15 @@ export default function HeroTargetsTab() {
           );
           aVal = targetA > 0 ? allocA / targetA : 0;
           bVal = targetB > 0 ? allocB / targetB : 0;
+        } else if (key === "total_priority") {
+          aVal = HERO_CHANNELS.reduce(
+            (s, ch) => s + getPriorityScore(edits[a.sku]?.[ch]?.priority),
+            0,
+          );
+          bVal = HERO_CHANNELS.reduce(
+            (s, ch) => s + getPriorityScore(edits[b.sku]?.[ch]?.priority),
+            0,
+          );
         } else if (key.endsWith("_inv")) {
           const ch = key.replace("_inv", "");
           aVal = Number(edits[a.sku]?.[ch]?.inventory || 0);
@@ -796,6 +1095,10 @@ export default function HeroTargetsTab() {
           const allocB = allocations[b.sku]?.[ch]?.total_allocated || 0;
           aVal = targetA > 0 ? allocA / targetA : 0;
           bVal = targetB > 0 ? allocB / targetB : 0;
+        } else if (key.endsWith("_priority")) {
+          const ch = key.replace("_priority", "");
+          aVal = getPriorityScore(edits[a.sku]?.[ch]?.priority);
+          bVal = getPriorityScore(edits[b.sku]?.[ch]?.priority);
         }
         return sortConfig.direction === "asc" ? aVal - bVal : bVal - aVal;
       });
@@ -875,6 +1178,27 @@ export default function HeroTargetsTab() {
     [allocTotals],
   );
 
+  // Aggregated alloc logs per channel (for grand totals time-weighted calc)
+  const allocLogsByChannel = useMemo(() => {
+    const result: Record<string, { qty: number; timestamp: string | null }[]> = {};
+    HERO_CHANNELS.forEach((ch) => {
+      const merged: { qty: number; timestamp: string | null }[] = [];
+      filteredRows.forEach((row) => {
+        const logs = allocations[row.sku]?.[ch]?.logs;
+        if (logs) merged.push(...logs);
+      });
+      result[ch] = merged;
+    });
+    return result;
+  }, [filteredRows, allocations]);
+
+  // All alloc logs merged (for grand total circle)
+  const allAllocLogs = useMemo(() => {
+    const merged: { qty: number; timestamp: string | null }[] = [];
+    Object.values(allocLogsByChannel).forEach((logs) => merged.push(...logs));
+    return merged;
+  }, [allocLogsByChannel]);
+
   const grandRevenue = useMemo(
     () => Object.values(revenueTotals).reduce((a, b) => a + b, 0),
     [revenueTotals],
@@ -901,12 +1225,59 @@ export default function HeroTargetsTab() {
     <div className="flex-1 overflow-hidden flex flex-col relative h-full">
       {/* ── Top Toolbar ── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-4 py-2 border-b">
-        <div>
-          <h2 className="text-lg font-bold tracking-tight">Channel Targets</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Set channel-wise target quantities per SKU. Revenue is auto-calculated
-            from ASP.
-          </p>
+        <div className="flex items-center gap-2">
+          <div>
+            <h2 className="text-lg font-bold tracking-tight">Channel Targets</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Set channel-wise target quantities per SKU. Revenue is auto-calculated
+              from ASP.
+            </p>
+          </div>
+          {isLockedView && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 rounded-full ml-2"
+                  >
+                    <AlertTriangle className="h-4 w-4 text-muted-foreground" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipPortal>
+                  <TooltipContent side="right" className="max-w-sm p-4 space-y-2">
+                    <p className="font-bold text-sm mb-1">Reading at a Glance</p>
+                    <ul className="text-xs space-y-1.5 list-disc pl-4">
+                      <li>
+                        <strong>Both green:</strong> Everything on track 🎉
+                      </li>
+                      <li>
+                        <strong className="text-emerald-500">Outer green</strong>,{" "}
+                        <strong className="text-rose-500">Inner red</strong>: Sales
+                        team is killing it despite late inventory! 💪
+                      </li>
+                      <li>
+                        <strong className="text-rose-500">Outer red</strong>,{" "}
+                        <strong className="text-emerald-500">Inner green</strong>:
+                        Sales team underperforming (they had inventory on time) ⚠️
+                      </li>
+                      <li>
+                        <strong>Both red:</strong> Supply chain delayed → caused
+                        sales to suffer 🔴
+                      </li>
+                    </ul>
+                    <p className="text-[10px] text-muted-foreground mt-2 border-t pt-2">
+                      <strong>Inner Circle:</strong> Time-weighted allocation score
+                      (penalizes late deliveries).
+                      <br />
+                      <strong>Outer Circle:</strong> Sales pacing vs target.
+                    </p>
+                  </TooltipContent>
+                </TooltipPortal>
+              </Tooltip>
+            </TooltipProvider>
+          )}
         </div>
 
         {/* Right side Actions */}
@@ -1317,7 +1688,8 @@ export default function HeroTargetsTab() {
                                 active={
                                   sortConfig.key === "total_sales" ||
                                   sortConfig.key === "total_mtd" ||
-                                  sortConfig.key === "total_sales_perc"
+                                  sortConfig.key === "total_sales_perc" ||
+                                  sortConfig.key === "total_priority"
                                 }
                                 direction={sortConfig.direction}
                               />
@@ -1382,6 +1754,23 @@ export default function HeroTargetsTab() {
                                 </Button>
                               </>
                             )}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
+                              onClick={() =>
+                                setSortConfig({
+                                  key: "total_priority",
+                                  direction:
+                                    sortConfig.key === "total_priority" &&
+                                    sortConfig.direction === "desc"
+                                      ? "asc"
+                                      : "desc",
+                                })
+                              }
+                            >
+                              Priority Points
+                            </Button>
                           </PopoverContent>
                         </Popover>
                       </div>
@@ -1492,7 +1881,8 @@ export default function HeroTargetsTab() {
                                     "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
                                     (sortConfig.key === `${ch}_sales_target` ||
                                       sortConfig.key === `${ch}_mtd` ||
-                                      sortConfig.key === `${ch}_sales_perc`) &&
+                                      sortConfig.key === `${ch}_sales_perc` ||
+                                      sortConfig.key === `${ch}_priority`) &&
                                       "bg-primary/10 text-primary",
                                   )}
                                   title="Sort Sales"
@@ -1502,7 +1892,8 @@ export default function HeroTargetsTab() {
                                     active={
                                       sortConfig.key === `${ch}_sales_target` ||
                                       sortConfig.key === `${ch}_mtd` ||
-                                      sortConfig.key === `${ch}_sales_perc`
+                                      sortConfig.key === `${ch}_sales_perc` ||
+                                      sortConfig.key === `${ch}_priority`
                                     }
                                     direction={sortConfig.direction}
                                   />
@@ -1567,6 +1958,23 @@ export default function HeroTargetsTab() {
                                     </Button>
                                   </>
                                 )}
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
+                                  onClick={() =>
+                                    setSortConfig({
+                                      key: `${ch}_priority`,
+                                      direction:
+                                        sortConfig.key === `${ch}_priority` &&
+                                        sortConfig.direction === "desc"
+                                          ? "asc"
+                                          : "desc",
+                                    })
+                                  }
+                                >
+                                  Priority Level
+                                </Button>
                               </PopoverContent>
                             </Popover>
                           </div>
@@ -1599,6 +2007,19 @@ export default function HeroTargetsTab() {
                     bundle.bom_components &&
                     bundle.bom_components.length > 0;
                   const isExpanded = expandedRows.has(row.sku);
+
+                  let overallPriority = "NORMAL";
+                  let hasDiamond = false;
+                  let hasHero = false;
+                  HERO_CHANNELS.forEach((ch) => {
+                    const p = isLockedView
+                      ? row.channels[ch]?.priority
+                      : edits[row.sku]?.[ch]?.priority;
+                    if (p === "DIAMOND") hasDiamond = true;
+                    if (p === "HERO") hasHero = true;
+                  });
+                  if (hasDiamond) overallPriority = "DIAMOND";
+                  else if (hasHero) overallPriority = "HERO";
 
                   return (
                     <React.Fragment key={row.sku}>
@@ -1662,29 +2083,31 @@ export default function HeroTargetsTab() {
                         {/* Row totals */}
                         <TableCell
                           className={cn(
-                            "text-center border-r py-1.5 px-2",
+                            "text-center border-r py-1.5 px-2 relative",
                             sortConfig.key?.startsWith("total_")
                               ? "bg-primary/10"
                               : "bg-primary/5",
                           )}
                         >
+                          {overallPriority !== "NORMAL" && (
+                            <div className="absolute top-1 right-1 opacity-70">
+                              <PriorityIcon priority={overallPriority} />
+                            </div>
+                          )}
                           {isLockedView ? (
-                            <div className="flex w-full gap-1">
-                              <div className="flex-1">
-                                <AllocationBadge
-                                  allocated={rowAllocQty}
-                                  target={rowInvQty}
-                                />
-                              </div>
-                              <div className="flex-1">
-                                <ProgressCircle
-                                  actual={rowMtdQty}
-                                  target={rowSalesQty}
-                                  selectedMonth={selectedMonth}
-                                  progressDate={progressDate}
-                                  size="small"
-                                />
-                              </div>
+                            <div className="flex w-full justify-center">
+                              <ConcentricProgressCircles
+                                salesActual={rowMtdQty}
+                                salesTarget={rowSalesQty}
+                                allocActual={rowAllocQty}
+                                allocTarget={rowInvQty}
+                                allocLogs={HERO_CHANNELS.flatMap(
+                                  (c) => allocations[row.sku]?.[c]?.logs || [],
+                                )}
+                                selectedMonth={selectedMonth}
+                                progressDate={progressDate}
+                                size="small"
+                              />
                             </div>
                           ) : (
                             <div className="flex flex-col items-center">
@@ -1738,7 +2161,7 @@ export default function HeroTargetsTab() {
                                     const mtdQty = row.channels[ch]?.mtd_qty || 0;
                                     return (
                                       <div
-                                        className="flex w-full gap-1 cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors"
+                                        className="relative flex w-full justify-center cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors group"
                                         onClick={() => {
                                           setActiveLogs({
                                             sku: row.sku,
@@ -1751,21 +2174,21 @@ export default function HeroTargetsTab() {
                                           setLogsModalOpen(true);
                                         }}
                                       >
-                                        {/* Inv: allocation / target */}
-                                        <div className="flex-1">
-                                          <AllocationBadge
-                                            allocated={alloc}
-                                            target={numI}
-                                          />
-                                        </div>
-                                        {/* Sales: mtd / target with pace circle */}
-                                        <div className="flex-1">
-                                          <ProgressCircle
-                                            actual={mtdQty}
-                                            target={numS}
-                                            selectedMonth={selectedMonth}
-                                            progressDate={progressDate}
-                                            size="small"
+                                        <ConcentricProgressCircles
+                                          salesActual={mtdQty}
+                                          salesTarget={numS}
+                                          allocActual={alloc}
+                                          allocTarget={numI}
+                                          allocLogs={
+                                            allocations[row.sku]?.[ch]?.logs || []
+                                          }
+                                          selectedMonth={selectedMonth}
+                                          progressDate={progressDate}
+                                          size="small"
+                                        />
+                                        <div className="absolute top-0 right-0 p-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                                          <PriorityIcon
+                                            priority={row.channels[ch]?.priority}
                                           />
                                         </div>
                                       </div>
@@ -1773,6 +2196,35 @@ export default function HeroTargetsTab() {
                                   })()
                                 ) : (
                                   <div className="flex flex-col items-center gap-1 w-full">
+                                    <Select
+                                      value={
+                                        edits[row.sku]?.[ch]?.priority || "NORMAL"
+                                      }
+                                      onValueChange={(val) => {
+                                        handleEditPriority(row.sku, ch, val);
+                                        handleBlur(row.sku, ch);
+                                      }}
+                                    >
+                                      <SelectTrigger className="h-6 text-[10px] px-1 w-full border-none shadow-none bg-muted/10 relative">
+                                        <div className="flex items-center gap-1 w-full">
+                                          <PriorityIcon
+                                            priority={
+                                              edits[row.sku]?.[ch]?.priority
+                                            }
+                                          />
+                                          <SelectValue placeholder="Priority" />
+                                        </div>
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="DIAMOND">
+                                          Diamond
+                                        </SelectItem>
+                                        <SelectItem value="HERO">Hero</SelectItem>
+                                        <SelectItem value="NORMAL">
+                                          Normal
+                                        </SelectItem>
+                                      </SelectContent>
+                                    </Select>
                                     <div className="flex items-center gap-1 w-full">
                                       <Input
                                         type="number"
@@ -1959,22 +2411,17 @@ export default function HeroTargetsTab() {
                   <TableCell className="border-r bg-muted/50" />
                   <TableCell className="text-center border-r bg-primary/10 py-2 px-1">
                     {isLockedView ? (
-                      <div className="flex w-full gap-1">
-                        <div className="flex-1">
-                          <AllocationBadge
-                            allocated={grandAllocTotal}
-                            target={grandInvTotal}
-                          />
-                        </div>
-                        <div className="flex-1">
-                          <ProgressCircle
-                            actual={grandMtdTotal}
-                            target={grandSalesTotal}
-                            selectedMonth={selectedMonth}
-                            progressDate={progressDate}
-                            size="large"
-                          />
-                        </div>
+                      <div className="flex w-full justify-center py-2">
+                        <ConcentricProgressCircles
+                          salesActual={grandMtdTotal}
+                          salesTarget={grandSalesTotal}
+                          allocActual={grandAllocTotal}
+                          allocTarget={grandInvTotal}
+                          allocLogs={allAllocLogs}
+                          selectedMonth={selectedMonth}
+                          progressDate={progressDate}
+                          size="large"
+                        />
                       </div>
                     ) : (
                       <div className="flex flex-col items-center">
@@ -1998,22 +2445,17 @@ export default function HeroTargetsTab() {
                       className="text-center border-r last:border-r-0 py-2 px-1"
                     >
                       {isLockedView ? (
-                        <div className="flex w-full gap-1">
-                          <div className="flex-1">
-                            <AllocationBadge
-                              allocated={allocTotals[ch] || 0}
-                              target={totals.inventory[ch] || 0}
-                            />
-                          </div>
-                          <div className="flex-1">
-                            <ProgressCircle
-                              actual={mtdTotals[ch] || 0}
-                              target={totals.sales[ch] || 0}
-                              selectedMonth={selectedMonth}
-                              progressDate={progressDate}
-                              size="small"
-                            />
-                          </div>
+                        <div className="flex w-full justify-center">
+                          <ConcentricProgressCircles
+                            salesActual={mtdTotals[ch] || 0}
+                            salesTarget={totals.sales[ch] || 0}
+                            allocActual={allocTotals[ch] || 0}
+                            allocTarget={totals.inventory[ch] || 0}
+                            allocLogs={allocLogsByChannel[ch] || []}
+                            selectedMonth={selectedMonth}
+                            progressDate={progressDate}
+                            size="small"
+                          />
                         </div>
                       ) : (
                         <div className="flex flex-col items-center">
@@ -2098,6 +2540,52 @@ export default function HeroTargetsTab() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 mt-2">
+            {activeLogs &&
+              (() => {
+                const row = filteredRows.find((r) => r.sku === activeLogs.sku);
+                if (!row) return null;
+                const ch = activeLogs.channel;
+                const numI = Number(edits[row.sku]?.[ch]?.inventory || 0);
+                const numS = Number(edits[row.sku]?.[ch]?.sales || 0);
+                const alloc = activeLogs.data.total_allocated || 0;
+                const mtdQty = row.channels[ch]?.mtd_qty || 0;
+                return (
+                  <div className="flex flex-col w-full gap-4 items-center bg-muted/20 p-4 rounded-lg border">
+                    <div className="w-full flex justify-center">
+                      <ConcentricProgressCircles
+                        salesActual={mtdQty}
+                        salesTarget={numS}
+                        allocActual={alloc}
+                        allocTarget={numI}
+                        allocLogs={activeLogs.data.logs}
+                        selectedMonth={selectedMonth}
+                        progressDate={progressDate}
+                        size="large"
+                      />
+                    </div>
+                    <div className="flex w-full gap-4 text-xs">
+                      <div className="flex-1 bg-background p-2 rounded border">
+                        <p className="font-semibold text-emerald-600 mb-1 border-b pb-1">
+                          Allocation (Inner)
+                        </p>
+                        <p className="text-muted-foreground leading-tight">
+                          Time-weighted score. Penalizes inventory that arrived late
+                          in the month.
+                        </p>
+                      </div>
+                      <div className="flex-1 bg-background p-2 rounded border">
+                        <p className="font-semibold text-rose-500 mb-1 border-b pb-1">
+                          Sales (Outer)
+                        </p>
+                        <p className="text-muted-foreground leading-tight">
+                          Pure time-paced sales performance against the requested
+                          target.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             <div className="flex items-center justify-between text-sm border-b pb-2">
               <span className="text-muted-foreground">Total Target Requested:</span>
               <span className="font-semibold">
