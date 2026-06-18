@@ -149,7 +149,7 @@ export class CycleCountService {
     sku: string,
     bin: string,
     invBucket: string,
-    physicalQty: number
+    physicalQty?: number
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
