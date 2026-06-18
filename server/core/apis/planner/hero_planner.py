@@ -638,6 +638,8 @@ def bulk_upload_hero_targets(user_id, user_role):
             and col[:-6] in channel_cols_map
             or col.endswith("_inventory")
             and col[:-10] in channel_cols_map
+            or col.endswith("_priority")
+            and col[:-9] in channel_cols_map
         ):
             has_valid_channel_col = True
             break
@@ -745,6 +747,9 @@ def bulk_upload_hero_targets(user_id, user_role):
                 row.get(f"{ch_lower}_sales") or row.get(ch_lower) or ""
             ).strip()
             raw_inv = str(row.get(f"{ch_lower}_inventory") or "").strip()
+            raw_priority = (
+                str(row.get(f"{ch_lower}_priority") or "NORMAL").strip().upper()
+            )
 
             if (not raw_sales or raw_sales.lower() == "nan") and (
                 not raw_inv or raw_inv.lower() == "nan"
@@ -768,6 +773,11 @@ def bulk_upload_hero_targets(user_id, user_role):
                 continue
 
             row_had_value = True
+
+            valid_priority = "NORMAL"
+            if raw_priority in ["DIAMOND", "HERO", "NORMAL"]:
+                valid_priority = raw_priority
+
             hero_payload.append(
                 {
                     "sku": sku,
@@ -775,6 +785,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                     "month": month,
                     "sales_qty": sqty,
                     "inventory_qty": iqty,
+                    "priority": valid_priority,
                 }
             )
 

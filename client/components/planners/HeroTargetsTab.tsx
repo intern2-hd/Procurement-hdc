@@ -927,12 +927,16 @@ export default function HeroTargetsTab() {
     const headers = [
       "SKU",
       "Month",
-      ...HERO_CHANNELS.flatMap((ch) => [`${ch}_Inventory`, `${ch}_Sales`]),
+      ...HERO_CHANNELS.flatMap((ch) => [
+        `${ch}_Inventory`,
+        `${ch}_Sales`,
+        `${ch}_Priority`,
+      ]),
     ];
     const example = [
       "HDC-EXAMPLE-001",
       format(startOfMonth(new Date()), "yyyy-MM"),
-      ...HERO_CHANNELS.flatMap(() => ["0", "0"]),
+      ...HERO_CHANNELS.flatMap(() => ["0", "0", "NORMAL"]),
     ];
     const csvContent = [headers, example].map((r) => r.join(",")).join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
