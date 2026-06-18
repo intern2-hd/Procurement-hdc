@@ -1,0 +1,1048 @@
+"use client";
+
+import React, { useState, useMemo } from "react";
+import {
+  UploadCloud,
+  Calendar,
+  CheckCircle,
+  AlertTriangle,
+  Layers,
+  Loader2,
+  Search,
+  FileSpreadsheet,
+  TrendingUp,
+  RefreshCw,
+  Box,
+  ClipboardList,
+  Check,
+  AlertCircle
+} from "lucide-react";
+import { toast } from "sonner";
+
+interface Batch {
+  id: number;
+  batch_date: string;
+  batch_name: string;
+  status: string;
+  created_at: string;
+  completed_at: string | null;
+  total_items: number;
+  completed_items: number;
+}
+
+interface BinItem {
+  id: number;
+  bin: string;
+  inv_bucket: string;
+  system_qty: number;
+  physical_qty: number | null;
+  status: string;
+  counted_at: string | null;
+  counted_by: string | null;
+}
+
+interface SkuGroup {
+  sku: string;
+  product_id: number;
+  product_name: string;
+  image_url: string | null;
+  status: string;
+  items: BinItem[];
+}
+
+interface BatchDetails {
+  id: number;
+  batch_date: string;
+  batch_name: string;
+  status: string;
+  created_at: string;
+  completed_at: string | null;
+  skus: SkuGroup[];
+}
+
+interface DashboardContentProps {
+  batches: Batch[];
+  loadingBatches: boolean;
+  selectedBatch: BatchDetails | null;
+  loadingDetails: boolean;
+  onRefreshBatches: () => Promise<void>;
+  onSelectBatch: (id: number) => Promise<void>;
+  onUploadStock: (file: File) => Promise<void>;
+  onCreateBatch: (
+    date: string,
+    sales: File | null,
+    movement: File | null,
+    adjustment: File | null
+  ) => Promise<{ unmatched_skus: string[] } | undefined>;
+  onUpdateItemQty: (itemId: number, val: string) => Promise<void>;
+  onCompleteSku: (sku: string) => Promise<void>;
+  onAddBatchBin: (
+    sku: string,
+    bin: string,
+    invBucket: string,
+    physicalQty: number
+  ) => Promise<void>;
+  physicalInputs: Record<number, string>;
+  setPhysicalInputs: React.Dispatch<React.SetStateAction<Record<number, string>>>;
+  submittingInputs: Record<number, boolean>;
+  verifyingSkus: Record<string, boolean>;
+}
+
+export default function CycleCountDashboardContent({
+  batches,
+  loadingBatches,
+  selectedBatch,
+  loadingDetails,
+  onRefreshBatches,
+  onSelectBatch,
+  onUploadStock,
+  onCreateBatch,
+  onUpdateItemQty,
+  onCompleteSku,
+  onAddBatchBin,
+  physicalInputs,
+  setPhysicalInputs,
+  submittingInputs,
+  verifyingSkus
+}: DashboardContentProps) {
+  // Modal toggles
+  const [showStockModal, setShowStockModal] = useState(false);
+  const [showBatchModal, setShowBatchModal] = useState(false);
+
+  // Upload Stock form state
+  const [stockFile, setStockFile] = useState<File | null>(null);
+  const [uploadingStock, setUploadingStock] = useState(false);
+
+  // Create Batch form state
+  const [batchDate, setBatchDate] = useState("");
+  const [salesFile, setSalesFile] = useState<File | null>(null);
+  const [movementFile, setMovementFile] = useState<File | null>(null);
+  const [adjustmentFile, setAdjustmentFile] = useState<File | null>(null);
+  const [creatingBatch, setCreatingBatch] = useState(false);
+  const [batchWarnings, setBatchWarnings] = useState<string[]>([]);
+
+  // Search & Status filters
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "COMPLETED">("ALL");
+
+  // Local states for inline Add Bin form
+  const [addingBinSku, setAddingBinSku] = useState<string | null>(null);
+  const [newBinName, setNewBinName] = useState("");
+  const [newBinBucket, setNewBinBucket] = useState("Saleable");
+  const [newBinQty, setNewBinQty] = useState("");
+  const [savingNewBin, setSavingNewBin] = useState(false);
+
+  // Local state for tracking which batch is loading
+  const [loadingBatchId, setLoadingBatchId] = useState<number | null>(null);
+
+  const handleSelectBatchClick = async (id: number) => {
+    setLoadingBatchId(id);
+    try {
+      await onSelectBatch(id);
+    } finally {
+      setLoadingBatchId(null);
+    }
+  };
+
+  const handleSaveNewBin = async (sku: string) => {
+    if (!newBinName.trim()) {
+      toast.error("Please enter a bin name");
+      return;
+    }
+    const qty = parseInt(newBinQty);
+    if (isNaN(qty) || qty < 0) {
+      toast.error("Please enter a valid count quantity");
+      return;
+    }
+    setSavingNewBin(true);
+    try {
+      await onAddBatchBin(sku, newBinName.trim(), newBinBucket, qty);
+      setAddingBinSku(null);
+      setNewBinName("");
+      setNewBinBucket("Saleable");
+      setNewBinQty("");
+    } catch (err: any) {
+      console.error(err);
+    } finally {
+      setSavingNewBin(false);
+    }
+  };
+
+  const handleUploadStockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stockFile) return;
+    setUploadingStock(true);
+    try {
+      await onUploadStock(stockFile);
+      setStockFile(null);
+      setShowStockModal(false);
+    } finally {
+      setUploadingStock(false);
+    }
+  };
+
+  const handleCreateBatchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!batchDate) return;
+    setCreatingBatch(true);
+    try {
+      const res = await onCreateBatch(batchDate, salesFile, movementFile, adjustmentFile);
+      if (res && res.unmatched_skus && res.unmatched_skus.length > 0) {
+        setBatchWarnings(res.unmatched_skus);
+      } else {
+        setSalesFile(null);
+        setMovementFile(null);
+        setAdjustmentFile(null);
+        setBatchDate("");
+        setBatchWarnings([]);
+        setShowBatchModal(false);
+      }
+    } finally {
+      setCreatingBatch(false);
+    }
+  };
+
+  // Filtered SKUs
+  const filteredSkus = useMemo(() => {
+    if (!selectedBatch) return [];
+    return selectedBatch.skus.filter((group) => {
+      const matchSearch =
+        (group.sku || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (group.product_name || "").toLowerCase().includes(searchQuery.toLowerCase());
+      
+      const matchStatus =
+        statusFilter === "ALL" ||
+        (statusFilter === "PENDING" && group.status === "Pending") ||
+        (statusFilter === "COMPLETED" && group.status === "Completed");
+
+      return matchSearch && matchStatus;
+    });
+  }, [selectedBatch, searchQuery, statusFilter]);
+
+  // Overall metric counts
+  const activeBatchesCount = useMemo(() => {
+    return batches.filter((b) => b.status === "Pending").length;
+  }, [batches]);
+
+  const totalCompletedCounts = useMemo(() => {
+    return batches.reduce((acc, b) => acc + b.completed_items, 0);
+  }, [batches]);
+
+  return (
+    <div className="space-y-8">
+      {/* Top Header */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6 mb-8">
+        <div>
+          <h1 className="text-3xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+            <ClipboardList className="text-indigo-600 dark:text-indigo-500 h-8 w-8" />
+            CYCLE COUNT DASHBOARD
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wider">
+            Verify warehouse stock bin allocations, monitor movements, and submit counts
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={() => setShowStockModal(true)}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition"
+          >
+            <UploadCloud size={18} className="text-indigo-500 dark:text-indigo-400" />
+            Upload Main Stock Bin
+          </button>
+          <button
+            onClick={() => {
+              setBatchWarnings([]);
+              setShowBatchModal(true);
+            }}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 font-bold hover:bg-indigo-500 transition text-white shadow-lg shadow-indigo-950/20"
+          >
+            <Calendar size={18} />
+            Create Day Batch
+          </button>
+        </div>
+      </div>
+
+      {/* Grid Stats Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex items-center gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition">
+          <div className="bg-indigo-500/10 p-3.5 rounded-xl text-indigo-600 dark:text-indigo-400">
+            <Box size={24} />
+          </div>
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Active Batches</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white">{activeBatchesCount}</span>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex items-center gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition">
+          <div className="bg-emerald-500/10 p-3.5 rounded-xl text-emerald-600 dark:text-emerald-400">
+            <CheckCircle size={24} />
+          </div>
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Completed Counts</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white">{totalCompletedCounts}</span>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex items-center gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition">
+          <div className="bg-amber-500/10 p-3.5 rounded-xl text-amber-600 dark:text-amber-400">
+            <TrendingUp size={24} />
+          </div>
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Total Batches</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white">{batches.length}</span>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex items-center gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition">
+          <div className="bg-violet-500/10 p-3.5 rounded-xl text-violet-600 dark:text-violet-400">
+            <Layers size={24} />
+          </div>
+          <div>
+            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Latest Upload Status</span>
+            <span className="text-sm font-black text-violet-700 dark:text-white flex items-center gap-1.5 mt-1 bg-violet-50 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-800/50 px-2 py-0.5 rounded-lg w-fit">
+              <span className="h-2 w-2 rounded-full bg-violet-500 dark:bg-violet-400 animate-pulse"></span>
+              Live Tracking
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Body Columns */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        {/* Left Column: Batches list */}
+        <div className="space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+            <h2 className="text-lg font-black tracking-tight text-slate-800 dark:text-white flex items-center gap-2">
+              <ClipboardList size={18} className="text-slate-400" />
+              CYCLE DAY BATCHES
+            </h2>
+            <button
+              onClick={onRefreshBatches}
+              className="text-slate-400 hover:text-slate-800 dark:hover:text-white p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              title="Refresh Batches"
+            >
+              <RefreshCw size={14} className={loadingBatches ? "animate-spin" : ""} />
+            </button>
+          </div>
+
+          <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
+            {loadingBatches && batches.length === 0 ? (
+              [...Array(3)].map((_, i) => (
+                <div key={i} className="animate-pulse bg-white dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-2xl h-24 w-full" />
+              ))
+            ) : batches.length === 0 ? (
+              <div className="text-center py-10 bg-slate-100/50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                <Box className="mx-auto text-slate-400 dark:text-slate-600 mb-2 h-10 w-10" />
+                <p className="text-sm text-slate-500 dark:text-slate-500 font-bold uppercase tracking-wider">No batches created yet</p>
+                <p className="text-xs text-slate-400 dark:text-slate-600 mt-1">Create a day batch from movement reports to start counting.</p>
+              </div>
+            ) : (
+              batches.map((b) => {
+                const completionPercent = b.total_items > 0 ? Math.round((b.completed_items / b.total_items) * 100) : 0;
+                const isSelected = selectedBatch?.id === b.id;
+
+                return (
+                  <div
+                    key={b.id}
+                    onClick={() => handleSelectBatchClick(b.id)}
+                    className={`cursor-pointer rounded-2xl border p-4 transition group ${
+                      isSelected
+                        ? "bg-indigo-50/50 dark:bg-slate-800 border-indigo-500 dark:border-indigo-500 shadow-md shadow-indigo-950/10"
+                        : "bg-white dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700"
+                    }`}
+                  >
+                    <div className="flex justify-between items-start gap-2 mb-2">
+                      <div>
+                        <h3 className="font-black text-slate-900 dark:text-white text-base group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition flex items-center gap-2">
+                          {b.batch_name}
+                          {loadingBatchId === b.id && (
+                            <Loader2 size={14} className="animate-spin text-indigo-600 dark:text-indigo-400" />
+                          )}
+                        </h3>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider block mt-0.5">
+                          Date: {b.batch_date}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider ${
+                          b.status === "Completed"
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                            : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                        }`}
+                      >
+                        {b.status}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 space-y-1.5">
+                      <div className="flex justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
+                        <span>Items Counted</span>
+                        <span className="text-slate-850 dark:text-white font-black">
+                          {b.completed_items} / {b.total_items} ({completionPercent}%)
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-100 dark:bg-slate-900 rounded-full h-1.5 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            b.status === "Completed" ? "bg-emerald-500" : "bg-indigo-600 dark:bg-indigo-500"
+                          }`}
+                          style={{ width: `${completionPercent}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Columns: Active Batch Count Verification panel */}
+        <div className="lg:col-span-2 space-y-4">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex items-center justify-between">
+            <h2 className="text-lg font-black tracking-tight text-slate-800 dark:text-white flex items-center gap-2">
+              <FileSpreadsheet size={18} className="text-indigo-600 dark:text-indigo-400" />
+              PHYSICAL VERIFICATION SHEET
+            </h2>
+            {selectedBatch && (
+              <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700">
+                Active: <strong className="text-indigo-600 dark:text-indigo-400 uppercase">{selectedBatch.batch_name}</strong>
+              </span>
+            )}
+          </div>
+
+          {!selectedBatch ? (
+            <div className="flex flex-col items-center justify-center py-20 bg-slate-100/50 dark:bg-slate-800/10 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl text-center">
+              <ClipboardList className="text-slate-400 dark:text-slate-700 h-14 w-14 mb-3 animate-pulse" />
+              <h3 className="font-bold text-slate-400 dark:text-slate-400 uppercase tracking-widest text-sm">No Batch Selected</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-600 mt-1 max-w-xs mx-auto">
+                Select a cycle day batch from the list on the left to display its physical counting spreadsheet.
+              </p>
+            </div>
+          ) : loadingDetails ? (
+            <div className="flex flex-col items-center justify-center py-20">
+              <Loader2 className="animate-spin text-indigo-600 dark:text-indigo-500 mb-3" size={36} />
+              <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">Loading Batch Details...</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Verification controls / search */}
+              <div className="bg-white dark:bg-slate-800 p-4 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col md:flex-row gap-3 items-center">
+                <div className="relative w-full md:flex-1">
+                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
+                    <Search size={16} />
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="Search SKU code or description..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-9 pr-4 py-2 bg-slate-55 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm placeholder-slate-400 focus:outline-none focus:border-slate-300 dark:focus:border-slate-700 text-slate-800 dark:text-white"
+                  />
+                </div>
+
+                <div className="flex bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800 w-full md:w-auto">
+                  {(["ALL", "PENDING", "COMPLETED"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      onClick={() => setStatusFilter(tab)}
+                      className={`flex-1 md:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition uppercase tracking-wider ${
+                        statusFilter === tab
+                          ? "bg-white dark:bg-slate-800 text-slate-850 dark:text-white shadow-sm"
+                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Items checklist */}
+              <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
+                {filteredSkus.length === 0 ? (
+                  <div className="text-center py-10 bg-slate-100/50 dark:bg-slate-800/10 border border-slate-200 dark:border-slate-850 rounded-2xl">
+                    <AlertCircle className="mx-auto text-slate-400 dark:text-slate-700 mb-2 h-8 w-8" />
+                    <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">No matching products found</p>
+                  </div>
+                ) : (
+                  filteredSkus.map((group) => {
+                    const isGroupCompleted = group.status === "Completed";
+
+                    return (
+                      <div
+                        key={group.sku}
+                        className={`rounded-2xl border transition duration-350 ${
+                          isGroupCompleted
+                            ? "bg-slate-100/50 dark:bg-slate-850/30 border-slate-200 dark:border-slate-850/80 opacity-70"
+                            : "bg-white dark:bg-slate-800/60 border-slate-200 dark:border-slate-850 hover:border-slate-300 dark:hover:border-slate-800"
+                        }`}
+                      >
+                        {/* SKU Summary header */}
+                        <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-850">
+                          <div className="flex items-center gap-3">
+                            {group.image_url ? (
+                              <img
+                                src={group.image_url}
+                                alt={group.sku}
+                                className="w-12 h-12 object-cover rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-600 font-bold text-xs">
+                                No Img
+                              </div>
+                            )}
+                            <div>
+                              <h4 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                                {group.sku}
+                                {isGroupCompleted && (
+                                  <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 p-0.5 rounded-full border border-emerald-500/20" />
+                                )}
+                              </h4>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">{group.product_name}</p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider ${
+                                isGroupCompleted
+                                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                              }`}
+                            >
+                              {group.status}
+                            </span>
+                            {!isGroupCompleted && (
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (addingBinSku === group.sku) {
+                                      setAddingBinSku(null);
+                                    } else {
+                                      setAddingBinSku(group.sku);
+                                      setNewBinName("");
+                                      setNewBinBucket("Saleable");
+                                      setNewBinQty("");
+                                    }
+                                  }}
+                                  className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1 transition ${
+                                    addingBinSku === group.sku
+                                      ? "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-450 hover:bg-rose-100"
+                                      : "bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100/70"
+                                  }`}
+                                >
+                                  {addingBinSku === group.sku ? "Cancel Add" : "+ Add Bin"}
+                                </button>
+                                <button
+                                  onClick={() => onCompleteSku(group.sku)}
+                                  disabled={verifyingSkus[group.sku]}
+                                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 font-bold text-xs text-white hover:bg-emerald-500 transition disabled:opacity-50 flex items-center gap-1 shadow-sm"
+                                >
+                                  {verifyingSkus[group.sku] ? (
+                                    <Loader2 size={12} className="animate-spin" />
+                                  ) : (
+                                    <Check size={12} />
+                                  )}
+                                  Verify SKU Bins
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Bins List */}
+                        <div className="divide-y divide-slate-100 dark:divide-slate-855 bg-slate-50/50 dark:bg-slate-900/30 rounded-b-2xl overflow-hidden">
+                          {group.items.map((item) => {
+                            const isCounted = item.status === "Completed";
+                            const inputValue = physicalInputs[item.id] || "";
+                            const physicalNum = parseInt(inputValue);
+                            const discrepancy = !isNaN(physicalNum) ? physicalNum - item.system_qty : null;
+
+                            return (
+                              <div
+                                key={item.id}
+                                className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                              >
+                                <div className="sm:col-span-3">
+                                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bin Location</span>
+                                  <span className="font-black text-slate-805 dark:text-white text-xs bg-slate-100 dark:bg-slate-850 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 w-fit block mt-1">
+                                    {item.bin}
+                                  </span>
+                                </div>
+
+                                <div className="sm:col-span-3">
+                                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bucket</span>
+                                  <span className="font-semibold text-slate-600 dark:text-slate-300 text-xs block mt-1">
+                                    {item.inv_bucket}
+                                  </span>
+                                </div>
+
+                                <div className="sm:col-span-2 text-left sm:text-center">
+                                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">System Qty</span>
+                                  <span className={`font-black text-slate-850 dark:text-white text-base block mt-1 ${!isCounted ? "blur-[2px] select-none text-slate-400 dark:text-slate-500" : ""}`}>
+                                    {isCounted ? item.system_qty : "**"}
+                                  </span>
+                                </div>
+
+                                <div className="sm:col-span-4 flex items-center justify-end gap-2.5">
+                                  <div className="w-24">
+                                    <input
+                                      type="number"
+                                      placeholder="Count"
+                                      value={inputValue}
+                                      disabled={isCounted}
+                                      onChange={(e) =>
+                                        setPhysicalInputs((prev) => ({
+                                          ...prev,
+                                          [item.id]: e.target.value
+                                        }))
+                                      }
+                                      className={`w-full bg-white dark:bg-slate-900 border px-3 py-1.5 rounded-lg text-sm text-slate-800 dark:text-white font-bold text-center placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none ${
+                                        isCounted
+                                          ? "border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-950"
+                                          : "border-slate-250 dark:border-slate-750 focus:border-indigo-500"
+                                      }`}
+                                    />
+                                  </div>
+
+                                  {/* Discrepancy Indicator */}
+                                  <div className="w-12 text-center">
+                                    {isCounted ? (
+                                      discrepancy !== null ? (
+                                        <span
+                                          className={`text-xs font-black px-1.5 py-0.5 rounded ${
+                                            discrepancy === 0
+                                              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                              : discrepancy > 0
+                                              ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
+                                              : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                                          }`}
+                                        >
+                                          {discrepancy === 0 ? "OK" : discrepancy > 0 ? `+${discrepancy}` : discrepancy}
+                                        </span>
+                                      ) : item.physical_qty !== null ? (
+                                        <span
+                                          className={`text-xs font-black px-1.5 py-0.5 rounded ${
+                                            item.physical_qty - item.system_qty === 0
+                                              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                              : item.physical_qty - item.system_qty > 0
+                                              ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
+                                              : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                                          }`}
+                                        >
+                                          {item.physical_qty - item.system_qty === 0
+                                            ? "OK"
+                                            : item.physical_qty - item.system_qty > 0
+                                            ? `+${item.physical_qty - item.system_qty}`
+                                            : item.physical_qty - item.system_qty}
+                                        </span>
+                                      ) : (
+                                        <span className="text-slate-400 dark:text-slate-600 text-xs">—</span>
+                                      )
+                                    ) : (
+                                      <span className="text-slate-400 dark:text-slate-500 text-xs select-none font-bold">**</span>
+                                    )}
+                                  </div>
+
+                                  {/* Action button */}
+                                  {!isCounted ? (
+                                    <button
+                                      onClick={() => onUpdateItemQty(item.id, inputValue)}
+                                      disabled={submittingInputs[item.id]}
+                                      className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white border border-indigo-200 dark:border-indigo-500/30 transition disabled:opacity-50"
+                                    >
+                                      {submittingInputs[item.id] ? (
+                                        <Loader2 size={14} className="animate-spin" />
+                                      ) : (
+                                        <Check size={14} />
+                                      )}
+                                    </button>
+                                  ) : (
+                                    <div className="p-2 text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 rounded-lg border border-emerald-200 dark:border-emerald-500/20">
+                                      <Check size={14} />
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {/* Inline Add Bin Row */}
+                          {addingBinSku === group.sku && (
+                            <div className="p-4 bg-indigo-50/20 dark:bg-indigo-950/10 border-t border-indigo-100 dark:border-indigo-950/30 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                              <div className="sm:col-span-3">
+                                <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">New Bin Name</label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. 12B"
+                                  value={newBinName}
+                                  onChange={(e) => setNewBinName(e.target.value)}
+                                  className="w-full bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-850 dark:text-white focus:outline-none"
+                                />
+                              </div>
+                              <div className="sm:col-span-3">
+                                <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">Bucket</label>
+                                <select
+                                  value={newBinBucket}
+                                  onChange={(e) => setNewBinBucket(e.target.value)}
+                                  className="w-full bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 px-2 py-1.5 rounded-lg text-xs font-bold text-slate-850 dark:text-white focus:outline-none"
+                                >
+                                  <option value="Saleable">good</option>
+                                  
+                                </select>
+                              </div>
+                              <div className="sm:col-span-2">
+                                <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">System Qty</label>
+                                <span className="font-bold text-slate-400 dark:text-slate-500 text-xs block py-1.5">0 (New)</span>
+                              </div>
+                              <div className="sm:col-span-4 flex items-center justify-end gap-2.5 pt-4 sm:pt-0">
+                                <div className="w-24">
+                                  <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1 sm:hidden">Count</label>
+                                  <input
+                                    type="number"
+                                    placeholder="Count"
+                                    value={newBinQty}
+                                    onChange={(e) => setNewBinQty(e.target.value)}
+                                    className="w-full bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-750 px-3 py-1.5 rounded-lg text-xs font-bold text-center text-slate-850 dark:text-white focus:outline-none"
+                                  />
+                                </div>
+                                <div className="flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveNewBin(group.sku)}
+                                    disabled={savingNewBin}
+                                    className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-500 transition flex items-center gap-1 disabled:opacity-50"
+                                  >
+                                    {savingNewBin ? (
+                                      <Loader2 size={12} className="animate-spin" />
+                                    ) : (
+                                      <Check size={12} />
+                                    )}
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAddingBinSku(null);
+                                      setNewBinName("");
+                                      setNewBinBucket("Saleable");
+                                      setNewBinQty("");
+                                    }}
+                                    disabled={savingNewBin}
+                                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold transition"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* SKU Verification Summary */}
+                          {isGroupCompleted && (
+                            <div className="bg-emerald-50/35 dark:bg-emerald-950/10 border-t border-slate-200 dark:border-slate-850 px-4 py-3 space-y-2 text-xs font-bold text-slate-600 dark:text-slate-350">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-105 dark:border-slate-800 pb-2">
+                                <span className="text-slate-400 dark:text-slate-500 text-[10px] uppercase tracking-wider">SKU Verification Summary</span>
+                                {(() => {
+                                  const sysSum = group.items.reduce((sum, it) => sum + it.system_qty, 0);
+                                  const phySum = group.items.reduce((sum, it) => sum + (it.physical_qty ?? 0), 0);
+                                  const diff = phySum - sysSum;
+                                  return (
+                                    <span className="text-slate-700 dark:text-slate-300">
+                                      Overall Variance:{" "}
+                                      <span
+                                        className={`font-black px-1.5 py-0.5 rounded ${
+                                          diff === 0
+                                            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                            : diff > 0
+                                            ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
+                                            : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                                        }`}
+                                      >
+                                        {diff === 0 ? "OK" : diff > 0 ? `+${diff}` : diff}
+                                      </span>
+                                    </span>
+                                  );
+                                })()}
+                              </div>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                                <div>
+                                  <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                                    Overall System Qty: <strong className="text-slate-800 dark:text-white text-sm">{group.items.reduce((sum, it) => sum + it.system_qty, 0)}</strong>
+                                  </span>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {group.items.map((it) => (
+                                      <span key={it.id} className="bg-slate-100 dark:bg-slate-800 border border-slate-205 dark:border-slate-700 px-2 py-0.5 rounded text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                                        {it.bin} ({it.inv_bucket}): {it.system_qty}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                                <div>
+                                  <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                                    Overall Physical Qty: <strong className="text-emerald-600 dark:text-emerald-400 text-sm">{group.items.reduce((sum, it) => sum + (it.physical_qty ?? 0), 0)}</strong>
+                                  </span>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {group.items.map((it) => (
+                                      <span key={it.id} className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/50 px-2 py-0.5 rounded text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                        {it.bin} ({it.inv_bucket}): {it.physical_qty ?? 0}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* MODAL 1: Upload Main Stock */}
+      {showStockModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 w-full max-w-md rounded-2xl shadow-2xl p-6 relative text-slate-800 dark:text-slate-200">
+            <h3 className="text-xl font-black text-slate-900 dark:text-white uppercase tracking-tight flex items-center gap-2 mb-2">
+              <UploadCloud className="text-indigo-600 dark:text-indigo-400" />
+              Upload Main Stock Bin
+            </h3>
+            <p className="text-xs text-slate-550 dark:text-slate-400 uppercase tracking-wider mb-6">
+              Upload the primary Excel sheet showing all inventory allocated to bins.
+            </p>
+
+            <form onSubmit={handleUploadStockSubmit} className="space-y-5">
+              <div className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 bg-slate-50/50 dark:bg-slate-900/10 rounded-xl p-6 text-center cursor-pointer transition relative">
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  required
+                  onChange={(e) => setStockFile(e.target.files?.[0] || null)}
+                  className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                />
+                <FileSpreadsheet className="mx-auto text-indigo-600 dark:text-indigo-500 mb-2.5 h-10 w-10" />
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 block">
+                  {stockFile ? stockFile.name : "Select stock bin spreadsheet"}
+                </span>
+                <span className="text-[10px] text-slate-500 dark:text-slate-500 font-semibold uppercase mt-1.5 block">
+                  Supports .XLSX, .XLS, .CSV
+                </span>
+              </div>
+
+              <div className="flex gap-3 justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowStockModal(false);
+                    setStockFile(null);
+                  }}
+                  className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-lg transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={uploadingStock || !stockFile}
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 transition font-bold text-xs uppercase tracking-wider flex items-center gap-2 text-white disabled:opacity-50"
+                >
+                  {uploadingStock && <Loader2 size={12} className="animate-spin" />}
+                  {uploadingStock ? "Uploading..." : "Upload Stock"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: Create Day Batch */}
+      {showBatchModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl p-6 relative my-8 text-slate-800 dark:text-slate-200">
+            {batchWarnings.length > 0 ? (
+              <div className="space-y-6">
+                <div className="flex flex-col items-center text-center">
+                  <div className="bg-emerald-500/10 p-3.5 rounded-full text-emerald-600 dark:text-emerald-400 mb-3 border border-emerald-500/25">
+                    <CheckCircle size={36} />
+                  </div>
+                  <h3 className="text-xl font-black text-slate-900 dark:text-white uppercase tracking-tight animate-pulse">
+                    Batch Created Successfully
+                  </h3>
+                  <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 font-semibold">
+                    Your matched SKUs batch has been created already.
+                  </p>
+                </div>
+
+                <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 p-4 rounded-xl space-y-2 max-h-[200px] overflow-y-auto animate-fade-in">
+                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+                    <AlertTriangle size={16} />
+                    <span className="text-xs font-black uppercase tracking-wider">Unmatched SKUs Warning ({batchWarnings.length})</span>
+                  </div>
+                  <p className="text-[11px] text-slate-550 dark:text-slate-400">
+                    The following SKUs were present in the movement reports but could not be matched with products in your database. They were skipped:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {batchWarnings.map((s, idx) => (
+                      <span key={idx} className="bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded">
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowBatchModal(false);
+                      setSalesFile(null);
+                      setMovementFile(null);
+                      setAdjustmentFile(null);
+                      setBatchDate("");
+                      setBatchWarnings([]);
+                    }}
+                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 transition font-bold text-xs uppercase tracking-wider text-white rounded-xl shadow-lg shadow-indigo-950/20"
+                  >
+                    Close & Start Counting
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <h3 className="text-xl font-black text-slate-900 dark:text-white uppercase tracking-tight flex items-center gap-2 mb-2">
+                  <Calendar className="text-indigo-600 dark:text-indigo-400" />
+                  Create Day Batch
+                </h3>
+                <p className="text-xs text-slate-550 dark:text-slate-400 uppercase tracking-wider mb-6">
+                  Create a day verification batch. Stock bin master must have been uploaded today.
+                </p>
+
+                <form onSubmit={handleCreateBatchSubmit} className="space-y-5">
+                  {/* Date selection */}
+                  <div>
+                    <label className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-2">
+                      Batch Target Date (The date movement occurred)
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={batchDate}
+                      onChange={(e) => setBatchDate(e.target.value)}
+                      className="w-full bg-slate-55 dark:bg-slate-900 border border-slate-205 dark:border-slate-750 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-slate-800 dark:text-slate-200 outline-none font-bold"
+                    />
+                  </div>
+
+                  {/* Movement Files slots */}
+                  <div className="space-y-4">
+                    <label className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
+                      Upload Movement Reports (At least one required)
+                    </label>
+
+                    {/* Sales Data */}
+                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-750">
+                      <div className="flex items-center gap-2.5">
+                        <FileSpreadsheet className="text-indigo-600 dark:text-indigo-400 h-6 w-6" />
+                        <div>
+                          <span className="text-xs font-bold text-slate-800 dark:text-white block">Sales Data Report</span>
+                          <span className="text-[9px] text-slate-500 dark:text-slate-500 block uppercase font-semibold">Excel or CSV file</span>
+                        </div>
+                      </div>
+                      <div className="relative cursor-pointer">
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls,.csv"
+                          onChange={(e) => setSalesFile(e.target.files?.[0] || null)}
+                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                        />
+                        <span className="text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px]">
+                          {salesFile ? salesFile.name : "Select File"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Stock Movement Bin to Bin */}
+                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-750">
+                      <div className="flex items-center gap-2.5">
+                        <FileSpreadsheet className="text-emerald-600 dark:text-emerald-400 h-6 w-6" />
+                        <div>
+                          <span className="text-xs font-bold text-slate-800 dark:text-white block">Stock Movement (Bin to Bin)</span>
+                          <span className="text-[9px] text-slate-500 dark:text-slate-550 block uppercase font-semibold">Excel or CSV file</span>
+                        </div>
+                      </div>
+                      <div className="relative cursor-pointer">
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls,.csv"
+                          onChange={(e) => setMovementFile(e.target.files?.[0] || null)}
+                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                        />
+                        <span className="text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px]">
+                          {movementFile ? movementFile.name : "Select File"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Stock Adjustment Report */}
+                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-750">
+                      <div className="flex items-center gap-2.5">
+                        <FileSpreadsheet className="text-amber-600 dark:text-amber-400 h-6 w-6" />
+                        <div>
+                          <span className="text-xs font-bold text-slate-800 dark:text-white block">Stock Adjustment Report</span>
+                          <span className="text-[9px] text-slate-500 dark:text-slate-550 block uppercase font-semibold">Excel or CSV file</span>
+                        </div>
+                      </div>
+                      <div className="relative cursor-pointer">
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls,.csv"
+                          onChange={(e) => setAdjustmentFile(e.target.files?.[0] || null)}
+                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                        />
+                        <span className="text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px]">
+                          {adjustmentFile ? adjustmentFile.name : "Select File"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Submit Buttons */}
+                  <div className="flex gap-3 justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowBatchModal(false);
+                        setSalesFile(null);
+                        setMovementFile(null);
+                        setAdjustmentFile(null);
+                        setBatchDate("");
+                        setBatchWarnings([]);
+                      }}
+                      className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-550 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-lg transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={creatingBatch || (!salesFile && !movementFile && !adjustmentFile)}
+                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 transition font-bold text-xs uppercase tracking-wider flex items-center gap-2 text-white disabled:opacity-50"
+                    >
+                      {creatingBatch && <Loader2 size={12} className="animate-spin" />}
+                      {creatingBatch ? "Creating Batch..." : "Create Day Batch"}
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
