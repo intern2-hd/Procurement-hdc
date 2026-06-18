@@ -550,13 +550,14 @@ def add_batch_bin(user_id, user_role):
     inv_bucket = data.get("inv_bucket")
     physical_qty = data.get("physical_qty")
 
-    if not all([batch_id, sku, bin_name, inv_bucket]) or physical_qty is None:
-        return APIResponse.respond({"message": "batch_id, sku, bin, inv_bucket, and physical_qty are required"}, 400)
+    if not all([batch_id, sku, bin_name, inv_bucket]):
+        return APIResponse.respond({"message": "batch_id, sku, bin, and inv_bucket are required"}, 400)
 
-    try:
-        physical_qty = int(physical_qty)
-    except ValueError:
-        return APIResponse.respond({"message": "physical_qty must be an integer"}, 400)
+    if physical_qty is not None:
+        try:
+            physical_qty = int(physical_qty)
+        except ValueError:
+            return APIResponse.respond({"message": "physical_qty must be an integer"}, 400)
 
     try:
         # Lookup product
@@ -583,10 +584,11 @@ def add_batch_bin(user_id, user_role):
 
         if existing_item:
             # Update the existing one instead of duplicate
-            existing_item.physical_qty = physical_qty
-            existing_item.status = "Completed"
-            existing_item.counted_at = now
-            existing_item.counted_by = user_id
+            if physical_qty is not None:
+                existing_item.physical_qty = physical_qty
+                existing_item.status = "Completed"
+                existing_item.counted_at = now
+                existing_item.counted_by = user_id
             db.session.flush()
         else:
             # Find system qty in ProductBinStock
@@ -620,9 +622,9 @@ def add_batch_bin(user_id, user_role):
                 inv_bucket=inv_bucket,
                 system_qty=system_qty,
                 physical_qty=physical_qty,
-                status="Completed",
-                counted_at=now,
-                counted_by=user_id
+                status="Completed" if physical_qty is not None else "Pending",
+                counted_at=now if physical_qty is not None else None,
+                counted_by=user_id if physical_qty is not None else None
             )
             db.session.add(new_item)
             db.session.flush()

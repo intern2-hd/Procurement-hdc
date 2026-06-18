@@ -246,7 +246,7 @@ export default function CycleCountDashboardPage() {
     sku: string,
     bin: string,
     invBucket: string,
-    physicalQty: number
+    physicalQty?: number
   ) => {
     if (!selectedBatch) return;
     try {
@@ -257,7 +257,11 @@ export default function CycleCountDashboardPage() {
         invBucket,
         physicalQty
       );
-      toast.success(`Bin ${bin} added and counted for SKU ${sku}`);
+      if (physicalQty !== undefined) {
+        toast.success(`Bin ${bin} added and counted for SKU ${sku}`);
+      } else {
+        toast.success(`Bin ${bin} added for SKU ${sku}`);
+      }
       handleSelectBatch(selectedBatch.id);
       fetchBatches();
     } catch (err: any) {

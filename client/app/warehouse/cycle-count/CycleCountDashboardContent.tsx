@@ -80,7 +80,7 @@ interface DashboardContentProps {
     sku: string,
     bin: string,
     invBucket: string,
-    physicalQty: number
+    physicalQty?: number
   ) => Promise<void>;
   physicalInputs: Record<number, string>;
   setPhysicalInputs: React.Dispatch<React.SetStateAction<Record<number, string>>>;
@@ -149,14 +149,9 @@ export default function CycleCountDashboardContent({
       toast.error("Please enter a bin name");
       return;
     }
-    const qty = parseInt(newBinQty);
-    if (isNaN(qty) || qty < 0) {
-      toast.error("Please enter a valid count quantity");
-      return;
-    }
     setSavingNewBin(true);
     try {
-      await onAddBatchBin(sku, newBinName.trim(), newBinBucket, qty);
+      await onAddBatchBin(sku, newBinName.trim(), newBinBucket);
       setAddingBinSku(null);
       setNewBinName("");
       setNewBinBucket("Saleable");
@@ -673,7 +668,7 @@ export default function CycleCountDashboardContent({
                           {/* Inline Add Bin Row */}
                           {addingBinSku === group.sku && (
                             <div className="p-4 bg-indigo-50/20 dark:bg-indigo-950/10 border-t border-indigo-100 dark:border-indigo-950/30 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                              <div className="sm:col-span-3">
+                              <div className="sm:col-span-4">
                                 <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">New Bin Name</label>
                                 <input
                                   type="text"
@@ -698,45 +693,33 @@ export default function CycleCountDashboardContent({
                                 <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">System Qty</label>
                                 <span className="font-bold text-slate-400 dark:text-slate-500 text-xs block py-1.5">0 (New)</span>
                               </div>
-                              <div className="sm:col-span-4 flex items-center justify-end gap-2.5 pt-4 sm:pt-0">
-                                <div className="w-24">
-                                  <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1 sm:hidden">Count</label>
-                                  <input
-                                    type="number"
-                                    placeholder="Count"
-                                    value={newBinQty}
-                                    onChange={(e) => setNewBinQty(e.target.value)}
-                                    className="w-full bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-750 px-3 py-1.5 rounded-lg text-xs font-bold text-center text-slate-850 dark:text-white focus:outline-none"
-                                  />
-                                </div>
-                                <div className="flex gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveNewBin(group.sku)}
-                                    disabled={savingNewBin}
-                                    className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-500 transition flex items-center gap-1 disabled:opacity-50"
-                                  >
-                                    {savingNewBin ? (
-                                      <Loader2 size={12} className="animate-spin" />
-                                    ) : (
-                                      <Check size={12} />
-                                    )}
-                                    Save
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setAddingBinSku(null);
-                                      setNewBinName("");
-                                      setNewBinBucket("Saleable");
-                                      setNewBinQty("");
-                                    }}
-                                    disabled={savingNewBin}
-                                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold transition"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
+                              <div className="sm:col-span-3 flex items-center justify-end gap-1.5 pt-4 sm:pt-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveNewBin(group.sku)}
+                                  disabled={savingNewBin}
+                                  className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-500 transition flex items-center gap-1 disabled:opacity-50"
+                                >
+                                  {savingNewBin ? (
+                                    <Loader2 size={12} className="animate-spin" />
+                                  ) : (
+                                    <Check size={12} />
+                                  )}
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAddingBinSku(null);
+                                    setNewBinName("");
+                                    setNewBinBucket("Saleable");
+                                    setNewBinQty("");
+                                  }}
+                                  disabled={savingNewBin}
+                                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold transition"
+                                >
+                                  Cancel
+                                </button>
                               </div>
                             </div>
                           )}
