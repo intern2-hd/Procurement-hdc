@@ -178,6 +178,156 @@ export default function CycleCountDashboardContent({
     }
   };
 
+  const handlePrintCountSheet = () => {
+    if (!selectedBatch) return;
+
+    // Filter pending items
+    const pendingItems: Array<{
+      sku: string;
+      name: string;
+      bin: string;
+      inv_bucket: string;
+      image_url: string | null;
+    }> = [];
+
+    selectedBatch.skus.forEach((group) => {
+      group.items.forEach((item) => {
+        if (item.status === "Pending") {
+          pendingItems.push({
+            sku: group.sku,
+            name: group.product_name,
+            bin: item.bin,
+            inv_bucket: item.inv_bucket,
+            image_url: group.image_url,
+          });
+        }
+      });
+    });
+
+    if (pendingItems.length === 0) {
+      toast.error("No pending items in this batch to count!");
+      return;
+    }
+
+    // Sort by Bin name for easier warehouse navigation
+    pendingItems.sort((a, b) => a.bin.localeCompare(b.bin));
+
+    // Create a new window for printing
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      toast.error("Failed to open print window. Please allow popups in your browser settings.");
+      return;
+    }
+
+    const rowsHtml = pendingItems.map((item, index) => `
+      <tr style="border-bottom: 1px solid #ddd; page-break-inside: avoid;">
+        <td style="padding: 10px; text-align: center; font-weight: bold; font-size: 14px;">${index + 1}</td>
+        <td style="padding: 10px; text-align: center;">
+          ${item.image_url ? `<img src="${item.image_url}" alt="SKU" style="width: 50px; height: 50px; object-fit: cover; border-radius: 4px; border: 1px solid #eee;" />` : `<div style="width: 50px; height: 50px; background: #f0f0f0; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; color: #aaa; border: 1px solid #eee;">No Img</div>`}
+        </td>
+        <td style="padding: 10px; font-size: 13px;">
+          <div style="font-weight: bold; color: #111;">${item.sku}</div>
+          <div style="color: #666; font-size: 11px; margin-top: 2px;">${item.name}</div>
+        </td>
+        <td style="padding: 10px; text-align: center; font-weight: bold; font-size: 14px; background-color: #fafafa;">
+          <span style="display: inline-block; padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px; background: #fff;">${item.bin}</span>
+        </td>
+        <td style="padding: 10px; text-align: center; font-size: 12px; color: #555;">${item.inv_bucket}</td>
+        <td style="padding: 10px; position: relative; width: 140px;">
+          <div style="border: 2px solid #333; height: 35px; border-radius: 6px; background: #fff;"></div>
+        </td>
+        <td style="padding: 10px; width: 100px;">
+          <div style="border: 1px dashed #aaa; height: 35px; border-radius: 6px; background: #fff;"></div>
+        </td>
+      </tr>
+    `).join("");
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Cycle Count Sheet - ${selectedBatch.batch_name}</title>
+        <style>
+          @media print {
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #000; margin: 0; padding: 0; }
+            @page { margin: 1.5cm; }
+            .no-print { display: none; }
+          }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #333;
+            padding: 20px;
+            max-width: 1000px;
+            margin: 0 auto;
+          }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+          }
+          th {
+            background-color: #f5f5f7;
+            color: #333;
+            text-transform: uppercase;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.5px;
+            padding: 12px 10px;
+            border-bottom: 2px solid #ddd;
+          }
+        </style>
+      </head>
+      <body>
+        <div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #333; padding-bottom: 15px; margin-bottom: 20px;">
+          <div>
+            <h1 style="margin: 0; font-size: 24px; font-weight: 900; letter-spacing: -0.5px;">CYCLE COUNT VERIFICATION SHEET</h1>
+            <p style="margin: 5px 0 0 0; font-size: 13px; color: #555; text-transform: uppercase; font-weight: bold; letter-spacing: 0.5px;">
+              Batch: ${selectedBatch.batch_name} | Date: ${selectedBatch.batch_date}
+            </p>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-size: 12px; font-weight: bold;">TOTAL ITEMS TO COUNT: <span style="font-size: 16px; font-weight: 900; color: #111;">${pendingItems.length}</span></div>
+            <div style="font-size: 10px; color: #666; margin-top: 3px;">Printed at: ${new Date().toLocaleString()}</div>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 20px; margin-bottom: 20px; font-size: 12px;" class="no-print">
+          <button onclick="window.print();" style="background: #4f46e5; color: #fff; border: none; padding: 10px 20px; font-weight: bold; border-radius: 8px; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 4px 6px -1px rgba(79, 70, 229, 0.2);">
+            🖨️ Print Sheet / Save PDF
+          </button>
+          <div style="align-self: center; color: #666;">
+            <strong>Tip:</strong> Keep "Background graphics" checked in your printer settings to view product images.
+          </div>
+        </div>
+
+        <table style="border: 1px solid #eee;">
+          <thead>
+            <tr>
+              <th style="width: 40px; text-align: center;">#</th>
+              <th style="width: 70px; text-align: center;">Image</th>
+              <th style="text-align: left;">Product & SKU Details</th>
+              <th style="width: 120px; text-align: center;">Bin Location</th>
+              <th style="width: 100px; text-align: center;">Inv Bucket</th>
+              <th style="width: 150px; text-align: center; border-left: 1px solid #ddd; border-right: 1px solid #ddd;">Worker Count</th>
+              <th style="width: 110px; text-align: center;">Initials</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+
+        <div style="margin-top: 50px; border-top: 1px solid #ddd; padding-top: 20px; font-size: 11px; color: #888; text-align: center; page-break-inside: avoid;">
+          Please count all allocated items in the specified bins, write the counts clearly, and return this sheet to the manager.
+        </div>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+  };
+
   const handleSaveNewBin = async (sku: string) => {
     if (!newBinName.trim()) {
       toast.error("Please enter a bin name");
@@ -495,9 +645,18 @@ export default function CycleCountDashboardContent({
               PHYSICAL VERIFICATION SHEET
             </h2>
             {selectedBatch && (
-              <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700">
-                Active: <strong className="text-indigo-600 dark:text-indigo-400 uppercase">{selectedBatch.batch_name}</strong>
-              </span>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handlePrintCountSheet}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800/80 text-indigo-700 dark:text-indigo-300 font-bold text-xs transition shadow-sm"
+                  title="Print count sheet for workers"
+                >
+                  🖨️ Print Count Sheet (Pending)
+                </button>
+                <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700">
+                  Active: <strong className="text-indigo-600 dark:text-indigo-400 uppercase">{selectedBatch.batch_name}</strong>
+                </span>
+              </div>
             )}
           </div>
 
