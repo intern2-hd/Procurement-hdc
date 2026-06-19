@@ -319,7 +319,7 @@ export default function MfgWorkflowTable({
               : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
           )}
         >
-          Batch-plan
+          Daily-Batch
         </button>
 
         <button
@@ -336,7 +336,7 @@ export default function MfgWorkflowTable({
               : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
           )}
         >
-          Task Pending
+          Task assignment
         </button>
 
         <button
@@ -353,7 +353,7 @@ export default function MfgWorkflowTable({
               : "text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-900"
           )}
         >
-          Pending Works
+          IN-Process
         </button>
         <button
           onClick={() => {
