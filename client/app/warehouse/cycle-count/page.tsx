@@ -114,10 +114,17 @@ export default function CycleCountDashboardPage() {
     date: string,
     sales: File | null,
     movement: File | null,
-    adjustment: File | null
+    adjustment: File | null,
+    transaction?: File | null
   ) => {
     try {
-      const res = await CycleCountService.postCreateBatch(date, sales || undefined, movement || undefined, adjustment || undefined);
+      const res = await CycleCountService.postCreateBatch(
+        date,
+        sales || undefined,
+        movement || undefined,
+        adjustment || undefined,
+        transaction || undefined
+      );
       toast.success(res.message || "Batch created successfully!");
       fetchBatches();
       if (res.batch_id) {
@@ -271,6 +278,33 @@ export default function CycleCountDashboardPage() {
     }
   };
 
+  const handleRectifySku = async (
+    sku: string,
+    remarks: string,
+    rectificationReason: string,
+    rectifiedPhysicalQty?: number,
+    rectifiedQtyMap?: Record<number, number>
+  ) => {
+    if (!selectedBatch) return;
+    try {
+      await CycleCountService.postRectifySku(
+        selectedBatch.id,
+        sku,
+        remarks,
+        rectificationReason,
+        rectifiedPhysicalQty,
+        rectifiedQtyMap
+      );
+      toast.success(`SKU ${sku} successfully rectified and closed.`);
+      handleSelectBatch(selectedBatch.id);
+      fetchBatches();
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err.message || "Failed to rectify SKU");
+      throw err;
+    }
+  };
+
   if (loadingBatches && batches.length === 0) {
     return (
       <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col items-center justify-center p-4">
@@ -294,6 +328,7 @@ export default function CycleCountDashboardPage() {
         onUpdateItemQty={handleUpdateItemQty}
         onCompleteSku={handleCompleteSku}
         onAddBatchBin={handleAddBatchBin}
+        onRectifySku={handleRectifySku}
         physicalInputs={physicalInputs}
         setPhysicalInputs={setPhysicalInputs}
         submittingInputs={submittingInputs}
