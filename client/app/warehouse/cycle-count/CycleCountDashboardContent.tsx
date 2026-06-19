@@ -39,6 +39,11 @@ interface BinItem {
   status: string;
   counted_at: string | null;
   counted_by: string | null;
+  rectified_physical_qty: number | null;
+  remarks: string | null;
+  rectification_reason: string | null;
+  rectified_by: string | null;
+  rectified_at: string | null;
 }
 
 interface SkuGroup {
@@ -72,7 +77,8 @@ interface DashboardContentProps {
     date: string,
     sales: File | null,
     movement: File | null,
-    adjustment: File | null
+    adjustment: File | null,
+    transaction?: File | null
   ) => Promise<{ unmatched_skus: string[] } | undefined>;
   onUpdateItemQty: (itemId: number, val: string) => Promise<void>;
   onCompleteSku: (sku: string) => Promise<void>;
@@ -81,6 +87,13 @@ interface DashboardContentProps {
     bin: string,
     invBucket: string,
     physicalQty?: number
+  ) => Promise<void>;
+  onRectifySku: (
+    sku: string,
+    remarks: string,
+    rectificationReason: string,
+    rectifiedPhysicalQty?: number,
+    rectifiedQtyMap?: Record<number, number>
   ) => Promise<void>;
   physicalInputs: Record<number, string>;
   setPhysicalInputs: React.Dispatch<React.SetStateAction<Record<number, string>>>;
@@ -100,6 +113,7 @@ export default function CycleCountDashboardContent({
   onUpdateItemQty,
   onCompleteSku,
   onAddBatchBin,
+  onRectifySku,
   physicalInputs,
   setPhysicalInputs,
   submittingInputs,
@@ -118,12 +132,19 @@ export default function CycleCountDashboardContent({
   const [salesFile, setSalesFile] = useState<File | null>(null);
   const [movementFile, setMovementFile] = useState<File | null>(null);
   const [adjustmentFile, setAdjustmentFile] = useState<File | null>(null);
+  const [transactionFile, setTransactionFile] = useState<File | null>(null);
   const [creatingBatch, setCreatingBatch] = useState(false);
   const [batchWarnings, setBatchWarnings] = useState<string[]>([]);
 
   // Search & Status filters
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "COMPLETED">("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "RECTIFICATION" | "COMPLETED" | "CLOSED">("ALL");
+
+  // Rectification form states
+  const [rectificationRemarks, setRectificationRemarks] = useState<Record<string, string>>({});
+  const [rectificationReasons, setRectificationReasons] = useState<Record<string, string>>({});
+  const [rectifiedPhysicalInputs, setRectifiedPhysicalInputs] = useState<Record<number, string>>({});
+  const [submittingRectification, setSubmittingRectification] = useState<Record<string, boolean>>({});
 
   // Local states for inline Add Bin form
   const [addingBinSku, setAddingBinSku] = useState<string | null>(null);
@@ -134,6 +155,19 @@ export default function CycleCountDashboardContent({
 
   // Local state for tracking which batch is loading
   const [loadingBatchId, setLoadingBatchId] = useState<number | null>(null);
+
+  // Initialize rectified physical inputs when selectedBatch changes
+  React.useEffect(() => {
+    if (selectedBatch) {
+      const inputs: Record<number, string> = {};
+      selectedBatch.skus.forEach((sku) => {
+        sku.items.forEach((item) => {
+          inputs[item.id] = item.rectified_physical_qty !== null ? item.rectified_physical_qty.toString() : "";
+        });
+      });
+      setRectifiedPhysicalInputs(inputs);
+    }
+  }, [selectedBatch]);
 
   const handleSelectBatchClick = async (id: number) => {
     setLoadingBatchId(id);
@@ -181,19 +215,77 @@ export default function CycleCountDashboardContent({
     if (!batchDate) return;
     setCreatingBatch(true);
     try {
-      const res = await onCreateBatch(batchDate, salesFile, movementFile, adjustmentFile);
+      const res = await onCreateBatch(batchDate, salesFile, movementFile, adjustmentFile, transactionFile);
       if (res && res.unmatched_skus && res.unmatched_skus.length > 0) {
         setBatchWarnings(res.unmatched_skus);
       } else {
         setSalesFile(null);
         setMovementFile(null);
         setAdjustmentFile(null);
+        setTransactionFile(null);
         setBatchDate("");
         setBatchWarnings([]);
         setShowBatchModal(false);
       }
     } finally {
       setCreatingBatch(false);
+    }
+  };
+
+  const handleRectifySkuClick = async (sku: string, items: BinItem[]) => {
+    const reason = rectificationReasons[sku] || "";
+    const remarks = rectificationRemarks[sku] || "";
+
+    if (!reason) {
+      toast.error("Please select a rectification reason");
+      return;
+    }
+    if (!remarks.trim()) {
+      toast.error("Please enter remarks");
+      return;
+    }
+
+    const qtyMap: Record<number, number> = {};
+    let singleQtyVal: number | undefined = undefined;
+    const unmatchedItems = items.filter((it) => it.status === "Completed");
+
+    if (unmatchedItems.length === 0) {
+      toast.error("No unmatched items to rectify for this SKU");
+      return;
+    }
+
+    for (const item of unmatchedItems) {
+      const inputVal = rectifiedPhysicalInputs[item.id];
+      if (inputVal === "" || inputVal === undefined) {
+        toast.error(`Please enter rectified physical quantity for bin ${item.bin}`);
+        return;
+      }
+      const parsed = parseInt(inputVal);
+      if (isNaN(parsed) || parsed < 0) {
+        toast.error(`Please enter a valid non-negative quantity for bin ${item.bin}`);
+        return;
+      }
+      qtyMap[item.id] = parsed;
+      singleQtyVal = parsed;
+    }
+
+    setSubmittingRectification((prev) => ({ ...prev, [sku]: true }));
+    try {
+      await onRectifySku(sku, remarks.trim(), reason, singleQtyVal, qtyMap);
+      setRectificationRemarks((prev) => {
+        const next = { ...prev };
+        delete next[sku];
+        return next;
+      });
+      setRectificationReasons((prev) => {
+        const next = { ...prev };
+        delete next[sku];
+        return next;
+      });
+    } catch (err: any) {
+      console.error(err);
+    } finally {
+      setSubmittingRectification((prev) => ({ ...prev, [sku]: false }));
     }
   };
 
@@ -208,7 +300,9 @@ export default function CycleCountDashboardContent({
       const matchStatus =
         statusFilter === "ALL" ||
         (statusFilter === "PENDING" && group.status === "Pending") ||
-        (statusFilter === "COMPLETED" && group.status === "Completed");
+        (statusFilter === "RECTIFICATION" && group.status === "Completed") ||
+        (statusFilter === "COMPLETED" && group.status === "Matched") ||
+        (statusFilter === "CLOSED" && group.status === "Closed");
 
       return matchSearch && matchStatus;
     });
@@ -437,8 +531,8 @@ export default function CycleCountDashboardContent({
                   />
                 </div>
 
-                <div className="flex bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800 w-full md:w-auto">
-                  {(["ALL", "PENDING", "COMPLETED"] as const).map((tab) => (
+                <div className="flex bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800 w-full md:w-auto overflow-x-auto">
+                  {(["ALL", "PENDING", "RECTIFICATION", "COMPLETED", "CLOSED"] as const).map((tab) => (
                     <button
                       key={tab}
                       onClick={() => setStatusFilter(tab)}
@@ -463,7 +557,7 @@ export default function CycleCountDashboardContent({
                   </div>
                 ) : (
                   filteredSkus.map((group) => {
-                    const isGroupCompleted = group.status === "Completed";
+                    const isGroupCompleted = group.status === "Matched" || group.status === "Closed";
 
                     return (
                       <div
@@ -475,7 +569,7 @@ export default function CycleCountDashboardContent({
                         }`}
                       >
                         {/* SKU Summary header */}
-                        <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-850">
+                        <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-855">
                           <div className="flex items-center gap-3">
                             {group.image_url ? (
                               <img
@@ -502,14 +596,18 @@ export default function CycleCountDashboardContent({
                           <div className="flex items-center gap-2.5">
                             <span
                               className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider ${
-                                isGroupCompleted
-                                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                                group.status === "Matched"
+                                  ? "bg-emerald-500/10 text-emerald-650 dark:text-emerald-450 border border-emerald-500/25"
+                                  : group.status === "Closed"
+                                  ? "bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800"
+                                  : group.status === "Completed"
+                                  ? "bg-rose-500/10 text-rose-600 dark:text-rose-450 border border-rose-500/25"
+                                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25"
                               }`}
                             >
-                              {group.status}
+                              {group.status === "Matched" ? "Perfect Match" : group.status === "Completed" ? "Unmatched" : group.status}
                             </span>
-                            {!isGroupCompleted && (
+                            {group.status === "Pending" && (
                               <div className="flex gap-2">
                                 <button
                                   type="button"
@@ -548,238 +646,398 @@ export default function CycleCountDashboardContent({
                           </div>
                         </div>
 
-                        {/* Bins List */}
-                        <div className="divide-y divide-slate-100 dark:divide-slate-855 bg-slate-50/50 dark:bg-slate-900/30 rounded-b-2xl overflow-hidden">
-                          {group.items.map((item) => {
-                            const isCounted = item.status === "Completed";
-                            const inputValue = physicalInputs[item.id] || "";
-                            const physicalNum = parseInt(inputValue);
-                            const discrepancy = !isNaN(physicalNum) ? physicalNum - item.system_qty : null;
+                        {statusFilter === "CLOSED" ? (
+                          <div className="p-4 bg-slate-50/50 dark:bg-slate-900/30 rounded-b-2xl overflow-x-auto">
+                            <table className="w-full text-xs text-left border-collapse min-w-[650px]">
+                              <thead>
+                                <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 tracking-wider">
+                                  <th className="py-2 px-3">SKU</th>
+                                  <th className="py-2 px-3">Bin</th>
+                                  <th className="py-2 px-3">Sys Qty</th>
+                                  <th className="py-2 px-3">Original Count</th>
+                                  <th className="py-2 px-3">Final Qty</th>
+                                  <th className="py-2 px-3">Reason</th>
+                                  <th className="py-2 px-3">Remarks</th>
+                                  <th className="py-2 px-3">By</th>
+                                  <th className="py-2 px-3">At</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 dark:divide-slate-855 text-slate-700 dark:text-slate-350 font-medium">
+                                {group.items.map((item) => (
+                                  <tr key={item.id} className="hover:bg-slate-100/30 dark:hover:bg-slate-900/20">
+                                    <td className="py-2 px-3 font-black text-slate-900 dark:text-white">{group.sku}</td>
+                                    <td className="py-2 px-3">
+                                      <span className="font-bold text-xs bg-slate-100 dark:bg-slate-850 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                                        {item.bin}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3">{item.system_qty}</td>
+                                    <td className="py-2 px-3">{item.physical_qty !== null ? item.physical_qty : "—"}</td>
+                                    <td className="py-2 px-3 font-black text-emerald-600 dark:text-emerald-400">
+                                      {item.rectified_physical_qty !== null ? item.rectified_physical_qty : (item.status === "Matched" ? item.physical_qty : "—")}
+                                    </td>
+                                    <td className="py-2 px-3 text-slate-500 dark:text-slate-400">
+                                      {item.rectification_reason || "—"}
+                                    </td>
+                                    <td className="py-2 px-3 text-slate-500 dark:text-slate-400 italic">
+                                      {item.remarks || "—"}
+                                    </td>
+                                    <td className="py-2 px-3 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                      {item.rectified_by || "—"}
+                                    </td>
+                                    <td className="py-2 px-3 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                      {item.rectified_at ? new Date(item.rectified_at).toLocaleString() : "—"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : statusFilter === "RECTIFICATION" ? (
+                          <div className="divide-y divide-slate-100 dark:divide-slate-855 bg-slate-50/50 dark:bg-slate-900/30 rounded-b-2xl overflow-hidden">
+                            {group.items.map((item) => {
+                              const isUnmatched = item.status === "Completed";
+                              const finalValue = rectifiedPhysicalInputs[item.id] || "";
 
-                            return (
-                              <div
-                                key={item.id}
-                                className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
-                              >
-                                <div className="sm:col-span-3">
-                                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bin Location</span>
-                                  <span className="font-black text-slate-805 dark:text-white text-xs bg-slate-100 dark:bg-slate-850 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 w-fit block mt-1">
-                                    {item.bin}
-                                  </span>
-                                </div>
-
-                                <div className="sm:col-span-3">
-                                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bucket</span>
-                                  <span className="font-semibold text-slate-600 dark:text-slate-300 text-xs block mt-1">
-                                    {item.inv_bucket}
-                                  </span>
-                                </div>
-
-                                <div className="sm:col-span-2 text-left sm:text-center">
-                                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">System Qty</span>
-                                  <span className={`font-black text-slate-850 dark:text-white text-base block mt-1 ${!isCounted ? "blur-[2px] select-none text-slate-400 dark:text-slate-500" : ""}`}>
-                                    {isCounted ? item.system_qty : "**"}
-                                  </span>
-                                </div>
-
-                                <div className="sm:col-span-4 flex items-center justify-end gap-2.5">
-                                  <div className="w-24">
-                                    <input
-                                      type="number"
-                                      placeholder="Count"
-                                      value={inputValue}
-                                      disabled={isCounted}
-                                      onChange={(e) =>
-                                        setPhysicalInputs((prev) => ({
-                                          ...prev,
-                                          [item.id]: e.target.value
-                                        }))
-                                      }
-                                      className={`w-full bg-white dark:bg-slate-900 border px-3 py-1.5 rounded-lg text-sm text-slate-800 dark:text-white font-bold text-center placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none ${
-                                        isCounted
-                                          ? "border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-950"
-                                          : "border-slate-250 dark:border-slate-750 focus:border-indigo-500"
-                                      }`}
-                                    />
+                              return (
+                                <div key={item.id} className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                                  <div className="sm:col-span-3">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bin Location</span>
+                                    <span className="font-black text-slate-805 dark:text-white text-xs bg-slate-100 dark:bg-slate-850 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 w-fit block mt-1">
+                                      {item.bin}
+                                    </span>
                                   </div>
-
-                                  {/* Discrepancy Indicator */}
-                                  <div className="w-12 text-center">
-                                    {isCounted ? (
-                                      discrepancy !== null ? (
-                                        <span
-                                          className={`text-xs font-black px-1.5 py-0.5 rounded ${
-                                            discrepancy === 0
-                                              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
-                                              : discrepancy > 0
-                                              ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
-                                              : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
-                                          }`}
-                                        >
-                                          {discrepancy === 0 ? "OK" : discrepancy > 0 ? `+${discrepancy}` : discrepancy}
-                                        </span>
-                                      ) : item.physical_qty !== null ? (
-                                        <span
-                                          className={`text-xs font-black px-1.5 py-0.5 rounded ${
-                                            item.physical_qty - item.system_qty === 0
-                                              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
-                                              : item.physical_qty - item.system_qty > 0
-                                              ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
-                                              : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
-                                          }`}
-                                        >
-                                          {item.physical_qty - item.system_qty === 0
-                                            ? "OK"
-                                            : item.physical_qty - item.system_qty > 0
-                                            ? `+${item.physical_qty - item.system_qty}`
-                                            : item.physical_qty - item.system_qty}
-                                        </span>
-                                      ) : (
-                                        <span className="text-slate-400 dark:text-slate-600 text-xs">—</span>
-                                      )
+                                  <div className="sm:col-span-3">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bucket</span>
+                                    <span className="font-semibold text-slate-600 dark:text-slate-300 text-xs block mt-1">
+                                      {item.inv_bucket}
+                                    </span>
+                                  </div>
+                                  <div className="sm:col-span-2 text-left sm:text-center">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">System Qty</span>
+                                    <span className="font-black text-slate-850 dark:text-white text-base block mt-1">
+                                      {item.system_qty}
+                                    </span>
+                                  </div>
+                                  <div className="sm:col-span-2 text-left sm:text-center">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Physical Count</span>
+                                    <span className="font-black text-slate-500 dark:text-slate-400 text-base block mt-1">
+                                      {item.physical_qty !== null ? item.physical_qty : "—"}
+                                    </span>
+                                  </div>
+                                  <div className="sm:col-span-2 flex flex-col justify-center">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1 text-right sm:text-center">Final Qty</span>
+                                    {isUnmatched ? (
+                                      <input
+                                        type="number"
+                                        placeholder="Final Count"
+                                        value={finalValue}
+                                        onChange={(e) =>
+                                          setRectifiedPhysicalInputs((prev) => ({
+                                            ...prev,
+                                            [item.id]: e.target.value
+                                          }))
+                                        }
+                                        className="w-full bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-750 focus:border-indigo-500 px-3 py-1.5 rounded-lg text-sm text-slate-800 dark:text-white font-bold text-center focus:outline-none"
+                                      />
                                     ) : (
-                                      <span className="text-slate-400 dark:text-slate-500 text-xs select-none font-bold">**</span>
+                                      <span className="font-black text-emerald-600 dark:text-emerald-405 text-base block text-right sm:text-center mt-1">
+                                        {item.physical_qty}
+                                      </span>
                                     )}
                                   </div>
+                                </div>
+                              );
+                            })}
 
-                                  {/* Action button */}
-                                  {!isCounted ? (
-                                    <button
-                                      onClick={() => onUpdateItemQty(item.id, inputValue)}
-                                      disabled={submittingInputs[item.id]}
-                                      className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white border border-indigo-200 dark:border-indigo-500/30 transition disabled:opacity-50"
-                                    >
-                                      {submittingInputs[item.id] ? (
-                                        <Loader2 size={14} className="animate-spin" />
-                                      ) : (
-                                        <Check size={14} />
-                                      )}
-                                    </button>
-                                  ) : (
-                                    <div className="p-2 text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 rounded-lg border border-emerald-200 dark:border-emerald-500/20">
-                                      <Check size={14} />
-                                    </div>
-                                  )}
+                            <div className="bg-slate-50 dark:bg-slate-900 p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">
+                                    Rectification Reason
+                                  </label>
+                                  <select
+                                    value={rectificationReasons[group.sku] || ""}
+                                    onChange={(e) =>
+                                      setRectificationReasons((prev) => ({
+                                        ...prev,
+                                        [group.sku]: e.target.value
+                                      }))
+                                    }
+                                    className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 rounded-lg text-xs font-bold text-slate-800 dark:text-white focus:outline-none"
+                                  >
+                                    <option value="">Select Reason...</option>
+                                    <option value="System Count Mistake">System Count Mistake</option>
+                                    <option value="Physical Count Mistake">Physical Count Mistake</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">
+                                    Remarks
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="Add remarks here..."
+                                    value={rectificationRemarks[group.sku] || ""}
+                                    onChange={(e) =>
+                                      setRectificationRemarks((prev) => ({
+                                        ...prev,
+                                        [group.sku]: e.target.value
+                                      }))
+                                    }
+                                    className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 rounded-lg text-xs text-slate-800 dark:text-white focus:outline-none"
+                                  />
                                 </div>
                               </div>
-                            );
-                          })}
-
-                          {/* Inline Add Bin Row */}
-                          {addingBinSku === group.sku && (
-                            <div className="p-4 bg-indigo-50/20 dark:bg-indigo-950/10 border-t border-indigo-100 dark:border-indigo-950/30 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                              <div className="sm:col-span-4">
-                                <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">New Bin Name</label>
-                                <input
-                                  type="text"
-                                  placeholder="e.g. 12B"
-                                  value={newBinName}
-                                  onChange={(e) => setNewBinName(e.target.value)}
-                                  className="w-full bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-850 dark:text-white focus:outline-none"
-                                />
-                              </div>
-                              <div className="sm:col-span-3">
-                                <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">Bucket</label>
-                                <select
-                                  value={newBinBucket}
-                                  onChange={(e) => setNewBinBucket(e.target.value)}
-                                  className="w-full bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 px-2 py-1.5 rounded-lg text-xs font-bold text-slate-850 dark:text-white focus:outline-none"
-                                >
-                                  <option value="Saleable">good</option>
-                                  
-                                </select>
-                              </div>
-                              <div className="sm:col-span-2">
-                                <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">System Qty</label>
-                                <span className="font-bold text-slate-400 dark:text-slate-500 text-xs block py-1.5">0 (New)</span>
-                              </div>
-                              <div className="sm:col-span-3 flex items-center justify-end gap-1.5 pt-4 sm:pt-0">
+                              <div className="flex justify-end pt-2">
                                 <button
-                                  type="button"
-                                  onClick={() => handleSaveNewBin(group.sku)}
-                                  disabled={savingNewBin}
-                                  className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-500 transition flex items-center gap-1 disabled:opacity-50"
+                                  onClick={() => handleRectifySkuClick(group.sku, group.items)}
+                                  disabled={submittingRectification[group.sku]}
+                                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 transition font-bold text-xs text-white rounded-lg flex items-center gap-1.5 shadow-sm disabled:opacity-50"
                                 >
-                                  {savingNewBin ? (
+                                  {submittingRectification[group.sku] ? (
                                     <Loader2 size={12} className="animate-spin" />
                                   ) : (
                                     <Check size={12} />
                                   )}
-                                  Save
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAddingBinSku(null);
-                                    setNewBinName("");
-                                    setNewBinBucket("Saleable");
-                                    setNewBinQty("");
-                                  }}
-                                  disabled={savingNewBin}
-                                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold transition"
-                                >
-                                  Cancel
+                                  Rectify & Close SKU
                                 </button>
                               </div>
                             </div>
-                          )}
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-slate-100 dark:divide-slate-855 bg-slate-50/50 dark:bg-slate-900/30 rounded-b-2xl overflow-hidden">
+                            {group.items.map((item) => {
+                              const isCounted = item.status === "Matched" || item.status === "Completed" || item.status === "Closed";
+                              const inputValue = physicalInputs[item.id] || "";
+                              const physicalNum = parseInt(inputValue);
+                              const discrepancy = !isNaN(physicalNum) ? physicalNum - item.system_qty : null;
 
-                          {/* SKU Verification Summary */}
-                          {isGroupCompleted && (
-                            <div className="bg-emerald-50/35 dark:bg-emerald-950/10 border-t border-slate-200 dark:border-slate-850 px-4 py-3 space-y-2 text-xs font-bold text-slate-600 dark:text-slate-350">
-                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-105 dark:border-slate-800 pb-2">
-                                <span className="text-slate-400 dark:text-slate-500 text-[10px] uppercase tracking-wider">SKU Verification Summary</span>
-                                {(() => {
-                                  const sysSum = group.items.reduce((sum, it) => sum + it.system_qty, 0);
-                                  const phySum = group.items.reduce((sum, it) => sum + (it.physical_qty ?? 0), 0);
-                                  const diff = phySum - sysSum;
-                                  return (
-                                    <span className="text-slate-700 dark:text-slate-300">
-                                      Overall Variance:{" "}
-                                      <span
-                                        className={`font-black px-1.5 py-0.5 rounded ${
-                                          diff === 0
-                                            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
-                                            : diff > 0
-                                            ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
-                                            : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
-                                        }`}
-                                      >
-                                        {diff === 0 ? "OK" : diff > 0 ? `+${diff}` : diff}
-                                      </span>
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                                >
+                                  <div className="sm:col-span-3">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bin Location</span>
+                                    <span className="font-black text-slate-805 dark:text-white text-xs bg-slate-100 dark:bg-slate-850 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 w-fit block mt-1">
+                                      {item.bin}
                                     </span>
-                                  );
-                                })()}
-                              </div>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                                <div>
-                                  <span className="text-slate-500 dark:text-slate-400 block mb-1">
-                                    Overall System Qty: <strong className="text-slate-800 dark:text-white text-sm">{group.items.reduce((sum, it) => sum + it.system_qty, 0)}</strong>
-                                  </span>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {group.items.map((it) => (
-                                      <span key={it.id} className="bg-slate-100 dark:bg-slate-800 border border-slate-205 dark:border-slate-700 px-2 py-0.5 rounded text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                                        {it.bin} ({it.inv_bucket}): {it.system_qty}
-                                      </span>
-                                    ))}
+                                  </div>
+
+                                  <div className="sm:col-span-3">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">Bucket</span>
+                                    <span className="font-semibold text-slate-600 dark:text-slate-300 text-xs block mt-1">
+                                      {item.inv_bucket}
+                                    </span>
+                                  </div>
+
+                                  <div className="sm:col-span-2 text-left sm:text-center">
+                                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">System Qty</span>
+                                    <span className={`font-black text-slate-850 dark:text-white text-base block mt-1 ${!isCounted ? "blur-[2px] select-none text-slate-400 dark:text-slate-500" : ""}`}>
+                                      {isCounted ? item.system_qty : "**"}
+                                    </span>
+                                  </div>
+
+                                  <div className="sm:col-span-4 flex items-center justify-end gap-2.5">
+                                    <div className="w-24">
+                                      <input
+                                        type="number"
+                                        placeholder="Count"
+                                        value={inputValue}
+                                        disabled={isCounted}
+                                        onChange={(e) =>
+                                          setPhysicalInputs((prev) => ({
+                                            ...prev,
+                                            [item.id]: e.target.value
+                                          }))
+                                        }
+                                        className={`w-full bg-white dark:bg-slate-900 border px-3 py-1.5 rounded-lg text-sm text-slate-800 dark:text-white font-bold text-center placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none ${
+                                          isCounted
+                                            ? "border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-950"
+                                            : "border-slate-250 dark:border-slate-750 focus:border-indigo-500"
+                                        }`}
+                                      />
+                                    </div>
+
+                                    {/* Discrepancy Indicator */}
+                                    <div className="w-12 text-center">
+                                      {isCounted ? (
+                                        discrepancy !== null ? (
+                                          <span
+                                            className={`text-xs font-black px-1.5 py-0.5 rounded ${
+                                              discrepancy === 0
+                                                ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                                : discrepancy > 0
+                                                ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
+                                                : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                                            }`}
+                                          >
+                                            {discrepancy === 0 ? "OK" : discrepancy > 0 ? `+${discrepancy}` : discrepancy}
+                                          </span>
+                                        ) : item.physical_qty !== null ? (
+                                          <span
+                                            className={`text-xs font-black px-1.5 py-0.5 rounded ${
+                                              item.physical_qty - item.system_qty === 0
+                                                ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                                : item.physical_qty - item.system_qty > 0
+                                                ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
+                                                : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                                            }`}
+                                          >
+                                            {item.physical_qty - item.system_qty === 0
+                                              ? "OK"
+                                              : item.physical_qty - item.system_qty > 0
+                                              ? `+${item.physical_qty - item.system_qty}`
+                                              : item.physical_qty - item.system_qty}
+                                          </span>
+                                        ) : (
+                                          <span className="text-slate-400 dark:text-slate-600 text-xs">—</span>
+                                        )
+                                      ) : (
+                                        <span className="text-slate-400 dark:text-slate-500 text-xs select-none font-bold">**</span>
+                                      )}
+                                    </div>
+
+                                    {/* Action button */}
+                                    {!isCounted ? (
+                                      <button
+                                        onClick={() => onUpdateItemQty(item.id, inputValue)}
+                                        disabled={submittingInputs[item.id]}
+                                        className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-600/20 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white border border-indigo-200 dark:border-indigo-500/30 transition disabled:opacity-50"
+                                      >
+                                        {submittingInputs[item.id] ? (
+                                          <Loader2 size={14} className="animate-spin" />
+                                        ) : (
+                                          <Check size={14} />
+                                        )}
+                                      </button>
+                                    ) : (
+                                      <div className="p-2 text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 rounded-lg border border-emerald-200 dark:border-emerald-500/20">
+                                        <Check size={14} />
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
-                                <div>
-                                  <span className="text-slate-500 dark:text-slate-400 block mb-1">
-                                    Overall Physical Qty: <strong className="text-emerald-600 dark:text-emerald-400 text-sm">{group.items.reduce((sum, it) => sum + (it.physical_qty ?? 0), 0)}</strong>
-                                  </span>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {group.items.map((it) => (
-                                      <span key={it.id} className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/50 px-2 py-0.5 rounded text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                        {it.bin} ({it.inv_bucket}): {it.physical_qty ?? 0}
+                              );
+                            })}
+
+                            {/* Inline Add Bin Row */}
+                            {addingBinSku === group.sku && (
+                              <div className="p-4 bg-indigo-50/20 dark:bg-indigo-950/10 border-t border-indigo-100 dark:border-indigo-950/30 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                                <div className="sm:col-span-4">
+                                  <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">New Bin Name</label>
+                                  <input
+                                    type="text"
+                                    placeholder="e.g. 12B"
+                                    value={newBinName}
+                                    onChange={(e) => setNewBinName(e.target.value)}
+                                    className="w-full bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-850 dark:text-white focus:outline-none"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">Bucket</label>
+                                  <select
+                                    value={newBinBucket}
+                                    onChange={(e) => setNewBinBucket(e.target.value)}
+                                    className="w-full bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 px-2 py-1.5 rounded-lg text-xs font-bold text-slate-850 dark:text-white focus:outline-none"
+                                  >
+                                    <option value="Saleable">good</option>
+                                    
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">System Qty</label>
+                                  <span className="font-bold text-slate-400 dark:text-slate-500 text-xs block py-1.5">0 (New)</span>
+                                </div>
+                                <div className="sm:col-span-3 flex items-center justify-end gap-1.5 pt-4 sm:pt-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveNewBin(group.sku)}
+                                    disabled={savingNewBin}
+                                    className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-500 transition flex items-center gap-1 disabled:opacity-50"
+                                  >
+                                    {savingNewBin ? (
+                                      <Loader2 size={12} className="animate-spin" />
+                                    ) : (
+                                      <Check size={12} />
+                                    )}
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAddingBinSku(null);
+                                      setNewBinName("");
+                                      setNewBinBucket("Saleable");
+                                      setNewBinQty("");
+                                    }}
+                                    disabled={savingNewBin}
+                                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold transition"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* SKU Verification Summary */}
+                            {(group.status === "Matched" || group.status === "Completed") && (
+                              <div className="bg-emerald-50/35 dark:bg-emerald-950/10 border-t border-slate-200 dark:border-slate-850 px-4 py-3 space-y-2 text-xs font-bold text-slate-600 dark:text-slate-350">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-105 dark:border-slate-800 pb-2">
+                                  <span className="text-slate-400 dark:text-slate-500 text-[10px] uppercase tracking-wider">SKU Verification Summary</span>
+                                  {(() => {
+                                    const sysSum = group.items.reduce((sum, it) => sum + it.system_qty, 0);
+                                    const phySum = group.items.reduce((sum, it) => sum + (it.physical_qty ?? 0), 0);
+                                    const diff = phySum - sysSum;
+                                    return (
+                                      <span className="text-slate-700 dark:text-slate-300">
+                                        Overall Variance:{" "}
+                                        <span
+                                          className={`font-black px-1.5 py-0.5 rounded ${
+                                            diff === 0
+                                              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                              : diff > 0
+                                              ? "text-blue-600 dark:text-blue-400 bg-blue-500/10"
+                                              : "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+                                          }`}
+                                        >
+                                          {diff === 0 ? "OK" : diff > 0 ? `+${diff}` : diff}
+                                        </span>
                                       </span>
-                                    ))}
+                                    );
+                                  })()}
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                                  <div>
+                                    <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                                      Overall System Qty: <strong className="text-slate-800 dark:text-white text-sm">{group.items.reduce((sum, it) => sum + it.system_qty, 0)}</strong>
+                                    </span>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {group.items.map((it) => (
+                                        <span key={it.id} className="bg-slate-100 dark:bg-slate-800 border border-slate-205 dark:border-slate-700 px-2 py-0.5 rounded text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                                          {it.bin} ({it.inv_bucket}): {it.system_qty}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                                      Overall Physical Qty: <strong className="text-emerald-600 dark:text-emerald-400 text-sm">{group.items.reduce((sum, it) => sum + (it.physical_qty ?? 0), 0)}</strong>
+                                    </span>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {group.items.map((it) => (
+                                        <span key={it.id} className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/50 px-2 py-0.5 rounded text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                          {it.bin} ({it.inv_bucket}): {it.physical_qty ?? 0}
+                                        </span>
+                                      ))}
+                                    </div>
                                   </div>
                                 </div>
                               </div>
-                            </div>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -924,14 +1182,51 @@ export default function CycleCountDashboardContent({
 
                   {/* Movement Files slots */}
                   <div className="space-y-4">
-                    <label className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                      Upload Movement Reports (At least one required)
-                    </label>
+                    <div className="border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                      <label className="text-[10px] font-black text-indigo-500 dark:text-indigo-400 uppercase tracking-wider block">
+                        Option 1: Upload Single Transaction Report (Recommended)
+                      </label>
+                    </div>
+
+                    {/* Single Transaction File */}
+                    <div className="flex items-center justify-between p-3.5 bg-indigo-50/40 dark:bg-indigo-950/10 rounded-xl border border-indigo-100 dark:border-indigo-900/60">
+                      <div className="flex items-center gap-2.5">
+                        <FileSpreadsheet className="text-indigo-500 dark:text-indigo-400 h-6 w-6" />
+                        <div>
+                          <span className="text-xs font-bold text-slate-800 dark:text-white block">Transaction Report File</span>
+                          <span className="text-[9px] text-slate-500 dark:text-slate-400 block uppercase font-semibold">Excel or CSV file</span>
+                        </div>
+                      </div>
+                      <div className="relative cursor-pointer">
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls,.csv"
+                          disabled={creatingBatch || !!salesFile || !!movementFile || !!adjustmentFile}
+                          onChange={(e) => setTransactionFile(e.target.files?.[0] || null)}
+                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
+                        />
+                        <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${(salesFile || movementFile || adjustmentFile) ? 'opacity-50' : ''}`}>
+                          {transactionFile ? transactionFile.name : "Select File"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="relative flex py-1 items-center">
+                      <div className="flex-grow border-t border-slate-200 dark:border-slate-800"></div>
+                      <span className="flex-shrink mx-4 text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">OR</span>
+                      <div className="flex-grow border-t border-slate-200 dark:border-slate-800"></div>
+                    </div>
+
+                    <div className="border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                      <label className="text-[10px] font-black text-slate-500 dark:text-slate-450 uppercase tracking-wider block">
+                        Option 2: Upload 3 Legacy Reports (Sales, Movement, Adjustment)
+                      </label>
+                    </div>
 
                     {/* Sales Data */}
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-750">
+                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-2.5">
-                        <FileSpreadsheet className="text-indigo-600 dark:text-indigo-400 h-6 w-6" />
+                        <FileSpreadsheet className="text-indigo-655 dark:text-indigo-400 h-6 w-6 opacity-75" />
                         <div>
                           <span className="text-xs font-bold text-slate-800 dark:text-white block">Sales Data Report</span>
                           <span className="text-[9px] text-slate-500 dark:text-slate-500 block uppercase font-semibold">Excel or CSV file</span>
@@ -941,19 +1236,20 @@ export default function CycleCountDashboardContent({
                         <input
                           type="file"
                           accept=".xlsx,.xls,.csv"
+                          disabled={creatingBatch || !!transactionFile}
                           onChange={(e) => setSalesFile(e.target.files?.[0] || null)}
-                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
                         />
-                        <span className="text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px]">
+                        <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${transactionFile ? 'opacity-50' : ''}`}>
                           {salesFile ? salesFile.name : "Select File"}
                         </span>
                       </div>
                     </div>
 
                     {/* Stock Movement Bin to Bin */}
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-750">
+                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-2.5">
-                        <FileSpreadsheet className="text-emerald-600 dark:text-emerald-400 h-6 w-6" />
+                        <FileSpreadsheet className="text-emerald-600 dark:text-emerald-400 h-6 w-6 opacity-75" />
                         <div>
                           <span className="text-xs font-bold text-slate-800 dark:text-white block">Stock Movement (Bin to Bin)</span>
                           <span className="text-[9px] text-slate-500 dark:text-slate-550 block uppercase font-semibold">Excel or CSV file</span>
@@ -963,19 +1259,20 @@ export default function CycleCountDashboardContent({
                         <input
                           type="file"
                           accept=".xlsx,.xls,.csv"
+                          disabled={creatingBatch || !!transactionFile}
                           onChange={(e) => setMovementFile(e.target.files?.[0] || null)}
-                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
                         />
-                        <span className="text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px]">
+                        <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${transactionFile ? 'opacity-50' : ''}`}>
                           {movementFile ? movementFile.name : "Select File"}
                         </span>
                       </div>
                     </div>
 
                     {/* Stock Adjustment Report */}
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-750">
+                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-2.5">
-                        <FileSpreadsheet className="text-amber-600 dark:text-amber-400 h-6 w-6" />
+                        <FileSpreadsheet className="text-amber-600 dark:text-amber-400 h-6 w-6 opacity-75" />
                         <div>
                           <span className="text-xs font-bold text-slate-800 dark:text-white block">Stock Adjustment Report</span>
                           <span className="text-[9px] text-slate-500 dark:text-slate-550 block uppercase font-semibold">Excel or CSV file</span>
@@ -985,10 +1282,11 @@ export default function CycleCountDashboardContent({
                         <input
                           type="file"
                           accept=".xlsx,.xls,.csv"
+                          disabled={creatingBatch || !!transactionFile}
                           onChange={(e) => setAdjustmentFile(e.target.files?.[0] || null)}
-                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
                         />
-                        <span className="text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px]">
+                        <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${transactionFile ? 'opacity-50' : ''}`}>
                           {adjustmentFile ? adjustmentFile.name : "Select File"}
                         </span>
                       </div>
@@ -1004,6 +1302,7 @@ export default function CycleCountDashboardContent({
                         setSalesFile(null);
                         setMovementFile(null);
                         setAdjustmentFile(null);
+                        setTransactionFile(null);
                         setBatchDate("");
                         setBatchWarnings([]);
                       }}
@@ -1013,7 +1312,7 @@ export default function CycleCountDashboardContent({
                     </button>
                     <button
                       type="submit"
-                      disabled={creatingBatch || (!salesFile && !movementFile && !adjustmentFile)}
+                      disabled={creatingBatch || (!transactionFile && !salesFile && !movementFile && !adjustmentFile)}
                       className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 transition font-bold text-xs uppercase tracking-wider flex items-center gap-2 text-white disabled:opacity-50"
                     >
                       {creatingBatch && <Loader2 size={12} className="animate-spin" />}

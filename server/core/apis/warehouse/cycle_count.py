@@ -53,31 +53,59 @@ def get_column_mapping(df):
             mapping['inv_bucket'] = orig_col
         elif c in qty_options:
             mapping['total_qty'] = orig_col
-            
     return mapping
+
+
+def parse_date_value(val):
+    if pd.isna(val):
+        return None
+    if isinstance(val, (datetime, pd.Timestamp)):
+        return val.date()
+    val_str = str(val).strip()
+    # Try common formats: DD/MM/YYYY, YYYY-MM-DD, DD-MM-YYYY, MM/DD/YYYY, YYYY/MM/DD
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%m/%d/%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(val_str, fmt).date()
+        except ValueError:
+            continue
+    try:
+        # Fallback to general parsing
+        return pd.to_datetime(val_str).date()
+    except Exception:
+        return None
 
 
 @cycle_count_resources.route("/upload-main-stock", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])  # Admin, Manager, Warehouse
 def upload_main_stock(user_id, user_role):
+    import time
+    start_time = time.time()
+    print("[DEBUG] /upload-main-stock: Starting main stock bin upload processing...")
+
     file = request.files.get("file")
     if not file:
+        print("[DEBUG] /upload-main-stock: No file provided")
         return APIResponse.respond({"message": "No file provided"}, 400)
 
     filename = file.filename
     ext = os.path.splitext(filename)[1].lower()
     if ext not in [".xlsx", ".xls", ".csv"]:
+        print(f"[DEBUG] /upload-main-stock: Invalid file format {ext}")
         return APIResponse.respond({"message": "Invalid file format. Please upload .xlsx, .xls or .csv"}, 400)
 
     try:
         file_content = file.read()
         in_memory_file = io.BytesIO(file_content)
 
+        print("[DEBUG] /upload-main-stock: Reading spreadsheet...")
         if ext == ".csv":
             df = pd.read_csv(in_memory_file)
         else:
             df = pd.read_excel(in_memory_file, engine="openpyxl")
+        
+        t_read = time.time()
+        print(f"[DEBUG] /upload-main-stock: Loaded file in {t_read - start_time:.4f}s. Total rows in file: {len(df)}")
 
         # Strip spaces from column names
         df.columns = [str(c).strip() for c in df.columns]
@@ -88,6 +116,7 @@ def upload_main_stock(user_id, user_role):
         required = ['sku', 'bin', 'inv_bucket', 'total_qty']
         missing = [r for r in required if r not in mapping]
         if missing:
+            print(f"[DEBUG] /upload-main-stock: Missing required columns {missing}")
             return APIResponse.respond({
                 "message": f"Missing required columns in spreadsheet. Identified mappings: {mapping}. Missing: {missing}"
             }, 400)
@@ -113,17 +142,44 @@ def upload_main_stock(user_id, user_role):
                 agg_rules[mapping[key]] = 'first'
 
         grouped = df.groupby(groupby_cols).agg(agg_rules).reset_index()
+        t_group = time.time()
+        print(f"[DEBUG] /upload-main-stock: Grouped spreadsheet into {len(grouped)} unique items in {t_group - t_read:.4f}s")
 
         # Bulk fetch existing products
         excel_skus = grouped['clean_sku'].unique().tolist()
+        t_prod_start = time.time()
         products = Product.query.filter(Product.sku.in_(excel_skus)).all()
         product_map = {p.sku.strip().upper(): p.id for p in products}
+        t_prod_end = time.time()
+        print(f"[DEBUG] /upload-main-stock: Bulk fetched {len(products)} products in {t_prod_end - t_prod_start:.4f}s")
+
+        # Bulk fetch existing ProductBinStock records to avoid N+1 queries in the loop
+        product_ids = list(product_map.values())
+        existing_stocks = []
+        chunk_size = 1000
+        t_stock_start = time.time()
+        for i in range(0, len(product_ids), chunk_size):
+            chunk = product_ids[i:i+chunk_size]
+            existing_stocks.extend(
+                ProductBinStock.query.filter(ProductBinStock.product_id.in_(chunk)).all()
+            )
+        t_stock_end = time.time()
+        print(f"[DEBUG] /upload-main-stock: Bulk fetched {len(existing_stocks)} existing stocks in {t_stock_end - t_stock_start:.4f}s")
+
+        # Build in-memory lookup map: {(product_id, bin_val, bucket_val): record}
+        existing_stock_map = {
+            (s.product_id, s.bin.strip(), s.inv_bucket.strip()): s
+            for s in existing_stocks
+        }
 
         unmatched_skus = []
         updated_count = 0
         inserted_count = 0
         now = get_ist_now_aware()
 
+        new_stocks_to_insert = []
+
+        t_loop_start = time.time()
         for _, row in grouped.iterrows():
             sku_val = str(row['clean_sku']).strip()
             bin_val = str(row['clean_bin']).strip()
@@ -142,24 +198,33 @@ def upload_main_stock(user_id, user_role):
             size_val = str(row[mapping['size']]).strip() if 'size' in mapping and pd.notna(row[mapping['size']]) else None
             zone_val = str(row[mapping['zone']]).strip() if 'zone' in mapping and pd.notna(row[mapping['zone']]) else None
 
-            # Upsert into ProductBinStock
-            existing = ProductBinStock.query.filter_by(
-                product_id=prod_id,
-                bin=bin_val,
-                inv_bucket=bucket_val
-            ).first()
+            # Look up from the in-memory dictionary
+            key = (prod_id, bin_val, bucket_val)
+            existing = existing_stock_map.get(key)
 
             if existing:
-                existing.sku = sku_val
-                existing.total_qty = qty_val
-                existing.style = style_val
-                existing.sku_desc = desc_val
-                existing.mfg_sku_code = mfg_val
-                existing.hierarchy_code = hier_val
-                existing.size = size_val
-                existing.zone = zone_val
-                existing.updated_at = now
-                updated_count += 1
+                # Perform a dirty check: only update if fields actually changed
+                changed = (
+                    existing.sku != sku_val or
+                    existing.total_qty != qty_val or
+                    existing.style != style_val or
+                    existing.sku_desc != desc_val or
+                    existing.mfg_sku_code != mfg_val or
+                    existing.hierarchy_code != hier_val or
+                    existing.size != size_val or
+                    existing.zone != zone_val
+                )
+                if changed:
+                    existing.sku = sku_val
+                    existing.total_qty = qty_val
+                    existing.style = style_val
+                    existing.sku_desc = desc_val
+                    existing.mfg_sku_code = mfg_val
+                    existing.hierarchy_code = hier_val
+                    existing.size = size_val
+                    existing.zone = zone_val
+                    existing.updated_at = now
+                    updated_count += 1
             else:
                 new_bin_stock = ProductBinStock(
                     product_id=prod_id,
@@ -175,20 +240,37 @@ def upload_main_stock(user_id, user_role):
                     total_qty=qty_val,
                     updated_at=now
                 )
-                db.session.add(new_bin_stock)
+                new_stocks_to_insert.append(new_bin_stock)
+                existing_stock_map[key] = new_bin_stock
                 inserted_count += 1
 
+        t_loop_end = time.time()
+        print(f"[DEBUG] /upload-main-stock: In-memory mapping check completed in {t_loop_end - t_loop_start:.4f}s. Updates to perform: {updated_count}. Inserts to perform: {inserted_count}.")
+
+        if new_stocks_to_insert:
+            t_bulk_start = time.time()
+            db.session.bulk_save_objects(new_stocks_to_insert)
+            t_bulk_end = time.time()
+            print(f"[DEBUG] /upload-main-stock: Bulk saved new insert objects in {t_bulk_end - t_bulk_start:.4f}s")
+
+        t_commit_start = time.time()
         db.session.commit()
+        t_commit_end = time.time()
+        print(f"[DEBUG] /upload-main-stock: Database committed in {t_commit_end - t_commit_start:.4f}s. Total execution time: {t_commit_end - start_time:.4f}s")
+
+        untouched_count = len(grouped) - len(unmatched_skus) - updated_count - inserted_count
 
         return APIResponse.respond({
-            "message": f"Successfully processed main stock bin spreadsheet. Upserted {updated_count + inserted_count} items.",
+            "message": f"Successfully processed main stock bin spreadsheet. Total: {len(grouped)}, Updated: {updated_count}, Inserted: {inserted_count}, Already up-to-date: {untouched_count}, Unmatched SKUs: {len(set(unmatched_skus))}.",
             "updated": updated_count,
             "inserted": inserted_count,
+            "untouched": untouched_count,
             "unmatched_skus": list(set(unmatched_skus))
         }, 200)
 
     except Exception as e:
         db.session.rollback()
+        print(f"[DEBUG] /upload-main-stock ERROR: {str(e)}")
         return HDCoError.server_error(error=str(e), rollback_db=True)
 
 
@@ -196,13 +278,19 @@ def upload_main_stock(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 7])
 def create_batch(user_id, user_role):
+    import time
+    start_time = time.time()
+    print("[DEBUG] /create-batch: Starting batch creation...")
+
     batch_date_str = request.form.get("batch_date")
     if not batch_date_str:
+        print("[DEBUG] /create-batch: Missing batch_date")
         return APIResponse.respond({"message": "batch_date is required (YYYY-MM-DD)"}, 400)
 
     try:
         batch_date = datetime.strptime(batch_date_str, "%Y-%m-%d").date()
     except ValueError:
+        print(f"[DEBUG] /create-batch: Invalid date format {batch_date_str}")
         return APIResponse.respond({"message": "Invalid date format. Use YYYY-MM-DD"}, 400)
 
     try:
@@ -212,12 +300,14 @@ def create_batch(user_id, user_role):
         # Enforce Stock Bin Upload timing constraint
         latest_stock_item = ProductBinStock.query.order_by(ProductBinStock.updated_at.desc()).first()
         if not latest_stock_item:
+            print("[DEBUG] /create-batch: No stock bin data in DB")
             return APIResponse.respond({
                 "message": "No stock bin data exists in the database. Please upload the main stock bin spreadsheet first."
             }, 400)
 
         # Check if the date of latest stock item is today
         if latest_stock_item.updated_at.date() != today_ist:
+            print(f"[DEBUG] /create-batch: Main stock bin has not been uploaded today. Latest date: {latest_stock_item.updated_at.date()}")
             return APIResponse.respond({
                 "message": f"Main stock bin master has not been uploaded today ({today_ist.strftime('%d-%m-%Y')}). Please upload today's stock bin Excel first."
             }, 400)
@@ -225,6 +315,7 @@ def create_batch(user_id, user_role):
         # Guard batch recreation
         batch = CycleCountBatch.query.filter_by(batch_date=batch_date).first()
         if batch and batch.status == "Completed":
+            print(f"[DEBUG] /create-batch: Completed batch already exists for {batch_date}")
             return APIResponse.respond({
                 "message": "A completed batch already exists for this date. You cannot overwrite a completed batch."
             }, 400)
@@ -233,19 +324,19 @@ def create_batch(user_id, user_role):
         detected_skus = set()
         unmatched_skus = set()
 
+        t_db_skus_start = time.time()
         all_products = Product.query.with_entities(Product.id, Product.sku).all()
         db_sku_map = {p.sku.strip().upper(): p.id for p in all_products}
         db_sku_set = set(db_sku_map.keys())
+        t_db_skus_end = time.time()
+        print(f"[DEBUG] /create-batch: Loaded {len(all_products)} products from DB in {t_db_skus_end - t_db_skus_start:.4f}s")
 
         # Collect SKUs across uploaded files
-        file_keys = ["sales_file", "movement_file", "adjustment_file"]
-        for key in file_keys:
-            file = request.files.get(key)
-            if not file or file.filename == "":
-                continue
-
-            ext = os.path.splitext(file.filename)[1].lower()
-            file_content = file.read()
+        transaction_file = request.files.get("transaction_file")
+        if transaction_file and transaction_file.filename != "":
+            t_file_start = time.time()
+            ext = os.path.splitext(transaction_file.filename)[1].lower()
+            file_content = transaction_file.read()
             in_memory = io.BytesIO(file_content)
 
             if ext == ".csv":
@@ -253,38 +344,109 @@ def create_batch(user_id, user_role):
             else:
                 df = pd.read_excel(in_memory, engine="openpyxl")
 
-            df.columns = [str(c).lower().strip() for c in df.columns]
+            df.columns = [str(c).strip() for c in df.columns]
 
-            # 1. Direct Column Check
+            # Find SKU column
             sku_col_options = ['sku', 'product sku', 'item code', 'sku code', 'product_sku', 'sku_code', 'item_code', 'material', 'style']
-            sku_col = next((c for c in df.columns if c in sku_col_options), None)
+            sku_col = next((c for c in df.columns if c.lower().strip() in sku_col_options), None)
 
-            if sku_col:
-                vals = df[sku_col].dropna().astype(str).str.strip().unique()
-                for v in vals:
-                    v_upper = v.upper()
-                    if v_upper in db_sku_set:
-                        detected_skus.add(v_upper)
-                    elif v and v.lower() != "nan":
-                        unmatched_skus.add(v)
+            # Find Transaction Date column
+            date_col_options = ['transaction date', 'transaction_date', 'date', 'tx_date', 'tr_date', 'tx date', 'tr date', 'date of transaction']
+            date_col = next((c for c in df.columns if c.lower().strip() in date_col_options), None)
 
-            # 2. General cell-by-cell intersection check for maximum safety
-            for col in df.columns:
-                unique_vals = df[col].dropna().astype(str).str.strip().unique()
-                for v in unique_vals:
-                    v_upper = v.upper()
-                    if v_upper in db_sku_set:
-                        detected_skus.add(v_upper)
+            if not sku_col:
+                print(f"[DEBUG] /create-batch: Missing SKU column in transaction file. Columns: {df.columns.tolist()}")
+                return APIResponse.respond({
+                    "message": "Missing SKU/Item Code column in the uploaded transaction file."
+                }, 400)
+
+            print(f"[DEBUG] /create-batch: Processing transaction file. SKU column: '{sku_col}', Date column: '{date_col}'")
+
+            rows_processed = 0
+            date_matched_rows = 0
+            
+            for _, row in df.iterrows():
+                sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
+                if not sku_val or sku_val.lower() == "nan":
+                    continue
+                
+                rows_processed += 1
+
+                # If there's a date column, validate date matches batch_date
+                if date_col:
+                    row_date = parse_date_value(row[date_col])
+                    if row_date != batch_date:
+                        continue
+                
+                date_matched_rows += 1
+                sku_upper = sku_val.upper()
+                if sku_upper in db_sku_set:
+                    detected_skus.add(sku_upper)
+                else:
+                    unmatched_skus.add(sku_val)
+
+            print(f"[DEBUG] /create-batch: Finished single file processing in {time.time() - t_file_start:.4f}s. Rows processed: {rows_processed}, Date matched: {date_matched_rows}, Detected SKUs: {len(detected_skus)}")
+
+        else:
+            # Legacy 3-file upload
+            file_keys = ["sales_file", "movement_file", "adjustment_file"]
+            for key in file_keys:
+                t_file_start = time.time()
+                file = request.files.get(key)
+                if not file or file.filename == "":
+                    continue
+
+                ext = os.path.splitext(file.filename)[1].lower()
+                file_content = file.read()
+                in_memory = io.BytesIO(file_content)
+
+                if ext == ".csv":
+                    df = pd.read_csv(in_memory)
+                else:
+                    df = pd.read_excel(in_memory, engine="openpyxl")
+
+                df.columns = [str(c).strip() for c in df.columns]
+
+                # Find SKU column
+                sku_col_options = ['sku', 'product sku', 'item code', 'sku code', 'product_sku', 'sku_code', 'item_code', 'material', 'style']
+                sku_col = next((c for c in df.columns if c.lower().strip() in sku_col_options), None)
+
+                # Check if there is a transaction date column in the legacy file too
+                date_col_options = ['transaction date', 'transaction_date', 'date', 'tx_date', 'tr_date', 'tx date', 'tr date', 'date of transaction']
+                date_col = next((c for c in df.columns if c.lower().strip() in date_col_options), None)
+
+                if sku_col:
+                    for _, row in df.iterrows():
+                        sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
+                        if not sku_val or sku_val.lower() == "nan":
+                            continue
+
+                        # If there is a date column, validate it matches batch_date
+                        if date_col:
+                            row_date = parse_date_value(row[date_col])
+                            if row_date != batch_date:
+                                continue
+
+                        sku_upper = sku_val.upper()
+                        if sku_upper in db_sku_set:
+                            detected_skus.add(sku_upper)
+                        else:
+                            unmatched_skus.add(sku_val)
+                
+                print(f"[DEBUG] /create-batch: Processed file '{file.filename}' (Key: {key}) in {time.time() - t_file_start:.4f}s. Detected total unique SKUs so far: {len(detected_skus)}")
 
         if not detected_skus:
+            print("[DEBUG] /create-batch: No valid product SKUs detected in uploaded files matching the batch date")
             return APIResponse.respond({
-                "message": "No valid product SKUs were detected in the uploaded files. Please ensure the Excel contains a SKU, Item Code, or Style column with valid codes."
+                "message": "No valid product SKUs were detected in the uploaded files for the selected batch date. Please ensure the Excel contains a transaction matching the batch date."
             }, 400)
 
         # Batch transaction management
+        t_batch_start = time.time()
         if batch:
             # Delete pending batch items to recreate
             CycleCountBatchItem.query.filter_by(batch_id=batch.id).delete()
+            print(f"[DEBUG] /create-batch: Deleted existing pending batch items in {time.time() - t_batch_start:.4f}s")
         else:
             # Create new batch record
             batch_name = f"Batch - {batch_date.strftime('%d %B %Y')}"
@@ -296,16 +458,37 @@ def create_batch(user_id, user_role):
             )
             db.session.add(batch)
             db.session.flush()
+            print(f"[DEBUG] /create-batch: Created batch '{batch.batch_name}' in {time.time() - t_batch_start:.4f}s")
 
         # Populate batch items from bin allocations
         db_skus_by_upper = {p.sku.upper(): p.sku for p in all_products}
         items_created = 0
 
+        # Bulk fetch all relevant ProductBinStock records for the detected products
+        t_bins_start = time.time()
+        detected_prod_ids = [db_sku_map[s] for s in detected_skus if s in db_sku_map]
+        bins_by_prod = {}
+        if detected_prod_ids:
+            chunk_size = 1000
+            all_bins = []
+            for i in range(0, len(detected_prod_ids), chunk_size):
+                chunk = detected_prod_ids[i:i+chunk_size]
+                all_bins.extend(ProductBinStock.query.filter(ProductBinStock.product_id.in_(chunk)).all())
+            for b in all_bins:
+                if b.product_id not in bins_by_prod:
+                    bins_by_prod[b.product_id] = []
+                bins_by_prod[b.product_id].append(b)
+        t_bins_end = time.time()
+        print(f"[DEBUG] /create-batch: Bulk fetched {len(bins_by_prod)} product bin allocations in {t_bins_end - t_bins_start:.4f}s")
+
+        batch_items_to_create = []
+
+        t_loop_start = time.time()
         for sku_upper in detected_skus:
             prod_id = db_sku_map[sku_upper]
             db_sku = db_skus_by_upper[sku_upper]
 
-            bins = ProductBinStock.query.filter_by(product_id=prod_id).all()
+            bins = bins_by_prod.get(prod_id, [])
             if not bins:
                 # Placeholder unassigned item
                 item = CycleCountBatchItem(
@@ -317,7 +500,7 @@ def create_batch(user_id, user_role):
                     system_qty=0,
                     status="Pending"
                 )
-                db.session.add(item)
+                batch_items_to_create.append(item)
                 items_created += 1
             else:
                 for b in bins:
@@ -330,10 +513,17 @@ def create_batch(user_id, user_role):
                         system_qty=b.total_qty,
                         status="Pending"
                     )
-                    db.session.add(item)
+                    batch_items_to_create.append(item)
                     items_created += 1
+        t_loop_end = time.time()
+        print(f"[DEBUG] /create-batch: Prepared {items_created} batch items in memory in {t_loop_end - t_loop_start:.4f}s")
 
+        t_commit_start = time.time()
+        if batch_items_to_create:
+            db.session.bulk_save_objects(batch_items_to_create)
         db.session.commit()
+        t_commit_end = time.time()
+        print(f"[DEBUG] /create-batch: Database committed in {t_commit_end - t_commit_start:.4f}s. Total execution time: {t_commit_end - start_time:.4f}s")
 
         return APIResponse.respond({
             "message": f"Successfully created day batch '{batch.batch_name}'. Added {items_created} items for counting.",
@@ -345,6 +535,7 @@ def create_batch(user_id, user_role):
 
     except Exception as e:
         db.session.rollback()
+        print(f"[DEBUG] /create-batch ERROR: {str(e)}")
         return HDCoError.server_error(error=str(e), rollback_db=True)
 
 
@@ -356,7 +547,10 @@ def list_batches(user_id, user_role):
         res = []
         for b in batches:
             total_items = CycleCountBatchItem.query.filter_by(batch_id=b.id).count()
-            completed_items = CycleCountBatchItem.query.filter_by(batch_id=b.id, status='Completed').count()
+            completed_items = CycleCountBatchItem.query.filter(
+                CycleCountBatchItem.batch_id == b.id,
+                CycleCountBatchItem.status != "Pending"
+            ).count()
             res.append({
                 "id": b.id,
                 "batch_date": b.batch_date.isoformat(),
@@ -392,13 +586,9 @@ def get_batch_details(user_id, user_role, batch_id):
                     "product_id": item.product_id,
                     "product_name": item.product.name if item.product else "Unknown SKU",
                     "image_url": item.product.image_url if item.product else None,
-                    "status": "Completed", # Start with Completed, will change to Pending if any is Pending
                     "items": []
                 }
             
-            if item.status == "Pending":
-                sku_groups[sku]["status"] = "Pending"
-
             sku_groups[sku]["items"].append({
                 "id": item.id,
                 "bin": item.bin,
@@ -407,8 +597,31 @@ def get_batch_details(user_id, user_role, batch_id):
                 "physical_qty": item.physical_qty,
                 "status": item.status,
                 "counted_at": item.counted_at.isoformat() if item.counted_at else None,
-                "counted_by": item.counter_user.email if item.counter_user else None
+                "counted_by": item.counter_user.email if item.counter_user else None,
+                "rectified_physical_qty": item.rectified_physical_qty,
+                "remarks": item.remarks,
+                "rectification_reason": item.rectification_reason,
+                "rectified_by": item.rectified_user.email if item.rectified_user else None,
+                "rectified_at": item.rectified_at.isoformat() if item.rectified_at else None
             })
+
+        for group in sku_groups.values():
+            statuses = []
+            for it in group["items"]:
+                status = it["status"]
+                if status == "Completed" and it["physical_qty"] == it["system_qty"]:
+                    status = "Matched"
+                    it["status"] = "Matched"
+                statuses.append(status)
+
+            if "Pending" in statuses:
+                group["status"] = "Pending"
+            elif "Completed" in statuses:
+                group["status"] = "Completed"
+            elif "Closed" in statuses:
+                group["status"] = "Closed"
+            else:
+                group["status"] = "Matched"
 
         sku_list = list(sku_groups.values())
         
@@ -446,25 +659,32 @@ def update_item(user_id, user_role):
         if not item:
             return APIResponse.respond({"message": "Item not found"}, 404)
 
-        if item.batch.status == "Completed":
-            return APIResponse.respond({"message": "Batch is already completed and locked"}, 400)
+        if item.status == "Closed":
+            return APIResponse.respond({"message": "Item is already closed/rectified and locked"}, 400)
 
         item.physical_qty = physical_qty
-        item.status = "Completed"
+        if physical_qty == item.system_qty:
+            item.status = "Matched"
+        else:
+            item.status = "Completed"
         item.counted_at = get_ist_now_aware()
         item.counted_by = user_id
 
         db.session.flush()
 
-        # Check if all items in batch are completed
-        pending_count = CycleCountBatchItem.query.filter_by(
-            batch_id=item.batch_id,
-            status="Pending"
+        # Check if all items in batch are Matched or Closed (meaning counting and rectifications are complete)
+        pending_or_completed_count = CycleCountBatchItem.query.filter(
+            CycleCountBatchItem.batch_id == item.batch_id,
+            CycleCountBatchItem.status.in_(["Pending", "Completed"])
         ).count()
 
-        if pending_count == 0:
+        if pending_or_completed_count == 0:
             item.batch.status = "Completed"
             item.batch.completed_at = get_ist_now_aware()
+        else:
+            # If we were Completed, but now have Pending or Completed items, revert batch status to Pending
+            item.batch.status = "Pending"
+            item.batch.completed_at = None
 
         db.session.commit()
 
@@ -503,30 +723,36 @@ def complete_sku(user_id, user_role):
             return APIResponse.respond({"message": "No items found for this SKU in the batch"}, 404)
 
         if items[0].batch.status == "Completed":
+            # Wait, even if the batch is Completed (which means all are Matched or Closed), we lock it
             return APIResponse.respond({"message": "Batch is already completed and locked"}, 400)
 
         now = get_ist_now_aware()
         for item in items:
             if item.status == "Pending":
-                item.status = "Completed"
                 # If physical_qty is not set, default it to the system_qty (assumed correct by worker verification)
                 if item.physical_qty is None:
                     item.physical_qty = item.system_qty
+                
+                if item.physical_qty == item.system_qty:
+                    item.status = "Matched"
+                else:
+                    item.status = "Completed"
                 item.counted_at = now
                 item.counted_by = user_id
 
         db.session.flush()
 
-        # Check if all items in batch are completed
-        pending_count = CycleCountBatchItem.query.filter_by(
-            batch_id=batch_id,
-            status="Pending"
+        # Check if all items in batch are Matched or Closed (meaning counting and rectifications are complete)
+        pending_or_completed_count = CycleCountBatchItem.query.filter(
+            CycleCountBatchItem.batch_id == batch_id,
+            CycleCountBatchItem.status.in_(["Pending", "Completed"])
         ).count()
 
-        if pending_count == 0:
+        if pending_or_completed_count == 0:
             batch = CycleCountBatch.query.get(batch_id)
-            batch.status = "Completed"
-            batch.completed_at = now
+            if batch:
+                batch.status = "Completed"
+                batch.completed_at = now
 
         db.session.commit()
 
@@ -583,10 +809,15 @@ def add_batch_bin(user_id, user_role):
         ).first()
 
         if existing_item:
+            if existing_item.status == "Closed":
+                return APIResponse.respond({"message": "Item is already closed/rectified and locked"}, 400)
             # Update the existing one instead of duplicate
             if physical_qty is not None:
                 existing_item.physical_qty = physical_qty
-                existing_item.status = "Completed"
+                if physical_qty == existing_item.system_qty:
+                    existing_item.status = "Matched"
+                else:
+                    existing_item.status = "Completed"
                 existing_item.counted_at = now
                 existing_item.counted_by = user_id
             db.session.flush()
@@ -614,6 +845,10 @@ def add_batch_bin(user_id, user_role):
                 db.session.flush()
 
             # Create the batch item
+            status_val = "Pending"
+            if physical_qty is not None:
+                status_val = "Matched" if physical_qty == system_qty else "Completed"
+
             new_item = CycleCountBatchItem(
                 batch_id=batch_id,
                 product_id=product.id,
@@ -622,20 +857,20 @@ def add_batch_bin(user_id, user_role):
                 inv_bucket=inv_bucket,
                 system_qty=system_qty,
                 physical_qty=physical_qty,
-                status="Completed" if physical_qty is not None else "Pending",
+                status=status_val,
                 counted_at=now if physical_qty is not None else None,
                 counted_by=user_id if physical_qty is not None else None
             )
             db.session.add(new_item)
             db.session.flush()
 
-        # Check if all items in batch are completed
-        pending_count = CycleCountBatchItem.query.filter_by(
-            batch_id=batch_id,
-            status="Pending"
+        # Check if all items in batch are Matched or Closed (meaning counting and rectifications are complete)
+        pending_or_completed_count = CycleCountBatchItem.query.filter(
+            CycleCountBatchItem.batch_id == batch_id,
+            CycleCountBatchItem.status.in_(["Pending", "Completed"])
         ).count()
 
-        if pending_count == 0:
+        if pending_or_completed_count == 0:
             batch.status = "Completed"
             batch.completed_at = now
 
@@ -648,4 +883,80 @@ def add_batch_bin(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(error=str(e), rollback_db=True)
+
+
+@cycle_count_resources.route("/rectify-sku", methods=["POST"], strict_slashes=False)
+@check_jwt
+def rectify_sku(user_id, user_role):
+    data = request.get_json() or {}
+    batch_id = data.get("batch_id")
+    sku = data.get("sku")
+    rectified_physical_qty = data.get("rectified_physical_qty")
+    rectified_qty_map = data.get("rectified_qty_map") or {}
+    rectification_reason = data.get("rectification_reason")
+    remarks = data.get("remarks")
+
+    if not batch_id or not sku:
+        return APIResponse.respond({"message": "batch_id and sku are required"}, 400)
+
+    # Standardize reason options
+    valid_reasons = ["System Count Mistake", "Physical Count Mistake"]
+    if rectification_reason not in valid_reasons:
+        return APIResponse.respond({"message": f"rectification_reason must be one of {valid_reasons}"}, 400)
+
+    try:
+        # Fetch items of this SKU in the batch
+        items = CycleCountBatchItem.query.filter_by(batch_id=batch_id, sku=sku).all()
+        if not items:
+            return APIResponse.respond({"message": "No items found for this SKU in the batch"}, 404)
+
+        now = get_ist_now_aware()
+        
+        for item in items:
+            # We rectify unmatched items (status == "Completed")
+            if item.status == "Completed":
+                qty_val = None
+                # Check item-specific rectified qty
+                if str(item.id) in rectified_qty_map or item.id in rectified_qty_map:
+                    qty_val = rectified_qty_map.get(str(item.id)) or rectified_qty_map.get(item.id)
+                elif rectified_physical_qty is not None:
+                    qty_val = rectified_physical_qty
+
+                if qty_val is not None:
+                    try:
+                        item.rectified_physical_qty = int(qty_val)
+                    except ValueError:
+                        return APIResponse.respond({"message": "rectified_physical_qty must be an integer"}, 400)
+                
+                item.status = "Closed"
+                item.remarks = remarks
+                item.rectification_reason = rectification_reason
+                item.rectified_by = user_id
+                item.rectified_at = now
+
+        db.session.flush()
+
+        # Check if all items in batch are Matched or Closed (meaning counting and rectifications are complete)
+        pending_or_completed_count = CycleCountBatchItem.query.filter(
+            CycleCountBatchItem.batch_id == batch_id,
+            CycleCountBatchItem.status.in_(["Pending", "Completed"])
+        ).count()
+
+        batch = CycleCountBatch.query.get(batch_id)
+        if pending_or_completed_count == 0 and batch:
+            batch.status = "Completed"
+            if not batch.completed_at:
+                batch.completed_at = now
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": f"SKU {sku} successfully rectified and closed.",
+            "batch_status": batch.status if batch else "Completed"
+        }, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e), rollback_db=True)
+
 

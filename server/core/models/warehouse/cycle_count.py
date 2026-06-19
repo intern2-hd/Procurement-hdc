@@ -81,15 +81,30 @@ class CycleCountBatchItem(db.Model):
     inv_bucket = db.Column(db.String(100), nullable=False, index=True)
     system_qty = db.Column(db.Integer, nullable=False, default=0)
     physical_qty = db.Column(db.Integer, nullable=True)
-    status = db.Column(db.String(50), nullable=False, default="Pending")  # 'Pending', 'Completed'
+    status = db.Column(db.String(50), nullable=False, default="Pending")
+    # Status values:
+    # 'Pending'   → not yet physically counted
+    # 'Matched'   → physical == system, no action needed → Completed tab
+    # 'Completed' → physical != system, awaiting rectification → Rectification tab  
+    # 'Closed'    → rectified by Tulsi → Closed tab
     counted_at = db.Column(db.DateTime(timezone=True), nullable=True)
     counted_by = db.Column(
         db.Integer,
         db.ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    rectified_physical_qty = db.Column(db.Integer, nullable=True)
+    remarks = db.Column(db.String(500), nullable=True)
+    rectification_reason = db.Column(db.String(100), nullable=True)
+    rectified_by = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    rectified_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     # Relationships
     batch = db.relationship("CycleCountBatch", back_populates="items")
     product = db.relationship("Product", foreign_keys=[product_id])
     counter_user = db.relationship("User", foreign_keys=[counted_by])
+    rectified_user = db.relationship("User", foreign_keys=[rectified_by])
