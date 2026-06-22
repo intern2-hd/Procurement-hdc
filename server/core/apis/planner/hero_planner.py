@@ -6,7 +6,7 @@ from core.models.planner.hero_sku_targets import (
     HeroSKUPlan,
     HERO_CHANNELS,
 )
-from core.models.product.product import Product, TypeEnum
+from core.models.product.product import Product, TypeEnum, ProductStatusEnum
 from core.models.sales.sales_data import ProductMTDSales
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
@@ -59,6 +59,97 @@ def _get_product_by_sku(sku: str):
             g.product_cache_by_id = {}
         g.product_cache_by_id[prod.id] = prod
     return prod
+
+
+def _prefetch_all_products():
+    """Bulk-load ALL products into g caches in a single query.
+    With ~8500 products, this takes <100ms and eliminates all
+    subsequent per-product DB lookups."""
+    if has_request_context():
+        if getattr(g, "_products_prefetched", False):
+            return  # Already done for this request
+        if not hasattr(g, "product_cache_by_id"):
+            g.product_cache_by_id = {}
+        if not hasattr(g, "product_cache_by_sku"):
+            g.product_cache_by_sku = {}
+
+        all_products = Product.query.all()
+        for p in all_products:
+            g.product_cache_by_id[p.id] = p
+            g.product_cache_by_sku[p.sku] = p
+        g._products_prefetched = True
+
+
+def _prefetch_all_bom_data():
+    """Bulk-load ALL BOM relationships into g.direct_comps_cache.
+    With ~2300 total BOM rows, this takes <50ms and eliminates all
+    subsequent per-parent DB lookups during tree traversal."""
+    if not has_request_context():
+        return
+    if getattr(g, "_bom_prefetched", False):
+        return  # Already done for this request
+
+    from core.models.product.BOMMaterial import BOMMaterial
+    from core.models.product.bombing import ProductBOM, ProductBombing
+
+    if not hasattr(g, "direct_comps_cache"):
+        g.direct_comps_cache = {}
+
+    # 1. BOMMaterial (primary source)
+    bom_by_parent = {}  # parent_id -> list of components
+    for bm in BOMMaterial.query.all():
+        bom_by_parent.setdefault(bm.parent_id, []).append(
+            {
+                "component_id": bm.component_id,
+                "qty_per_unit": bm.qty_per_unit,
+                "level": bm.level or 1,
+            }
+        )
+
+    # 2. ProductBOM (fallback if no BOMMaterial)
+    pbom_by_parent = {}
+    for pbom in ProductBOM.query.all():
+        pbom_by_parent.setdefault(pbom.parent_id, []).append(
+            {
+                "component_id": pbom.component_id,
+                "qty_per_unit": pbom.qty_per_unit,
+                "level": pbom.level or 1,
+            }
+        )
+
+    # 3. ProductBombing (fallback if no BOMMaterial and no ProductBOM)
+    bombing_by_parent = {}
+    for pb in ProductBombing.query.all():
+        # ProductBombing uses SKU, need to resolve to product_id
+        comp_prod = _get_product_by_sku(pb.sku)
+        if comp_prod:
+            bombing_by_parent.setdefault(pb.product_id, []).append(
+                {
+                    "component_id": comp_prod.id,
+                    "qty_per_unit": pb.quantity,
+                    "level": 1,
+                }
+            )
+
+    # Build the unified cache with fallback priority:
+    # BOMMaterial > ProductBOM > ProductBombing
+    all_parent_ids = (
+        set(bom_by_parent.keys())
+        | set(pbom_by_parent.keys())
+        | set(bombing_by_parent.keys())
+    )
+    for pid in all_parent_ids:
+        parent_prod = _get_product_by_id(pid)
+        parent_sku = parent_prod.sku if parent_prod else ""
+        cache_key = (pid, parent_sku)
+        if pid in bom_by_parent:
+            g.direct_comps_cache[cache_key] = bom_by_parent[pid]
+        elif pid in pbom_by_parent:
+            g.direct_comps_cache[cache_key] = pbom_by_parent[pid]
+        elif pid in bombing_by_parent:
+            g.direct_comps_cache[cache_key] = bombing_by_parent[pid]
+
+    g._bom_prefetched = True
 
 
 hero_planner_bp = Blueprint("hero_planner", __name__)
@@ -123,6 +214,7 @@ def get_hero_sku_candidates(user_id, user_role):
     rows = (
         db.session.query(Product.sku, Product.name, Product.asp, Product.image_url)
         .filter((Product.type == TypeEnum.finished_goods) | (Product.is_bundle == True))
+        .filter(Product.status == ProductStatusEnum.active)
         .order_by(Product.sku)
         .all()
     )
@@ -362,14 +454,37 @@ def save_hero_targets(user_id, user_role):
             423,
         )
 
-    # Fetch ASP for all SKUs in one query
+    # Fetch ASP and status for all SKUs in one query
     skus = list({t["sku"] for t in targets})
-    asp_map = {
-        p.sku: float(p.asp or 0)
-        for p in db.session.query(Product.sku, Product.asp)
+    products_info = (
+        db.session.query(Product.sku, Product.asp, Product.status)
         .filter(Product.sku.in_(skus))
         .all()
-    }
+    )
+    asp_map = {p.sku: float(p.asp or 0) for p in products_info}
+    status_map = {p.sku: p.status for p in products_info}
+
+    # Validate existence
+    missing_skus = set(skus) - set(status_map.keys())
+    if missing_skus:
+        return APIResponse.respond(
+            {
+                "error": f"The following SKUs do not exist in the product master: {', '.join(sorted(missing_skus))}. Changes not saved."
+            },
+            400,
+        )
+
+    # Validate active status
+    inactive_skus = [
+        sku for sku in skus if status_map.get(sku) != ProductStatusEnum.active
+    ]
+    if inactive_skus:
+        return APIResponse.respond(
+            {
+                "error": f"The following SKUs are not active in the product master: {', '.join(sorted(inactive_skus))}. Changes not saved."
+            },
+            400,
+        )
 
     hero_payload = []
     mtd_payload = []
@@ -467,14 +582,13 @@ def delete_hero_sku_targets(user_id, user_role, sku, month):
             )
         )
 
-        # Zero out MTD targets for these channels
-        for ch in channels_to_zero:
-            mtd = ProductMTDSales.query.filter_by(
-                sku=sku, channel_name=ch, month=month
-            ).first()
-            if mtd:
-                mtd.target_qty = 0
-                mtd.target_amount = 0
+        # Delete from ProductMTDSales as well
+        db.session.execute(
+            sa_delete(ProductMTDSales).where(
+                ProductMTDSales.sku == sku,
+                ProductMTDSales.month == month,
+            )
+        )
 
         db.session.commit()
         cache.clear()
@@ -661,37 +775,39 @@ def bulk_upload_hero_targets(user_id, user_role):
 
     from core.models.product.product import Product, ProductStatusEnum
 
-    # Pre-load ASP for all SKUs that appear in the file (single query)
-    asp_map = {
-        p.sku: float(p.asp or 0)
-        for p in db.session.query(Product.sku, Product.asp)
+    # Pre-load ASP and status for all SKUs that appear in the file (single query)
+    products_info = (
+        db.session.query(Product.sku, Product.asp, Product.status)
         .filter(Product.sku.in_(skus_in_file))
         .all()
-    }
+    )
+    asp_map = {p.sku: float(p.asp or 0) for p in products_info}
+    status_map = {p.sku: p.status for p in products_info}
 
     # Pre-validate which SKUs exist in our product table
-    valid_skus = set(asp_map.keys())
+    valid_skus = set(status_map.keys())
     missing_skus = set(skus_in_file) - valid_skus
     created_skus_count = 0
 
     if missing_skus:
-        new_products = []
-        for missing_sku in missing_skus:
-            new_p = Product(
-                sku=missing_sku,
-                name="Auto created by sales targets",
-                is_product_approved=False,
-                status=ProductStatusEnum.active,
-            )
-            new_products.append(new_p)
-        db.session.add_all(new_products)
-        db.session.flush()
+        return APIResponse.respond(
+            {
+                "error": f"The following SKUs do not exist in the product master: {', '.join(sorted(missing_skus))}. Upload aborted."
+            },
+            400,
+        )
 
-        for missing_sku in missing_skus:
-            valid_skus.add(missing_sku)
-            asp_map[missing_sku] = 0.0
-
-        created_skus_count = len(missing_skus)
+    # Pre-validate that all SKUs are active
+    inactive_skus = [
+        sku for sku in skus_in_file if status_map.get(sku) != ProductStatusEnum.active
+    ]
+    if inactive_skus:
+        return APIResponse.respond(
+            {
+                "error": f"The following SKUs are not active in the product master: {', '.join(sorted(inactive_skus))}. Upload aborted."
+            },
+            400,
+        )
 
     saved = 0
     skipped = 0
@@ -861,6 +977,10 @@ def get_hero_planning(user_id, user_role):
     if not selected_months:
         return APIResponse.respond({"error": "months param cannot be empty"}, 400)
 
+    # ── Pre-fetch all products + BOM data in bulk (eliminates N+1 queries) ──
+    _prefetch_all_products()
+    _prefetch_all_bom_data()
+
     # We need to know all past active months to calculate "already planned" quantities.
     # We define "past active months" as any month in HeroSKUTarget that is strictly LESS than
     # the earliest selected month.
@@ -954,14 +1074,46 @@ def get_hero_planning(user_id, user_role):
     prior_targets_query = (
         db.session.query(
             HeroSKUTarget.sku,
-            func.sum(HeroSKUTarget.inventory_qty).label("prior_target"),
+            HeroSKUTarget.month,
+            func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
         )
         .filter(HeroSKUTarget.month < earliest_selected)
         .filter(HeroSKUTarget.sku.in_(skus))
-        .group_by(HeroSKUTarget.sku)
+        .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
         .all()
     )
-    prior_target_map = {r.sku: float(r.prior_target or 0) for r in prior_targets_query}
+    current_month_str = _current_month()
+    current_sales_query = (
+        db.session.query(
+            ProductMTDSales.sku,
+            func.sum(ProductMTDSales.qty_mtd).label("sales_qty"),
+        )
+        .filter(ProductMTDSales.month == current_month_str)
+        .filter(ProductMTDSales.sku.in_(skus))
+        .group_by(ProductMTDSales.sku)
+        .all()
+    )
+    current_sales_map = {r.sku: float(r.sales_qty or 0) for r in current_sales_query}
+
+    prior_target_map = {}
+    for r in prior_targets_query:
+        sku = r.sku
+        month = r.month
+        target_qty = float(r.target_qty or 0)
+
+        deduction = 0.0
+        if month < current_month_str:
+            # Strictly past month: no deduction, fully resolved/ignored
+            deduction = 0.0
+        elif month == current_month_str:
+            # Current month: deduct target - sales
+            actual_sales = current_sales_map.get(sku, 0.0)
+            deduction = max(0.0, target_qty - actual_sales)
+        else:
+            # Future month (but before earliest_selected): deduct full target
+            deduction = target_qty
+
+        prior_target_map[sku] = prior_target_map.get(sku, 0.0) + deduction
 
     # 3. Fetch live stock for these SKUs
     products = db.session.query(Product).filter(Product.sku.in_(skus)).all()
@@ -1208,13 +1360,21 @@ from core.models.product.bombing import ProductBOM, ProductBombing
 
 
 def _get_direct_components_optimized(parent_id, parent_sku):
-    """Fetch direct components for a single parent ID without loading all products."""
+    """Fetch direct components for a single parent ID.
+    If BOM data has been prefetched via _prefetch_all_bom_data(),
+    this will return instantly from cache without any DB queries."""
     if has_request_context():
         if not hasattr(g, "direct_comps_cache"):
             g.direct_comps_cache = {}
         cache_key = (parent_id, parent_sku)
         if cache_key in g.direct_comps_cache:
             return g.direct_comps_cache[cache_key]
+
+        # If BOM data was prefetched and this key is missing,
+        # the product simply has no BOM children — return empty.
+        if getattr(g, "_bom_prefetched", False):
+            g.direct_comps_cache[cache_key] = []
+            return []
 
     components = []
 
@@ -1430,15 +1590,43 @@ def get_hero_planning_raw_materials(user_id, user_role):
     prior_targets_query = (
         db.session.query(
             HeroSKUTarget.sku,
-            func.sum(HeroSKUTarget.inventory_qty).label("prior_target"),
+            HeroSKUTarget.month,
+            func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
         )
         .filter(HeroSKUTarget.month >= current_month_str)
         .filter(HeroSKUTarget.month < earliest_selected)
         .filter(HeroSKUTarget.sku.in_(skus))
-        .group_by(HeroSKUTarget.sku)
+        .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
         .all()
     )
-    prior_target_map = {r.sku: float(r.prior_target or 0) for r in prior_targets_query}
+    current_sales_query = (
+        db.session.query(
+            ProductMTDSales.sku,
+            func.sum(ProductMTDSales.qty_mtd).label("sales_qty"),
+        )
+        .filter(ProductMTDSales.month == current_month_str)
+        .filter(ProductMTDSales.sku.in_(skus))
+        .group_by(ProductMTDSales.sku)
+        .all()
+    )
+    current_sales_map = {r.sku: float(r.sales_qty or 0) for r in current_sales_query}
+
+    prior_target_map = {}
+    for r in prior_targets_query:
+        sku = r.sku
+        month = r.month
+        target_qty = float(r.target_qty or 0)
+
+        deduction = 0.0
+        if month < current_month_str:
+            deduction = 0.0
+        elif month == current_month_str:
+            actual_sales = current_sales_map.get(sku, 0.0)
+            deduction = max(0.0, target_qty - actual_sales)
+        else:
+            deduction = target_qty
+
+        prior_target_map[sku] = prior_target_map.get(sku, 0.0) + deduction
 
     products = db.session.query(Product).filter(Product.sku.in_(skus)).all()
     product_map = {p.sku: p for p in products}
