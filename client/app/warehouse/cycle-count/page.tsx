@@ -114,10 +114,17 @@ export default function CycleCountDashboardPage() {
     date: string,
     sales: File | null,
     movement: File | null,
-    adjustment: File | null
+    adjustment: File | null,
+    transaction?: File | null
   ) => {
     try {
-      const res = await CycleCountService.postCreateBatch(date, sales || undefined, movement || undefined, adjustment || undefined);
+      const res = await CycleCountService.postCreateBatch(
+        date,
+        sales || undefined,
+        movement || undefined,
+        adjustment || undefined,
+        transaction || undefined
+      );
       toast.success(res.message || "Batch created successfully!");
       fetchBatches();
       if (res.batch_id) {
@@ -246,7 +253,7 @@ export default function CycleCountDashboardPage() {
     sku: string,
     bin: string,
     invBucket: string,
-    physicalQty: number
+    physicalQty?: number
   ) => {
     if (!selectedBatch) return;
     try {
@@ -257,12 +264,43 @@ export default function CycleCountDashboardPage() {
         invBucket,
         physicalQty
       );
-      toast.success(`Bin ${bin} added and counted for SKU ${sku}`);
+      if (physicalQty !== undefined) {
+        toast.success(`Bin ${bin} added and counted for SKU ${sku}`);
+      } else {
+        toast.success(`Bin ${bin} added for SKU ${sku}`);
+      }
       handleSelectBatch(selectedBatch.id);
       fetchBatches();
     } catch (err: any) {
       console.error(err);
       toast.error(err.message || "Failed to add bin");
+      throw err;
+    }
+  };
+
+  const handleRectifySku = async (
+    sku: string,
+    remarks: string,
+    rectificationReason: string,
+    rectifiedPhysicalQty?: number,
+    rectifiedQtyMap?: Record<number, number>
+  ) => {
+    if (!selectedBatch) return;
+    try {
+      await CycleCountService.postRectifySku(
+        selectedBatch.id,
+        sku,
+        remarks,
+        rectificationReason,
+        rectifiedPhysicalQty,
+        rectifiedQtyMap
+      );
+      toast.success(`SKU ${sku} successfully rectified and closed.`);
+      handleSelectBatch(selectedBatch.id);
+      fetchBatches();
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err.message || "Failed to rectify SKU");
       throw err;
     }
   };
@@ -290,6 +328,7 @@ export default function CycleCountDashboardPage() {
         onUpdateItemQty={handleUpdateItemQty}
         onCompleteSku={handleCompleteSku}
         onAddBatchBin={handleAddBatchBin}
+        onRectifySku={handleRectifySku}
         physicalInputs={physicalInputs}
         setPhysicalInputs={setPhysicalInputs}
         submittingInputs={submittingInputs}

@@ -25,24 +25,28 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
     month = now.strftime("%b").upper()
     year = now.year
 
-    # Increase default margin so the printer doesn't cut off text on the left
-    if x_offset < 8:
-        x_offset = 8
+    # Increase default margin so the printer doesn't cut off text on the left/right
+    if x_offset < 14:
+        x_offset = 14
 
     for _ in range(copies):
         # 1. TOP ROW - Shifted up to use top space and prevent bottom stickiness
         top_y = height - y_offset - 3 
-        c.setFont("Helvetica-Bold", 10)
-        c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}/-")
         
-        c.setFont("Helvetica", 7)
-        c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
+        mrp_text = f"MRP: Rs. {mrp}/-"
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(x_offset, top_y, mrp_text)
+        
+        # Draw "(Incl. of all taxes)" dynamically after the MRP text to prevent overlapping
+        mrp_width = stringWidth(mrp_text, "Helvetica-Bold", 10)
+        c.setFont("Helvetica", 6.5)
+        c.drawString(x_offset + mrp_width + 5, top_y, "(Incl. of all taxes)")
         
         c.setFont("Helvetica-Bold", 9)
         c.drawRightString(width - x_offset, top_y, f"{sku}")
 
-        # 2. BARCODE - Increased height (0.09) and width (0.0075) for better scanning
-        barcode = code128.Code128(barcode_data, barHeight=height * 0.12, barWidth=width * 0.0075)
+        # 2. BARCODE - Decreased barWidth (0.006) to reduce barcode length for better margins
+        barcode = code128.Code128(barcode_data, barHeight=height * 0.12, barWidth=width * 0.006)
         bc_x = (width - barcode.width) / 2
         bc_y = top_y - 18  # Spaced slightly down
         barcode.drawOn(c, bc_x, bc_y)
@@ -62,7 +66,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         c.setFont("Helvetica-Bold", 6.5)
         c.drawString(x_offset, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
         
-        c.setFont("Helvetica", 5.5) 
+        c.setFont("Helvetica-Bold", 5.5) 
         y_line -= 6.5
         c.drawString(x_offset, y_line, "10th Floor, Kataria Arcade, Makarba, Ahmedabad, GJ 380051")
         
@@ -78,7 +82,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         c.setFont("Helvetica-Bold", 7)
         c.drawString(x_offset, y_line, f"Category: {category}")
         
-        c.setFont("Helvetica", 6)
+        c.setFont("Helvetica-Bold", 6)
         c.drawRightString(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
 
         c.showPage()

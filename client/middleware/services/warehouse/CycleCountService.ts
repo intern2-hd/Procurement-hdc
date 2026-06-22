@@ -30,18 +30,21 @@ export class CycleCountService {
    * @param salesFile Optional sales report file
    * @param movementFile Optional stock movement file
    * @param adjustmentFile Optional stock adjustment report
+   * @param transactionFile Optional single transaction report file
    */
   public static postCreateBatch(
     batchDate: string,
     salesFile?: File,
     movementFile?: File,
-    adjustmentFile?: File
+    adjustmentFile?: File,
+    transactionFile?: File
   ): CancelablePromise<any> {
     const formData = new FormData();
     formData.append("batch_date", batchDate);
     if (salesFile) formData.append("sales_file", salesFile);
     if (movementFile) formData.append("movement_file", movementFile);
     if (adjustmentFile) formData.append("adjustment_file", adjustmentFile);
+    if (transactionFile) formData.append("transaction_file", transactionFile);
 
     return __request(OpenAPI, {
       method: "POST",
@@ -149,7 +152,7 @@ export class CycleCountService {
     sku: string,
     bin: string,
     invBucket: string,
-    physicalQty: number
+    physicalQty?: number
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -164,6 +167,37 @@ export class CycleCountService {
       errors: {
         400: "Batch completed and locked or missing params",
         404: "SKU or Batch not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Rectify an unmatched SKU and close it
+   */
+  public static postRectifySku(
+    batchId: number,
+    sku: string,
+    remarks: string,
+    rectificationReason: string,
+    rectifiedPhysicalQty?: number,
+    rectifiedQtyMap?: Record<number, number>
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/cycle-count/rectify-sku",
+      body: {
+        batch_id: batchId,
+        sku: sku,
+        remarks: remarks,
+        rectification_reason: rectificationReason,
+        rectified_physical_qty: rectifiedPhysicalQty,
+        rectified_qty_map: rectifiedQtyMap,
+      },
+      errors: {
+        400: "Invalid parameters or invalid reason",
+        404: "SKU or Batch not found",
+        401: "Unauthorized",
         500: "Internal Server Error",
       },
     });
